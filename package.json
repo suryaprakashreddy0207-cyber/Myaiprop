@@ -7,7 +7,7 @@
     "dev": "vite dev --host 0.0.0.0 --port 3000",
     "build": "vite build",
     "build:dev": "vite build --mode development",
-    "start": "node .output/server/index.mjs",
+    "start": "node server-start.mjs",
     "preview": "vite preview",
     "lint": "eslint .",
     "format": "prettier --write ."
@@ -15,7 +15,7 @@
   "dependencies": {
     "@ai-sdk/openai-compatible": "^3.0.7",
     "@ai-sdk/react": "^4.0.19",
-    "@google/genai": "^2.26.0",
+    "@google/genai": "^3.3.0",
     "@hookform/resolvers": "^5.2.2",
     "@lovable.dev/cloud-auth-js": "^1.1.2",
     "@radix-ui/react-accordion": "^1.2.12",
@@ -50,6 +50,7 @@
     "@tanstack/react-router": "^1.170.16",
     "@tanstack/react-start": "^1.168.26",
     "@tanstack/router-plugin": "^1.168.18",
+    "@types/nodemailer": "^8.0.2",
     "ai": "^7.0.18",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
@@ -57,9 +58,11 @@
     "date-fns": "^4.1.0",
     "embla-carousel-react": "^8.6.0",
     "firebase": "^12.19.0",
+    "firebase-admin": "^14.5.1",
     "input-otp": "^1.4.2",
     "jszip": "^3.10.2",
     "lucide-react": "^0.575.0",
+    "nodemailer": "^10.5.0",
     "pptxgenjs": "^4.0.1",
     "react": "^19.2.0",
     "react-day-picker": "^9.14.0",
@@ -96,5 +99,10 @@
     "prettier": "^3.7.3",
     "typescript": "^5.8.3",
     "vite": "^8.0.16"
-  }
+  },
+  "trustedDependencies": [
+    "@firebase/util",
+    "@google/genai",
+    "protobufjs"
+  ]
 }

@@ -61,6 +61,18 @@ service cloud.firestore {
       allow get, list, create, update, delete: if true;
     }
 
+    match /published_apps/{appId} {
+      allow get, list, create, update, delete: if true;
+    }
+
+    match /published_apps/{appId}/messages/{messageId} {
+      allow get, list, create, update, delete: if true;
+    }
+
+    match /otp_verifications/{emailKey} {
+      allow read, write: if true;
+    }
+
     // Default deny catch-all
     match /{document=**} {
       allow read, write: if false;

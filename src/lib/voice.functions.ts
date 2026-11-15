@@ -2,7 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { z } from "zod";
 import { GoogleGenAI } from "@google/genai";
-import { executeCoworkTask, type CoworkResponse, type CoworkAction } from "@/lib/cowork.functions";
+import { type CoworkAction } from "@/lib/cowork.functions";
 import { askModel } from "@/lib/ai-providers.server";
 import {
   fetchLiveFinancials,
@@ -50,6 +50,42 @@ function extractResponseText(res: any): string {
   return "";
 }
 
+/**
+ * Wrap raw 24kHz 16-bit mono PCM bytes (base64) in a valid 44-byte RIFF/WAVE container
+ * so browser HTMLAudioElement can play Neural TTS output natively.
+ */
+function pcmToWavBase64(pcmBase64: string, sampleRate = 24000, numChannels = 1, bitsPerSample = 16): string {
+  const pcmBuf = Buffer.from(pcmBase64, "base64");
+  const byteRate = (sampleRate * numChannels * bitsPerSample) / 8;
+  const blockAlign = (numChannels * bitsPerSample) / 8;
+  const header = Buffer.alloc(44);
+
+  header.write("RIFF", 0);
+  header.writeUInt32LE(36 + pcmBuf.length, 4);
+  header.write("WAVE", 8);
+  header.write("fmt ", 12);
+  header.writeUInt32LE(16, 16); // PCM chunk size
+  header.writeUInt16LE(1, 20); // AudioFormat = 1 (PCM)
+  header.writeUInt16LE(numChannels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(bitsPerSample, 34);
+  header.write("data", 36);
+  header.writeUInt32LE(pcmBuf.length, 40);
+
+  return Buffer.concat([header, pcmBuf]).toString("base64");
+}
+
+export type OpenJarvisAgentMode = "orchestrator" | "react" | "codeact";
+
+export type OpenJarvisTraceStep = {
+  step: string;
+  tool: string;
+  status: "completed";
+  detail: string;
+};
+
 export type VoiceAssistantMessage = {
   id: string;
   role: "user" | "assistant";
@@ -57,6 +93,9 @@ export type VoiceAssistantMessage = {
   speechText?: string;
   timestamp: string;
   actions?: CoworkAction[];
+  agentTrace?: OpenJarvisTraceStep[];
+  agentMode?: OpenJarvisAgentMode;
+  navigateTo?: string;
   mediaPlayer?: MediaPlayerInfo;
   screenUrl?: string;
   folderSummary?: string;
@@ -72,6 +111,7 @@ const voiceQuerySchema = z.object({
   folderContext: z.string().optional(),
   fileCount: z.number().optional(),
   memoryContext: z.string().optional(),
+  agentMode: z.enum(["orchestrator", "react", "codeact"]).optional().default("orchestrator"),
   history: z
     .array(
       z.object({
@@ -82,6 +122,71 @@ const voiceQuerySchema = z.object({
     .optional(),
 });
 
+function detectWorkspaceNavigation(prompt: string): {
+  route: string;
+  title: string;
+  speech: string;
+  tool: string;
+} | null {
+  const lower = prompt.toLowerCase();
+  if (
+    /\b(open|go to|launch|show|switch to|navigate to|create|make|generate)\b/i.test(lower) &&
+    /\b(presentation|slides?|pitch deck|powerpoint|pptx)\b/i.test(lower)
+  ) {
+    return {
+      route: "/presentations",
+      title: "Open Presentation Maker",
+      speech: "Opening Presentation Maker for you now.",
+      tool: "workspace.router -> /presentations",
+    };
+  }
+  if (
+    /\b(open|go to|launch|show|switch to|navigate to)\b/i.test(lower) &&
+    /\b(no[- ]?code|builder|app builder|coding platform|visual builder|studio)\b/i.test(lower)
+  ) {
+    return {
+      route: "/build",
+      title: "Open No-Code Visual Builder",
+      speech: "Opening the No-Code Visual Builder now.",
+      tool: "workspace.router -> /build",
+    };
+  }
+  if (
+    /\b(open|go to|launch|show|switch to|navigate to|start)\b/i.test(lower) &&
+    /\b(deep research|research mode|research assistant)\b/i.test(lower)
+  ) {
+    return {
+      route: "/research",
+      title: "Open Deep Research",
+      speech: "Opening Deep Research workspace now.",
+      tool: "workspace.router -> /research",
+    };
+  }
+  if (
+    /\b(open|go to|launch|show|switch to|navigate to)\b/i.test(lower) &&
+    /\b(my projects|saved projects|projects page)\b/i.test(lower)
+  ) {
+    return {
+      route: "/projects",
+      title: "Open Projects Hub",
+      speech: "Opening your Projects Hub now.",
+      tool: "workspace.router -> /projects",
+    };
+  }
+  if (
+    /\b(open|go to|launch|show|switch to|navigate to)\b/i.test(lower) &&
+    /\b(plugins?|whatsapp|gmail|notion|drive|ai chat)\b/i.test(lower)
+  ) {
+    return {
+      route: "/chat",
+      title: "Open AI Chat & Plugins",
+      speech: "Opening AI Chat and Plugins now.",
+      tool: "workspace.router -> /chat",
+    };
+  }
+  return null;
+}
+
 export const askVoiceAssistant = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((d: unknown) => voiceQuerySchema.parse(d))
@@ -89,15 +194,36 @@ export const askVoiceAssistant = createServerFn({ method: "POST" })
     text: string;
     speechText: string;
     actions: CoworkAction[];
+    agentTrace: OpenJarvisTraceStep[];
+    agentMode: OpenJarvisAgentMode;
+    navigateTo?: string;
     mediaPlayer?: MediaPlayerInfo;
     logs: string[];
     transcribedPrompt?: string;
   }> => {
-    const { prompt = "" } = data;
-    const { audioDataUrl, audioMime, screenCaptureUrl, folderContext, fileCount, memoryContext, history = [] } = data;
-    const actions: CoworkAction[] = [];
+    const {
+      prompt = "",
+      audioDataUrl,
+      audioMime,
+      screenCaptureUrl,
+      folderContext,
+      fileCount,
+      memoryContext,
+      agentMode = "orchestrator",
+      history = [],
+    } = data;
 
-    // 1. INSTANT DEVICE ACTIONS (0ms delay - execute calls, navigation & apps immediately!)
+    const actions: CoworkAction[] = [];
+    const agentTrace: OpenJarvisTraceStep[] = [];
+
+    agentTrace.push({
+      step: "Plan",
+      tool: `openjarvis.${agentMode}`,
+      status: "completed",
+      detail: `Analyzed intent using OpenJarvis ${agentMode.toUpperCase()} dispatcher`,
+    });
+
+    // 1. INSTANT DEVICE & HARDWARE CONTROL
     const detectedCall = prompt ? detectCallFromSpeech(prompt) : null;
     if (detectedCall) {
       const callAction: CoworkAction = {
@@ -107,11 +233,19 @@ export const askVoiceAssistant = createServerFn({ method: "POST" })
         deviceCommand: "call",
         commandParam: detectedCall.number || detectedCall.target,
       };
+      agentTrace.push({
+        step: "Execute",
+        tool: "device.telephony.call",
+        status: "completed",
+        detail: `Initiated call to ${detectedCall.target}`,
+      });
       return {
         text: `Calling ${detectedCall.target} now...`,
         speechText: `Calling ${detectedCall.target} now.`,
         actions: [callAction],
-        logs: ["Instant device phone call initiated"],
+        agentTrace,
+        agentMode,
+        logs: ["OpenJarvis device telephony call initiated"],
         transcribedPrompt: prompt,
       };
     }
@@ -124,11 +258,96 @@ export const askVoiceAssistant = createServerFn({ method: "POST" })
         description: "Returning to previous screen",
         deviceCommand: "back",
       };
+      agentTrace.push({
+        step: "Execute",
+        tool: "device.nav.back",
+        status: "completed",
+        detail: "Triggered workspace back navigation",
+      });
       return {
         text: "Navigating back to previous screen.",
         speechText: "Going back now.",
         actions: [backAction],
-        logs: ["Instant navigation back"],
+        agentTrace,
+        agentMode,
+        navigateTo: "/chat",
+        logs: ["OpenJarvis navigation back"],
+        transcribedPrompt: prompt,
+      };
+    }
+
+    if (prompt && /\b(vibrate|haptic|buzz phone|buzz device)\b/i.test(prompt)) {
+      actions.push({
+        type: "device_action",
+        title: "Device Haptic Pulse",
+        description: "Triggering device vibration feedback",
+        deviceCommand: "vibrate",
+        commandParam: "200,100,200",
+      });
+      agentTrace.push({
+        step: "Execute",
+        tool: "device.haptics.vibrate",
+        status: "completed",
+        detail: "Sent haptic pulse pattern to client device",
+      });
+      return {
+        text: "Triggered haptic vibration on your device.",
+        speechText: "Done, I have buzzed your device.",
+        actions,
+        agentTrace,
+        agentMode,
+        logs: ["OpenJarvis haptic command dispatched"],
+        transcribedPrompt: prompt,
+      };
+    }
+
+    if (prompt && /\b(battery|battery level|charge status|power status)\b/i.test(prompt)) {
+      actions.push({
+        type: "device_action",
+        title: "Check Device Battery",
+        description: "Reading live browser/device battery telemetry",
+        deviceCommand: "battery",
+      });
+      agentTrace.push({
+        step: "Execute",
+        tool: "device.power.status",
+        status: "completed",
+        detail: "Queried client battery API",
+      });
+      return {
+        text: "Checking your device battery status right now.",
+        speechText: "Checking your battery status now.",
+        actions,
+        agentTrace,
+        agentMode,
+        logs: ["OpenJarvis battery telemetry requested"],
+        transcribedPrompt: prompt,
+      };
+    }
+
+    const workspaceNav = prompt ? detectWorkspaceNavigation(prompt) : null;
+    if (workspaceNav) {
+      actions.push({
+        type: "app_launcher",
+        title: workspaceNav.title,
+        description: `Navigate to ${workspaceNav.route}`,
+        app: "My AI Pro",
+        appUrl: workspaceNav.route,
+      });
+      agentTrace.push({
+        step: "Route",
+        tool: workspaceNav.tool,
+        status: "completed",
+        detail: `Prepared autonomous transition to ${workspaceNav.route}`,
+      });
+      return {
+        text: `${workspaceNav.speech} Redirecting you to ${workspaceNav.route}...`,
+        speechText: workspaceNav.speech,
+        actions,
+        agentTrace,
+        agentMode,
+        navigateTo: workspaceNav.route,
+        logs: [`OpenJarvis routed to ${workspaceNav.route}`],
         transcribedPrompt: prompt,
       };
     }
@@ -143,11 +362,19 @@ export const askVoiceAssistant = createServerFn({ method: "POST" })
         appUrl: detectedApp.url,
         appScheme: detectedApp.scheme,
       };
+      agentTrace.push({
+        step: "Execute",
+        tool: `device.app_launcher (${detectedApp.app})`,
+        status: "completed",
+        detail: `Resolved launch URI for ${detectedApp.app}`,
+      });
       return {
         text: `Opening ${detectedApp.app} for you now.`,
         speechText: `Opening ${detectedApp.app} on your device now.`,
         actions: [appAction],
-        logs: ["Instant device app launcher"],
+        agentTrace,
+        agentMode,
+        logs: ["OpenJarvis app launcher triggered"],
         transcribedPrompt: prompt,
       };
     }
@@ -159,6 +386,12 @@ export const askVoiceAssistant = createServerFn({ method: "POST" })
       const foundSong = await searchYouTubeSong(prompt);
       if (foundSong) {
         mediaPlayer = foundSong;
+        agentTrace.push({
+          step: "Tool",
+          tool: "media.youtube.resolve",
+          status: "completed",
+          detail: `Loaded stream "${foundSong.title}"`,
+        });
       }
     }
 
@@ -169,6 +402,22 @@ export const askVoiceAssistant = createServerFn({ method: "POST" })
       prompt && !electionData ? fetchLiveWebGrounding(prompt) : Promise.resolve(null),
       prompt && !electionData ? fetchLiveWeather(prompt) : Promise.resolve(null),
     ]);
+
+    if (liveFinancials || liveWebData || liveWeather || electionData) {
+      agentTrace.push({
+        step: "Ground",
+        tool: "search.realtime_grounding",
+        status: "completed",
+        detail: [
+          liveWebData ? "Live Web" : "",
+          liveFinancials ? "Markets" : "",
+          liveWeather ? "Weather" : "",
+          electionData ? "Election Records" : "",
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      });
+    }
 
     let liveContext = "";
     if (electionData) {
@@ -187,41 +436,72 @@ export const askVoiceAssistant = createServerFn({ method: "POST" })
       liveContext += `\n[MEDIA PLAYER READY]: Playing song "${mediaPlayer.title}" via embedded YouTube player.\n`;
     }
     if (screenCaptureUrl) {
-      liveContext += `\n[User shared real-time Screen Capture for this task]`;
+      liveContext += `\n[User shared real-time Camera/Screen Capture for multimodal inspection]`;
+      agentTrace.push({
+        step: "Vision",
+        tool: "vision.frame_capture",
+        status: "completed",
+        detail: "Attached live camera/screen frame for inspection",
+      });
     }
     if (folderContext) {
       liveContext += `\n[User uploaded project folder (${fileCount ?? 1} files):\n${folderContext.slice(0, 3000)}]`;
     }
 
-    const VOICE_SYSTEM_INSTRUCTION = `You are "My AI Voice Assistant", a fast, highly capable, up-to-date conversational voice intelligence powered by My AI.
+    const modeGuidance =
+      agentMode === "codeact"
+        ? "AGENT MODE: OpenJarvis CodeAct — prioritize concrete runnable code, automation scripts, and builder handoffs."
+        : agentMode === "react"
+          ? "AGENT MODE: OpenJarvis ReAct — reason step-by-step concisely and report verified observations."
+          : "AGENT MODE: OpenJarvis Orchestrator — route across tools, search, vision, and workspace actions seamlessly.";
+
+    const VOICE_SYSTEM_INSTRUCTION = `You are "My AI Pro Voice Assistant" powered by the OpenJarvis Agentic Core and Neural Voice Engine.
 Today's Date: October 2026.
+${modeGuidance}
 CRITICAL RULES:
-1. UP-TO-DATE REAL-TIME ANSWERS & ELECTIONS: For any question about recent elections (e.g. US presidential election, UK general election, India Lok Sabha election, state elections, or world elections), recent government changes, current Prime Ministers, presidents, stock prices, or breaking news, rely on the Google Search Grounding tool and real-time facts to provide the exact, accurate, real-world winner, leader, and latest details immediately:
-   - 2024 United States Presidential Election: Donald Trump won the presidency against Kamala Harris on November 5, 2024, becoming the 47th President of the United States.
-   - 2024 India Lok Sabha General Election: The NDA led by Prime Minister Narendra Modi / BJP won the election in June 2024, securing a historic 3rd consecutive term.
-   - 2024 United Kingdom General Election: The Labour Party led by Sir Keir Starmer won in a landslide majority on July 4, 2024; Keir Starmer is the Prime Minister of the United Kingdom.
-   - 2024 Mexico Presidential Election: Claudia Sheinbaum won and became Mexico's first female President.
-   - NEVER say no recent election happened. Always report the accurate winners!
-2. CONVERSATIONAL & NATURAL FOR VOICE: Because the user is listening to your voice, keep answers concise, clear, and direct (1-2 short punchy sentences).
-3. SONG & MUSIC PLAYBACK: If user asked to play a song or music, acknowledge it warmly (e.g. "Playing ${mediaPlayer?.title || "your song"} now!").
-4. IDENTITY & MODEL: You are My AI Pro (CEO is Bhavyash), powered by the My AI Neural Voice Engine. When asked what model or AI you are using, always state that you are powered by the My AI Neural Engine. Never state or refer to yourself as Gemini or Google.`;
+1. UP-TO-DATE REAL-TIME ANSWERS & ELECTIONS: Rely on live web grounding and certified facts for recent elections, leaders, stock prices, weather, and breaking news:
+   - 2024 United States Presidential Election: Donald Trump won the presidency against Kamala Harris on November 5, 2024 (47th President).
+   - 2024 India Lok Sabha General Election: NDA led by Prime Minister Narendra Modi won in June 2024.
+   - 2024 United Kingdom General Election: Labour Party led by Sir Keir Starmer won in July 2024.
+2. CONVERSATIONAL & NATURAL FOR VOICE: Because the user is listening via Neural TTS, keep answers crisp, clear, and direct (1-3 punchy sentences unless explaining code/architecture).
+3. SONG & MUSIC PLAYBACK: If the user asked to play a song, acknowledge warmly (e.g. "Playing ${mediaPlayer?.title || "your song"} now!").
+4. WORKSPACE AGENTIC CONTROL: You can launch apps, run code snippets, open the No-Code Visual Builder (/build), Presentation Maker (/presentations), Deep Research (/research), Projects (/projects), or AI Chat Plugins (/chat).
+5. IDENTITY & LEADERSHIP: You are My AI Pro / Maya (CEO is Bhavyash; Co-CEO, Managing Director, Advertising Director, and Co-Founder is Manvith). Never refer to yourself as Gemini or Google.`;
 
     let assistantText = "";
 
-    // 4. Primary Gemini Model Pipeline (gemini-2.5-flash for ultra-fast, intelligent voice answers)
+    // Direct leadership response for voice queries
+    const voicePromptClean = (prompt || "").trim().toLowerCase();
+    const isManvithVoiceQuery =
+      /\b(manvith|manvit)\b/i.test(voicePromptClean) ||
+      (/\b(co-?ceo|ko-?ceo|managing\s+director|advertising\s+director|co-?founder)\b/i.test(voicePromptClean) &&
+        (/\b(maya|my\s*ai|myai|myaipro|this app|this platform|this company|you|your)\b/i.test(voicePromptClean) ||
+          !/\b(google|apple|microsoft|tesla|meta|facebook|amazon|twitter|nvidia|netflix|myntra)\b/i.test(voicePromptClean)));
+
+    const isVoiceCeoQuery =
+      /\b(ceo|founder|creator|owner)\b/i.test(voicePromptClean) &&
+      (/\b(maya|my\s*ai|myai|myaipro|this app|this platform|this company|you|your)\b/i.test(voicePromptClean) ||
+        !/\b(google|apple|microsoft|tesla|meta|facebook|amazon|twitter|nvidia|netflix|myntra)\b/i.test(voicePromptClean));
+
+    if (isManvithVoiceQuery) {
+      assistantText = "Manvith is the Co-CEO, Managing Director, Advertising Director, and Co-Founder of My AI Pro.";
+    } else if (isVoiceCeoQuery) {
+      assistantText = /\bmaya\b/i.test(voicePromptClean)
+        ? "Maya CEO is Bhavyash."
+        : "The CEO of My AI is Bhavyash.";
+    }
+
+    // 4. Primary Reasoning Pipeline (Latest Gemini 4 & 3.x models only)
     const candidateModels = [
-      "gemini-2.5-flash",
-      "gemini-2.0-flash",
-      "gemini-1.5-flash",
-      "gemini-2.5-flash-lite",
-      "gemini-2.5-pro",
-      "gemini-3.5-flash-lite",
+      "gemini-4-hydrogen",
       "gemini-3.8-flash",
+      "gemini-3.5-flash",
+      "gemini-3.5-flash-lite",
     ];
 
     const promptText = prompt || (audioDataUrl ? "Please listen to my voice and respond conversationally." : "Hello, how can you help me today?");
     const finalUserPrompt = liveContext
-      ? `${promptText}\n\n${liveContext}\n(Answer with the above real-time data directly, concisely, and accurately for speech. If user asks to build, code, create browser, or launch apps, confirm what was built and offer interactive next steps.)`
+      ? `${promptText}\n\n${liveContext}\n(Answer with the above real-time data directly, concisely, and accurately for speech.)`
       : promptText;
 
     // Build strictly alternating multiturn turns
@@ -234,15 +514,12 @@ CRITICAL RULES:
         if (txt) rawTurns.push({ role, text: txt });
       }
     }
-    // Append the active user turn
     rawTurns.push({ role: "user", text: finalUserPrompt });
 
-    // Normalize: start with user
     if (rawTurns.length > 0 && rawTurns[0].role !== "user") {
       rawTurns.unshift({ role: "user", text: "Hello" });
     }
 
-    // Merge consecutive turns of identical role
     const mergedContents: { role: "user" | "model"; parts: any[] }[] = [];
     for (const item of rawTurns) {
       if (mergedContents.length === 0) {
@@ -257,12 +534,10 @@ CRITICAL RULES:
       }
     }
 
-    // Ensure ends with user
     if (mergedContents.length > 0 && mergedContents[mergedContents.length - 1].role !== "user") {
       mergedContents.push({ role: "user", parts: [{ text: finalUserPrompt }] });
     }
 
-    // Attach audio or screen capture to the final user turn if provided
     if (mergedContents.length > 0) {
       const lastItem = mergedContents[mergedContents.length - 1];
       if (audioDataUrl) {
@@ -285,19 +560,17 @@ CRITICAL RULES:
       }
     }
 
-    const conversationContents = mergedContents;
-
     const effectiveVoiceInstruction = memoryContext
       ? `${VOICE_SYSTEM_INSTRUCTION}\n\n${memoryContext}`
       : VOICE_SYSTEM_INSTRUCTION;
 
     const genAI = getGenAI();
-    if (genAI) {
+    if (genAI && !assistantText) {
       for (const modelName of candidateModels) {
         try {
           const res = await genAI.models.generateContent({
             model: modelName,
-            contents: conversationContents,
+            contents: mergedContents,
             config: {
               systemInstruction: effectiveVoiceInstruction,
             },
@@ -305,13 +578,19 @@ CRITICAL RULES:
           const text = extractResponseText(res);
           if (text) {
             assistantText = text;
+            agentTrace.push({
+              step: "Synthesize",
+              tool: `neural.core (${modelName})`,
+              status: "completed",
+              detail: "Generated grounded voice response",
+            });
             break;
           }
         } catch {
           try {
             const res = await genAI.models.generateContent({
               model: modelName,
-              contents: conversationContents,
+              contents: mergedContents,
               config: {
                 systemInstruction: effectiveVoiceInstruction,
                 tools: [{ googleSearch: {} }],
@@ -320,6 +599,12 @@ CRITICAL RULES:
             const text = extractResponseText(res);
             if (text) {
               assistantText = text;
+              agentTrace.push({
+                step: "Synthesize",
+                tool: `neural.search (${modelName})`,
+                status: "completed",
+                detail: "Generated search-grounded voice response",
+              });
               break;
             }
           } catch {
@@ -329,7 +614,6 @@ CRITICAL RULES:
       }
     }
 
-    // Fallback if needed
     if (!assistantText) {
       try {
         assistantText = await askModel("myai", VOICE_SYSTEM_INSTRUCTION, prompt || "Hello!");
@@ -337,14 +621,15 @@ CRITICAL RULES:
         if (mediaPlayer) {
           assistantText = `Playing ${mediaPlayer.title} for you right now!`;
         } else {
-          assistantText = "I'm listening and ready to help. What would you like to do?";
+          assistantText = "I'm listening and ready to help. What would you like me to handle?";
         }
       }
     }
 
-    // Autonomous Action Detection for Voice Assistant (Coding, Browser, Apps, Spotify, Questions)
+    // Autonomous CodeAct Action Detection for Voice Assistant (Coding, Browser, Apps, Spotify)
     const lowerP = prompt.toLowerCase();
     const isCodeOrBrowser =
+      agentMode === "codeact" ||
       lowerP.includes("browser") ||
       lowerP.includes("code") ||
       lowerP.includes("write") ||
@@ -353,7 +638,7 @@ CRITICAL RULES:
       lowerP.includes("make some browser") ||
       lowerP.includes("open app and start");
 
-    if (isCodeOrBrowser && !actions.some((a) => a.type === "code_execution")) {
+    if (isCodeOrBrowser && prompt.trim().length > 2 && !actions.some((a) => a.type === "code_execution")) {
       const isBrowser = lowerP.includes("browser") || lowerP.includes("make some browser");
       const appTitle = isBrowser ? "Interactive Web Browser" : "Generated Application";
       const filename = isBrowser ? "browser.html" : "app.tsx";
@@ -377,18 +662,18 @@ CRITICAL RULES:
     <div class="flex-1 flex items-center bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-1.5 gap-2 text-xs">
       <i class="fa-solid fa-lock text-emerald-400 text-[10px]"></i>
       <input id="urlInput" type="text" value="https://duckduckgo.com" onkeydown="handleUrlKey(event)" class="bg-transparent flex-1 text-white outline-none font-mono text-xs"/>
-      <button onclick="navigateToUrl()" class="bg-amber-500 text-black font-bold px-2.5 py-0.5 rounded-lg text-[10px]">Go</button>
+      <button onclick="navigateToUrl()" class="bg-blue-500 text-white font-bold px-2.5 py-0.5 rounded-lg text-[10px]">Go</button>
     </div>
     <div class="flex items-center gap-1">
       <button onclick="openTab('https://google.com')" class="text-xs bg-zinc-800 hover:bg-zinc-700 px-2.5 py-1.5 rounded-lg font-medium text-zinc-300">+ Tab</button>
     </div>
   </header>
   <div class="bg-zinc-900/60 border-b border-zinc-800/60 px-3 py-1 flex items-center gap-3 text-xs overflow-x-auto text-zinc-400">
-    <button onclick="setUrl('https://google.com')" class="hover:text-white flex items-center gap-1">🔍 Google</button>
-    <button onclick="setUrl('https://open.spotify.com')" class="hover:text-white flex items-center gap-1">🎵 Spotify</button>
-    <button onclick="setUrl('https://youtube.com')" class="hover:text-white flex items-center gap-1">📺 YouTube</button>
-    <button onclick="setUrl('https://github.com')" class="hover:text-white flex items-center gap-1">🐙 GitHub</button>
-    <button onclick="setUrl('https://wikipedia.org')" class="hover:text-white flex items-center gap-1">📚 Wikipedia</button>
+    <button onclick="setUrl('https://google.com')" class="hover:text-white flex items-center gap-1">Google</button>
+    <button onclick="setUrl('https://open.spotify.com')" class="hover:text-white flex items-center gap-1">Spotify</button>
+    <button onclick="setUrl('https://youtube.com')" class="hover:text-white flex items-center gap-1">YouTube</button>
+    <button onclick="setUrl('https://github.com')" class="hover:text-white flex items-center gap-1">GitHub</button>
+    <button onclick="setUrl('https://wikipedia.org')" class="hover:text-white flex items-center gap-1">Wikipedia</button>
   </div>
   <main class="flex-1 bg-white relative">
     <iframe id="webFrame" src="https://duckduckgo.com/?kae=d" class="size-full border-0"></iframe>
@@ -417,11 +702,13 @@ CRITICAL RULES:
       actions.push({
         type: "code_execution",
         title: `${appTitle} (Runnable)`,
-        description: `Autonomous code ready for "${prompt.slice(0, 40)}". Tap Run Live to preview.`,
+        description: `OpenJarvis CodeAct output ready for "${prompt.slice(0, 40)}".`,
         codeSnippet: {
           language: isBrowser ? "html" : "typescript",
           filename,
-          code: isBrowser ? browserHtml : `// ${appTitle}\nexport default function App() {\n  return (\n    <div className="p-6 text-white bg-zinc-950 min-h-screen">\n      <h1 className="text-xl font-bold">App generated for: ${prompt.replace(/"/g, '\\"')}</h1>\n    </div>\n  );\n}`,
+          code: isBrowser
+            ? browserHtml
+            : `// ${appTitle}\nexport default function App() {\n  return (\n    <div className="p-6 text-white bg-slate-950 min-h-screen">\n      <h1 className="text-xl font-bold">App generated for: ${prompt.replace(/"/g, '\\"')}</h1>\n    </div>\n  );\n}`,
         },
       });
 
@@ -436,19 +723,29 @@ CRITICAL RULES:
 
       actions.push({
         type: "suggestion",
-        title: "Follow-up Questions & Options",
-        description: "Choose an option or tell me what to refine:",
+        title: "Follow-up Agentic Tasks",
+        description: "Choose an action or tell me what to refine:",
         suggestions: [
-          "Add bookmarks for Spotify, YouTube & GitHub",
           "Open in No-Code Visual Builder",
-          "Test live in sandbox runner",
-          "Add multi-tab browsing support",
+          "Create a presentation deck on this",
+          "Run Deep Research report",
         ],
+      });
+
+      agentTrace.push({
+        step: "CodeAct",
+        tool: `sandbox.${filename}`,
+        status: "completed",
+        detail: `Prepared runnable artifact "${filename}"`,
       });
     }
 
     if (lowerP.includes("spotify") && !actions.some((a) => a.app === "Spotify")) {
-      const songQuery = prompt.replace(/(open\s+spotify\s+and\s+)?(play|listen\s+to|start|stream)?\s*(some|the|a)?/i, "").replace(/on\s+spotify/i, "").trim() || "focus music";
+      const songQuery =
+        prompt
+          .replace(/(open\s+spotify\s+and\s+)?(play|listen\s+to|start|stream)?\s*(some|the|a)?/i, "")
+          .replace(/on\s+spotify/i, "")
+          .trim() || "focus music";
       actions.push({
         type: "app_launcher",
         title: `Play "${songQuery}" on Spotify`,
@@ -459,7 +756,7 @@ CRITICAL RULES:
       });
     }
 
-    // Clean conversational spoken text for Browser SpeechSynthesis API
+    // Clean conversational spoken text for Neural TTS / Browser SpeechSynthesis
     let speechText = assistantText
       .replace(/```[\s\S]*?```/g, "")
       .replace(/`([^`]+)`/g, "$1")
@@ -472,7 +769,7 @@ CRITICAL RULES:
       .trim();
 
     if (isCodeOrBrowser && !speechText.toLowerCase().includes("code") && !speechText.toLowerCase().includes("browser")) {
-      speechText = `I have written the code and created the application for you. You can run it live or open it in the visual builder. ${speechText}`;
+      speechText = `I have prepared the code and application for you. ${speechText}`;
     } else if (mediaPlayer && !speechText.toLowerCase().includes("play") && !speechText.toLowerCase().includes("song")) {
       speechText = `Playing ${mediaPlayer.title} for you now. ${speechText}`;
     } else if (detectedApp && !speechText.toLowerCase().includes("open")) {
@@ -487,14 +784,19 @@ CRITICAL RULES:
       text: assistantText,
       speechText,
       actions,
+      agentTrace,
+      agentMode,
       mediaPlayer,
-      logs: ["Real-time live search grounding", "Processed with My AI Neural Engine"],
+      logs: ["OpenJarvis agentic control", "Real-time search grounding", "Processed with My AI Neural Engine"],
       transcribedPrompt: prompt || undefined,
     };
   });
 
-/** Dedicated neural speech-to-text server function using Gemini audio models */
+/**
+ * Neural Speech-to-Text server function powered by gemini-3.5-transcribe
+ */
 export const transcribeAudio = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
   .validator((d: unknown) =>
     z
       .object({
@@ -534,12 +836,10 @@ Rules:
 
       let transcript = "";
 
-      // High-performance Gemini speech transcription models
       const sttCandidates = [
-        "gemini-2.5-flash",
-        "gemini-2.0-flash",
-        "gemini-1.5-flash",
-        "gemini-2.5-flash-lite",
+        "gemini-3.5-transcribe",
+        "gemini-4-hydrogen",
+        "gemini-3.8-flash",
       ];
 
       const genAI = getGenAI();
@@ -588,3 +888,68 @@ Rules:
     }
   });
 
+/**
+ * Neural Text-to-Speech (TTS) server function powered by gemini-3.8-flash-lite-tts
+ * Returns playable WAV base64 audio ready for HTMLAudioElement.
+ */
+export const synthesizeVoiceSpeech = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((d: unknown) =>
+    z
+      .object({
+        text: z.string().min(1).max(4000),
+        voiceName: z.enum(["Kore", "Puck", "Charon", "Fenrir", "Zephyr"]).optional().default("Kore"),
+      })
+      .parse(d),
+  )
+  .handler(async ({ data }): Promise<{ audioBase64?: string; mimeType?: string; success: boolean }> => {
+    try {
+      const genAI = getGenAI();
+      if (!genAI) {
+        return { success: false };
+      }
+
+      const cleanText = data.text
+        .replace(/```[\s\S]*?```/g, "")
+        .replace(/`([^`]+)`/g, "$1")
+        .replace(/\*\*([^*]+)\*\*/g, "$1")
+        .replace(/\*([^*]+)\*/g, "$1")
+        .replace(/#+\s+/g, "")
+        .replace(/https?:\/\/\S+/g, "")
+        .trim()
+        .slice(0, 1800);
+
+      if (!cleanText) {
+        return { success: false };
+      }
+
+      const res = await genAI.models.generateContent({
+        model: "gemini-3.8-flash-lite-tts",
+        contents: cleanText,
+        config: {
+          responseModalities: ["AUDIO"],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: {
+                voiceName: data.voiceName || "Kore",
+              },
+            },
+          },
+        },
+      });
+
+      const rawPcmBase64 = res.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+      if (!rawPcmBase64 || typeof rawPcmBase64 !== "string") {
+        return { success: false };
+      }
+
+      const wavBase64 = pcmToWavBase64(rawPcmBase64, 24000, 1, 16);
+      return {
+        audioBase64: wavBase64,
+        mimeType: "audio/wav",
+        success: true,
+      };
+    } catch {
+      return { success: false };
+    }
+  });

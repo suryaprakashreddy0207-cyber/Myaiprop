@@ -17,12 +17,55 @@ import {
   DollarSign,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { OpenAILogo } from "@/components/icons/app-logos";
+import {
+  OpenAILogo,
+  StripeLogo,
+  GitHubLogo,
+  SupabaseLogo,
+  FirebaseLogo,
+  SlackLogo,
+  NotionLogo,
+  ShopifyLogo,
+  GoogleDriveLogo,
+  GoogleSheetsLogo,
+  GoogleMapsLogo,
+  GoogleAnalyticsLogo,
+  PostHogLogo,
+  MixpanelLogo,
+  TwilioLogo,
+  GmailLogo,
+  SpotifyLogo,
+  ZoomLogo,
+  AppleLogo,
+  PayPalLogo,
+  RunwayLogo,
+  AirtableLogo,
+  LinearLogo,
+  RazorpayLogo,
+  RuPayLogo,
+  PayULogo,
+  HuggingFaceLogo,
+  GeminiLogo,
+  ElevenLabsLogo,
+  ClaudeLogo,
+  PerplexityLogo,
+  WhatsAppLogo,
+  SuperpayLogo,
+} from "@/components/icons/app-logos";
 
 export interface ConnectorItem {
   id: string;
   name: string;
-  category: "Payments" | "AI" | "Login" | "Communication";
+  category:
+    | "Payments"
+    | "AI"
+    | "Login"
+    | "Database"
+    | "Development"
+    | "Communication"
+    | "Productivity"
+    | "Analytics"
+    | "Maps & Location";
   description: string;
   iconBg?: string;
   iconType: string;
@@ -39,9 +82,9 @@ export interface ConnectorItem {
 export const AVAILABLE_CONNECTORS: ConnectorItem[] = [
   {
     id: "google-login",
-    name: "Emergent managed Google login",
+    name: "Google Login",
     category: "Login",
-    description: "Let people sign in with Google",
+    description: "One-tap Google authentication for web and mobile",
     iconType: "google",
     iconBg: "bg-white",
     questions: [
@@ -55,7 +98,7 @@ export const AVAILABLE_CONNECTORS: ConnectorItem[] = [
   },
   {
     id: "apple-signin",
-    name: "Apple sign-in",
+    name: "Apple Sign-in",
     category: "Login",
     description: "Seamless sign-in via Apple for your apps",
     iconType: "apple",
@@ -65,22 +108,6 @@ export const AVAILABLE_CONNECTORS: ConnectorItem[] = [
         question: "Enter your Apple Services ID / Client ID:",
         placeholder: "com.example.app.service",
         help: "Allows one-tap Apple authentication with Face ID / Touch ID.",
-      },
-    ],
-  },
-  {
-    id: "push-notifications",
-    name: "Emergent managed push notifications",
-    category: "Communication",
-    description: "Send push notifications to your app users",
-    iconType: "bell",
-    iconBg: "bg-blue-600 text-white",
-    questions: [
-      {
-        question: "Configure user notifications frequency and permissions prompt:",
-        placeholder: "E.g. On new orders, system alerts, or daily summaries",
-        help: "Users will receive web and device push notifications.",
-        options: ["Immediate alerts on user activity", "Daily summary digests", "Transactional only"],
       },
     ],
   },
@@ -170,6 +197,26 @@ export const AVAILABLE_CONNECTORS: ConnectorItem[] = [
     ],
   },
   {
+    id: "huggingface",
+    name: "Hugging Face",
+    category: "AI",
+    description: "Import AI spaces, Transformers models & datasets directly into your app",
+    iconType: "huggingface",
+    iconBg: "bg-[#FFD21E]",
+    questions: [
+      {
+        question: "Enter your Hugging Face User Access Token (Optional):",
+        placeholder: "hf_...",
+        help: "Allows importing private Spaces and executing inference with high rate limits.",
+        isSecret: true,
+      },
+      {
+        question: "Default Hugging Face Space or Model URL:",
+        placeholder: "https://huggingface.co/spaces/owner/name or owner/model",
+      },
+    ],
+  },
+  {
     id: "razorpay",
     name: "Razorpay",
     category: "Payments",
@@ -191,6 +238,42 @@ export const AVAILABLE_CONNECTORS: ConnectorItem[] = [
     ],
   },
   {
+    id: "rupay",
+    name: "RuPay",
+    category: "Payments",
+    description: "Accept RuPay cards & debit payments",
+    iconType: "rupay",
+    iconBg: "bg-blue-900",
+    questions: [
+      {
+        question: "Enter your RuPay / Gateway Merchant ID:",
+        placeholder: "RUPAY_MERCHANT_...",
+        help: "Accept national RuPay credit and debit cards across India.",
+      },
+    ],
+  },
+  {
+    id: "payu",
+    name: "PayU",
+    category: "Payments",
+    description: "Accept cards, UPI & NetBanking via PayU India & Global",
+    iconType: "payu",
+    iconBg: "bg-[#002D38]",
+    questions: [
+      {
+        question: "Enter your PayU Merchant Key:",
+        placeholder: "PayU Merchant Key",
+        help: "Found in your PayU Dashboard under Account Settings.",
+      },
+      {
+        question: "Enter your PayU Merchant Salt:",
+        placeholder: "PayU Merchant Salt",
+        help: "Used for hash generation and payment verification.",
+        isSecret: true,
+      },
+    ],
+  },
+  {
     id: "paypal",
     name: "PayPal",
     category: "Payments",
@@ -206,6 +289,22 @@ export const AVAILABLE_CONNECTORS: ConnectorItem[] = [
     ],
   },
   {
+    id: "superpay",
+    name: "Superpay",
+    category: "Payments",
+    description: "Next-gen instant checkout, card processing, and smart payment routing",
+    iconType: "superpay",
+    iconBg: "bg-zinc-950",
+    questions: [
+      {
+        question: "Enter your Superpay Merchant Key:",
+        placeholder: "sp_live_...",
+        help: "Powers ultra-fast one-click checkout and seamless payment verification.",
+        isSecret: true,
+      },
+    ],
+  },
+  {
     id: "revenuecat",
     name: "RevenueCat",
     category: "Payments",
@@ -217,6 +316,26 @@ export const AVAILABLE_CONNECTORS: ConnectorItem[] = [
         question: "Enter your RevenueCat Public API Key:",
         placeholder: "appl_... or goog_...",
         help: "Seamless in-app purchases and subscription entitlement tracking.",
+      },
+    ],
+  },
+  {
+    id: "whatsapp",
+    name: "WhatsApp Business",
+    category: "Communication",
+    description: "24/7 AI messaging, customer auto-replies, and sales negotiations",
+    iconType: "whatsapp",
+    iconBg: "bg-emerald-50 dark:bg-emerald-950/50",
+    questions: [
+      {
+        question: "Enter your WhatsApp Phone Number or Phone Number ID:",
+        placeholder: "+1 (555) 349-8821 or 106543987123456",
+        help: "Powers real-time WhatsApp customer replies, catalog questions, and auto-negotiation.",
+      },
+      {
+        question: "Enter your Meta WhatsApp Access Token (Optional):",
+        placeholder: "EAAK... (or leave blank to use managed zero-config WhatsApp Cloud Sandbox)",
+        isSecret: true,
       },
     ],
   },
@@ -264,25 +383,341 @@ export const AVAILABLE_CONNECTORS: ConnectorItem[] = [
       },
     ],
   },
+  {
+    id: "spotify",
+    name: "Spotify",
+    category: "Communication",
+    description: "Stream high-fidelity music, search artists, and control audio playback",
+    iconType: "spotify",
+    iconBg: "bg-black",
+    questions: [
+      {
+        question: "Configure Spotify Web Playback authorization:",
+        placeholder: "OAuth 2.0 managed connection active",
+        help: "Allows playing audio tracks, searching albums, and managing playlists.",
+        options: ["Use Managed One-Tap Spotify Login", "Provide Custom Spotify Client ID"],
+      },
+    ],
+  },
+  {
+    id: "zoom",
+    name: "Zoom",
+    category: "Communication",
+    description: "Schedule instant video calls, generate meeting passcodes, and fetch summaries",
+    iconType: "zoom",
+    iconBg: "bg-blue-500",
+    questions: [
+      {
+        question: "Configure Zoom Video API authorization:",
+        placeholder: "OAuth 2.0 Client credentials",
+        help: "Creates instant video call rooms and calendar invites.",
+      },
+    ],
+  },
+  {
+    id: "stripe",
+    name: "Stripe",
+    category: "Payments",
+    description: "Accept card payments, Apple Pay, Google Pay, and subscription billing",
+    iconType: "stripe",
+    iconBg: "bg-indigo-50 dark:bg-indigo-950/50",
+    questions: [
+      {
+        question: "Enter your Stripe Publishable Key:",
+        placeholder: "pk_live_... or pk_test_...",
+        help: "Powers checkout forms and payment sheets directly in the user browser.",
+      },
+      {
+        question: "Enter your Stripe Secret Key:",
+        placeholder: "sk_live_... or sk_test_...",
+        isSecret: true,
+      },
+    ],
+  },
+  {
+    id: "github",
+    name: "GitHub",
+    category: "Development",
+    description: "Push project code, commit branches, and configure auto-deployments",
+    iconType: "github",
+    iconBg: "bg-zinc-900 text-white",
+    questions: [
+      {
+        question: "Enter your GitHub Personal Access Token:",
+        placeholder: "ghp_...",
+        help: "Allows pushing repositories, syncing branches, and committing code.",
+        isSecret: true,
+      },
+    ],
+  },
+  {
+    id: "supabase",
+    name: "Supabase",
+    category: "Database",
+    description: "Postgres database, user authentication, and realtime websocket subscriptions",
+    iconType: "supabase",
+    iconBg: "bg-emerald-50 dark:bg-emerald-950/50",
+    questions: [
+      {
+        question: "Enter your Supabase Project URL:",
+        placeholder: "https://your-project.supabase.co",
+      },
+      {
+        question: "Enter your Supabase Anon Key:",
+        placeholder: "eyJhbGciOi...",
+        isSecret: true,
+      },
+    ],
+  },
+  {
+    id: "firebase",
+    name: "Firebase",
+    category: "Database",
+    description: "Firestore NoSQL database, Google Auth, and Cloud Storage",
+    iconType: "firebase",
+    iconBg: "bg-amber-50 dark:bg-amber-950/50",
+    questions: [
+      {
+        question: "Enter your Firebase Project ID:",
+        placeholder: "my-applet-project",
+      },
+    ],
+  },
+  {
+    id: "slack",
+    name: "Slack",
+    category: "Communication",
+    description: "Send automated messages and alert notifications into your Slack workspace channels",
+    iconType: "slack",
+    iconBg: "bg-zinc-100 dark:bg-zinc-800",
+    questions: [
+      {
+        question: "Enter your Slack Webhook URL or Bot Token:",
+        placeholder: "https://hooks.slack.com/services/...",
+        isSecret: true,
+      },
+    ],
+  },
+  {
+    id: "notion",
+    name: "Notion",
+    category: "Productivity",
+    description: "Read, create, and sync Notion pages, databases, and task boards",
+    iconType: "notion",
+    iconBg: "bg-zinc-100 dark:bg-zinc-800",
+    questions: [
+      {
+        question: "Enter your Notion Integration Token:",
+        placeholder: "secret_...",
+        isSecret: true,
+      },
+    ],
+  },
+  {
+    id: "shopify",
+    name: "Shopify",
+    category: "Payments",
+    description: "Sync e-commerce catalog, products, cart checkout, and customer orders",
+    iconType: "shopify",
+    iconBg: "bg-emerald-50 dark:bg-emerald-950/50",
+    questions: [
+      {
+        question: "Enter your Shopify Store Domain:",
+        placeholder: "your-store.myshopify.com",
+      },
+      {
+        question: "Enter your Storefront Access Token:",
+        placeholder: "shpat_...",
+        isSecret: true,
+      },
+    ],
+  },
+  {
+    id: "google-drive",
+    name: "Google Drive",
+    category: "Productivity",
+    description: "Upload, download, and manage files in Google Cloud storage",
+    iconType: "gdrive",
+    iconBg: "bg-blue-50 dark:bg-blue-950/50",
+    questions: [
+      {
+        question: "Configure Google Drive access permissions:",
+        placeholder: "Select read-only or read/write file access",
+        options: ["Read & Write Application Files", "Read-Only Access"],
+      },
+    ],
+  },
+  {
+    id: "google-sheets",
+    name: "Google Sheets",
+    category: "Database",
+    description: "Use Google Sheets as a live database, CRM, and real-time data table",
+    iconType: "gsheets",
+    iconBg: "bg-emerald-50 dark:bg-emerald-950/50",
+    questions: [
+      {
+        question: "Enter your Google Spreadsheet ID or URL:",
+        placeholder: "1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms",
+      },
+    ],
+  },
+  {
+    id: "google-maps",
+    name: "Google Maps Platform",
+    category: "Maps & Location",
+    description: "Interactive Maps, Geocoding, Places Autocomplete, and Directions APIs",
+    iconType: "gmaps",
+    iconBg: "bg-white",
+    questions: [
+      {
+        question: "Enter your Google Maps API Key:",
+        placeholder: "AIzaSy...",
+        help: "Enables interactive Google Maps, markers, routing, and places lookup.",
+        isSecret: true,
+      },
+    ],
+  },
+  {
+    id: "gmail",
+    name: "Gmail",
+    category: "Communication",
+    description: "Send automated emails, read user messages, and manage mail threads",
+    iconType: "gmail",
+    iconBg: "bg-red-50 dark:bg-red-950/50",
+    questions: [
+      {
+        question: "Configure Gmail integration mode:",
+        placeholder: "Send emails on user actions and notifications",
+        options: ["Send Transactional Emails Only", "Full Gmail Access"],
+      },
+    ],
+  },
+  {
+    id: "ga4",
+    name: "Google Analytics (GA4)",
+    category: "Analytics",
+    description: "Track user traffic, events, pageviews, and retention in real-time",
+    iconType: "ga4",
+    iconBg: "bg-amber-50 dark:bg-amber-950/50",
+    questions: [
+      {
+        question: "Enter your GA4 Measurement ID:",
+        placeholder: "G-XXXXXXXXXX",
+      },
+    ],
+  },
+  {
+    id: "posthog",
+    name: "PostHog",
+    category: "Analytics",
+    description: "Product analytics, session replays, and feature flags",
+    iconType: "posthog",
+    iconBg: "bg-yellow-50 dark:bg-yellow-950/50",
+    questions: [
+      {
+        question: "Enter your PostHog Project API Key:",
+        placeholder: "phc_...",
+        isSecret: true,
+      },
+    ],
+  },
+  {
+    id: "mixpanel",
+    name: "Mixpanel",
+    category: "Analytics",
+    description: "User behavioral analytics and conversion funnel analysis",
+    iconType: "mixpanel",
+    iconBg: "bg-purple-50 dark:bg-purple-950/50",
+    questions: [
+      {
+        question: "Enter your Mixpanel Project Token:",
+        placeholder: "Token",
+        isSecret: true,
+      },
+    ],
+  },
+  {
+    id: "runway-ai",
+    name: "Runway AI",
+    category: "AI",
+    description: "Generate video motion, creative styling, and cinematic transforms",
+    iconType: "runway",
+    iconBg: "bg-[#ccff00]/15",
+    questions: [
+      {
+        question: "Enter your Runway API Key:",
+        placeholder: "key_...",
+        isSecret: true,
+      },
+    ],
+  },
+  {
+    id: "airtable",
+    name: "Airtable",
+    category: "Database",
+    description: "Relational database, CRM tables, and spreadsheet automation",
+    iconType: "airtable",
+    iconBg: "bg-emerald-50 dark:bg-emerald-950/40",
+    questions: [
+      {
+        question: "Enter your Airtable Personal Access Token:",
+        placeholder: "pat...",
+        isSecret: true,
+      },
+      {
+        question: "Enter your Base ID:",
+        placeholder: "app...",
+      },
+    ],
+  },
+  {
+    id: "linear",
+    name: "Linear",
+    category: "Development",
+    description: "Issue tracking, cycle management, and roadmaps",
+    iconType: "linear",
+    iconBg: "bg-indigo-50 dark:bg-indigo-950/40",
+    questions: [
+      {
+        question: "Enter your Linear API Key:",
+        placeholder: "lin_api_...",
+        isSecret: true,
+      },
+    ],
+  },
 ];
 
 interface ConnectorsModalProps {
-  isOpen: boolean;
+  isOpen?: boolean;
+  open?: boolean;
   onClose: () => void;
-  addedConnectorIds: string[];
+  addedConnectorIds?: string[];
   onAddConnector: (connector: ConnectorItem) => void;
 }
 
 export function ConnectorsModal({
   isOpen,
+  open,
   onClose,
   addedConnectorIds = [],
   onAddConnector,
 }: ConnectorsModalProps) {
+  const isVisible = Boolean(isOpen ?? open);
   const [activeCategory, setActiveCategory] = useState<string>("All");
   const [search, setSearch] = useState("");
 
-  const categories = ["All", "Payments", "AI", "Login", "Communication"];
+  const categories = [
+    "All",
+    "Payments",
+    "AI",
+    "Login",
+    "Database",
+    "Development",
+    "Communication",
+    "Productivity",
+    "Analytics",
+    "Maps & Location",
+  ];
 
   const filteredItems = useMemo(() => {
     return AVAILABLE_CONNECTORS.filter((item) => {
@@ -301,7 +736,7 @@ export function ConnectorsModal({
     });
   }, [activeCategory, search]);
 
-  if (!isOpen) return null;
+  if (!isVisible) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-xs p-0 sm:p-4 animate-in fade-in duration-200">
@@ -395,12 +830,12 @@ export function ConnectorsModal({
                       {/* Icon */}
                       <div
                         className={cn(
-                          "flex size-11 shrink-0 items-center justify-center rounded-xl font-bold shadow-xs",
+                          "flex size-12 shrink-0 items-center justify-center rounded-2xl overflow-hidden font-bold shadow-xs p-0.5",
                           item.iconBg || "bg-zinc-100 dark:bg-zinc-800",
                         )}
                       >
                         {item.iconType === "google" && (
-                          <svg className="size-5" viewBox="0 0 24 24">
+                          <svg className="size-6" viewBox="0 0 24 24">
                             <path
                               fill="#4285F4"
                               d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
@@ -419,45 +854,46 @@ export function ConnectorsModal({
                             />
                           </svg>
                         )}
-                        {item.iconType === "apple" && (
-                          <svg className="size-5 fill-current" viewBox="0 0 24 24">
-                            <path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.97 6.37c.62-.76 1.05-1.82.93-2.88-.9.04-2 .6-2.64 1.36-.57.65-1.07 1.73-.93 2.76 1.01.08 2.02-.48 2.64-1.24z" />
-                          </svg>
-                        )}
-                        {item.iconType === "bell" && <Bell className="size-5 text-white" />}
-                        {item.iconType === "gemini" && <Sparkles className="size-5 text-blue-500 fill-blue-500/20" />}
-                        {item.iconType === "elevenlabs" && (
-                          <div className="flex gap-1 items-center">
-                            <div className="w-1.5 h-4 bg-zinc-900 dark:bg-white rounded-full" />
-                            <div className="w-1.5 h-4 bg-zinc-900 dark:bg-white rounded-full" />
-                          </div>
-                        )}
-                        {item.iconType === "claude" && (
-                          <span className="text-amber-700 dark:text-amber-300 font-serif text-lg font-bold">✴</span>
-                        )}
-                        {item.iconType === "openai" && (
-                          <OpenAILogo className="size-5 text-zinc-900 dark:text-white" />
-                        )}
-                        {item.iconType === "perplexity" && (
-                          <span className="text-sm font-black text-cyan-400">⌘</span>
-                        )}
-                        {item.iconType === "razorpay" && (
-                          <span className="text-blue-600 dark:text-blue-400 font-black italic text-base">R</span>
-                        )}
-                        {item.iconType === "paypal" && (
-                          <span className="text-blue-700 dark:text-blue-400 font-bold italic text-base">P</span>
-                        )}
+                        {item.iconType === "apple" && <AppleLogo className="size-full" />}
+                        {item.iconType === "bell" && <Bell className="size-6 text-white" />}
+                        {item.iconType === "gemini" && <GeminiLogo className="size-full" />}
+                        {item.iconType === "elevenlabs" && <ElevenLabsLogo className="size-full" />}
+                        {item.iconType === "claude" && <ClaudeLogo className="size-full" />}
+                        {item.iconType === "openai" && <OpenAILogo className="size-full" />}
+                        {item.iconType === "perplexity" && <PerplexityLogo className="size-full" />}
+                        {item.iconType === "huggingface" && <HuggingFaceLogo className="size-full" />}
+                        {item.iconType === "razorpay" && <RazorpayLogo className="size-full" />}
+                        {item.iconType === "rupay" && <RuPayLogo className="size-full" />}
+                        {item.iconType === "payu" && <PayULogo className="size-full" />}
+                        {item.iconType === "paypal" && <PayPalLogo className="size-full" />}
+                        {item.iconType === "superpay" && <SuperpayLogo className="size-full" />}
+                        {item.iconType === "runway" && <RunwayLogo className="size-full" />}
+                        {item.iconType === "airtable" && <AirtableLogo className="size-full" />}
+                        {item.iconType === "linear" && <LinearLogo className="size-full" />}
                         {item.iconType === "revenuecat" && (
-                          <span className="text-red-500 font-bold text-xs">RC</span>
+                          <span className="text-red-500 font-bold text-sm">RC</span>
                         )}
-                        {item.iconType === "twilio" && (
-                          <div className="size-5 rounded-full border-2 border-red-500 flex items-center justify-center p-0.5">
-                            <div className="size-2 rounded-full bg-red-500" />
-                          </div>
-                        )}
+                        {item.iconType === "whatsapp" && <WhatsAppLogo className="size-full" />}
+                        {item.iconType === "twilio" && <TwilioLogo className="size-full" />}
                         {item.iconType === "sendgrid" && (
-                          <Mail className="size-5 text-blue-600 dark:text-blue-400" />
+                          <Mail className="size-6 text-blue-600 dark:text-blue-400" />
                         )}
+                        {item.iconType === "stripe" && <StripeLogo className="size-full" />}
+                        {item.iconType === "github" && <GitHubLogo className="size-full text-white" />}
+                        {item.iconType === "supabase" && <SupabaseLogo className="size-full" />}
+                        {item.iconType === "firebase" && <FirebaseLogo className="size-full" />}
+                        {item.iconType === "slack" && <SlackLogo className="size-full" />}
+                        {item.iconType === "notion" && <NotionLogo className="size-full" />}
+                        {item.iconType === "shopify" && <ShopifyLogo className="size-full" />}
+                        {item.iconType === "gdrive" && <GoogleDriveLogo className="size-full" />}
+                        {item.iconType === "gsheets" && <GoogleSheetsLogo className="size-full" />}
+                        {item.iconType === "gmaps" && <GoogleMapsLogo className="size-full" />}
+                        {item.iconType === "gmail" && <GmailLogo className="size-full" />}
+                        {item.iconType === "ga4" && <GoogleAnalyticsLogo className="size-full" />}
+                        {item.iconType === "posthog" && <PostHogLogo className="size-full" />}
+                        {item.iconType === "mixpanel" && <MixpanelLogo className="size-full" />}
+                        {item.iconType === "spotify" && <SpotifyLogo className="size-full" />}
+                        {item.iconType === "zoom" && <ZoomLogo className="size-full" />}
                       </div>
 
                       {/* Text */}

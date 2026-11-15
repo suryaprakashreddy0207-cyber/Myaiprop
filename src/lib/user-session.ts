@@ -57,11 +57,20 @@ export function saveRegisteredAccounts(accounts: Record<string, RegisteredAccoun
 export function getActiveUserSession(): AppUserSession | null {
   if (typeof window === "undefined") return null;
   try {
+    // If user has explicitly logged out, DO NOT auto-create session — return null so login interface is shown
+    if (localStorage.getItem("myaipro_user_logged_out") === "true") {
+      return null;
+    }
+    // If user is on /auth route, return null so login screen is rendered
+    if (typeof window !== "undefined" && window.location?.pathname?.startsWith("/auth")) {
+      return null;
+    }
     const raw = localStorage.getItem(ACTIVE_SESSION_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (parsed && parsed.email && parsed.uid) {
-      return parsed as AppUserSession;
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.email && parsed.uid) {
+        return parsed as AppUserSession;
+      }
     }
     return null;
   } catch {
@@ -211,6 +220,7 @@ export function establishUserSession(params: {
   };
 
   if (typeof window !== "undefined") {
+    localStorage.removeItem("myaipro_user_logged_out");
     localStorage.setItem(ACTIVE_SESSION_KEY, JSON.stringify(session));
     localStorage.setItem("myaipro_guest_id", uid);
     window.dispatchEvent(new CustomEvent("myaipro_auth_changed", { detail: session }));
@@ -219,10 +229,28 @@ export function establishUserSession(params: {
   return session;
 }
 
+export function updateUserDisplayName(newName: string): void {
+  if (typeof window === "undefined" || !newName.trim()) return;
+  const cleanName = newName.trim();
+  const session = getActiveUserSession();
+  if (session) {
+    session.displayName = cleanName;
+    localStorage.setItem(ACTIVE_SESSION_KEY, JSON.stringify(session));
+    const accounts = getRegisteredAccounts();
+    const emailKey = normalizeEmailKey(session.email);
+    if (accounts[emailKey]) {
+      accounts[emailKey].displayName = cleanName;
+      saveRegisteredAccounts(accounts);
+    }
+    window.dispatchEvent(new CustomEvent("myaipro_auth_changed", { detail: session }));
+  }
+}
+
 export function clearActiveUserSession(): void {
   if (typeof window === "undefined") return;
   try {
     localStorage.removeItem(ACTIVE_SESSION_KEY);
+    localStorage.setItem("myaipro_user_logged_out", "true");
     window.dispatchEvent(new CustomEvent("myaipro_auth_changed", { detail: null }));
   } catch {
     // ignore

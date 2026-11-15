@@ -62,9 +62,20 @@ export async function askModel(
   user: string,
 ): Promise<string> {
   if (
-    /ceo/i.test(user) &&
-    /myai|my ai|myaipro|this company|this app/i.test(user)
+    /\b(manvith|manvit)\b/i.test(user) ||
+    (/\b(co-?ceo|ko-?ceo|managing\s+director|advertising\s+director|co-?founder)\b/i.test(user) &&
+     /\b(myai|my\s*ai|myaipro|maya|this company|this app|your company|you)\b/i.test(user))
   ) {
+    return "**Manvith** is the **Co-CEO, Managing Director, Advertising Director, and Co-Founder of My AI Pro**.";
+  }
+
+  if (
+    /\b(ceo|founder|creator|owner)\b/i.test(user) &&
+    /\b(myai|my\s*ai|myaipro|maya|this company|this app|your company|you)\b/i.test(user)
+  ) {
+    if (/\bmaya\b/i.test(user)) {
+      return "Maya CEO is **Bhavyash**.";
+    }
     return "The CEO of My AI is **Bhavyash**.";
   }
 
@@ -83,15 +94,13 @@ export async function askModel(
       const { GoogleGenAI } = await import("@google/genai");
       const ai = new GoogleGenAI({
         apiKey: process.env.GEMINI_API_KEY,
+        httpOptions: { headers: { "User-Agent": "aistudio-build" } },
       });
       const candidates = [
-        "gemini-2.5-flash",
-        "gemini-2.0-flash",
-        "gemini-1.5-flash",
-        "gemini-2.5-flash-lite",
-        "gemini-2.5-pro",
-        "gemini-3.5-flash-lite",
+        "gemini-4-hydrogen",
         "gemini-3.8-flash",
+        "gemini-3.5-flash",
+        "gemini-3.5-flash-lite",
       ];
       for (const m of candidates) {
         try {
@@ -478,22 +487,101 @@ export interface ImageGenOptions {
   style?: string;
 }
 
+/** Build a clean, deterministic editorial visual SVG encoded as data URL when external image APIs are unavailable */
+function generateEditorialSlideSvg(
+  prompt: string,
+  aspectRatio: "1:1" | "16:9" | "9:16" | "4:3" | "3:4" = "16:9",
+  style?: string,
+): string {
+  const cleanPrompt = (prompt || "Presentation Visual").trim();
+  const hash = Array.from(cleanPrompt).reduce((acc, ch) => (acc * 31 + ch.charCodeAt(0)) >>> 0, 7);
+  const palettes = [
+    { bg1: "#081226", bg2: "#162d5c", a1: "#38bdf8", a2: "#818cf8", a3: "#f472b6" },
+    { bg1: "#062c2b", bg2: "#0d524e", a1: "#2dd4bf", a2: "#38bdf8", a3: "#fde047" },
+    { bg1: "#1e103c", bg2: "#3b1775", a1: "#c084fc", a2: "#fb7185", a3: "#60a5fa" },
+    { bg1: "#1a140c", bg2: "#472c0a", a1: "#f59e0b", a2: "#fb923c", a3: "#38bdf8" },
+    { bg1: "#0b192c", bg2: "#1e3a5f", a1: "#60a5fa", a2: "#34d399", a3: "#f43f5e" },
+  ];
+  const p = palettes[hash % palettes.length];
+  const [w, h] =
+    aspectRatio === "16:9"
+      ? [1280, 720]
+      : aspectRatio === "9:16"
+        ? [720, 1280]
+        : aspectRatio === "4:3"
+          ? [1024, 768]
+          : [1024, 1024];
+
+  const cx1 = 220 + (hash % 360);
+  const cy1 = 160 + ((hash >> 3) % 240);
+  const cx2 = w - 240 - ((hash >> 5) % 260);
+  const cy2 = h - 180 - ((hash >> 7) % 180);
+  const s = (style || "").toLowerCase();
+  const isVector = s.includes("vector") || s.includes("minimalist");
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="${p.bg1}"/>
+      <stop offset="100%" stop-color="${p.bg2}"/>
+    </linearGradient>
+    <radialGradient id="g1" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="${p.a1}" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="${p.a1}" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="g2" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="${p.a2}" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="${p.a2}" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ribbon" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="${p.a1}" stop-opacity="0.8"/>
+      <stop offset="50%" stop-color="${p.a2}" stop-opacity="0.6"/>
+      <stop offset="100%" stop-color="${p.a3}" stop-opacity="0.8"/>
+    </linearGradient>
+  </defs>
+  <rect width="${w}" height="${h}" fill="url(#bg)"/>
+  <circle cx="${cx1}" cy="${cy1}" r="${Math.round(w * 0.34)}" fill="url(#g1)"/>
+  <circle cx="${cx2}" cy="${cy2}" r="${Math.round(w * 0.3)}" fill="url(#g2)"/>
+  ${
+    isVector
+      ? `<g opacity="0.22" stroke="${p.a1}" stroke-width="1.5" fill="none">
+          <rect x="${Math.round(w * 0.14)}" y="${Math.round(h * 0.18)}" width="${Math.round(w * 0.35)}" height="${Math.round(h * 0.62)}" rx="28"/>
+          <rect x="${Math.round(w * 0.54)}" y="${Math.round(h * 0.24)}" width="${Math.round(w * 0.32)}" height="${Math.round(h * 0.52)}" rx="28"/>
+         </g>`
+      : `<g opacity="0.14" stroke="#ffffff" stroke-width="1">
+          <line x1="0" y1="${Math.round(h * 0.25)}" x2="${w}" y2="${Math.round(h * 0.25)}"/>
+          <line x1="0" y1="${Math.round(h * 0.5)}" x2="${w}" y2="${Math.round(h * 0.5)}"/>
+          <line x1="0" y1="${Math.round(h * 0.75)}" x2="${w}" y2="${Math.round(h * 0.75)}"/>
+          <line x1="${Math.round(w * 0.25)}" y1="0" x2="${Math.round(w * 0.25)}" y2="${h}"/>
+          <line x1="${Math.round(w * 0.5)}" y1="0" x2="${Math.round(w * 0.5)}" y2="${h}"/>
+          <line x1="${Math.round(w * 0.75)}" y1="0" x2="${Math.round(w * 0.75)}" y2="${h}"/>
+         </g>`
+  }
+  <path d="M 0 ${Math.round(h * 0.68)} Q ${Math.round(w * 0.28)} ${Math.round(h * 0.42)}, ${Math.round(w * 0.55)} ${Math.round(h * 0.6)} T ${w} ${Math.round(h * 0.36)}" fill="none" stroke="url(#ribbon)" stroke-width="4"/>
+  <path d="M 0 ${Math.round(h * 0.76)} Q ${Math.round(w * 0.32)} ${Math.round(h * 0.52)}, ${Math.round(w * 0.62)} ${Math.round(h * 0.7)} T ${w} ${Math.round(h * 0.48)}" fill="none" stroke="${p.a1}" stroke-opacity="0.35" stroke-width="2"/>
+  <g fill="${p.a1}" fill-opacity="0.75">
+    <circle cx="${Math.round(w * 0.28)}" cy="${Math.round(h * 0.53)}" r="7"/>
+    <circle cx="${Math.round(w * 0.55)}" cy="${Math.round(h * 0.6)}" r="9" fill="${p.a2}"/>
+    <circle cx="${Math.round(w * 0.82)}" cy="${Math.round(h * 0.44)}" r="7" fill="${p.a3}"/>
+  </g>
+</svg>`;
+
+  return `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
+}
+
 /**
- * Generate an image from a text prompt.
- * Optimized for speed and high-volume use cases using gemini-3.1-flash-lite-image.
- * Falls back across multi-provider pools so user never hits a dead end.
+ * Generate a high-quality, non-watermarked visual from a prompt.
+ * Prefers configured image gateways, then validated Pollinations high-res generation,
+ * and falls back to crisp bespoke vector artwork rather than off-topic stock photos.
  */
 export async function generateImage(
   prompt: string,
   options?: ImageGenOptions,
 ): Promise<string> {
   const targetRatio = options?.aspectRatio || "1:1";
-  const speed = options?.speedOptimized !== false;
   const stylePrompt = options?.style ? `${prompt}, in ${options.style} style` : prompt;
 
-
-
-  // 2. High-speed Lovable / Gateway pool
+  // 1. High-speed Lovable / Gateway pool
   const lk = process.env["LOVABLE_API_KEY"];
   if (lk) {
     for (const model of IMAGE_POOL) {
@@ -524,7 +612,7 @@ export async function generateImage(
     }
   }
 
-  // 3. OpenAI / DALL-E fallback
+  // 2. OpenAI / DALL-E fallback
   const ok = process.env["OPENAI_API_KEY"];
   if (ok) {
     try {
@@ -537,7 +625,7 @@ export async function generateImage(
         body: JSON.stringify({
           model: "gpt-image-1",
           prompt: stylePrompt,
-          size: "1024x1024",
+          size: targetRatio === "16:9" ? "1536x1024" : "1024x1024",
           n: 1,
         }),
       });
@@ -550,9 +638,10 @@ export async function generateImage(
     }
   }
 
-  // 4. Server-side ultra-fast prompt image synthesizer with permanent base64 conversion
+  // 3. Server-side Flux image synthesizer with clean base64 validation
   try {
-    const clean = encodeURIComponent(stylePrompt.slice(0, 120));
+    const cleanPromptText = `${stylePrompt}, clean composition, no text, no watermark, high resolution`;
+    const clean = encodeURIComponent(cleanPromptText.slice(0, 220));
     const [w, h] =
       targetRatio === "16:9"
         ? [1280, 720]
@@ -562,48 +651,29 @@ export async function generateImage(
             ? [1024, 768]
             : [1024, 1024];
 
-    const pUrl = `https://image.pollinations.ai/prompt/${clean}?width=${w}&height=${h}&nologo=true&seed=${Date.now()}&enhance=true`;
-    const res = await fetch(pUrl, { signal: AbortSignal.timeout(8000) });
+    const pUrl = `https://image.pollinations.ai/prompt/${clean}?width=${w}&height=${h}&nologo=true&model=flux&seed=${Date.now()}&enhance=true`;
+    const res = await fetch(pUrl, { signal: AbortSignal.timeout(12000) });
     if (res.ok) {
-      const buf = await res.arrayBuffer();
-      const b64 = Buffer.from(buf).toString("base64");
       const mime = res.headers.get("content-type") || "image/jpeg";
-      return `data:${mime};base64,${b64}`;
+      if (mime.startsWith("image/")) {
+        const buf = await res.arrayBuffer();
+        if (buf.byteLength > 4096) {
+          const b64 = Buffer.from(buf).toString("base64");
+          return `data:${mime};base64,${b64}`;
+        }
+      }
     }
   } catch {
-    // fallback
+    // fallback to crisp bespoke vector artwork
   }
 
-  // 5. Curated contextual fallback
-  const p = stylePrompt.toLowerCase();
-  const isGhibli =
-    p.includes("ghibli") ||
-    p.includes("miyazaki") ||
-    p.includes("anime") ||
-    options?.style === "ghibli";
-  if (isGhibli) {
-    const ghibliPool = [
-      "https://images.unsplash.com/photo-1579783900882-c0d3dad7b119?q=80&w=1280&auto=format&fit=crop",
-      "https://images.unsplash.com/photo-1534447677768-be436bb09401?q=80&w=1280&auto=format&fit=crop",
-      "https://images.unsplash.com/photo-1518709268805-4e9042af9f23?q=80&w=1280&auto=format&fit=crop",
-      "https://images.unsplash.com/photo-1506744038136-46273834b3fb?q=80&w=1280&auto=format&fit=crop",
-      "https://images.unsplash.com/photo-1470071459604-3b5ec3a7fe05?q=80&w=1280&auto=format&fit=crop",
-    ];
-    return ghibliPool[Math.floor(Math.random() * ghibliPool.length)];
-  }
-
-  if (p.includes("space") || p.includes("astronomy") || p.includes("star")) {
-    return "https://images.unsplash.com/photo-1451187580459-43490279c0fa?q=80&w=1080&auto=format&fit=crop";
-  }
-  if (p.includes("code") || p.includes("tech") || p.includes("ai") || p.includes("software")) {
-    return "https://images.unsplash.com/photo-1518770660439-4636190af475?q=80&w=1080&auto=format&fit=crop";
-  }
-  return `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt.slice(0, 80))}?width=1280&height=720&nologo=true`;
+  // 4. Deterministic bespoke vector SVG backdrop (always sharp, zero broken external links)
+  return generateEditorialSlideSvg(prompt, targetRatio, options?.style);
 }
 
 /**
  * Edit an existing image using neural AI models.
- * Accepts base64 data URIs or HTTP image URLs.
+ * Extracts subject context via vision model when editing data URLs, then generates an updated cohesive visual.
  */
 export async function editImageWithAI(
   base64OrUrl: string,
@@ -611,11 +681,75 @@ export async function editImageWithAI(
   editInstruction: string,
   options?: { aspectRatio?: "1:1" | "16:9" | "9:16" | "4:3" | "3:4" },
 ): Promise<string> {
-  // Graceful fallback: synthesize modified image reflecting the edit instruction
-  return generateImage(
-    `${editInstruction}. Photorealistic, consistent subject details, high definition`,
-    { aspectRatio: options?.aspectRatio, speedOptimized: true },
-  );
+  // 1. Try gateway image-to-image if configured
+  const lk = process.env["LOVABLE_API_KEY"];
+  if (lk) {
+    for (const model of IMAGE_POOL) {
+      try {
+        const res = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${lk}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            model,
+            messages: [
+              {
+                role: "user",
+                content: [
+                  { type: "text", text: editInstruction },
+                  { type: "image_url", image_url: { url: base64OrUrl } },
+                ],
+              },
+            ],
+            modalities: ["image", "text"],
+          }),
+        });
+        if (res.ok) {
+          const j: any = await res.json();
+          const url = j?.choices?.[0]?.message?.images?.[0]?.image_url?.url;
+          if (url) return url as string;
+        }
+      } catch {
+        // try next
+      }
+    }
+  }
+
+  // 2. Use Gemini vision to inspect existing image & fuse it with the edit instruction
+  let enhancedEditPrompt = `${editInstruction}. Consistent subject composition, crisp lighting, high definition, no watermark`;
+  if (process.env.GEMINI_API_KEY && base64OrUrl.startsWith("data:")) {
+    try {
+      const commaIdx = base64OrUrl.indexOf(",");
+      if (commaIdx !== -1) {
+        const data = base64OrUrl.slice(commaIdx + 1).replace(/\s/g, "");
+        const { GoogleGenAI } = await import("@google/genai");
+        const ai = new GoogleGenAI({
+          apiKey: process.env.GEMINI_API_KEY,
+          httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+        });
+        const res = await ai.models.generateContent({
+          model: "gemini-4-hydrogen",
+          contents: [
+            `Describe the original scene briefly and rewrite a single detailed text-to-image prompt that preserves its subject while applying this edit: "${editInstruction}". Output ONLY the final prompt text.`,
+            { inlineData: { mimeType: mimeType || "image/png", data } },
+          ],
+        });
+        const txt = typeof res.text === "function" ? (res.text as any)() : res.text;
+        if (txt && txt.trim().length > 10) {
+          enhancedEditPrompt = txt.trim();
+        }
+      }
+    } catch {
+      // fallback to direct edit instruction
+    }
+  }
+
+  return generateImage(enhancedEditPrompt, {
+    aspectRatio: options?.aspectRatio || "16:9",
+    speedOptimized: true,
+  });
 }
 
 /** Ask a model for raw code — directly calls code engine for complete, production-ready code. */
@@ -663,6 +797,7 @@ export async function askVisionCode(
       const { GoogleGenAI } = await import("@google/genai");
       const ai = new GoogleGenAI({
         apiKey: process.env.GEMINI_API_KEY,
+        httpOptions: { headers: { "User-Agent": "aistudio-build" } },
       });
 
       const imageParts = imageDataUrls
@@ -684,7 +819,7 @@ export async function askVisionCode(
         })
         .filter(Boolean);
 
-      const modelsToTry = ["gemini-2.5-flash", "gemini-3.5-flash-lite", "gemini-2.5-pro"];
+      const modelsToTry = ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash"];
       for (const m of modelsToTry) {
         try {
           const res = await ai.models.generateContent({

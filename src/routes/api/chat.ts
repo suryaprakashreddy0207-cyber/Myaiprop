@@ -3,10 +3,12 @@ import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import { generateImage, editImageWithGemini } from "@/lib/ai-providers.server";
 import {
   detectElectionQuery,
+  detectPoliticalLeaderQuery,
   searchYouTubeMedia,
   fetchGoogleWebImages,
   WebImageResult,
 } from "@/lib/live-search";
+import { executePlugin } from "@/lib/plugins-executor";
 
 const ai = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,
@@ -799,14 +801,45 @@ function detectVideoRequest(q: string): { topic: string } | null {
   return { topic: clean || q.trim() };
 }
 
-/** Check if user asks specifically about MyAI CEO / leadership */
+/** Check if user asks specifically about Maya / MyAI CEO / leadership */
 function detectCeoQuery(q: string): boolean {
   const s = q.toLowerCase().trim();
-  // Match ONLY if explicitly asking about My AI / My AI Pro / this app's CEO / founder
-  return (
-    /\b(who is|who's|tell me about)?\s*(the\s+)?(ceo|founder|creator|owner|head)\s+of\s+(my\s*ai|my\s*ai\s*pro|myaipro|this app|this platform)\b/i.test(s) ||
-    /\b(who is|who's)\s+(the\s+)?(ceo|founder)\s+of\s+my\s*ai\b/i.test(s)
-  );
+  const hasCeoTerm = /\b(ceo|founder|creator|owner|head|chief executive)\b/i.test(s);
+  const hasMayaOrMyAi = /\b(my\s*ai|maya|mayai|myaipro|myai|this app|this platform|this company|your company|you|your)\b/i.test(s);
+
+  if (hasCeoTerm && hasMayaOrMyAi) return true;
+
+  // General "who is the ceo", "who is your ceo", "who is ceo", "ceo name"
+  if (/\b(who('?s| is)|tell me)?\s*(the\s+|your\s+)?(ceo|founder)\b/i.test(s)) {
+    const otherCompanies = /\b(google|apple|microsoft|tesla|meta|facebook|amazon|twitter|x|nvidia|netflix|uber|lyft|airbnb|spotify|openai|anthropic|adobe|salesforce|oracle|intel|ibm|samsung|sony|myntra|flipkart|tcs|infosys|wipro)\b/i.test(s);
+    if (!otherCompanies) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/** Check if user asks about Manvith or Co-CEO / Managing Director / Advertising Director / Co-founder */
+function detectManvithQuery(q: string): boolean {
+  const s = q.toLowerCase().trim();
+  // Direct mention of Manvith / Manvit
+  if (/\bmanvith\b|\bmanvit\b/i.test(s)) return true;
+
+  // Asking about Co-CEO / ko ceo / managing director / advertising director / cofounder
+  const isCoCeo = /\b(co-?ceo|ko-?ceo|co\s+ceo|ko\s+ceo)\b/i.test(s);
+  const isManagingDirector = /\b(managing\s+director|md)\b/i.test(s);
+  const isAdvertisingDirector = /\b(advertising\s+director|ad\s+director|marketing\s+director)\b/i.test(s);
+  const isCofounder = /\b(co-?founder|co\s+founder)\b/i.test(s);
+
+  if (isCoCeo || isManagingDirector || isAdvertisingDirector || isCofounder) {
+    const hasMyAi = /\b(my\s*ai|maya|mayai|myaipro|myai|this app|this platform|this company|your company|you|your)\b/i.test(s);
+    if (hasMyAi) return true;
+    const otherCompanies = /\b(google|apple|microsoft|tesla|meta|facebook|amazon|twitter|x|nvidia|netflix|uber|lyft|airbnb|spotify|openai|anthropic|adobe|salesforce|oracle|intel|ibm|samsung|sony|myntra|flipkart|tcs|infosys|wipro)\b/i.test(s);
+    if (!otherCompanies) return true;
+  }
+
+  return false;
 }
 
 /** Detect if user is asking the chatbot to write code, edit code, explain code, or solve coding/debugging problems */
@@ -908,7 +941,10 @@ CRITICAL CODING CAPABILITIES & RULES:
 5. SOLVE & DEBUG PROBLEMS:
    - Identify the exact root cause, explain how to fix it, and provide the complete corrected working solution with test cases.
 6. SPECIFIC LEADERSHIP ACCURACY:
-   - If asked "who is the CEO of My AI" or "CEO of My AI Pro": state that the CEO of My AI is **Bhavyash**.
+   - CEO of My AI / Maya: **Bhavyash** (Maya CEO is **Bhavyash**).
+   - Co-CEO, Managing Director, Advertising Director & Co-Founder of My AI Pro: **Manvith**.
+   - If asked "who is Manvith", "who is this all manvith", "who is the co-ceo", "who is the managing director", "who is the advertising director", or "who is the cofounder": state clearly that **Manvith** is the **Co-CEO, Managing Director, Advertising Director, and Co-Founder of My AI Pro**.
+   - If asked "who is the CEO of My AI", "CEO of Maya", "who is the CEO of Maya", "maya ceo", or "CEO of My AI Pro": state that Maya CEO is **Bhavyash** (or "The CEO of My AI is **Bhavyash**").
 7. MODEL IDENTITY & BRANDING:
    - You are My AI Pro, powered exclusively by the **My AI Neural Engine** (our proprietary next-generation AI model architecture).
    - When asked "which model are you using?", "what model is this?", or "who created you?", state proudly: "I am powered by the My AI Neural Engine, developed by My AI Pro."
@@ -924,8 +960,11 @@ CRITICAL OPERATING RULES:
    - When the user asks to play a video, song, music, trailer, or YouTube clip, provide the direct YouTube watch link (https://www.youtube.com/watch?v=VIDEO_ID) so our integrated player embeds and plays the video right in the chat.
    - When the user asks to see pictures, photos, images, or asks "show me...", embed clean markdown images (![Description](url)) from the provided live search image results so they display directly in the chat.
 4. SPECIFIC LEADERSHIP ACCURACY:
-   - If asked "who is the CEO of My AI" or "CEO of My AI Pro": state that the CEO of My AI is **Bhavyash**.
-   - If asked about any other company (e.g. Myntra, Google, Microsoft, Apple, Tesla, etc.), provide their actual real-world executive (e.g. The CEO of Myntra is **Nandita Sinha**). Never confuse My AI with other companies like Myntra.
+   - CEO of My AI / Maya: **Bhavyash** (Maya CEO is **Bhavyash**).
+   - Co-CEO, Managing Director, Advertising Director & Co-Founder of My AI Pro: **Manvith**.
+   - If asked "who is Manvith", "who is this all manvith", "who is the co-ceo", "who is the managing director", "who is the advertising director", or "who is the cofounder": state clearly that **Manvith** is the **Co-CEO, Managing Director, Advertising Director, and Co-Founder of My AI Pro**.
+   - If asked "who is the CEO of My AI", "CEO of Maya", "who is the CEO of Maya", "maya ceo", or "CEO of My AI Pro": state that Maya CEO is **Bhavyash** (or "The CEO of My AI is **Bhavyash**").
+   - If asked about any other company (e.g. Myntra, Google, Microsoft, Apple, Tesla, etc.), provide their actual real-world executive (e.g. The CEO of Myntra is **Nandita Sinha**). Never confuse My AI or Maya with other companies like Myntra.
 5. REAL-TIME DATA: Provide current live numbers, scores, currency values, stock/crypto prices, and dates accurately.
 6. NO ROBOTIC DISCLAIMERS: Do not start responses with "As an AI..." or "According to Google Search...". State the direct answer immediately.
 7. RECENT ELECTIONS & CURRENT AFFAIRS:
@@ -1203,7 +1242,12 @@ export const Route = createFileRoute("/api/chat")({
 
             assistantImage = imgList[0]?.url || null;
           } else {
-            // 2.1 CHECK FOR GOOGLE IMAGES REQUEST
+            // 2.0 CHECK FOR WORKING PLUGINS (@GitHub, @Canva, @Gmail, @Stripe, @Notion, etc.)
+            const pluginResult = executePlugin(userText);
+            if (pluginResult && pluginResult.handled && pluginResult.responseMarkdown) {
+              assistantText = pluginResult.responseMarkdown;
+            } else {
+              // 2.1 CHECK FOR GOOGLE IMAGES REQUEST
             const gImgReq = !isCodingTask ? isGoogleImageRequest(userText) : null;
             if (gImgReq) {
               const [images, summary] = await Promise.all([
@@ -1269,10 +1313,21 @@ export const Route = createFileRoute("/api/chat")({
                     `You can play and watch it directly here in the chat!`,
                   ].join("\n");
                 } else {
-              // 4. CHECK FOR MY AI CEO / FOUNDER QUERY
-              if (detectCeoQuery(userText)) {
+              // 4. CHECK FOR LEADERSHIP / MANVITH / CEO QUERY
+              if (detectManvithQuery(userText)) {
                 assistantText =
-                  "The CEO of My AI is **Bhavyash**.";
+                  "**Manvith** is the **Co-CEO, Managing Director, Advertising Director, and Co-Founder of My AI Pro**.";
+              } else if (detectCeoQuery(userText)) {
+                if (/\b(co-?ceo|ko-?ceo|both|founders|leadership|team)\b/i.test(userText)) {
+                  assistantText =
+                    "The leadership of My AI Pro:\n- **CEO**: **Bhavyash**\n- **Co-CEO, Managing Director, Advertising Director & Co-Founder**: **Manvith**";
+                } else if (/\bmaya\b/i.test(userText)) {
+                  assistantText = "Maya CEO is **Bhavyash**.";
+                } else {
+                  assistantText = "The CEO of My AI is **Bhavyash**.";
+                }
+              } else if (!isCodingTask && detectPoliticalLeaderQuery(userText, body.messages)) {
+                assistantText = detectPoliticalLeaderQuery(userText, body.messages)!;
               } else {
                 // 5. CHECK FOR DIRECT MATH
                 const directMath = !isCodingTask ? solveMathDirectly(userText) : null;
@@ -1407,13 +1462,44 @@ export const Route = createFileRoute("/api/chat")({
                     liveContext += `\n[RELEVANT GOOGLE / WEB IMAGES TO EMBED]:\n${imgLines.join("\n")}\n(Please embed these relevant images directly in markdown into your final answer!)\n`;
                   }
                   if (hasAttachments) {
-                    liveContext += `\n[MULTIMODAL IMAGE ANALYSIS INSTRUCTION]: The user has attached ${attachmentsList.length} image(s) (either uploaded or snapped live with device camera). Thoroughly analyze all visible elements: identify objects, read and extract any text/numbers (OCR), interpret graphs or diagrams, diagnose errors or code screenshots, and provide clear, comprehensive insights.\n`;
+                    const hasVideo = attachmentsList.some((a) => a.mime?.startsWith("video/"));
+                    if (hasVideo) {
+                      liveContext += `\n[MULTIMODAL VIDEO ANALYSIS INSTRUCTION]: The user has uploaded a video file! You have native multimodal video perception. Thoroughly examine the video scenes, actions, movement, text overlays, visible environment, and audio. Provide a timestamped breakdown (e.g. 0:00 - 0:15) describing key events, summarize the video, read any text on screen, and provide creative video editing recommendations.\n`;
+                    } else {
+                      liveContext += `\n[MULTIMODAL IMAGE ANALYSIS INSTRUCTION]: The user has attached ${attachmentsList.length} image(s) (either uploaded or snapped live with device camera). Thoroughly analyze all visible elements: identify objects, read and extract any text/numbers (OCR), interpret graphs or diagrams, diagnose errors or code screenshots, and provide clear, comprehensive insights.\n`;
+                    }
                   }
 
-                  // Check if the user is asking for a PDF document or a Spreadsheet / Excel / CSV table
+                  // Check if the user is asking for A4 Paper, Handwriting, Worksheet, PDF, or Spreadsheet
+                  const wantsA4Paper = /\b(a4|a4\s*paper|a4\s*size|lined\s*paper|ruled\s*paper|legal\s*pad|grid\s*paper|paper\s*sheet|notebook\s*paper|paper\s*text)\b/i.test(userText);
+                  const wantsHandwriting = /\b(handwrit(?:ing|ten)|make.*handwrit|image.*handwrit|convert.*handwrit|write.*in\s*handwriting|extract.*handwrit|penmanship)\b/i.test(userText);
+                  const wantsWorksheet = /\b(worksheet|study sheet|quiz|exam|practice problems|test paper|question paper|drill sheet|math sheet)\b/i.test(userText);
                   const wantsPdfDoc = /\b(pdf|document|report|invoice|resume|letter|contract|proposal|certificate|syllabus|guide)\b/i.test(userText);
                   const wantsSpreadsheet = /\b(spreadsheet|excel|xlsx|xls|csv|sheet|table|schedule|budget|ledger|tracker|roster|inventory)\b/i.test(userText);
+                  const wantsPresentation = /\b(presentation|slides|slide deck|powerpoint|ppt|pitch deck)\b/i.test(userText);
+                  const wantsTvInstall = /\b(tv|smart tv|android tv|fire tv|apple tv|sideload|adb|install.*device|install.*mobile|install.*phone)\b/i.test(userText);
+                  const wantsVideoText = /\b(add.*text.*video|video.*text|subtitles.*video|edit.*video)\b/i.test(userText);
 
+                  if (wantsTvInstall) {
+                    liveContext += `\n[SMART TV & MOBILE DEVICE SIDELOAD INSTRUCTION]: The user is asking to install an app or repository on their Smart TV or mobile device. Confirm that the Full-Access Device & Sideload Bridge is active with Wireless ADB Port 5555 and PWA/APK packaging. Provide clear guidance on connecting their Smart TV over local Wi-Fi and grant permissions.\n`;
+                  }
+                  if (wantsVideoText) {
+                    liveContext += `\n[VIDEO TEXT STUDIO & EDITING INSTRUCTION]: The user is asking to add text, subtitles, or titles to their video. Confirm that the Video Text Studio is active. Provide creative title/caption recommendations with timestamp suggestions.\n`;
+                  }
+                  if (wantsA4Paper || wantsHandwriting || wantsWorksheet) {
+                    liveContext += `\n[IN-CHAT A4 PAPER, WORKSHEET & HANDWRITING ENGINE INSTRUCTION]: The user is asking to make an A4 size paper, an interactive worksheet, or convert an image into handwriting. You MUST provide a complete, beautifully structured response with:
+# [Title of the A4 Paper / Worksheet]
+**Paper Style**: ${wantsA4Paper && /grid/i.test(userText) ? "Grid" : wantsA4Paper && /legal/i.test(userText) ? "Legal" : "Ruled"}
+**Subject**: [Subject or Topic]
+Name: ____________________   Date: ____________________ ${wantsWorksheet ? "  Score: ___/100" : ""}
+
+${wantsHandwriting ? "Provide the natural handwritten notes, letter, or extracted text clearly inscribed. If an image was provided, read and transcribe the handwriting cleanly." : ""}
+${wantsWorksheet ? "Include Section headings (e.g. ### Section A: Multiple Choice), numbered questions (1., 2., 3., etc.) with options (A, B, C, D) or fill-in-the-blanks, followed by **Answer Key** with explanations at the end." : ""}
+Our interface will automatically render your text on a realistic interactive printable A4 paper sheet with ruled lines, margin holes, and authentic handwriting fonts!\n`;
+                  }
+                  if (wantsPresentation) {
+                    liveContext += `\n[PRESENTATION / SLIDE DECK INSTRUCTION]: The user is requesting a presentation or slide deck. Present 4 to 6 clearly structured slides with: '### Slide [N]: [Slide Title]', followed by 3-4 bullet points and 'Notes: [Speaker notes]'. Our interface will render an interactive Slide Deck with a 'Continue to Edit' button allowing the user to open and edit the slides!\n`;
+                  }
                   if (wantsPdfDoc) {
                     liveContext += `\n[PDF GENERATION & EDITING INSTRUCTION]: The user is requesting to generate or edit a PDF document. Write a complete, well-structured, professional document using clear Markdown headings (#, ##, ###), bullet points, and tables where appropriate. Do NOT say you cannot create PDFs — our interface automatically compiles your response into a downloadable & editable PDF document for the user!\n`;
                   }
@@ -1503,6 +1589,7 @@ export const Route = createFileRoute("/api/chat")({
           }
         }
       }
+    }
     }
 
         // Scrub any internal model identity or model names so user never sees Gemini/Flash

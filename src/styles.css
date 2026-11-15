@@ -6,7 +6,8 @@
 
 @theme inline {
   --font-serif: "Instrument Serif", ui-serif, Georgia, serif;
-  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
 
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
@@ -42,40 +43,182 @@
 }
 
 :root {
+  color-scheme: dark;
   --radius: 0.75rem;
-  --background: oklch(0.985 0.002 60);
-  --foreground: oklch(0.16 0.01 260);
-  --canvas: oklch(0.985 0.002 60);
-  --surface: oklch(0.955 0.004 80);
-  --ink: oklch(0.16 0.01 260);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.16 0.01 260);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.16 0.01 260);
-  --primary: oklch(0.16 0.01 260);
-  --primary-foreground: oklch(0.985 0.002 60);
-  --brand: oklch(0.58 0.18 42);
-  --brand-foreground: oklch(0.99 0.005 80);
-  --secondary: oklch(0.955 0.004 80);
-  --secondary-foreground: oklch(0.16 0.01 260);
-  --muted: oklch(0.955 0.004 80);
-  --muted-foreground: oklch(0.5 0.01 260);
-  --accent: oklch(0.955 0.004 80);
-  --accent-foreground: oklch(0.16 0.01 260);
-  --destructive: oklch(0.55 0.22 27);
-  --destructive-foreground: oklch(0.99 0.005 80);
-  --border: oklch(0.9 0.005 260);
-  --input: oklch(0.9 0.005 260);
-  --ring: oklch(0.58 0.18 42);
+  --background: #070e20;
+  --foreground: #f1f5f9;
+  --canvas: #070e20;
+  --surface: #0c1938;
+  --ink: #ffffff;
+  --card: #0a1530;
+  --card-foreground: #f1f5f9;
+  --popover: #0a1530;
+  --popover-foreground: #f1f5f9;
+  --primary: #2563eb;
+  --primary-foreground: #ffffff;
+  --brand: #3b82f6;
+  --brand-foreground: #ffffff;
+  --secondary: #0f1d40;
+  --secondary-foreground: #e2e8f0;
+  --muted: #0f1d40;
+  --muted-foreground: #94a3b8;
+  --accent: #1e3a8a;
+  --accent-foreground: #ffffff;
+  --destructive: #ef4444;
+  --destructive-foreground: #ffffff;
+  --border: rgba(59, 130, 246, 0.2);
+  --input: #0c1938;
+  --ring: #3b82f6;
 }
 
 @layer base {
-  * { border-color: var(--color-border); }
-  html, body { height: 100%; }
-  body {
-    background-color: var(--color-canvas);
+  * {
+    border-color: var(--color-border);
+  }
+  html, body {
+    height: 100%;
+    color-scheme: dark;
+    background-color: #070e20 !important;
     color: var(--color-foreground);
+    overscroll-behavior-y: none;
+  }
+  body {
+    background-color: #070e20 !important;
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
+  }
+}
+
+/* Global sleek dark scrollbar - eliminates harsh white scrollbars everywhere */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(59, 130, 246, 0.35) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: rgba(59, 130, 246, 0.3);
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(59, 130, 246, 0.6);
+}
+
+/* Utilities to completely hide scrollbar when horizontal scrolling */
+.no-scrollbar::-webkit-scrollbar,
+.scrollbar-none::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+
+.no-scrollbar,
+.scrollbar-none {
+  -ms-overflow-style: none !important;
+  scrollbar-width: none !important;
+}
+
+/* Visible custom scrollbar for resizable slide panel */
+.slide-sidebar-scroll {
+  scrollbar-width: auto;
+  scrollbar-color: rgba(59, 130, 246, 0.65) rgba(6, 12, 29, 0.85);
+}
+
+.slide-sidebar-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.slide-sidebar-scroll::-webkit-scrollbar-track {
+  background: rgba(6, 12, 29, 0.85);
+  border-radius: 9999px;
+}
+
+.slide-sidebar-scroll::-webkit-scrollbar-thumb {
+  background: rgba(59, 130, 246, 0.55);
+  border-radius: 9999px;
+  border: 2px solid rgba(6, 12, 29, 0.85);
+}
+
+.slide-sidebar-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(96, 165, 250, 0.9);
+}
+
+/* Authentic Paper Styles & Handwriting Fonts */
+.font-caveat { font-family: 'Caveat', cursive, sans-serif; }
+.font-kalam { font-family: 'Kalam', cursive, sans-serif; }
+.font-shadows { font-family: 'Shadows Into Light', cursive, sans-serif; }
+.font-indie { font-family: 'Indie Flower', cursive, sans-serif; }
+.font-patrick { font-family: 'Patrick Hand', cursive, sans-serif; }
+.font-reenie { font-family: 'Reenie Beanie', cursive, sans-serif; }
+.font-architect { font-family: 'Architects Daughter', cursive, sans-serif; }
+.font-marck { font-family: 'Marck Script', cursive, sans-serif; }
+
+/* Ruled notebook paper with subtle blue lines */
+.paper-ruled-pattern {
+  background-color: #fcfbf9;
+  background-image: linear-gradient(0deg, transparent 27px, #e0e7ff 28px);
+  background-size: 100% 28px;
+}
+
+/* Yellow legal pad pattern */
+.paper-legal-pattern {
+  background-color: #fefce8;
+  background-image: linear-gradient(0deg, transparent 29px, #cbd5e1 30px);
+  background-size: 100% 30px;
+}
+
+/* Engineering / Math grid pattern */
+.paper-grid-pattern {
+  background-color: #fafaf9;
+  background-image:
+    linear-gradient(to right, #e2e8f0 1px, transparent 1px),
+    linear-gradient(to bottom, #e2e8f0 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+/* Subtle vintage parchment texture */
+.paper-vintage-pattern {
+  background-color: #fef3c7;
+  background-image: radial-gradient(#d9770615 1px, transparent 0);
+  background-size: 24px 24px;
+}
+
+/* Clean standard blank A4 paper with subtle grain */
+.paper-blank-pattern {
+  background-color: #ffffff;
+}
+
+/* Print styling for realistic physical A4 sheet */
+@media print {
+  body {
+    background: transparent !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  #printable-paper-sheet {
+    box-shadow: none !important;
+    border: none !important;
+    margin: 0 !important;
+    width: 210mm !important;
+    min-height: 297mm !important;
+    padding: 20mm !important;
+  }
+  @page {
+    size: A4 portrait;
+    margin: 0;
   }
 }

@@ -2059,7 +2059,6 @@ export function AgentCoworkPage() {
                   {[
                     { to: "/cowork", label: "My AI Co-worker", icon: Bot },
                     { to: "/chat", label: "AI Chat", icon: MessageSquare },
-                    { to: "/voice", label: "Voice Assistant", icon: Mic },
                     { to: "/build", label: "No-Code Platform", icon: Code },
                     { to: "/research", label: "Deep Research", icon: Telescope },
                     { to: "/presentations", label: "Slide Presentations", icon: Monitor },

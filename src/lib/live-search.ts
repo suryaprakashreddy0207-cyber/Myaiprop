@@ -172,59 +172,102 @@ export async function fetchLiveFinancials(query: string): Promise<string | null>
 }
 
 /** Authoritative 2026 database of current Chief Ministers of Indian States & Global Leaders */
-export function detectPoliticalLeaderQuery(query: string): string | null {
+export function detectPoliticalLeaderQuery(
+  query: string,
+  messages?: { role: string; content?: string }[],
+): string | null {
   const s = query.toLowerCase().trim();
   const isLeaderQuery =
-    /\b(chief minister|cm of|prime minister|pm of|president of|governor|who is the cm|who is the chief minister|who is cm|current cm)\b/i.test(s) ||
+    /\b(chief minister|cm of|prime minister|pm of|president of|governor|who is the cm|who('?s| is) the chief minister|who is cm|current cm)\b/i.test(s) ||
     /\b(andhra|tamil nadu|karnataka|telangana|kerala|maharashtra|uttar pradesh|up cm|west bengal|delhi|rajasthan|madhya pradesh|mp cm|gujarat|odisha|bihar|punjab|haryana|assam|jharkhand|uttarakhand|himachal|chhattisgarh|goa|jammu|kashmir)\b/i.test(s);
 
   if (!isLeaderQuery) return null;
 
   const CM_DATABASE: Record<string, string> = {
-    "andhra pradesh": "Andhra Pradesh: Chief Minister is **N. Chandrababu Naidu** (TDP / NDA, sworn in June 12, 2024). Deputy Chief Minister is **K. Pawan Kalyan**.",
-    "andhra": "Andhra Pradesh: Chief Minister is **N. Chandrababu Naidu** (TDP / NDA, sworn in June 12, 2024). Deputy Chief Minister is **K. Pawan Kalyan**.",
-    "tamil nadu": "Tamil Nadu: Chief Minister is **M. K. Stalin** (DMK, in office since May 2021). Deputy Chief Minister is **Udhayanidhi Stalin**.",
-    "tamilnadu": "Tamil Nadu: Chief Minister is **M. K. Stalin** (DMK, in office since May 2021). Deputy Chief Minister is **Udhayanidhi Stalin**.",
-    "karnataka": "Karnataka: Chief Minister is **Siddaramaiah** (INC, in office since May 2023). Deputy Chief Minister is **D. K. Shivakumar**.",
-    "telangana": "Telangana: Chief Minister is **A. Revanth Reddy** (INC, in office since December 2023). Deputy Chief Minister is **Mallu Bhatti Vikramarka**.",
-    "kerala": "Kerala: Chief Minister is **Pinarayi Vijayan** (CPI(M) / LDF, in office since May 2016).",
-    "maharashtra": "Maharashtra: Chief Minister is **Devendra Fadnavis** (Mahayuti / BJP alliance, took oath December 2024 following the 2024 state elections). Eknath Shinde and Ajit Pawar serve as Deputy Chief Ministers.",
-    "uttar pradesh": "Uttar Pradesh: Chief Minister is **Yogi Adityanath** (BJP, in office since March 2017). Deputy Chief Ministers: Keshav Prasad Maurya and Brajesh Pathak.",
-    "west bengal": "West Bengal: Chief Minister is **Mamata Banerjee** (AITC, in office since May 2011).",
-    "delhi": "Delhi: Chief Minister is **Atishi Marlena** (AAP, took oath September 2024 succeeding Arvind Kejriwal).",
-    "rajasthan": "Rajasthan: Chief Minister is **Bhajan Lal Sharma** (BJP, in office since December 2023). Deputy CMs: Diya Kumari and Prem Chand Bairwa.",
-    "madhya pradesh": "Madhya Pradesh: Chief Minister is **Mohan Yadav** (BJP, in office since December 2023). Deputy CMs: Jagdish Devda and Rajendra Shukla.",
-    "gujarat": "Gujarat: Chief Minister is **Bhupendra Patel** (BJP, in office since September 2021).",
-    "odisha": "Odisha: Chief Minister is **Mohan Charan Majhi** (BJP, sworn in June 2024 following the 2024 Assembly election).",
-    "bihar": "Bihar: Chief Minister is **Nitish Kumar** (JD(U) / NDA). Deputy Chief Ministers: Samrat Choudhary and Vijay Kumar Sinha.",
-    "punjab": "Punjab: Chief Minister is **Bhagwant Mann** (AAP, in office since March 2022).",
-    "haryana": "Haryana: Chief Minister is **Nayab Singh Saini** (BJP, won October 2024 Assembly election and sworn in).",
-    "assam": "Assam: Chief Minister is **Himanta Biswa Sarma** (BJP, in office since May 2021).",
-    "jharkhand": "Jharkhand: Chief Minister is **Hemant Soren** (JMM / INDIA bloc, won November 2024 Assembly election).",
-    "uttarakhand": "Uttarakhand: Chief Minister is **Pushkar Singh Dhami** (BJP, in office since March 2022).",
-    "himachal pradesh": "Himachal Pradesh: Chief Minister is **Sukhvinder Singh Sukhu** (INC, in office since December 2022).",
-    "chhattisgarh": "Chhattisgarh: Chief Minister is **Vishnu Deo Sai** (BJP, in office since December 2023).",
-    "goa": "Goa: Chief Minister is **Pramod Sawant** (BJP, in office since March 2019).",
-    "jammu and kashmir": "Jammu & Kashmir: Chief Minister is **Omar Abdullah** (JKNC / INDIA, took oath October 2024 following historic assembly elections).",
-    "jammu": "Jammu & Kashmir: Chief Minister is **Omar Abdullah** (JKNC / INDIA, took oath October 2024 following historic assembly elections).",
+    "andhra pradesh": "The Chief Minister of **Andhra Pradesh** is **N. Chandrababu Naidu** (TDP / NDA, in office since June 12, 2024). The Deputy Chief Minister is **K. Pawan Kalyan**.",
+    "andhra": "The Chief Minister of **Andhra Pradesh** is **N. Chandrababu Naidu** (TDP / NDA, in office since June 12, 2024). The Deputy Chief Minister is **K. Pawan Kalyan**.",
+    "ap": "The Chief Minister of **Andhra Pradesh** is **N. Chandrababu Naidu** (TDP / NDA, in office since June 12, 2024). The Deputy Chief Minister is **K. Pawan Kalyan**.",
+    "tamil nadu": "The Chief Minister of **Tamil Nadu** is **M. K. Stalin** (DMK, in office since May 2021). The Deputy Chief Minister is **Udhayanidhi Stalin**.",
+    "tamilnadu": "The Chief Minister of **Tamil Nadu** is **M. K. Stalin** (DMK, in office since May 2021). The Deputy Chief Minister is **Udhayanidhi Stalin**.",
+    "karnataka": "The Chief Minister of **Karnataka** is **Siddaramaiah** (INC, in office since May 2023). The Deputy Chief Minister is **D. K. Shivakumar**.",
+    "telangana": "The Chief Minister of **Telangana** is **A. Revanth Reddy** (INC, in office since December 2023). The Deputy Chief Minister is **Mallu Bhatti Vikramarka**.",
+    "kerala": "The Chief Minister of **Kerala** is **Pinarayi Vijayan** (CPI(M) / LDF, in office since May 2016).",
+    "maharashtra": "The Chief Minister of **Maharashtra** is **Devendra Fadnavis** (BJP / Mahayuti alliance, took oath December 2024). Deputy Chief Ministers: **Eknath Shinde** and **Ajit Pawar**.",
+    "uttar pradesh": "The Chief Minister of **Uttar Pradesh** is **Yogi Adityanath** (BJP, in office since March 2017). Deputy Chief Ministers: **Keshav Prasad Maurya** and **Brajesh Pathak**.",
+    "west bengal": "The Chief Minister of **West Bengal** is **Mamata Banerjee** (AITC, in office since May 2011).",
+    "delhi": "The Chief Minister of **Delhi** is **Atishi Marlena** (AAP, took oath September 2024 succeeding Arvind Kejriwal).",
+    "rajasthan": "The Chief Minister of **Rajasthan** is **Bhajan Lal Sharma** (BJP, in office since December 2023). Deputy CMs: **Diya Kumari** and **Prem Chand Bairwa**.",
+    "madhya pradesh": "The Chief Minister of **Madhya Pradesh** is **Mohan Yadav** (BJP, in office since December 2023). Deputy CMs: **Jagdish Devda** and **Rajendra Shukla**.",
+    "gujarat": "The Chief Minister of **Gujarat** is **Bhupendra Patel** (BJP, in office since September 2021).",
+    "odisha": "The Chief Minister of **Odisha** is **Mohan Charan Majhi** (BJP, sworn in June 2024).",
+    "bihar": "The Chief Minister of **Bihar** is **Nitish Kumar** (JD(U) / NDA). Deputy Chief Ministers: **Samrat Choudhary** and **Vijay Kumar Sinha**.",
+    "punjab": "The Chief Minister of **Punjab** is **Bhagwant Mann** (AAP, in office since March 2022).",
+    "haryana": "The Chief Minister of **Haryana** is **Nayab Singh Saini** (BJP, won October 2024 Assembly election).",
+    "assam": "The Chief Minister of **Assam** is **Himanta Biswa Sarma** (BJP, in office since May 2021).",
+    "jharkhand": "The Chief Minister of **Jharkhand** is **Hemant Soren** (JMM / INDIA bloc, won November 2024 Assembly election).",
+    "uttarakhand": "The Chief Minister of **Uttarakhand** is **Pushkar Singh Dhami** (BJP, in office since March 2022).",
+    "himachal pradesh": "The Chief Minister of **Himachal Pradesh** is **Sukhvinder Singh Sukhu** (INC, in office since December 2022).",
+    "chhattisgarh": "The Chief Minister of **Chhattisgarh** is **Vishnu Deo Sai** (BJP, in office since December 2023).",
+    "goa": "The Chief Minister of **Goa** is **Pramod Sawant** (BJP, in office since March 2019).",
+    "jammu and kashmir": "The Chief Minister of **Jammu & Kashmir** is **Omar Abdullah** (JKNC / INDIA, took oath October 2024 following historic assembly elections).",
+    "jammu": "The Chief Minister of **Jammu & Kashmir** is **Omar Abdullah** (JKNC / INDIA, took oath October 2024 following historic assembly elections).",
   };
 
+  // Direct check in current prompt
   for (const [key, val] of Object.entries(CM_DATABASE)) {
     if (s.includes(key)) {
-      return `[OFFICIAL VERIFIED 2026 STATE LEADERSHIP]:\n${val}`;
+      return val;
     }
   }
 
+  // Check recent conversation messages for a state context
+  if (Array.isArray(messages) && messages.length > 0) {
+    const priorText = messages
+      .slice(-4)
+      .map((m) => m.content || "")
+      .join(" ")
+      .toLowerCase();
+    for (const [key, val] of Object.entries(CM_DATABASE)) {
+      if (priorText.includes(key)) {
+        return val;
+      }
+    }
+  }
+
+  // Handle generic "who is the chief minister of this state / our state / the state"
+  if (/\b(chief minister|cm)\b/i.test(s) && /\b(this state|our state|the state|my state|state)\b/i.test(s)) {
+    return [
+      "To tell you the Chief Minister, **which state are you asking about?**",
+      "",
+      "Here are the current Chief Ministers for major Indian states:",
+      "- **Andhra Pradesh**: **N. Chandrababu Naidu** (Deputy CM: **K. Pawan Kalyan**)",
+      "- **Telangana**: **A. Revanth Reddy** (Deputy CM: **Mallu Bhatti Vikramarka**)",
+      "- **Karnataka**: **Siddaramaiah** (Deputy CM: **D. K. Shivakumar**)",
+      "- **Tamil Nadu**: **M. K. Stalin** (Deputy CM: **Udhayanidhi Stalin**)",
+      "- **Maharashtra**: **Devendra Fadnavis**",
+      "- **Uttar Pradesh**: **Yogi Adityanath**",
+      "- **Delhi**: **Atishi Marlena**",
+      "- **West Bengal**: **Mamata Banerjee**",
+      "- **Kerala**: **Pinarayi Vijayan**",
+      "- **Bihar**: **Nitish Kumar**",
+      "- **Rajasthan**: **Bhajan Lal Sharma**",
+      "- **Gujarat**: **Bhupendra Patel**",
+      "- **Odisha**: **Mohan Charan Majhi**",
+      "",
+      "Please tell me your state and I will give you the exact details!",
+    ].join("\n");
+  }
+
   if (s.includes("prime minister of india") || s.includes("pm of india")) {
-    return "[OFFICIAL VERIFIED 2026 LEADERSHIP]:\nPrime Minister of India is **Narendra Modi** (NDA / BJP, serving his 3rd consecutive term following June 2024 Lok Sabha election victory). President of India is **Droupadi Murmu**.";
+    return "The Prime Minister of India is **Narendra Modi** (NDA / BJP, serving his 3rd consecutive term following the June 2024 Lok Sabha election victory). The President of India is **Droupadi Murmu**.";
   }
 
   if (s.includes("president of the united states") || s.includes("president of usa") || s.includes("us president") || s.includes("president of us")) {
-    return "[OFFICIAL VERIFIED 2026 LEADERSHIP]:\nPresident of the United States is **Donald Trump** (47th President, won November 2024 election against Kamala Harris). Vice President is **JD Vance**.";
+    return "The President of the United States is **Donald Trump** (47th President, won the November 5, 2024 presidential election against Kamala Harris). The Vice President is **JD Vance**.";
   }
 
   if (s.includes("prime minister of the uk") || s.includes("uk prime minister") || s.includes("prime minister of britain")) {
-    return "[OFFICIAL VERIFIED 2026 LEADERSHIP]:\nPrime Minister of the United Kingdom is **Sir Keir Starmer** (Labour Party, won landslide in July 2024 UK general election).";
+    return "The Prime Minister of the United Kingdom is **Sir Keir Starmer** (Labour Party, won a landslide majority in the July 2024 UK general election).";
   }
 
   return null;

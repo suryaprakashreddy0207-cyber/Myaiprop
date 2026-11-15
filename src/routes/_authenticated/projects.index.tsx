@@ -10,9 +10,11 @@ import {
   Database,
   Calendar,
 } from "lucide-react";
+import { toast } from "sonner";
 import {
   fetchProjects,
   getLocalProjects,
+  saveLocalProjects,
   getCurrentUserId,
   type ProjectItem,
 } from "@/lib/projects-store";

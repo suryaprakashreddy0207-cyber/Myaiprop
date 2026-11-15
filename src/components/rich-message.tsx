@@ -28,6 +28,9 @@ import {
   Trash2,
   Eye,
   X,
+  ArrowUpRight,
+  Globe,
+  Link2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -832,14 +835,44 @@ export function RichMessage({
                   </a>
                 );
               }
+              const isUrlOnly =
+                typeof children === "string" &&
+                (children.startsWith("http://") ||
+                  children.startsWith("https://") ||
+                  children.startsWith("www."));
+
+              if (isUrlOnly) {
+                return (
+                  <div className="my-2.5 rounded-xl border border-blue-500/30 border-l-4 border-l-blue-500 bg-[#081228]/95 p-3 shadow-md not-prose">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-blue-300">
+                      <Globe className="size-4 text-cyan-400 shrink-0" />
+                      <span className="truncate">{children}</span>
+                    </div>
+                    <div className="mt-2.5 flex items-center justify-between border-t border-blue-500/20 pt-2">
+                      <span className="text-[11px] text-blue-300/60 font-mono">External URL</span>
+                      <a
+                        href={href}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-bold text-white shadow hover:bg-blue-500 transition cursor-pointer"
+                      >
+                        <span>Go there</span>
+                        <ArrowUpRight className="size-3.5" />
+                      </a>
+                    </div>
+                  </div>
+                );
+              }
+
               return (
                 <a
                   href={href}
                   target="_blank"
                   rel="noreferrer"
-                  className={cn("underline", isDark ? "text-blue-400" : "text-brand")}
+                  className="inline-flex items-center gap-1 font-semibold text-blue-400 border-b-2 border-blue-500 pb-0.5 hover:text-cyan-300 hover:border-cyan-400 transition"
                 >
-                  {children}
+                  <span>{children}</span>
+                  <ArrowUpRight className="size-3.5 shrink-0" />
                 </a>
               );
             },

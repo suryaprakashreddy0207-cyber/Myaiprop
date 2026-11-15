@@ -371,9 +371,16 @@ function ChatLayout() {
   }, [allThreads, searchQuery]);
 
   async function handleSignOut() {
-    await qc.cancelQueries();
-    qc.clear();
+    try {
+      await qc.cancelQueries();
+      qc.clear();
+    } catch {
+      // ignore
+    }
     clearActiveUserSession();
+    if (typeof window !== "undefined") {
+      localStorage.setItem("myaipro_user_logged_out", "true");
+    }
     disconnectGoogleWorkspace();
     try {
       await signOut(auth);
@@ -386,7 +393,20 @@ function ChatLayout() {
       // ignore
     }
     toast.success("Signed out of your account");
-    navigate({ to: "/auth", replace: true });
+    if (typeof window !== "undefined") {
+      window.location.href = "/auth";
+    } else {
+      navigate({ to: "/auth", replace: true });
+    }
+  }
+
+  function handleShareCurrent() {
+    const thread = allThreads.find((t) => t.id === activeThreadId) || {
+      id: activeThreadId,
+      title: "Current Conversation",
+    };
+    setShareModalThread(thread);
+    setMenuOpen(false);
   }
 
   function handleLockSubmit(e?: React.FormEvent) {
@@ -497,9 +517,11 @@ function ChatLayout() {
         {/* Drawer Header */}
         <div className="flex items-center justify-between p-4 border-b border-blue-500/20 bg-[#070e20]/60">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-500 text-white font-serif font-bold text-base shadow-md shadow-blue-500/30">
-              M
-            </div>
+            <img
+              src="/logo.png"
+              alt="My AI Pro Logo"
+              className="size-10 shrink-0 object-cover rounded-xl shadow-md shadow-orange-500/30"
+            />
             <div className="min-w-0">
               <h2 className="font-serif text-lg font-semibold text-white leading-tight">My AI Pro</h2>
               <p className="text-[11px] text-blue-300/70 flex items-center gap-1 truncate">
@@ -801,14 +823,6 @@ function ChatLayout() {
             <Presentation className="size-3.5 text-blue-400" /> Slide Presentations
           </Link>
 
-          <Link
-            to="/voice"
-            onClick={() => setDrawerOpen(false)}
-            className="flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs text-blue-200/80 hover:text-white hover:bg-blue-600/20 transition"
-          >
-            <Mic className="size-3.5 text-blue-400" /> Voice Assistant
-          </Link>
-
           <button
             onClick={handleSignOut}
             className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs text-red-400 hover:bg-red-500/10 transition"
@@ -957,22 +971,6 @@ function ChatLayout() {
                     <div className="font-semibold">Create a project</div>
                     <div className="text-[10px] text-blue-300/60 font-normal">
                       Organize chats, files & sources
-                    </div>
-                  </div>
-                </button>
-
-                <button
-                  onClick={() => {
-                    setMenuOpen(false);
-                    navigate({ to: "/voice" });
-                  }}
-                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-white hover:bg-blue-600/20 transition text-left"
-                >
-                  <Mic className="size-4 text-blue-400" />
-                  <div>
-                    <div className="font-semibold">Voice assistant</div>
-                    <div className="text-[10px] text-blue-300/60 font-normal">
-                      Voice recording & live assistant
                     </div>
                   </div>
                 </button>

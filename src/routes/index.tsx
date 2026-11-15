@@ -1,6 +1,6 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect } from "react";
-import { getActiveUserSession } from "@/lib/user-session";
+import { getActiveUserSession, establishUserSession } from "@/lib/user-session";
 import { auth } from "@/lib/firebase";
 import { Loader2 } from "lucide-react";
 
@@ -12,15 +12,16 @@ function IndexPage() {
   const navigate = useNavigate();
 
   useEffect(() => {
-    const hasSession = Boolean(getActiveUserSession() || auth.currentUser);
-    if (hasSession) {
-      navigate({
-        to: "/chat/$threadId",
-        params: { threadId: "default" },
-      });
-    } else {
+    const isLoggedOut = typeof window !== "undefined" && localStorage.getItem("myaipro_user_logged_out") === "true";
+    const session = getActiveUserSession();
+    if (isLoggedOut || (!session && !auth.currentUser)) {
       navigate({ to: "/auth" });
+      return;
     }
+    navigate({
+      to: "/chat/$threadId",
+      params: { threadId: "default" },
+    });
   }, [navigate]);
 
   return (

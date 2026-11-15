@@ -9,12 +9,12 @@ function VideoRedirect() {
   const navigate = useNavigate();
 
   useEffect(() => {
-    navigate({ to: "/voice", replace: true });
+    navigate({ to: "/chat", replace: true });
   }, [navigate]);
 
   return (
     <div className="flex h-screen items-center justify-center bg-canvas text-xs text-muted-foreground">
-      Redirecting to Voice Assistant…
+      Redirecting to AI Chat…
     </div>
   );
 }

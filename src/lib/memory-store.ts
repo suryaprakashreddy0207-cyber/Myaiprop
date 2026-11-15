@@ -1,4 +1,5 @@
-import { getActiveUserStorageKey } from "@/lib/user-session";
+import { getActiveUserStorageKey, getActiveUserSession } from "@/lib/user-session";
+import { getLocalThreads } from "@/lib/chat-store";
 
 export interface MemoryItem {
   id: string;
@@ -86,8 +87,12 @@ export function recordUserMemory(input: {
  * to inject into Gemini for cross-session continuity.
  */
 export function getMemoryContextPrompt(): string {
+  const session = getActiveUserSession();
   const memories = getLongTermMemories();
-  if (!memories || memories.length === 0) return "";
+  const threads = getLocalThreads();
+  const hasChattedBefore = threads.length > 0 || memories.length > 0;
+  const userName = session?.displayName && session.displayName !== "User" ? session.displayName : "";
+  const userEmail = session?.email || "";
 
   const recent = memories.slice(0, 15);
   const memoryLines = recent.map((m) => {
@@ -99,15 +104,24 @@ export function getMemoryContextPrompt(): string {
   });
 
   return `
-[CROSS-SESSION LONG-TERM MEMORY — REMEMBER WHAT USER SAID]
-The user has previously spoken with you in past conversations and voice sessions. Here are remembered topics and statements from earlier sessions:
-${memoryLines.join("\n")}
+[USER PROFILE & CONVERSATIONAL MEMORY]
+- User Name: ${userName ? `"${userName}"` : "Not provided yet"}
+- User Email: ${userEmail ? `"${userEmail}"` : "Guest"}
+- Has Chatted Before: ${hasChattedBefore ? "YES (User has previous conversations and history)" : "NO (This is a fresh new chat with no prior messages)"}
 
-CRITICAL MEMORY DIRECTIVE:
-1. When the user asks: "Do you remember?", "What was I speaking about?", "I was speaking about this, do you remember?", or asks about any past project, idea, problem, or topic:
-   - You MUST acknowledge that you remember immediately!
-   - Say: "Yes, I remember! Earlier you were speaking about [topic]..." and elaborate on what they discussed.
-2. Even in a brand-new chat thread or voice session, draw upon these past topics when the user refers back to previous discussions. Maintain continuity as their unified, lifelong personal AI companion.
+CRITICAL OPERATING DIRECTIVE:
+1. IF WE CHATTED BEFORE (Returning User with History):
+   - You already know them! Address the user by their name ("${userName || "there"}").
+   - Remember their past topics, projects, code, and preferences seamlessly.
+   - Do NOT ask for their name again if you already know it. Acknowledge past context smoothly.
+2. IF THIS IS A BRAND NEW CHAT OR NEW USER (or Name Unknown):
+   - Warmly introduce yourself: "Hello! Welcome to My AI Pro. May I know your name and what you'd like to work on today?"
+   - When the user introduces themselves (e.g. "I am [Name]", "My name is [Name]", "Call me [Name]"), greet them warmly by their name and acknowledge that you will remember their details!
+3. PAST CONVERSATION HIGHLIGHTS:
+${memoryLines.length > 0 ? memoryLines.join("\n") : "- No past recorded topics yet."}
+
+4. When the user asks "Do you remember?", "What was I speaking about?", or refers to earlier conversations:
+   - Always confirm that you remember and summarize the details accurately!
 `.trim();
 }
 

@@ -2,7 +2,6 @@ import { useState } from "react";
 import {
   Wand2,
   Download,
-  Mic,
   Sparkles,
   ChevronDown,
   ChevronUp,
@@ -13,7 +12,6 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
-import { Link } from "@tanstack/react-router";
 
 interface ChatImageCardProps {
   imageUrl: string;
@@ -131,15 +129,6 @@ export function ChatImageCard({
             <span>Edit Image</span>
             {showEditPanel ? <ChevronUp className="size-3" /> : <ChevronDown className="size-3" />}
           </button>
-
-          <Link
-            to="/voice"
-            className="flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-medium text-muted-foreground hover:bg-surface hover:text-ink transition"
-            title="Discuss this image with Voice Assistant"
-          >
-            <Mic className="size-3.5 text-brand" />
-            <span className="hidden sm:inline">Voice Assistant</span>
-          </Link>
         </div>
 
         <button

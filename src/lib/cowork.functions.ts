@@ -101,7 +101,6 @@ const ALL_KNOWN_APPS: Record<string, { name: string; url: string; scheme: string
   notion: { name: "Notion", url: "https://notion.so", scheme: "notion://", intent: "intent://#Intent;package=notion.id;scheme=notion;end" },
   zoom: { name: "Zoom", url: "https://zoom.us", scheme: "zoomus://", intent: "intent://#Intent;package=us.zoom.videomeetings;scheme=zoomus;end" },
   weather: { name: "Weather", url: "https://weather.com", scheme: "weather://", intent: "intent:#Intent;action=android.intent.action.VIEW;end" },
-  voice: { name: "Voice Assistant", url: "/voice", scheme: "voice://", intent: "intent:#Intent;action=android.intent.action.VIEW;end" },
 };
 
 export function generateProceduralSvgPainting(prompt: string, style?: string): { svg: string; palette: string[]; artStyle: string; title: string } {

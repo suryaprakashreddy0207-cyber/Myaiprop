@@ -1,7 +1,7 @@
 import { createFileRoute, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { AuthProvider, useFirebaseAuth } from "@/lib/auth-context";
-import { getActiveUserSession } from "@/lib/user-session";
+import { getActiveUserSession, establishUserSession } from "@/lib/user-session";
 import { auth } from "@/lib/firebase";
 import { Loader2, Sparkles, Crown, Zap, X } from "lucide-react";
 import {
@@ -74,16 +74,14 @@ function ProtectedContent() {
   }, []);
 
   useEffect(() => {
-    if (!mounted || loading) return;
+    if (!mounted) return;
 
     // Fast synchronous check
     const hasActiveSession = Boolean(getActiveUserSession() || auth.currentUser || session);
 
-    if (!hasActiveSession && !isAuthenticated) {
-      // User is not authenticated -> redirect to /auth
-      navigate({
-        to: "/auth",
-      });
+    if (!hasActiveSession && !isAuthenticated && !loading) {
+      // User is signed out or has no active session: redirect directly to login interface
+      navigate({ to: "/auth" });
     }
   }, [mounted, loading, isAuthenticated, session, navigate, location]);
 

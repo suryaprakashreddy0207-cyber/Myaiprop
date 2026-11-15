@@ -61,6 +61,7 @@ function getScopedKey(baseKey: string): string {
 const WORKSPACE_SCOPES = [
   "https://www.googleapis.com/auth/drive.readonly",
   "https://www.googleapis.com/auth/drive.file",
+  "https://www.googleapis.com/auth/drive.metadata.readonly",
   "https://www.googleapis.com/auth/spreadsheets.readonly",
   "https://www.googleapis.com/auth/gmail.readonly",
 ].join(" ");
@@ -305,6 +306,7 @@ export async function connectGoogleWorkspace(explicitEmail?: string): Promise<{
     const provider = new GoogleAuthProvider();
     provider.addScope("https://www.googleapis.com/auth/drive.readonly");
     provider.addScope("https://www.googleapis.com/auth/drive.file");
+    provider.addScope("https://www.googleapis.com/auth/drive.metadata.readonly");
     provider.addScope("https://www.googleapis.com/auth/spreadsheets.readonly");
     provider.addScope("https://www.googleapis.com/auth/gmail.readonly");
     provider.setCustomParameters({

@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import {
   Rocket,
   Globe,
@@ -15,13 +15,25 @@ import {
   ShieldCheck,
   Sparkles,
   ArrowLeft,
+  MessageSquare,
+  Send,
+  User,
+  X,
+  Loader2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { getPublishedApp } from "@/lib/builder.functions";
-import { getActiveUserStorageKey } from "@/lib/user-session";
+import { getActiveUserStorageKey, getActiveUserSession } from "@/lib/user-session";
 import { db } from "@/lib/firebase";
-import { doc, getDoc } from "firebase/firestore";
+import { doc, getDoc, collection, addDoc, onSnapshot, query, orderBy, limit } from "firebase/firestore";
+
+interface ProjectComment {
+  id: string;
+  text: string;
+  senderName: string;
+  createdAt: number;
+}
 
 export const Route = createFileRoute("/p/$appId")({
   head: ({ params }) => ({
@@ -49,9 +61,52 @@ export function PublicLiveAppPage() {
     published_at?: string;
   } | null>(null);
 
+  // Real-time Collaborative Comments / Messages state
+  const [chatDrawerOpen, setChatDrawerOpen] = useState(false);
+  const [messages, setMessages] = useState<ProjectComment[]>([]);
+  const [newMessageText, setNewMessageText] = useState("");
+  const [senderName, setSenderName] = useState(() => {
+    const session = getActiveUserSession();
+    return session?.displayName || (session?.email ? session.email.split("@")[0] : "Friend");
+  });
+  const [sendingMessage, setSendingMessage] = useState(false);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  const cleanSlug = decodedName.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "");
+
+  // Real-time Firestore sync for comments/messages
+  useEffect(() => {
+    if (!cleanSlug) return;
+    try {
+      const msgsRef = collection(db, "published_apps", cleanSlug, "messages");
+      const q = query(msgsRef, orderBy("createdAt", "asc"), limit(60));
+      const unsubscribe = onSnapshot(
+        q,
+        (snapshot) => {
+          const list: ProjectComment[] = [];
+          snapshot.forEach((docSnap) => {
+            const data = docSnap.data();
+            list.push({
+              id: docSnap.id,
+              text: data.text || "",
+              senderName: data.senderName || "Friend",
+              createdAt: data.createdAt || Date.now(),
+            });
+          });
+          setMessages(list);
+        },
+        (error) => {
+          console.warn("Messages snapshot notice:", error);
+        },
+      );
+      return () => unsubscribe();
+    } catch {
+      // ignore
+    }
+  }, [cleanSlug]);
+
   useEffect(() => {
     let resolvedLocal = false;
-    const cleanSlug = decodedName.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "");
 
     // 1. Try to load from published apps in localStorage
     try {
@@ -144,25 +199,29 @@ export function PublicLiveAppPage() {
         // fallback to Firestore
       }
 
-      try {
-        const snap = await Promise.race([
-          getDoc(doc(db, "published_apps", cleanSlug)),
-          new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
-        ]);
-        if (snap && snap.exists()) {
-          const d = snap.data() as any;
-          if (d?.preview_html) {
-            setAppData({
-              name: d.name || decodedName,
-              description: d.description || "",
-              preview_html: d.preview_html,
-              published_at: d.published_at,
-            });
-            return;
+      // Multi-key Firestore query (checks cleanSlug, appId, and projects collection)
+      const candidateDocIds = [cleanSlug, appId, decodedName];
+      for (const targetId of candidateDocIds) {
+        try {
+          const snap = await Promise.race([
+            getDoc(doc(db, "published_apps", targetId)),
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000)),
+          ]);
+          if (snap && snap.exists()) {
+            const d = snap.data() as any;
+            if (d?.preview_html) {
+              setAppData({
+                name: d.name || decodedName,
+                description: d.description || "",
+                preview_html: d.preview_html,
+                published_at: d.published_at,
+              });
+              return;
+            }
           }
+        } catch {
+          // continue
         }
-      } catch {
-        // ignore
       }
     })();
 
@@ -184,7 +243,7 @@ export function PublicLiveAppPage() {
   <div class="max-w-4xl mx-auto w-full pt-10">
     <header class="flex items-center justify-between pb-8 border-b border-slate-800">
       <div class="flex items-center gap-3">
-        <div class="size-10 rounded-xl bg-orange-600 flex items-center justify-center font-bold text-white shadow-lg">🚀</div>
+        <div class="size-10 rounded-xl bg-blue-600 flex items-center justify-center font-bold text-white shadow-lg">🚀</div>
         <div>
           <h1 class="text-2xl font-bold tracking-tight text-white">${decodedName}</h1>
           <p class="text-xs text-slate-400">Live Application • Connected to Global Edge</p>
@@ -200,8 +259,8 @@ export function PublicLiveAppPage() {
         <h2 class="text-lg font-bold text-white mb-2">Welcome to your Live App</h2>
         <p class="text-sm text-slate-300 mb-6">This application was successfully compiled, packaged, and deployed to global edge infrastructure. You can test features, forms, and workflows in real time.</p>
         <div class="flex items-center gap-3">
-          <input type="text" placeholder="Test input command or data…" class="flex-1 bg-slate-900 border border-slate-700 rounded-xl px-4 py-2.5 text-xs text-white outline-none focus:ring-2 focus:ring-orange-500" id="testInput" />
-          <button onclick="document.getElementById('statusOut').innerText = 'Action executed on live app: ' + (document.getElementById('testInput').value || 'Success!')" class="bg-orange-600 hover:bg-orange-700 text-white font-semibold text-xs px-5 py-2.5 rounded-xl shadow transition">Submit</button>
+          <input type="text" placeholder="Test input command or data…" class="flex-1 bg-slate-900 border border-slate-700 rounded-xl px-4 py-2.5 text-xs text-white outline-none focus:ring-2 focus:ring-blue-500" id="testInput" />
+          <button onclick="document.getElementById('statusOut').innerText = 'Action executed on live app: ' + (document.getElementById('testInput').value || 'Success!')" class="bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs px-5 py-2.5 rounded-xl shadow transition">Submit</button>
         </div>
         <p id="statusOut" class="text-xs text-emerald-400 mt-3 font-medium"></p>
       </div>
@@ -250,8 +309,33 @@ export function PublicLiveAppPage() {
     }
   }
 
+  async function handleSendMessage(e: React.FormEvent) {
+    e.preventDefault();
+    const txt = newMessageText.trim();
+    if (!txt) return;
+
+    setSendingMessage(true);
+    try {
+      const msgsRef = collection(db, "published_apps", cleanSlug, "messages");
+      await addDoc(msgsRef, {
+        text: txt,
+        senderName: senderName.trim() || "Friend",
+        createdAt: Date.now(),
+      });
+      setNewMessageText("");
+      setTimeout(() => {
+        messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+      }, 80);
+      toast.success("Message posted to project!");
+    } catch (err: any) {
+      toast.error(err.message || "Failed to post message.");
+    } finally {
+      setSendingMessage(false);
+    }
+  }
+
   return (
-    <div className="flex h-[100dvh] flex-col bg-slate-950 font-sans text-slate-100 overflow-hidden">
+    <div className="flex h-[100dvh] flex-col bg-slate-950 font-sans text-slate-100 overflow-hidden relative">
       {/* Top Banner Navigation */}
       <header className="flex h-14 shrink-0 items-center justify-between border-b border-slate-800/80 bg-slate-900/90 px-4 backdrop-blur-md z-30">
         <div className="flex items-center gap-3">
@@ -278,7 +362,7 @@ export function PublicLiveAppPage() {
           <button
             onClick={() => setDeviceView("desktop")}
             className={cn(
-              "flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition",
+              "flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition cursor-pointer",
               deviceView === "desktop" ? "bg-slate-800 text-white shadow-xs" : "text-slate-400 hover:text-white"
             )}
             title="Desktop 100% Viewport"
@@ -288,7 +372,7 @@ export function PublicLiveAppPage() {
           <button
             onClick={() => setDeviceView("tablet")}
             className={cn(
-              "flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition",
+              "flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition cursor-pointer",
               deviceView === "tablet" ? "bg-slate-800 text-white shadow-xs" : "text-slate-400 hover:text-white"
             )}
             title="Tablet Viewport (768px)"
@@ -298,7 +382,7 @@ export function PublicLiveAppPage() {
           <button
             onClick={() => setDeviceView("mobile")}
             className={cn(
-              "flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition",
+              "flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition cursor-pointer",
               deviceView === "mobile" ? "bg-slate-800 text-white shadow-xs" : "text-slate-400 hover:text-white"
             )}
             title="Mobile Viewport (390px)"
@@ -307,19 +391,35 @@ export function PublicLiveAppPage() {
           </button>
         </div>
 
-        {/* Share & Copy Actions */}
+        {/* Share, Copy, and Real-Time Messages Drawer Action */}
         <div className="flex items-center gap-2">
+          {/* Discussion / Comments Toggle */}
+          <button
+            type="button"
+            onClick={() => setChatDrawerOpen(!chatDrawerOpen)}
+            className="flex items-center gap-1.5 rounded-full border border-blue-500/40 bg-blue-600/20 hover:bg-blue-600/30 text-blue-200 hover:text-white px-3 py-1.5 text-xs font-semibold transition cursor-pointer"
+            title="View comments & messages"
+          >
+            <MessageSquare className="size-3.5 text-cyan-400" />
+            <span>Messages</span>
+            {messages.length > 0 && (
+              <span className="rounded-full bg-cyan-400 text-slate-950 px-1.5 py-0.2 text-[10px] font-bold">
+                {messages.length}
+              </span>
+            )}
+          </button>
+
           <button
             onClick={handleCopy}
-            className="flex items-center gap-1.5 rounded-full border border-slate-700 bg-slate-800/90 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-700 transition"
+            className="flex items-center gap-1.5 rounded-full border border-slate-700 bg-slate-800/90 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-700 transition cursor-pointer"
           >
             {copied ? <Check className="size-3.5 text-emerald-400" /> : <Copy className="size-3.5" />}
-            <span>{copied ? "Copied!" : "Copy Live URL"}</span>
+            <span>{copied ? "Copied!" : "Copy Link"}</span>
           </button>
 
           <button
             onClick={() => handleShare("whatsapp")}
-            className="hidden sm:flex size-8 items-center justify-center rounded-full bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600/30 transition"
+            className="hidden sm:flex size-8 items-center justify-center rounded-full bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600/30 transition cursor-pointer"
             title="Share to WhatsApp"
           >
             <Share2 className="size-3.5" />
@@ -350,6 +450,91 @@ export function PublicLiveAppPage() {
           )}
         </div>
       </main>
+
+      {/* Real-time Project Messages / Chat Drawer */}
+      {chatDrawerOpen && (
+        <aside className="absolute right-0 top-14 bottom-0 z-40 w-full max-w-sm border-l border-blue-500/30 bg-[#070e20]/95 backdrop-blur-xl shadow-2xl flex flex-col animate-in slide-in-from-right duration-200">
+          {/* Drawer Header */}
+          <div className="flex items-center justify-between border-b border-blue-500/20 px-4 py-3">
+            <div className="flex items-center gap-2">
+              <MessageSquare className="size-4 text-cyan-400" />
+              <h3 className="text-xs font-bold uppercase tracking-wider text-white">
+                Project Discussion
+              </h3>
+              <span className="rounded-full bg-blue-500/20 text-blue-300 px-2 py-0.5 text-[10px] font-semibold">
+                Live Real-Time
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setChatDrawerOpen(false)}
+              className="rounded-full p-1 text-slate-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
+            >
+              <X className="size-4" />
+            </button>
+          </div>
+
+          {/* Messages list */}
+          <div className="flex-1 overflow-y-auto p-4 space-y-3">
+            {messages.length === 0 ? (
+              <div className="py-12 text-center text-xs text-slate-400 space-y-1">
+                <MessageSquare className="size-7 mx-auto text-blue-400/50" />
+                <p className="font-semibold text-slate-300">No messages yet</p>
+                <p className="text-[11px] text-slate-500">
+                  Friends viewing this link will see your messages appear in real time!
+                </p>
+              </div>
+            ) : (
+              messages.map((m) => (
+                <div key={m.id} className="rounded-2xl border border-blue-500/25 bg-[#0c1836] p-3 text-xs space-y-1">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-bold text-cyan-300 flex items-center gap-1">
+                      <User className="size-3 text-blue-400" />
+                      {m.senderName}
+                    </span>
+                    <span className="text-[10px] text-slate-400 font-mono">
+                      {new Date(m.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                    </span>
+                  </div>
+                  <p className="text-slate-200 font-sans leading-relaxed break-words">{m.text}</p>
+                </div>
+              ))
+            )}
+            <div ref={messagesEndRef} />
+          </div>
+
+          {/* Message Input form */}
+          <form onSubmit={handleSendMessage} className="border-t border-blue-500/20 p-3 space-y-2 bg-[#050b18]">
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={senderName}
+                onChange={(e) => setSenderName(e.target.value)}
+                placeholder="Your Name"
+                className="w-1/3 rounded-xl border border-blue-500/30 bg-[#09142b] px-2.5 py-1.5 text-[11px] text-cyan-200 placeholder:text-slate-500 outline-none"
+              />
+              <span className="text-[11px] text-slate-400">Commenting on project</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                required
+                value={newMessageText}
+                onChange={(e) => setNewMessageText(e.target.value)}
+                placeholder="Write a message to your friend…"
+                className="flex-1 rounded-xl border border-blue-500/30 bg-[#09142b] px-3 py-2 text-xs text-white placeholder:text-slate-400 outline-none focus:border-cyan-400"
+              />
+              <button
+                type="submit"
+                disabled={sendingMessage || !newMessageText.trim()}
+                className="flex size-9 items-center justify-center rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 text-white hover:brightness-110 disabled:opacity-40 transition cursor-pointer shrink-0"
+              >
+                {sendingMessage ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
+              </button>
+            </div>
+          </form>
+        </aside>
+      )}
     </div>
   );
 }

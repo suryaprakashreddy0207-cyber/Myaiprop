@@ -1,7 +1,7 @@
-import { createFileRoute, Link, useSearch } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState, useMemo } from "react";
+import { useEffect, useRef, useState, useMemo, useCallback } from "react";
 import {
   getPresentation,
   updatePresentation,
@@ -9,44 +9,37 @@ import {
   editSlideImage,
   enhanceSlidePrompt,
   illustrateDeck,
+  chatWithSlideCopilot,
   type Slide,
 } from "@/lib/presentations.functions";
 import {
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
+  ChevronDown,
   Download,
   Share2,
   Play,
   Volume2,
-  VolumeX,
   LayoutGrid,
   Type as TypeIcon,
   Image as ImageIcon,
   Shapes,
   Palette,
   Plus,
-  Minus,
   Trash2,
   X,
   Loader2,
   Save,
-  MessageSquare,
-  Cpu,
-  Telescope,
-  Presentation as PresentationIcon,
   Copy,
   Sparkles,
   Wand2,
   Sliders,
-  Maximize2,
-  Minimize2,
   Upload,
-  Check,
   Eye,
   AlignLeft,
   AlignCenter,
   AlignRight,
-  Globe,
   Circle,
   Square,
   Triangle,
@@ -64,9 +57,20 @@ import {
   CheckCircle,
   Clock,
   Radio,
-  Lock,
+  Globe,
+  Undo2,
+  Redo2,
+  Columns,
+  ListOrdered,
+  Quote,
+  TrendingUp,
+  Send,
+  FileText,
+  Pencil,
+  Columns2,
+  Calendar,
   Layers,
-  Folder,
+  Sparkle,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -93,6 +97,7 @@ export const Route = createFileRoute("/_authenticated/presentations/$id")({
   component: DeckPage,
 });
 
+/** Presenton-Inspired Color & Style Themes */
 const THEMES = [
   {
     id: "midnight",
@@ -100,7 +105,8 @@ const THEMES = [
     bg: "linear-gradient(135deg, #070e20 0%, #0c1938 50%, #15224e 100%)",
     fg: "#ffffff",
     accent: "#60a5fa",
-    cardBg: "rgba(12, 25, 56, 0.9)",
+    cardBg: "rgba(12, 25, 56, 0.85)",
+    border: "rgba(96, 165, 250, 0.25)",
   },
   {
     id: "teal",
@@ -108,7 +114,8 @@ const THEMES = [
     bg: "linear-gradient(135deg, #053b3b 0%, #0a4f4d 50%, #0d5c5a 100%)",
     fg: "#ffffff",
     accent: "#5eead4",
-    cardBg: "rgba(10, 79, 77, 0.9)",
+    cardBg: "rgba(10, 79, 77, 0.85)",
+    border: "rgba(94, 234, 212, 0.25)",
   },
   {
     id: "royal",
@@ -116,7 +123,8 @@ const THEMES = [
     bg: "linear-gradient(135deg, #2e1065 0%, #3b0764 50%, #581c87 100%)",
     fg: "#ffffff",
     accent: "#d8b4fe",
-    cardBg: "rgba(59, 7, 100, 0.9)",
+    cardBg: "rgba(59, 7, 100, 0.85)",
+    border: "rgba(216, 180, 254, 0.25)",
   },
   {
     id: "sunset",
@@ -124,7 +132,8 @@ const THEMES = [
     bg: "linear-gradient(135deg, #451a03 0%, #78350f 50%, #b45309 100%)",
     fg: "#ffffff",
     accent: "#fde68a",
-    cardBg: "rgba(120, 53, 15, 0.9)",
+    cardBg: "rgba(120, 53, 15, 0.85)",
+    border: "rgba(253, 230, 138, 0.25)",
   },
   {
     id: "forest",
@@ -132,7 +141,8 @@ const THEMES = [
     bg: "linear-gradient(135deg, #062c1d 0%, #0e442d 50%, #166534 100%)",
     fg: "#ffffff",
     accent: "#86efac",
-    cardBg: "rgba(14, 68, 45, 0.9)",
+    cardBg: "rgba(14, 68, 45, 0.85)",
+    border: "rgba(134, 239, 172, 0.25)",
   },
   {
     id: "crimson",
@@ -140,7 +150,8 @@ const THEMES = [
     bg: "linear-gradient(135deg, #4c0519 0%, #881337 50%, #9f1239 100%)",
     fg: "#ffffff",
     accent: "#fda4af",
-    cardBg: "rgba(136, 19, 55, 0.9)",
+    cardBg: "rgba(136, 19, 55, 0.85)",
+    border: "rgba(253, 164, 175, 0.25)",
   },
   {
     id: "cyber",
@@ -149,6 +160,7 @@ const THEMES = [
     fg: "#22c55e",
     accent: "#4ade80",
     cardBg: "rgba(24, 24, 27, 0.9)",
+    border: "rgba(74, 222, 128, 0.3)",
   },
   {
     id: "slate",
@@ -156,7 +168,8 @@ const THEMES = [
     bg: "linear-gradient(135deg, #1e293b 0%, #334155 50%, #475569 100%)",
     fg: "#ffffff",
     accent: "#cbd5e1",
-    cardBg: "rgba(51, 65, 85, 0.9)",
+    cardBg: "rgba(51, 65, 85, 0.85)",
+    border: "rgba(203, 213, 225, 0.25)",
   },
   {
     id: "paper",
@@ -165,19 +178,142 @@ const THEMES = [
     fg: "#0f172a",
     accent: "#0284c7",
     cardBg: "rgba(248, 250, 252, 0.95)",
+    border: "rgba(2, 132, 199, 0.25)",
   },
 ] as const;
 
-const COLOR_PRESETS = [
-  "#ffffff",
-  "#93c5fd",
-  "#60a5fa",
-  "#5eead4",
-  "#a7f3d0",
-  "#fde68a",
-  "#fda4af",
-  "#d8b4fe",
-  "#0f172a",
+/** Presenton Slide Layout Templates for New Slides */
+const PRESENTON_SLIDE_TEMPLATES = [
+  {
+    id: "hero",
+    name: "Cover & Title",
+    desc: "Bold centered headline with subtitle and badge",
+    icon: Sparkle,
+    initial: {
+      title: "Executive Strategic Overview",
+      subtitle: "Accelerating Growth & Next-Gen Innovation",
+      bullets: ["Q1 Blueprint & Strategic Vision", "Key Deliverables & Action Items"],
+      slide_layout: "hero" as const,
+    },
+  },
+  {
+    id: "split",
+    name: "Two-Column Split",
+    desc: "Structured bullet points on left, featured media on right",
+    icon: Columns2,
+    initial: {
+      title: "Core Architecture & Capabilities",
+      bullets: [
+        "**Scalable Foundation**: Modular, high-throughput backend services",
+        "**Intuitive Interface**: Seamless user experience and accessibility",
+        "**Real-time Synchronization**: Persistent state across all client nodes",
+      ],
+      slide_layout: "split" as const,
+    },
+  },
+  {
+    id: "cards",
+    name: "Three-Card Grid",
+    desc: "3 distinctive glass cards highlight core value pillars",
+    icon: LayoutGrid,
+    initial: {
+      title: "Three Pillars of Innovation",
+      bullets: [
+        "**Speed to Market**: 10x faster execution cycles with automated delivery",
+        "**Enterprise Security**: Military-grade encryption and access controls",
+        "**Actionable Insights**: AI-powered telemetry and predictive analytics",
+      ],
+      slide_layout: "cards" as const,
+    },
+  },
+  {
+    id: "timeline",
+    name: "Timeline & Roadmap",
+    desc: "Chronological milestone sequence with date badges",
+    icon: Calendar,
+    initial: {
+      title: "Strategic Rollout Roadmap",
+      bullets: [
+        "**Phase 1: Architecture**: Foundation design and core API deployment",
+        "**Phase 2: Beta Launch**: Closed pilot with early adopters",
+        "**Phase 3: Global Scale**: Full production rollout with enterprise SLA",
+      ],
+      timeline_steps: [
+        { date: "Q1 2026", label: "Architecture", text: "Foundation setup & protocol verification" },
+        { date: "Q2 2026", label: "Beta Pilot", text: "Targeted customer rollout & testing" },
+        { date: "Q3 2026", label: "Enterprise Scale", text: "Full commercial availability & SLA" },
+      ],
+      slide_layout: "timeline" as const,
+    },
+  },
+  {
+    id: "stats",
+    name: "Metrics & Big Number",
+    desc: "Massive stat callout for KPI impact and growth benchmarks",
+    icon: TrendingUp,
+    initial: {
+      title: "Measurable Business Impact",
+      stat_number: "94.8%",
+      stat_label: "Efficiency & Speed Increase",
+      bullets: [
+        "**Reduced Operational Overhead**: Streamlined automated pipelines",
+        "**Customer Retention**: Record-high Net Promoter Scores across cohorts",
+      ],
+      slide_layout: "stats" as const,
+    },
+  },
+  {
+    id: "comparison",
+    name: "Comparison Matrix",
+    desc: "Side-by-side comparative table (Current vs Future)",
+    icon: Columns,
+    initial: {
+      title: "Market Approach Comparison",
+      bullets: ["Comparing legacy workflow with next-generation automated suite"],
+      comparison_columns: [
+        {
+          title: "Legacy Alternative",
+          points: ["Manual file uploads & static edits", "Fragmented disconnected tooling", "Delayed turnarounds"],
+        },
+        {
+          title: "My AI Studio Platform",
+          points: ["Automated real-time AI generation", "Interactive 16:9 visual canvas", "Instant native PPTX/PDF export"],
+          accent: "#38bdf8",
+        },
+      ],
+      slide_layout: "comparison" as const,
+    },
+  },
+  {
+    id: "quote",
+    name: "Quote & Testimonial",
+    desc: "Prominent quote statement with author credential",
+    icon: Quote,
+    initial: {
+      title: "Leadership Voice",
+      bullets: [
+        "“The convergence of automated design systems with real-time intelligence changes how modern organizations communicate ideas.”",
+      ],
+      quote_author: "Executive Advisory Council",
+      quote_role: "Global Innovation Summit",
+      slide_layout: "quote" as const,
+    },
+  },
+  {
+    id: "standard",
+    name: "Standard Classic",
+    desc: "Universal presentation slide with title, bullets, and media",
+    icon: FileText,
+    initial: {
+      title: "Key Takeaways & Strategic Next Steps",
+      bullets: [
+        "Align cross-functional leads around Q1 milestone deliverables",
+        "Establish unified KPI tracking across core service modules",
+        "Finalize integration roadmap with technical partners",
+      ],
+      slide_layout: "standard" as const,
+    },
+  },
 ];
 
 const SHAPE_CATEGORIES = [
@@ -227,14 +363,14 @@ function DeckPage() {
   const updFn = useServerFn(updatePresentation);
   const imgFn = useServerFn(generateSlideImage);
   const editImgFn = useServerFn(editSlideImage);
-  const enhancePromptFn = useServerFn(enhanceSlidePrompt);
-  const deckImgFn = useServerFn(illustrateDeck);
+  const enhanceImgFn = useServerFn(enhanceSlidePrompt);
+  const copilotFn = useServerFn(chatWithSlideCopilot);
 
   // Load from local store
   const allLocalDecks = useMemo(() => loadAllPresentations(), []);
   const localTarget = allLocalDecks.find((d) => d.id === id);
 
-  const { data: serverData, isLoading } = useQuery({
+  const { data: serverData } = useQuery({
     queryKey: ["presentation", id],
     queryFn: () => getFn({ data: { id } }),
     initialData: localTarget ? { id: localTarget.id, title: localTarget.title, slides: localTarget.slides } : undefined,
@@ -253,8 +389,10 @@ function DeckPage() {
   const [slides, setSlides] = useState<Slide[]>(() => {
     return (localTarget?.slides || serverData?.slides || [
       {
-        title: "Presentation Slide",
+        title: "Executive Strategic Overview",
+        subtitle: "Accelerating Innovation",
         bullets: ["Add key strategy point or research finding"],
+        slide_layout: "hero",
       },
     ]) as Slide[];
   });
@@ -262,378 +400,482 @@ function DeckPage() {
   const [title, setTitle] = useState(() => localTarget?.title || serverData?.title || "Presentation Deck");
   const [currentIdx, setCurrentIdx] = useState(0);
   const [dirty, setDirty] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
   const [present, setPresent] = useState(false);
   const [theme, setTheme] = useState<(typeof THEMES)[number]>(THEMES[0]);
-  const [customBgColor, setCustomBgColor] = useState("");
-  const [customTextColor, setCustomTextColor] = useState("");
+  const [zoomLevel, setZoomLevel] = useState<"fit" | "100" | "75">("fit");
   const [textAlign, setTextAlign] = useState<"left" | "center" | "right">("left");
-  const [titleSize, setTitleSize] = useState(28);
-  const [bodySize, setBodySize] = useState(15);
-  const [activeTool, setActiveTool] = useState<ToolType>(null);
-  
-  // Image & Upload Studio States
-  const [imgStudioTab, setImgStudioTab] = useState<"upload" | "size">("upload");
-  const [isDrawerDragOver, setIsDrawerDragOver] = useState(false);
+  const [isNewSlideOpen, setIsNewSlideOpen] = useState(false);
+  const [isCopilotOpen, setIsCopilotOpen] = useState(false);
+  const [isInspectorOpen, setIsInspectorOpen] = useState(false);
+  const [inspectorTab, setInspectorTab] = useState<"content" | "media">("content");
+  const [sidebarWidth, setSidebarWidth] = useState<number>(264);
+  const [isResizingSidebar, setIsResizingSidebar] = useState(false);
+  const [copilotInput, setCopilotInput] = useState("");
+  const [isCopilotThinking, setIsCopilotThinking] = useState(false);
+  const [copilotMessages, setCopilotMessages] = useState<Array<{ role: "user" | "assistant"; text: string }>>([
+    {
+      role: "assistant",
+      text: "I'm your AI Slide Copilot. Ask me to rephrase bullets, build a timeline roadmap, generate visuals, format metrics, or polish slide layouts.",
+    },
+  ]);
 
-  const [voiceOn, setVoiceOn] = useState(false);
-  const [voiceScript, setVoiceScript] = useState("");
+  // Undo / Redo History Stack
+  const [history, setHistory] = useState<Slide[][]>([slides]);
+  const [historyIdx, setHistoryIdx] = useState(0);
+
+  // Presenter voice narration
   const [speaking, setSpeaking] = useState(false);
-  const [uploadedAssets, setUploadedAssets] = useState<string[]>(() => {
-    return loadAllPresentationAssets();
-  });
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
+  const [isExportMenuOpen, setIsExportMenuOpen] = useState(false);
+  const [isThemeMenuOpen, setIsThemeMenuOpen] = useState(false);
+
+  // AI Visual Generator / Editor Modal inside Canvas
+  const [isAiImageModalOpen, setIsAiImageModalOpen] = useState(false);
+  const [aiImageMode, setAiImageMode] = useState<"generate" | "edit">("generate");
+  const [aiImagePrompt, setAiImagePrompt] = useState("");
+  const [aiImageStyle, setAiImageStyle] = useState("photorealistic");
+  const [isGeneratingAiImage, setIsGeneratingAiImage] = useState(false);
+  const [isEnhancingPrompt, setIsEnhancingPrompt] = useState(false);
+  const [inlineEditImgPrompt, setInlineEditImgPrompt] = useState("");
 
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const studioFileInputRef = useRef<HTMLInputElement>(null);
+  const copilotScrollRef = useRef<HTMLDivElement>(null);
 
-  const currentEmail = useMemo(() => getCurrentUserEmail(), []);
+  const isViewOnly = Boolean(search.share === "view");
+  const slide = slides[currentIdx] || slides[0] || { title: "", bullets: [] };
 
-  // Listen for global presentation assets updates from sheets/upload/storage
+  // Smooth drag-resize for left slide sidebar
   useEffect(() => {
-    function syncAssets() {
-      setUploadedAssets(loadAllPresentationAssets());
-    }
-    syncAssets();
-    window.addEventListener("myaipro_presentation_assets_updated", syncAssets);
-    window.addEventListener("myaipro_forwarded_image_ready", syncAssets);
-    window.addEventListener("storage", syncAssets);
+    if (!isResizingSidebar) return;
+    const handlePointerMove = (e: PointerEvent) => {
+      const next = Math.min(440, Math.max(210, e.clientX));
+      setSidebarWidth(next);
+    };
+    const handlePointerUp = () => setIsResizingSidebar(false);
+    window.addEventListener("pointermove", handlePointerMove);
+    window.addEventListener("pointerup", handlePointerUp);
     return () => {
-      window.removeEventListener("myaipro_presentation_assets_updated", syncAssets);
-      window.removeEventListener("myaipro_forwarded_image_ready", syncAssets);
-      window.removeEventListener("storage", syncAssets);
+      window.removeEventListener("pointermove", handlePointerMove);
+      window.removeEventListener("pointerup", handlePointerUp);
     };
-  }, []);
+  }, [isResizingSidebar]);
 
-  // Check for forwarded image from search params or localStorage
+  // Sync state into undo history
+  const pushHistory = useCallback((nextSlides: Slide[]) => {
+    setHistory((prev) => {
+      const sliced = prev.slice(0, historyIdx + 1);
+      return [...sliced, nextSlides];
+    });
+    setHistoryIdx((prev) => prev + 1);
+  }, [historyIdx]);
+
+  const handleUndo = useCallback(() => {
+    if (historyIdx > 0) {
+      const prevIdx = historyIdx - 1;
+      setHistoryIdx(prevIdx);
+      setSlides(history[prevIdx]);
+      setDirty(true);
+      toast.info("Undo: Reverted slide change");
+    }
+  }, [history, historyIdx]);
+
+  const handleRedo = useCallback(() => {
+    if (historyIdx < history.length - 1) {
+      const nextIdx = historyIdx + 1;
+      setHistoryIdx(nextIdx);
+      setSlides(history[nextIdx]);
+      setDirty(true);
+      toast.info("Redo: Restored slide change");
+    }
+  }, [history, historyIdx]);
+
+  // Keyboard shortcut listeners (Undo: Ctrl+Z, Redo: Ctrl+Y / Shift+Ctrl+Z, Esc: exit modal)
   useEffect(() => {
-    const searchImg = search.forwardedImage || search.image || search.img;
-    const pendingImg = searchImg || getPendingForwardedImage();
-
-    if (pendingImg && slides.length > 0) {
-      savePresentationAsset(pendingImg);
-      setUploadedAssets(loadAllPresentationAssets());
-
-      const targetSlide = slides[currentIdx] || slides[0];
-      if (targetSlide && targetSlide.image_url !== pendingImg) {
-        updateCurrentSlide({
-          image_url: pendingImg,
-          image_scale: targetSlide.image_scale || 75,
-          image_height: targetSlide.image_height || 200,
-          image_align: targetSlide.image_align || "center",
-          image_fit: targetSlide.image_fit || "cover",
-        });
-        toast.success("Forwarded image imported & placed onto slide!");
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "z") {
+        if (e.shiftKey) {
+          e.preventDefault();
+          handleRedo();
+        } else {
+          e.preventDefault();
+          handleUndo();
+        }
+      } else if ((e.ctrlKey || e.metaKey) && e.key === "y") {
+        e.preventDefault();
+        handleRedo();
+      } else if (e.key === "Escape") {
+        if (present) setPresent(false);
+        setIsNewSlideOpen(false);
+        setIsExportMenuOpen(false);
+        setIsThemeMenuOpen(false);
+        setIsAiImageModalOpen(false);
       }
-      clearPendingForwardedImage();
-    }
-  }, [search, slides.length, currentIdx]);
-
-  // Determine view-only mode
-  const isViewOnly = useMemo(() => {
-    if (search.share === "view") return true;
-    if (currentDeck?.userRole === "view") return true;
-    if (currentDeck?.sharedWith) {
-      const match = currentDeck.sharedWith.find((c) => c.email.toLowerCase() === currentEmail.toLowerCase());
-      if (match && match.role === "view") return true;
-    }
-    return false;
-  }, [search.share, currentDeck, currentEmail]);
-
-  useEffect(() => {
-    if (serverData && (!localTarget || !localTarget.slides || localTarget.slides.length === 0)) {
-      setTitle(serverData.title || "Presentation Deck");
-      if (serverData.slides && serverData.slides.length > 0) {
-        setSlides(serverData.slides as Slide[]);
-      }
-    }
-  }, [serverData, localTarget]);
-
-  // Synchronize with local storage
-  function syncToLocalStorage(newSlides: Slide[], newTitle: string) {
-    const list = loadAllPresentations();
-    const idx = list.findIndex((d) => d.id === id);
-    const updatedItem: PresentationDeckItem = {
-      ...(idx >= 0 ? list[idx] : { id, sharedWith: [], ownerEmail: currentEmail }),
-      title: newTitle,
-      slides: newSlides,
-      slideCount: newSlides.length,
-      cover: newSlides[0]?.image_url || null,
-      updated_at: new Date().toISOString(),
     };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [handleUndo, handleRedo, present]);
 
-    let nextList: PresentationDeckItem[];
-    if (idx >= 0) {
-      nextList = [...list];
-      nextList[idx] = updatedItem;
-    } else {
-      nextList = [updatedItem, ...list];
+  // Auto-scroll copilot messages
+  useEffect(() => {
+    if (copilotScrollRef.current) {
+      copilotScrollRef.current.scrollTop = copilotScrollRef.current.scrollHeight;
     }
-    saveAllPresentations(nextList);
-    setCurrentDeck(updatedItem);
+  }, [copilotMessages, isCopilotOpen]);
+
+  // Update slide helper
+  function updateCurrentSlide(patch: Partial<Slide>) {
+    if (isViewOnly) return;
+    const next = [...slides];
+    next[currentIdx] = { ...next[currentIdx], ...patch };
+    setSlides(next);
+    pushHistory(next);
+    setDirty(true);
   }
 
+  // Slide Management
+  function addSlideWithTemplate(template: (typeof PRESENTON_SLIDE_TEMPLATES)[number]) {
+    const newSlide: Slide = {
+      ...template.initial,
+      notes: `Speaker notes for ${template.initial.title}`,
+    };
+    const next = [...slides];
+    next.splice(currentIdx + 1, 0, newSlide);
+    setSlides(next);
+    pushHistory(next);
+    setCurrentIdx(currentIdx + 1);
+    setDirty(true);
+    setIsNewSlideOpen(false);
+    toast.success(`Added new "${template.name}" slide!`);
+  }
+
+  function duplicateSlide(idx = currentIdx) {
+    const target = slides[idx];
+    if (!target) return;
+    const clone = JSON.parse(JSON.stringify(target));
+    clone.title = `${clone.title || "Slide"} (Copy)`;
+    const next = [...slides];
+    next.splice(idx + 1, 0, clone);
+    setSlides(next);
+    pushHistory(next);
+    setCurrentIdx(idx + 1);
+    setDirty(true);
+    toast.success("Duplicated slide!");
+  }
+
+  function removeSlide(idx = currentIdx) {
+    if (slides.length <= 1) {
+      toast.error("Presentations must have at least one slide.");
+      return;
+    }
+    const next = slides.filter((_, i) => i !== idx);
+    setSlides(next);
+    pushHistory(next);
+    setCurrentIdx(Math.max(0, idx - 1));
+    setDirty(true);
+    toast.success("Slide deleted.");
+  }
+
+  function moveSlide(idx: number, direction: "up" | "down") {
+    if ((direction === "up" && idx === 0) || (direction === "down" && idx === slides.length - 1)) {
+      return;
+    }
+    const targetIdx = direction === "up" ? idx - 1 : idx + 1;
+    const next = [...slides];
+    const temp = next[idx];
+    next[idx] = next[targetIdx];
+    next[targetIdx] = temp;
+    setSlides(next);
+    pushHistory(next);
+    setCurrentIdx(targetIdx);
+    setDirty(true);
+  }
+
+  // Save Deck to local & server
   const saveMut = useMutation({
-    mutationFn: () => updFn({ data: { id, title, slides } }),
-    onSuccess: () => {
-      toast.success("Presentation saved successfully!");
-      setDirty(false);
-      syncToLocalStorage(slides, title);
-      qc.invalidateQueries({ queryKey: ["presentation", id] });
-      qc.invalidateQueries({ queryKey: ["presentations"] });
-    },
-    onError: (e: any) => {
-      syncToLocalStorage(slides, title);
-      setDirty(false);
-      toast.success("Presentation saved locally!");
-    },
-  });
-
-  const genImg = useMutation({
-    mutationFn: (overridePrompt?: string) =>
-      imgFn({
+    mutationFn: async () => {
+      setIsSaving(true);
+      await updFn({
         data: {
           id,
-          slideIndex: currentIdx,
-          prompt: (overridePrompt || imgPrompt).trim() || slide.title,
-          style: imgStyle,
-          aspectRatio: imgAspectRatio,
-          negativePrompt: imgNegativePrompt || undefined,
-        },
-      }),
-    onSuccess: (r) => {
-      const next = slides.map((sl, idx) =>
-        idx === r.slideIndex
-          ? {
-              ...sl,
-              image_url: r.image_url,
-              image_scale: sl.image_scale || 75,
-              image_align: sl.image_align || "center",
-              image_height: sl.image_height || 200,
-            }
-          : sl,
-      );
-      setSlides(next);
-      setUploadedAssets((prev) => (prev.includes(r.image_url) ? prev : [r.image_url, ...prev]));
-      setDirty(true);
-      syncToLocalStorage(next, title);
-      toast.success("AI Image generated & inserted onto slide!");
-    },
-    onError: (e: any) => toast.error(e.message ?? "Image generation failed"),
-  });
-
-  const editImgMut = useMutation({
-    mutationFn: (editPrompt: string) => {
-      if (!slide.image_url) throw new Error("No image on this slide to edit");
-      return editImgFn({
-        data: {
-          id,
-          slideIndex: currentIdx,
-          currentImageUrl: slide.image_url,
-          editPrompt,
-          style: imgStyle,
+          title,
+          slides,
         },
       });
+
+      // Save locally using fresh snapshot so prior edits are never lost
+      const freshLocal = loadAllPresentations();
+      const updatedItem: PresentationDeckItem = {
+        id,
+        title,
+        slides,
+        topic: currentDeck?.topic || title,
+        sharedWith: currentDeck?.sharedWith || [],
+        updated_at: new Date().toISOString(),
+      };
+      saveAllPresentations([updatedItem, ...freshLocal.filter((d) => d.id !== id)]);
+      setCurrentDeck(updatedItem);
+      return updatedItem;
     },
-    onSuccess: (r) => {
-      const next = slides.map((sl, idx) =>
-        idx === r.slideIndex ? { ...sl, image_url: r.image_url } : sl,
-      );
-      setSlides(next);
-      setUploadedAssets((prev) => (prev.includes(r.image_url) ? prev : [r.image_url, ...prev]));
-      setImgEditPrompt("");
-      setDirty(true);
-      syncToLocalStorage(next, title);
-      toast.success("Image edited & updated on slide!");
+    onSuccess: () => {
+      setDirty(false);
+      setIsSaving(false);
+      qc.invalidateQueries({ queryKey: ["presentation", id] });
+      qc.invalidateQueries({ queryKey: ["presentations"] });
+      toast.success("All presentation changes saved!");
     },
-    onError: (e: any) => toast.error(e.message ?? "Failed to edit image"),
+    onError: (err: any) => {
+      setIsSaving(false);
+      toast.error(err?.message || "Failed to save presentation changes");
+    },
   });
 
-  async function handleEnhancePrompt() {
-    const raw = imgPrompt.trim() || slide.title;
-    if (!raw) return;
-    setIsEnhancingPrompt(true);
+  // Call Slide Copilot
+  async function handleSendCopilotPrompt(customText?: string) {
+    const textToSend = (customText ?? copilotInput).trim();
+    if (!textToSend || isCopilotThinking) return;
+
+    setCopilotMessages((prev) => [...prev, { role: "user", text: textToSend }]);
+    setCopilotInput("");
+    setIsCopilotThinking(true);
+
     try {
-      const res = await enhancePromptFn({ data: { prompt: raw, style: imgStyle } });
-      if (res?.enhancedPrompt) {
-        setImgPrompt(res.enhancedPrompt);
-        toast.success("Prompt enhanced with Open-Generative-AI details!");
+      const res = await copilotFn({
+        data: {
+          deckId: id,
+          slideIndex: currentIdx,
+          userPrompt: textToSend,
+          currentSlide: slide,
+          deckTitle: title,
+        },
+      });
+
+      if (res.success && res.updatedSlide) {
+        const next = [...slides];
+        next[currentIdx] = {
+          ...next[currentIdx],
+          ...res.updatedSlide,
+        };
+        setSlides(next);
+        pushHistory(next);
+        setDirty(true);
+        setCopilotMessages((prev) => [
+          ...prev,
+          { role: "assistant", text: res.message || "Slide updated with your instructions!" },
+        ]);
+        toast.success("Applied AI changes to current slide!");
+      } else {
+        setCopilotMessages((prev) => [
+          ...prev,
+          { role: "assistant", text: res.message || "Could not apply changes. Please try a different instruction." },
+        ]);
+      }
+    } catch (e: any) {
+      setCopilotMessages((prev) => [
+        ...prev,
+        { role: "assistant", text: "Encountered an issue communicating with AI. Please try again." },
+      ]);
+    } finally {
+      setIsCopilotThinking(false);
+    }
+  }
+
+  // AI Image Generator & Image Editor for current slide
+  async function handleGenerateAiImage(overridePrompt?: string) {
+    const promptToRun = (overridePrompt ?? aiImagePrompt).trim();
+    if (!promptToRun || isGeneratingAiImage) return;
+    setIsGeneratingAiImage(true);
+    try {
+      if (aiImageMode === "edit" && slide.image_url) {
+        const res = await editImgFn({
+          data: {
+            id,
+            slideIndex: currentIdx,
+            currentImageUrl: slide.image_url,
+            editPrompt: promptToRun,
+            style: aiImageStyle,
+          },
+        });
+        if (res?.image_url) {
+          updateCurrentSlide({ image_url: res.image_url });
+          setIsAiImageModalOpen(false);
+          setAiImagePrompt("");
+          setInlineEditImgPrompt("");
+          toast.success("Slide image edited with AI!");
+        }
+      } else {
+        const res = await imgFn({
+          data: {
+            id,
+            slideIndex: currentIdx,
+            prompt: promptToRun,
+            style: aiImageStyle,
+            aspectRatio: "16:9",
+          },
+        });
+        if (res?.image_url) {
+          updateCurrentSlide({
+            image_url: res.image_url,
+            image_size: "medium",
+            image_scale: 80,
+            image_align: "center",
+            image_fit: "cover",
+          });
+          setIsAiImageModalOpen(false);
+          setAiImagePrompt("");
+          toast.success("AI visual generated & placed onto slide!");
+        }
       }
     } catch {
-      toast.error("Could not enhance prompt");
+      toast.error("Failed to process AI visual. Please try again.");
+    } finally {
+      setIsGeneratingAiImage(false);
+    }
+  }
+
+  async function handleEnhanceImagePrompt() {
+    if (!aiImagePrompt.trim() || isEnhancingPrompt) return;
+    setIsEnhancingPrompt(true);
+    try {
+      const res = await enhanceImgFn({
+        data: { prompt: aiImagePrompt.trim(), style: aiImageStyle },
+      });
+      if (res?.enhancedPrompt) {
+        setAiImagePrompt(res.enhancedPrompt);
+        toast.success("Prompt enhanced for sharper visual quality!");
+      }
+    } catch {
+      // ignore
     } finally {
       setIsEnhancingPrompt(false);
     }
   }
 
-  const illustrate = useMutation({
-    mutationFn: () => deckImgFn({ data: { id } }),
-    onSuccess: (r: any) => {
-      setSlides(r.slides as Slide[]);
-      setDirty(true);
-      syncToLocalStorage(r.slides as Slide[], title);
-      toast.success(`Generated ${r.added} slide illustrations!`);
-    },
-    onError: (e: any) => toast.error(e.message ?? "Auto-illustration failed"),
-  });
-
-  const slide = slides[currentIdx] || {
-    title: "Presentation Slide",
-    bullets: ["Add key strategy point or research finding"],
-  };
-
-  function updateCurrentSlide(patch: Partial<Slide>) {
-    if (isViewOnly) {
-      toast.info("This presentation is in View-Only mode");
-      return;
-    }
-    const next = slides.map((sl, idx) => (idx === currentIdx ? { ...sl, ...patch } : sl));
-    setSlides(next);
-    setDirty(true);
-    syncToLocalStorage(next, title);
-  }
-
-  function addSlide(at?: number) {
-    if (isViewOnly) return;
-    const pos = at ?? slides.length;
-    const next = [...slides];
-    next.splice(pos, 0, {
-      title: "New Presentation Slide",
-      bullets: ["Add key strategy point or research finding"],
-    });
-    setSlides(next);
-    setCurrentIdx(pos);
-    setDirty(true);
-    syncToLocalStorage(next, title);
-  }
-
-  function duplicateSlide() {
-    if (isViewOnly) return;
-    const pos = currentIdx + 1;
-    const next = [...slides];
-    next.splice(pos, 0, { ...slide });
-    setSlides(next);
-    setCurrentIdx(pos);
-    setDirty(true);
-    syncToLocalStorage(next, title);
-    toast.success("Slide duplicated");
-  }
-
-  function removeSlide() {
-    if (isViewOnly) return;
-    if (slides.length <= 1) {
-      toast.error("Presentations must have at least one slide");
-      return;
-    }
-    const next = slides.filter((_, idx) => idx !== currentIdx);
-    setSlides(next);
-    setCurrentIdx(Math.max(0, currentIdx - 1));
-    setDirty(true);
-    syncToLocalStorage(next, title);
-    toast.success("Slide deleted");
-  }
-
-  // Helper to place image directly onto current or specified slide and save to studio library
-  function applyImageToSlide(
-    dataUrl: string,
-    notifyMsg = "Image placed on slide & saved to library!",
-    targetIdx?: number,
-  ) {
-    const idx = typeof targetIdx === "number" ? targetIdx : currentIdx;
-    const target = slides[idx] || slide;
-    const patch = {
-      image_url: dataUrl,
-      image_scale: target.image_scale || 75,
-      image_size: target.image_size || "medium",
-      image_align: target.image_align || "center",
-      image_height: target.image_height || 200,
-      image_fit: target.image_fit || "cover",
-    };
-    const next = slides.map((sl, i) => (i === idx ? { ...sl, ...patch } : sl));
-    setSlides(next);
-    setCurrentIdx(idx);
-    setDirty(true);
-    syncToLocalStorage(next, title);
-    savePresentationAsset(dataUrl);
-    setUploadedAssets(loadAllPresentationAssets());
-    toast.success(notifyMsg);
-  }
-
-  // Upload user image with compression
-  async function handleCustomUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  // Handle image upload from disk
+  async function handleUploadImage(file: File) {
     try {
       const compressed = await compressImageToDataUrl(file, 1280, 0.85);
-      applyImageToSlide(compressed.dataUrl, "Image uploaded & placed on slide!");
+      savePresentationAsset(compressed.dataUrl);
+      updateCurrentSlide({
+        image_url: compressed.dataUrl,
+        image_size: "medium",
+        image_scale: 75,
+        image_align: "center",
+      });
+      toast.success("Image placed onto slide!");
     } catch {
-      toast.error("Could not process image");
-    } finally {
-      e.target.value = "";
+      toast.error("Could not process uploaded image");
     }
   }
 
-  // Drag and drop image directly onto the slide canvas
-  async function handleCanvasDrop(e: React.DragEvent) {
-    e.preventDefault();
-    setIsDraggingOver(false);
-    if (isViewOnly) return;
+  // Download PPTX via pptxgenjs
+  async function downloadPPT() {
+    try {
+      const { default: PptxGenJS } = await import("pptxgenjs");
+      const pptx = new PptxGenJS();
+      pptx.title = title;
+      pptx.layout = "LAYOUT_16x9";
 
-    // Check dropped asset from gallery
-    const assetUrl = e.dataTransfer.getData("text/plain");
-    if (assetUrl && (assetUrl.startsWith("data:image/") || assetUrl.startsWith("http"))) {
-      applyImageToSlide(assetUrl, "Image placed onto slide!");
-      return;
-    }
+      slides.forEach((s, idx) => {
+        const pSlide = pptx.addSlide();
+        pSlide.background = { color: idx === 0 ? "070E20" : "0C1938" };
 
-    // Check dropped files from desktop
-    const files = Array.from(e.dataTransfer.files);
-    const imgFile = files.find((f) => f.type.startsWith("image/"));
-    if (imgFile) {
-      try {
-        const compressed = await compressImageToDataUrl(imgFile, 1280, 0.85);
-        applyImageToSlide(compressed.dataUrl, "Image dropped & placed on slide!");
-      } catch {
-        toast.error("Could not process dropped image");
-      }
+        // Title
+        pSlide.addText(s.title || `Slide ${idx + 1}`, {
+          x: 0.8,
+          y: s.slide_layout === "hero" ? 2.0 : 0.6,
+          w: 8.5,
+          h: 1.0,
+          fontSize: s.slide_layout === "hero" ? 34 : 26,
+          bold: true,
+          color: "FFFFFF",
+          fontFace: "Calibri",
+        });
+
+        // Subtitle
+        if (s.subtitle) {
+          pSlide.addText(s.subtitle, {
+            x: 0.8,
+            y: 3.1,
+            w: 8.5,
+            h: 0.6,
+            fontSize: 18,
+            color: "60A5FA",
+            fontFace: "Calibri",
+          });
+        }
+
+        // Stat callout
+        if (s.stat_number) {
+          pSlide.addText(s.stat_number, {
+            x: 0.8,
+            y: 1.8,
+            w: 4.0,
+            h: 0.9,
+            fontSize: 44,
+            bold: true,
+            color: "38BDF8",
+          });
+          if (s.stat_label) {
+            pSlide.addText(s.stat_label, {
+              x: 0.8,
+              y: 2.7,
+              w: 5.0,
+              h: 0.5,
+              fontSize: 14,
+              bold: true,
+              color: "E2E8F0",
+            });
+          }
+        }
+
+        // Bullets
+        if (s.bullets && s.bullets.length > 0) {
+          const bulletTexts = s.bullets.map((b) => ({
+            text: b.replace(/\*\*/g, ""),
+            options: { fontSize: 14, color: "E2E8F0", bullet: true },
+          }));
+          pSlide.addText(bulletTexts, {
+            x: 0.8,
+            y: s.stat_number ? 3.3 : s.slide_layout === "hero" ? 3.8 : 1.8,
+            w: s.image_url ? 4.8 : 8.5,
+            h: 3.5,
+            valign: "top",
+          });
+        }
+
+        // Image
+        if (s.image_url && s.image_url.startsWith("http")) {
+          try {
+            pSlide.addImage({
+              path: s.image_url,
+              x: 5.8,
+              y: 1.8,
+              w: 3.5,
+              h: 2.5,
+            });
+          } catch {
+            // ignore remote image fetch issues
+          }
+        }
+      });
+
+      await pptx.writeFile({ fileName: `${title.replace(/[^\w]+/g, "-") || "presentation"}.pptx` });
+      toast.success("PowerPoint presentation (.pptx) downloaded!");
+    } catch (e: any) {
+      toast.error("Export to PPTX failed: " + (e?.message || "Unknown error"));
     }
   }
 
-  // Drag and drop image into the Upload Image Studio drawer
-  async function handleStudioDrop(e: React.DragEvent) {
-    e.preventDefault();
-    setIsDrawerDragOver(false);
-    if (isViewOnly) return;
-
-    const files = Array.from(e.dataTransfer.files);
-    const imgFile = files.find((f) => f.type.startsWith("image/"));
-    if (imgFile) {
-      try {
-        const compressed = await compressImageToDataUrl(imgFile, 1280, 0.85);
-        applyImageToSlide(compressed.dataUrl, "Image uploaded & placed on slide!");
-      } catch {
-        toast.error("Could not process dropped image");
-      }
-      return;
-    }
-
-    const assetUrl = e.dataTransfer.getData("text/plain");
-    if (assetUrl && (assetUrl.startsWith("data:image/") || assetUrl.startsWith("http"))) {
-      applyImageToSlide(assetUrl, "Image placed onto slide!");
-    }
-  }
-
+  // Voice narration playback
   function speakSlide() {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) {
-      toast.error("Speech narration not supported in this browser");
+      toast.error("Speech narration not supported in this browser.");
       return;
     }
     window.speechSynthesis.cancel();
-    if (speaking) {
-      setSpeaking(false);
-      return;
-    }
-    const textToSpeak = voiceScript.trim() || `${slide.title}. ${(slide.bullets ?? []).join(". ")}`;
+    const textToSpeak = slide.notes || `${slide.title}. ${(slide.bullets || []).join(". ")}`;
     const utterance = new SpeechSynthesisUtterance(textToSpeak);
     utterance.rate = 1.0;
     utterance.onstart = () => setSpeaking(true);
@@ -643,1319 +885,1813 @@ function DeckPage() {
     toast.success("Playing AI Voice Narration...");
   }
 
-  async function downloadPPT() {
-    try {
-      const { default: PptxGenJS } = await import("pptxgenjs");
-      const pptx = new PptxGenJS();
-      pptx.title = title;
-      slides.forEach((s, idx) => {
-        const el = pptx.addSlide();
-        el.background = { color: idx === 0 ? "070E20" : "0C1938" };
-        el.addText(s.title, {
-          x: 0.8,
-          y: idx === 0 ? 2.0 : 0.6,
-          w: 8.5,
-          h: 1.2,
-          fontSize: idx === 0 ? 32 : 24,
-          bold: true,
-          color: "FFFFFF",
-          fontFace: "Calibri",
-        });
-        if (s.bullets?.length) {
-          el.addText(
-            s.bullets.map((b) => ({ text: b, options: { bullet: true } })),
-            {
-              x: 0.8,
-              y: idx === 0 ? 3.4 : 1.8,
-              w: 8.5,
-              h: 4.0,
-              fontSize: 16,
-              color: "E2E8F0",
-              fontFace: "Calibri",
-              valign: "top",
-            },
-          );
-        }
-      });
-      await pptx.writeFile({ fileName: `${title.replace(/[^\w]+/g, "-") || "presentation"}.pptx` });
-      toast.success("PowerPoint presentation downloaded!");
-    } catch {
-      toast.error("Download failed");
-    }
-  }
-
-  // Unified color variables: Editor and Preview use the EXACT same background & text color
-  const activeBackground = customBgColor || theme.bg;
-  const activeTextColor = customTextColor || theme.fg;
-
-  /* ---------- Fullscreen Presentation / PPT Preview Mode ---------- */
-  if (present) {
-    return (
-      <div className="flex h-[100dvh] flex-col bg-black">
-        <button
-          onClick={() => setPresent(false)}
-          className="absolute right-4 top-4 z-20 rounded-full bg-white/20 p-2.5 text-white hover:bg-white/30 transition cursor-pointer"
-          title="Exit Preview"
-        >
-          <X className="size-5" />
-        </button>
-
-        <div className="flex flex-1 items-center justify-center p-4">
-          <div
-            className="relative aspect-video w-full max-w-4xl overflow-hidden rounded-3xl shadow-2xl p-8 sm:p-12 flex flex-col justify-between border border-white/10"
-            style={{ background: activeBackground, color: activeTextColor, textAlign }}
+  return (
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#060c1d] text-white font-sans select-none">
+      {/* ============================================================== */}
+      {/* 1. PRESENTON PRESENTATION HEADER */}
+      {/* ============================================================== */}
+      <header className="flex h-14 shrink-0 items-center justify-between border-b border-blue-900/40 bg-[#081226]/95 px-3 sm:px-5 backdrop-blur-md z-30">
+        {/* Left: Back button & Title with Saved Status */}
+        <div className="flex items-center gap-3">
+          <Link
+            to="/presentations"
+            className="flex items-center gap-2 rounded-xl border border-blue-500/30 bg-[#0c1938] px-2.5 py-1.5 text-xs font-semibold text-blue-200 hover:text-white hover:bg-blue-600/25 transition cursor-pointer"
+            title="Back to Presentations Library"
           >
-            <div className="space-y-4">
-              <h1 className="font-serif font-bold text-3xl sm:text-5xl tracking-tight">{slide.title}</h1>
-              <div className="mt-8 space-y-4 max-w-2xl">
-                {(slide.bullets ?? []).map((b, i) => (
-                  <div key={i} className="flex items-start gap-3.5 text-lg sm:text-xl leading-relaxed">
-                    <span
-                      className="mt-2.5 size-3 shrink-0 rounded-full shadow-xs"
-                      style={{ background: theme.accent || "#60a5fa" }}
-                    />
-                    <span>{b}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
+            <img src="/logo.png" alt="My AI Pro" className="size-5 shrink-0 object-cover rounded-md" />
+            <ChevronLeft className="size-3.5" />
+            <span className="hidden sm:inline">Decks</span>
+          </Link>
 
-            {slide.image_url && (
-              <img
-                src={slide.image_url}
-                alt=""
-                className="max-h-56 max-w-xs rounded-2xl object-cover self-end shadow-2xl ring-1 ring-white/20"
-              />
+          <div className="flex items-center gap-2">
+            <input
+              value={title}
+              disabled={isViewOnly}
+              onChange={(e) => {
+                setTitle(e.target.value);
+                setDirty(true);
+              }}
+              onBlur={() => {
+                if (dirty) saveMut.mutate();
+              }}
+              placeholder="Presentation title..."
+              className="max-w-[140px] sm:max-w-xs md:max-w-md truncate border-none bg-transparent font-serif text-sm sm:text-base font-bold text-white outline-none focus:ring-1 focus:ring-blue-400/50 rounded px-1.5 py-0.5 hover:bg-white/5 transition"
+            />
+            <Pencil className="size-3 text-blue-400/60 hidden sm:inline" />
+          </div>
+
+          {/* Status & Explicit Save Button */}
+          <div className="hidden md:flex items-center gap-2 text-[11px] font-medium text-blue-300/80 border-l border-blue-500/20 pl-3">
+            {isSaving ? (
+              <>
+                <Loader2 className="size-3 animate-spin text-blue-400" />
+                <span>Saving...</span>
+              </>
+            ) : dirty ? (
+              <button
+                type="button"
+                onClick={() => saveMut.mutate()}
+                className="flex items-center gap-1.5 rounded-full bg-amber-500/20 border border-amber-400/40 px-2.5 py-0.5 text-[11px] font-bold text-amber-300 hover:bg-amber-500/30 transition cursor-pointer"
+                title="Save all changes now"
+              >
+                <Save className="size-3" />
+                <span>Save changes</span>
+              </button>
+            ) : (
+              <span className="text-emerald-300/90">All changes saved</span>
             )}
           </div>
         </div>
 
-        {/* Slide navigation controls */}
-        <div className="flex items-center justify-between px-8 pb-6 text-white/80">
-          <button
-            disabled={currentIdx === 0}
-            onClick={() => setCurrentIdx(currentIdx - 1)}
-            className="rounded-full bg-white/10 p-2.5 text-white hover:bg-white/20 disabled:opacity-30 transition cursor-pointer"
-          >
-            <ChevronLeft className="size-6" />
-          </button>
-          <span className="text-sm font-medium font-mono text-white/90">
-            Slide {currentIdx + 1} of {slides.length}
-          </span>
-          <button
-            disabled={currentIdx >= slides.length - 1}
-            onClick={() => setCurrentIdx(currentIdx + 1)}
-            className="rounded-full bg-white/10 p-2.5 text-white hover:bg-white/20 disabled:opacity-30 transition cursor-pointer"
-          >
-            <ChevronRight className="size-6" />
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  /* ---------- Standard Editor Mode ---------- */
-  return (
-    <div className="flex h-[100dvh] flex-col bg-[#070e20] font-sans text-blue-100 overflow-hidden">
-      {/* 1. TOP HEADER APP SWITCHER & ACTIONS */}
-      <header className="flex h-14 shrink-0 items-center justify-between border-b border-blue-500/20 bg-[#081226]/95 px-3 sm:px-4 backdrop-blur-md">
-        <div className="flex items-center gap-2 overflow-x-auto scrollbar-none">
-          <Link
-            to="/presentations"
-            className="flex items-center gap-1.5 rounded-full border border-blue-500/30 bg-[#0c1938] px-3 py-1.5 text-xs font-semibold text-blue-200 hover:text-white hover:bg-blue-600/20 transition cursor-pointer shrink-0"
-          >
-            <ChevronLeft className="size-3.5" />
-            <span>All Decks</span>
-          </Link>
-
-          <div className="h-4 w-px bg-blue-500/20 hidden sm:block" />
-
-          {/* Quick App Switcher Pills */}
-          <Link
-            to="/chat"
-            className="hidden sm:flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold text-blue-300/70 hover:text-white hover:bg-blue-600/20 transition"
-          >
-            <MessageSquare className="size-3 text-blue-400" />
-            <span>AI Chat</span>
-          </Link>
-          <Link
-            to="/build"
-            className="hidden sm:flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold text-blue-300/70 hover:text-white hover:bg-blue-600/20 transition"
-          >
-            <Cpu className="size-3 text-indigo-400" />
-            <span>No-Code</span>
-          </Link>
-          <Link
-            to="/projects"
-            className="hidden sm:flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold text-blue-300/70 hover:text-white hover:bg-blue-600/20 transition"
-          >
-            <Folder className="size-3 text-sky-400" />
-            <span>Projects</span>
-          </Link>
-        </div>
-
-        {/* Right Action Buttons */}
-        <div className="flex items-center gap-2">
-          {/* View Only Mode Indicator */}
-          {isViewOnly && (
-            <div className="flex items-center gap-1.5 rounded-full bg-blue-500/20 border border-blue-400/30 px-3 py-1 text-xs font-semibold text-blue-300">
-              <Eye className="size-3.5" />
-              <span>View-Only</span>
-            </div>
-          )}
-
-          {/* Save button */}
+        {/* Center / Right Controls: Undo/Redo, Edit Slide, Theme, Copilot, Present, Export */}
+        <div className="flex items-center gap-1.5 sm:gap-2">
+          {/* Explicit Edit Slide Inspector Button */}
           {!isViewOnly && (
             <button
-              onClick={() => saveMut.mutate()}
-              disabled={saveMut.isPending || !dirty}
+              type="button"
+              onClick={() => {
+                setIsInspectorOpen((v) => !v);
+                if (isCopilotOpen) setIsCopilotOpen(false);
+              }}
               className={cn(
-                "flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold transition cursor-pointer",
-                dirty
-                  ? "bg-blue-600 text-white shadow-md shadow-blue-500/30 hover:bg-blue-500"
-                  : "bg-blue-500/10 text-blue-300/60 border border-blue-500/20",
+                "flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold transition cursor-pointer",
+                isInspectorOpen
+                  ? "bg-blue-600 text-white shadow-sm shadow-blue-500/30 ring-2 ring-blue-400/50"
+                  : "border border-blue-500/40 bg-blue-600/15 text-blue-100 hover:bg-blue-600/30 hover:text-white",
               )}
+              title="Open Slide & Image Editor Panel"
             >
-              {saveMut.isPending ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />}
-              <span>{dirty ? "Save Changes" : "Saved"}</span>
+              <Sliders className="size-3.5 text-cyan-300" />
+              <span>Edit Slide</span>
             </button>
           )}
 
-          {/* Share Modal Trigger */}
+          {/* Undo & Redo */}
+          {!isViewOnly && (
+            <div className="hidden sm:flex items-center rounded-full border border-blue-500/30 bg-[#0c1938] p-0.5">
+              <button
+                type="button"
+                onClick={handleUndo}
+                disabled={historyIdx === 0}
+                className="rounded-full p-1.5 text-blue-300 hover:text-white disabled:opacity-30 transition cursor-pointer"
+                title="Undo (Ctrl+Z)"
+              >
+                <Undo2 className="size-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={handleRedo}
+                disabled={historyIdx >= history.length - 1}
+                className="rounded-full p-1.5 text-blue-300 hover:text-white disabled:opacity-30 transition cursor-pointer"
+                title="Redo (Ctrl+Y)"
+              >
+                <Redo2 className="size-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* Theme Selector Popover */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setIsThemeMenuOpen(!isThemeMenuOpen)}
+              className="flex items-center gap-1.5 rounded-full border border-blue-500/30 bg-[#0c1938] px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-blue-200 hover:text-white hover:bg-blue-600/20 transition cursor-pointer"
+              title="Theme Palette"
+            >
+              <Palette className="size-3.5 text-blue-400" />
+              <span className="hidden md:inline">{theme.name}</span>
+            </button>
+
+            {isThemeMenuOpen && (
+              <div className="absolute right-0 top-full mt-2 w-64 rounded-2xl border border-blue-500/30 bg-[#0c1938] p-2 shadow-2xl z-50 animate-in fade-in zoom-in-95">
+                <div className="px-2 py-1 text-[11px] font-bold uppercase tracking-wider text-blue-300">
+                  Select Theme Palette
+                </div>
+                <div className="space-y-1 mt-1 max-h-60 overflow-y-auto pr-1">
+                  {THEMES.map((t) => (
+                    <button
+                      key={t.id}
+                      onClick={() => {
+                        setTheme(t);
+                        setIsThemeMenuOpen(false);
+                        setDirty(true);
+                      }}
+                      className={cn(
+                        "flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-xs transition cursor-pointer",
+                        theme.id === t.id ? "bg-blue-600 text-white font-bold" : "text-blue-200 hover:bg-blue-600/20",
+                      )}
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="size-3.5 rounded-full shadow-xs" style={{ background: t.accent }} />
+                        <span>{t.name}</span>
+                      </div>
+                      <span className="size-4 rounded border border-white/20" style={{ background: t.bg }} />
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* AI Slide Copilot Button */}
           <button
-            onClick={() => setIsShareModalOpen(true)}
-            className="flex items-center gap-1.5 rounded-full border border-blue-500/30 bg-[#0c1938] px-3.5 py-1.5 text-xs font-bold text-blue-200 hover:text-white hover:bg-blue-600/25 transition cursor-pointer"
-            title="Share presentation with friends"
+            type="button"
+            onClick={() => {
+              setIsCopilotOpen((v) => !v);
+              if (isInspectorOpen) setIsInspectorOpen(false);
+            }}
+            className={cn(
+              "flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold transition shadow-sm cursor-pointer",
+              isCopilotOpen
+                ? "bg-gradient-to-r from-indigo-600 to-blue-600 text-white ring-2 ring-blue-400/50"
+                : "bg-[#0c1938] border border-blue-500/40 text-blue-200 hover:text-white hover:bg-blue-600/20",
+            )}
+            title="Chat with AI Slide Copilot"
           >
-            <Share2 className="size-3.5 text-blue-400" />
-            <span className="hidden sm:inline">Share</span>
+            <Sparkles className="size-3.5 text-cyan-300" />
+            <span className="hidden sm:inline">AI Copilot</span>
           </button>
 
-          {/* Preview PPT Presentation */}
+          {/* Present Slideshow */}
           <button
+            type="button"
             onClick={() => setPresent(true)}
-            className="flex items-center gap-1.5 rounded-full bg-gradient-to-r from-blue-600 to-indigo-600 px-4 py-1.5 text-xs font-bold text-white shadow-md shadow-blue-500/25 hover:brightness-110 transition cursor-pointer"
+            className="flex items-center gap-1.5 rounded-full bg-gradient-to-r from-blue-600 to-indigo-600 px-3.5 sm:px-4 py-1.5 text-xs font-bold text-white shadow-md shadow-blue-500/30 hover:brightness-110 active:scale-95 transition cursor-pointer"
+            title="Start Full-Screen Presentation"
           >
             <Play className="size-3.5 fill-current" />
-            <span>Preview PPT</span>
+            <span className="hidden sm:inline">Present</span>
           </button>
 
-          {/* Download PowerPoint */}
+          {/* Export & Download Menu */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setIsExportMenuOpen(!isExportMenuOpen)}
+              className="flex items-center gap-1.5 rounded-full border border-blue-500/30 bg-[#0c1938] px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-blue-200 hover:text-white hover:bg-blue-600/20 transition cursor-pointer"
+              title="Export Deck"
+            >
+              <Download className="size-3.5" />
+              <span className="hidden md:inline">Export</span>
+            </button>
+
+            {isExportMenuOpen && (
+              <div className="absolute right-0 top-full mt-2 w-56 rounded-2xl border border-blue-500/30 bg-[#0c1938] p-1.5 shadow-2xl z-50 animate-in fade-in zoom-in-95">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsExportMenuOpen(false);
+                    downloadPPT();
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-white hover:bg-blue-600/20 transition text-left cursor-pointer"
+                >
+                  <Download className="size-4 text-blue-400" />
+                  <div>
+                    <div className="font-semibold">Download PowerPoint</div>
+                    <div className="text-[10px] text-blue-300/60">Editable native .pptx deck</div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsExportMenuOpen(false);
+                    window.print();
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-white hover:bg-blue-600/20 transition text-left cursor-pointer"
+                >
+                  <FileText className="size-4 text-emerald-400" />
+                  <div>
+                    <div className="font-semibold">Print / Save as PDF</div>
+                    <div className="text-[10px] text-blue-300/60">High quality printable document</div>
+                  </div>
+                </button>
+
+                <div className="my-1 border-t border-blue-500/20" />
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsExportMenuOpen(false);
+                    const jsonStr = JSON.stringify({ id, title, slides }, null, 2);
+                    const blob = new Blob([jsonStr], { type: "application/json" });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement("a");
+                    a.href = url;
+                    a.download = `${title.replace(/\s+/g, "_")}.json`;
+                    a.click();
+                    URL.revokeObjectURL(url);
+                    toast.success("Presentation JSON exported!");
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-white hover:bg-blue-600/20 transition text-left cursor-pointer"
+                >
+                  <Share2 className="size-4 text-cyan-400" />
+                  <div>
+                    <div className="font-semibold">Export JSON Data</div>
+                    <div className="text-[10px] text-blue-300/60">Raw presentation schema</div>
+                  </div>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Share Modal Trigger */}
           <button
-            onClick={downloadPPT}
-            className="flex size-8 items-center justify-center rounded-full bg-[#0c1938] border border-blue-500/30 text-blue-200 hover:text-white hover:bg-blue-600/30 transition cursor-pointer"
-            title="Download PowerPoint (.pptx)"
+            type="button"
+            onClick={() => setIsShareModalOpen(true)}
+            className="flex size-8 items-center justify-center rounded-full border border-blue-500/30 bg-[#0c1938] text-blue-200 hover:text-white hover:bg-blue-600/25 transition cursor-pointer"
+            title="Share Presentation"
           >
-            <Download className="size-3.5" />
+            <Share2 className="size-3.5 text-blue-300" />
           </button>
         </div>
       </header>
 
-      {/* 2. SUBHEADER: TITLE & STATUS BAR */}
-      <div className="flex h-11 shrink-0 items-center justify-between px-4 bg-[#081226]/60 border-b border-blue-500/15">
-        <div className="flex items-center gap-2 max-w-[50%]">
-          <input
-            value={title}
-            disabled={isViewOnly}
-            onChange={(e) => {
-              setTitle(e.target.value);
-              setDirty(true);
-            }}
-            placeholder="Presentation title..."
-            className="truncate border-none bg-transparent font-serif text-sm font-bold text-white outline-none focus:ring-1 focus:ring-blue-400/40 rounded px-1"
-          />
-        </div>
-
-        <div className="flex items-center gap-3 text-xs">
-          {/* Voice Narration Button */}
-          <button
-            onClick={() => {
-              setVoiceOn(!voiceOn);
-              if (!voiceOn) {
-                speakSlide();
-              } else {
-                window.speechSynthesis?.cancel();
-                setSpeaking(false);
-              }
-            }}
-            className={cn(
-              "flex items-center gap-1.5 rounded-full border px-3 py-0.5 text-xs font-semibold transition cursor-pointer",
-              voiceOn
-                ? "border-emerald-400/40 bg-emerald-500/20 text-emerald-300"
-                : "border-blue-500/30 bg-[#0c1938] text-blue-300/70 hover:text-white",
-            )}
-          >
-            <Volume2 className={cn("size-3.5", speaking && "animate-pulse text-emerald-400")} />
-            <span>Voice: {voiceOn ? "ON" : "OFF"}</span>
-          </button>
-
-          <span className="font-mono text-blue-300/70">
-            Slide {currentIdx + 1} of {slides.length}
-          </span>
-        </div>
-      </div>
-
-      {/* 3. MAIN SLIDE CANVAS (Color & Design Matched 100% to Preview) */}
-      <main className="flex min-h-0 flex-1 items-center justify-center p-3 sm:p-6 overflow-hidden">
-        <div
-          onDragOver={(e) => {
-            e.preventDefault();
-            setIsDraggingOver(true);
-          }}
-          onDragLeave={() => setIsDraggingOver(false)}
-          onDrop={handleCanvasDrop}
-          className={cn(
-            "relative aspect-video w-full max-w-3xl overflow-hidden rounded-3xl p-6 sm:p-10 shadow-2xl flex flex-col justify-between transition-all duration-300 border",
-            isDraggingOver ? "ring-4 ring-cyan-400 border-cyan-400" : "border-white/10",
-          )}
-          style={{
-            background: activeBackground,
-            color: activeTextColor,
-            textAlign,
-          }}
+      {/* ============================================================== */}
+      {/* 2. BODY: LEFT SIDEPANEL + MAIN CANVAS + RIGHT COPILOT CHAT */}
+      {/* ============================================================== */}
+      <div className="flex flex-1 min-h-0 overflow-hidden relative">
+        {/* ------------------------------------------------------------ */}
+        {/* LEFT SIDEPANEL: Resizable, Scrollable Slide Thumbnails        */}
+        {/* ------------------------------------------------------------ */}
+        <aside
+          style={{ width: `${sidebarWidth}px` }}
+          className="shrink-0 border-r border-blue-900/40 bg-[#070e20]/95 flex flex-col justify-between overflow-hidden relative"
         >
-          {/* Drag Overlay Notice */}
-          {isDraggingOver && (
-            <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-blue-950/80 backdrop-blur-xs text-white">
-              <Upload className="size-10 text-cyan-400 animate-bounce mb-2" />
-              <p className="text-sm font-bold">Drop image here to place onto this slide</p>
-            </div>
-          )}
-
-          {/* Slide Content: Title, Stats Callout, and Bullets */}
-          <div className="space-y-4">
-            <input
-              value={slide.title ?? ""}
-              disabled={isViewOnly}
-              onChange={(e) => updateCurrentSlide({ title: e.target.value })}
-              className="w-full border-none bg-transparent font-serif font-bold text-xl sm:text-3xl outline-none focus:ring-1 focus:ring-blue-400/30 rounded"
-              placeholder="Slide Title..."
-              style={{ fontSize: titleSize, textAlign, color: activeTextColor }}
-            />
-
-            {/* Big Stat Callout (Trained on Canva & Gemini Stats Slides) */}
-            {slide.stat_number && (
-              <div className="my-2 inline-flex flex-col rounded-2xl bg-white/10 border border-white/20 p-3.5 backdrop-blur-md shadow-lg">
-                <span className="font-sans text-3xl sm:text-5xl font-black text-cyan-300 tracking-tight">
-                  {slide.stat_number}
-                </span>
-                {slide.stat_label && (
-                  <span className="text-xs sm:text-sm font-semibold uppercase tracking-wider text-white/80 mt-1">
-                    {slide.stat_label}
-                  </span>
-                )}
-              </div>
-            )}
-
-            {/* Bullet Points */}
-            <div className="mt-4 space-y-3">
-              {(slide.bullets ?? []).map((b, k) => (
-                <div key={k} className="group flex items-start justify-between gap-2.5">
-                  <div className="flex items-start gap-3 flex-1">
-                    <span
-                      className="mt-1.5 size-2.5 shrink-0 rounded-full shadow-xs"
-                      style={{ background: theme.accent || "#60a5fa" }}
-                    />
-                    <input
-                      value={b}
-                      disabled={isViewOnly}
-                      onChange={(e) => {
-                        const next = [...(slide.bullets ?? [])];
-                        next[k] = e.target.value;
-                        updateCurrentSlide({ bullets: next });
-                      }}
-                      className="w-full border-none bg-transparent text-sm sm:text-base outline-none focus:ring-1 focus:ring-blue-400/20 rounded leading-relaxed"
-                      style={{ fontSize: bodySize, color: activeTextColor }}
-                    />
-                  </div>
-                  {!isViewOnly && (
-                    <button
-                      onClick={() => {
-                        const next = (slide.bullets ?? []).filter((_, idx) => idx !== k);
-                        updateCurrentSlide({ bullets: next });
-                      }}
-                      className="p-1 text-white/40 opacity-0 group-hover:opacity-100 hover:text-red-400 transition cursor-pointer"
-                      title="Remove bullet"
-                    >
-                      <X className="size-3.5" />
-                    </button>
-                  )}
-                </div>
-              ))}
+          {/* Header + Width / Slide Size Adjuster Bar */}
+          <div className="border-b border-blue-900/40 px-3 py-2.5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold uppercase tracking-wider text-blue-300 flex items-center gap-1.5">
+                <LayoutGrid className="size-3.5 text-blue-400" />
+                <span>Slides ({slides.length})</span>
+              </span>
 
               {!isViewOnly && (
                 <button
-                  onClick={() =>
-                    updateCurrentSlide({
-                      bullets: [...(slide.bullets ?? []), "New milestone or key strategy point"],
-                    })
-                  }
-                  className="flex items-center gap-1.5 text-xs font-semibold text-blue-300 hover:text-white pt-1 transition cursor-pointer"
+                  type="button"
+                  onClick={() => setIsNewSlideOpen(true)}
+                  className="flex items-center gap-1 rounded-lg bg-blue-600 px-2 py-1 text-[11px] font-bold text-white hover:bg-blue-500 transition cursor-pointer"
+                  title="Add New Slide with Layout Template"
                 >
-                  <Plus className="size-3" /> Add bullet point
+                  <Plus className="size-3" />
+                  <span>New</span>
                 </button>
               )}
             </div>
+
+            {/* Slide Sidebar Size & Increase Bar */}
+            <div className="flex items-center gap-2 rounded-xl bg-[#0c1938] border border-blue-500/20 px-2.5 py-1.5">
+              <span className="text-[10px] font-semibold text-blue-300/80 shrink-0">Size</span>
+              <input
+                type="range"
+                min={210}
+                max={440}
+                step={4}
+                value={sidebarWidth}
+                onChange={(e) => setSidebarWidth(Number(e.target.value))}
+                className="flex-1 h-1.5 accent-blue-500 cursor-pointer"
+                title="Increase or decrease slide sidebar & preview size"
+              />
+              <span className="font-mono text-[10px] text-blue-200 tabular-nums shrink-0">{sidebarWidth}px</span>
+            </div>
           </div>
 
-          {/* Slide Image Slot with Interactive Sizing Controls: Decrease, Increase, Slider, Presets, Alignment, Fit & AI Edit */}
-          {slide.image_url ? (
-            (() => {
-              const currentScale =
-                slide.image_scale ??
-                (slide.image_size === "small"
-                  ? 35
-                  : slide.image_size === "medium"
-                    ? 60
-                    : slide.image_size === "large"
-                      ? 85
-                      : 100);
-              const currentHeight =
-                slide.image_height ??
-                (slide.image_size === "small"
-                  ? 130
-                  : slide.image_size === "large"
-                    ? 240
-                    : slide.image_size === "full"
-                      ? 290
-                      : 190);
-              const currentFit = slide.image_fit || "cover";
-
-              return (
+          {/* Scrollable Thumbnail List (vertical + horizontal scrollbars enabled) */}
+          <div className="flex-1 overflow-y-auto overflow-x-auto p-2.5 space-y-2.5 slide-sidebar-scroll">
+            {slides.map((s, idx) => (
+              <div
+                key={idx}
+                onClick={() => setCurrentIdx(idx)}
+                className={cn(
+                  "group relative rounded-xl border p-2 text-left transition-all cursor-pointer shadow-xs min-w-[180px]",
+                  idx === currentIdx
+                    ? "border-blue-400 ring-2 ring-blue-500/60 bg-[#0c1938] shadow-md shadow-blue-950"
+                    : "border-blue-900/40 bg-[#060c18] hover:border-blue-500/40 hover:bg-[#0c1938]/40",
+                )}
+              >
+                {/* 16:9 Mini Canvas Preview */}
                 <div
-                  className={cn(
-                    "relative mt-3 overflow-hidden rounded-2xl border border-white/20 shadow-xl group/img transition-all",
-                    slide.image_align === "left" && "mr-auto",
-                    slide.image_align === "center" && "mx-auto",
-                    (!slide.image_align || slide.image_align === "right") && "ml-auto",
-                  )}
-                  style={{
-                    width: `${currentScale}%`,
-                    maxWidth: "100%",
-                    height: `${currentHeight}px`,
-                  }}
+                  className="relative aspect-video w-full rounded-lg overflow-hidden border border-white/10 p-2 flex flex-col justify-between"
+                  style={{ background: theme.bg, color: theme.fg }}
                 >
-                  <img
-                    src={slide.image_url}
-                    alt=""
-                    className={cn(
-                      "h-full w-full",
-                      currentFit === "contain" ? "object-contain bg-black/40" : "object-cover",
-                    )}
-                  />
-
-                  {/* Corner Interactive Resize Handles */}
-                  {!isViewOnly && (
-                    <>
-                      <button
-                        type="button"
-                        title="Decrease size (-5%)"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          updateCurrentSlide({ image_scale: Math.max(15, currentScale - 5) });
-                        }}
-                        className="absolute top-2 left-2 size-3.5 rounded-full bg-cyan-400 border-2 border-white shadow-lg opacity-0 group-hover/img:opacity-100 hover:scale-125 transition cursor-nwse-resize z-20"
-                      />
-                      <button
-                        type="button"
-                        title="Increase size (+5%)"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          updateCurrentSlide({ image_scale: Math.min(100, currentScale + 5) });
-                        }}
-                        className="absolute top-2 right-2 size-3.5 rounded-full bg-cyan-400 border-2 border-white shadow-lg opacity-0 group-hover/img:opacity-100 hover:scale-125 transition cursor-nesw-resize z-20"
-                      />
-                      <button
-                        type="button"
-                        title="Decrease size (-5%)"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          updateCurrentSlide({ image_scale: Math.max(15, currentScale - 5) });
-                        }}
-                        className="absolute bottom-2 left-2 size-3.5 rounded-full bg-cyan-400 border-2 border-white shadow-lg opacity-0 group-hover/img:opacity-100 hover:scale-125 transition cursor-nesw-resize z-20"
-                      />
-                      <button
-                        type="button"
-                        title="Increase size (+5%)"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          updateCurrentSlide({ image_scale: Math.min(100, currentScale + 5) });
-                        }}
-                        className="absolute bottom-2 right-2 size-3.5 rounded-full bg-cyan-400 border-2 border-white shadow-lg opacity-0 group-hover/img:opacity-100 hover:scale-125 transition cursor-nwse-resize z-20"
-                      />
-                    </>
+                  {s.image_url && (
+                    <img
+                      src={s.image_url}
+                      alt=""
+                      className="absolute inset-0 size-full object-cover opacity-30 pointer-events-none"
+                    />
                   )}
+                  <div className="relative z-10 font-bold truncate text-xs leading-tight">{s.title || "Slide"}</div>
+                  {s.stat_number && (
+                    <div className="relative z-10 text-sm font-black text-cyan-300 tabular-nums">{s.stat_number}</div>
+                  )}
+                  <div className="relative z-10 flex items-center justify-between text-[9px] text-white/75">
+                    <span className="capitalize">{s.slide_layout || "standard"}</span>
+                    <span>{(s.bullets || []).length} pts</span>
+                  </div>
+                </div>
+
+                {/* Footer bar: slide number & quick buttons */}
+                <div className="mt-1.5 flex items-center justify-between text-[11px]">
+                  <span className="font-mono text-xs font-bold text-blue-400 tabular-nums">#{idx + 1}</span>
 
                   {!isViewOnly && (
-                    <div className="absolute inset-x-2 top-2 flex flex-wrap items-center justify-between gap-1.5 opacity-90 group-hover/img:opacity-100 transition-opacity bg-black/90 backdrop-blur-md rounded-xl px-2.5 py-1.5 shadow-2xl z-10 border border-white/15">
-                      {/* Interactive Size Decreasing / Increasing Controls */}
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-blue-200">
-                          Size:
-                        </span>
-
-                        {/* Decrease Size Button */}
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            updateCurrentSlide({
-                              image_scale: Math.max(20, currentScale - 10),
-                            });
-                          }}
-                          className="flex size-5 items-center justify-center rounded-md bg-white/10 hover:bg-white/25 text-white transition cursor-pointer"
-                          title="Decrease image size (-10%)"
-                        >
-                          <Minus className="size-3" />
-                        </button>
-
-                        {/* Percentage Slider */}
-                        <input
-                          type="range"
-                          min="20"
-                          max="100"
-                          step="5"
-                          value={currentScale}
-                          onClick={(e) => e.stopPropagation()}
-                          onChange={(e) => {
-                            e.stopPropagation();
-                            updateCurrentSlide({
-                              image_scale: Number(e.target.value),
-                            });
-                          }}
-                          className="w-14 sm:w-20 h-1.5 accent-cyan-400 bg-white/20 rounded cursor-pointer"
-                          title={`Current size: ${currentScale}%`}
-                        />
-
-                        {/* Increase Size Button */}
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            updateCurrentSlide({
-                              image_scale: Math.min(100, currentScale + 10),
-                            });
-                          }}
-                          className="flex size-5 items-center justify-center rounded-md bg-white/10 hover:bg-white/25 text-white transition cursor-pointer"
-                          title="Increase image size (+10%)"
-                        >
-                          <Plus className="size-3" />
-                        </button>
-
-                        <span className="font-mono text-[10px] font-bold text-cyan-300 w-7 text-right">
-                          {currentScale}%
-                        </span>
-                      </div>
-
-                      {/* Quick Presets & Fit Toggle */}
-                      <div className="flex items-center gap-1">
-                        {[
-                          { label: "25%", val: 25 },
-                          { label: "50%", val: 50 },
-                          { label: "75%", val: 75 },
-                          { label: "100%", val: 100 },
-                        ].map((preset) => (
-                          <button
-                            key={preset.val}
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              updateCurrentSlide({ image_scale: preset.val });
-                            }}
-                            className={cn(
-                              "px-1.5 py-0.5 text-[9px] font-bold rounded transition cursor-pointer",
-                              currentScale === preset.val
-                                ? "bg-cyan-500 text-black font-extrabold"
-                                : "bg-white/10 text-white/70 hover:bg-white/20",
-                            )}
-                          >
-                            {preset.label}
-                          </button>
-                        ))}
-
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            updateCurrentSlide({
-                              image_fit: currentFit === "cover" ? "contain" : "cover",
-                            });
-                          }}
-                          className="px-1.5 py-0.5 text-[9px] font-bold rounded bg-white/10 text-white/80 hover:bg-white/20 transition cursor-pointer"
-                          title={`Toggle object fit (Currently: ${currentFit})`}
-                        >
-                          {currentFit === "cover" ? "Crop" : "Fit"}
-                        </button>
-                      </div>
-
-                      {/* Alignment, Open-GenAI Edit, & Delete */}
-                      <div className="flex items-center gap-1">
-                        {(["left", "center", "right"] as const).map((al) => (
-                          <button
-                            key={al}
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              updateCurrentSlide({ image_align: al });
-                            }}
-                            className={cn(
-                              "px-1.5 py-0.5 text-[9px] font-bold rounded uppercase transition cursor-pointer",
-                              (slide.image_align === al || (!slide.image_align && al === "center"))
-                                ? "bg-blue-600 text-white"
-                                : "bg-white/10 text-white/70 hover:bg-white/20",
-                            )}
-                            title={`Align ${al}`}
-                          >
-                            {al[0]}
-                          </button>
-                        ))}
-
-                        {/* Size & Fit Drawer Trigger */}
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setActiveTool("image");
-                            setImgStudioTab("size");
-                          }}
-                          className="flex items-center gap-1 rounded bg-gradient-to-r from-blue-600 to-indigo-600 px-1.5 py-0.5 text-[9px] font-bold text-white hover:brightness-110 transition cursor-pointer shadow-xs"
-                          title="Open sizing and position controls"
-                        >
-                          <Sliders className="size-2.5" />
-                          <span>Size & Fit</span>
-                        </button>
-
-                        {/* Delete button */}
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            updateCurrentSlide({ image_url: undefined });
-                          }}
-                          className="flex size-5 items-center justify-center rounded bg-red-600/80 text-white hover:bg-red-600 transition cursor-pointer"
-                          title="Remove image from this slide"
-                        >
-                          <Trash2 className="size-3" />
-                        </button>
-                      </div>
+                    <div className="flex items-center gap-0.5 opacity-80 group-hover:opacity-100 transition-opacity">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setCurrentIdx(idx);
+                          setIsInspectorOpen(true);
+                        }}
+                        className="p-1 text-cyan-300 hover:text-white cursor-pointer"
+                        title="Edit this slide"
+                      >
+                        <Pencil className="size-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          moveSlide(idx, "up");
+                        }}
+                        disabled={idx === 0}
+                        className="p-1 text-blue-300 hover:text-white disabled:opacity-20 cursor-pointer"
+                        title="Move Up"
+                      >
+                        <ChevronUp className="size-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          moveSlide(idx, "down");
+                        }}
+                        disabled={idx === slides.length - 1}
+                        className="p-1 text-blue-300 hover:text-white disabled:opacity-20 cursor-pointer"
+                        title="Move Down"
+                      >
+                        <ChevronDown className="size-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          duplicateSlide(idx);
+                        }}
+                        className="p-1 text-blue-300 hover:text-white cursor-pointer"
+                        title="Duplicate"
+                      >
+                        <Copy className="size-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          removeSlide(idx);
+                        }}
+                        className="p-1 text-red-400 hover:text-red-300 cursor-pointer"
+                        title="Delete"
+                      >
+                        <Trash2 className="size-3" />
+                      </button>
                     </div>
                   )}
                 </div>
-              );
-            })()
-          ) : (
-            !isViewOnly && (
-              <div
-                onClick={() => setActiveTool("image")}
-                className="mt-2 flex items-center justify-between rounded-xl border border-dashed border-white/20 bg-white/5 px-4 py-2 text-xs text-white/70 hover:border-cyan-400 hover:text-white transition cursor-pointer"
-              >
-                <div className="flex items-center gap-2">
-                  <ImageIcon className="size-4 text-cyan-400" />
-                  <span>Drop your image here or click to open Image & Upload Studio</span>
-                </div>
-                <span className="font-semibold text-cyan-300 text-[11px]">+ Add Image</span>
               </div>
-            )
-          )}
-        </div>
-      </main>
-
-      {/* 4. TOOL DRAWER PANEL */}
-      {activeTool && !isViewOnly && (
-        <div className="shrink-0 border-t border-blue-500/25 bg-[#081226] p-4 shadow-2xl animate-in slide-in-from-bottom-2">
-          <div className="mx-auto flex max-w-3xl items-center justify-between pb-2 border-b border-blue-500/20">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-blue-300 flex items-center gap-2">
-              {activeTool === "slides" && "Slide Manager & Auto-Illustrate"}
-              {activeTool === "text" && "Edit Text & Typography Styles"}
-              {activeTool === "image" && "Image & Upload Studio (Drag & Drop Supported)"}
-              {activeTool === "voice" && "AI Voice Narration & TTS"}
-              {activeTool === "shapes" && "Shapes & User Assets"}
-              {activeTool === "theme" && "Theme Palettes & Slide Colors"}
-            </h3>
-            <button
-              onClick={() => setActiveTool(null)}
-              className="rounded-full p-1 text-blue-300 hover:bg-blue-600/20 hover:text-white transition cursor-pointer"
-            >
-              <X className="size-4" />
-            </button>
+            ))}
           </div>
 
-          <div className="mx-auto max-w-3xl pt-3">
-            {/* Tool 1: Slides */}
-            {activeTool === "slides" && (
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  onClick={() => addSlide()}
-                  className="flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-blue-500 transition cursor-pointer"
-                >
-                  <Plus className="size-3.5" /> Add slide
-                </button>
-                <button
-                  onClick={duplicateSlide}
-                  className="flex items-center gap-1.5 rounded-xl border border-blue-500/30 bg-[#0c1938] px-3.5 py-1.5 text-xs font-semibold text-blue-200 hover:text-white transition cursor-pointer"
-                >
-                  <Copy className="size-3.5" /> Duplicate
-                </button>
-                <button
-                  onClick={removeSlide}
-                  className="flex items-center gap-1.5 rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-1.5 text-xs font-semibold text-red-300 hover:bg-red-500/20 transition cursor-pointer"
-                >
-                  <Trash2 className="size-3.5" /> Delete slide
-                </button>
+          {/* Bottom SidePanel Actions */}
+          {!isViewOnly && (
+            <div className="p-3 border-t border-blue-900/40 bg-[#060c18]">
+              <button
+                type="button"
+                onClick={() => setIsNewSlideOpen(true)}
+                className="w-full flex items-center justify-center gap-2 rounded-xl border border-dashed border-blue-500/40 bg-blue-500/10 py-2 text-xs font-bold text-blue-200 hover:text-white hover:bg-blue-600/20 transition cursor-pointer"
+              >
+                <Plus className="size-3.5" />
+                <span>Add Slide Layout</span>
+              </button>
+            </div>
+          )}
+
+          {/* Drag-to-resize Bar along right edge of slide sidebar */}
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize slide panel"
+            onPointerDown={() => setIsResizingSidebar(true)}
+            className={cn(
+              "absolute top-0 right-0 bottom-0 w-1.5 cursor-col-resize z-30 transition-colors",
+              isResizingSidebar ? "bg-blue-400" : "hover:bg-blue-500/70 bg-transparent",
+            )}
+            title="Drag to resize slide sidebar"
+          />
+        </aside>
+
+        {/* ------------------------------------------------------------ */}
+        {/* CENTER STAGE: Canvas, Floating Action Bar & Slide Elements   */}
+        {/* ------------------------------------------------------------ */}
+        <main className="flex-1 flex flex-col min-w-0 overflow-y-auto bg-[#040814] p-3 sm:p-6 items-center justify-center relative">
+          {/* Floating Action Bar (Docked above Slide Canvas) */}
+          {!isViewOnly && (
+            <div className="mb-3.5 flex flex-wrap items-center justify-center gap-1.5 rounded-full border border-blue-500/30 bg-[#081226]/95 px-3 py-1.5 shadow-xl backdrop-blur-md z-20">
+              {/* Open Full Edit Inspector */}
+              <button
+                type="button"
+                onClick={() => {
+                  setIsInspectorOpen(true);
+                  setInspectorTab("content");
+                  if (isCopilotOpen) setIsCopilotOpen(false);
+                }}
+                className="flex items-center gap-1 rounded-full bg-blue-600/25 border border-blue-400/40 px-2.5 py-1 text-xs font-bold text-white hover:bg-blue-600/40 transition cursor-pointer"
+                title="Open Slide Content & Media Editor"
+              >
+                <Pencil className="size-3 text-cyan-300" />
+                <span>Edit</span>
+              </button>
+
+              {/* Insert Text */}
+              <button
+                type="button"
+                onClick={() => {
+                  updateCurrentSlide({
+                    bullets: [...(slide.bullets || []), "New strategic objective or takeaway point"],
+                  });
+                  toast.success("Added new bullet point to slide!");
+                }}
+                className="flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold text-blue-200 hover:bg-blue-600/20 hover:text-white transition cursor-pointer"
+                title="Insert Bullet Point"
+              >
+                <TypeIcon className="size-3.5 text-blue-400" />
+                <span>+ Text</span>
+              </button>
+
+              {/* Insert Image */}
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold text-blue-200 hover:bg-blue-600/20 hover:text-white transition cursor-pointer"
+                title="Upload Image from Disk"
+              >
+                <Upload className="size-3.5 text-emerald-400" />
+                <span>Upload Img</span>
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) handleUploadImage(f);
+                }}
+              />
+
+              {/* Generate or Edit AI Visual */}
+              <button
+                type="button"
+                onClick={() => {
+                  setAiImageMode(slide.image_url ? "edit" : "generate");
+                  setAiImagePrompt(
+                    slide.image_url
+                      ? ""
+                      : `${slide.title}. Clean atmospheric editorial presentation illustration, 16:9, no embedded text`,
+                  );
+                  setIsAiImageModalOpen(true);
+                }}
+                className="flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold text-cyan-300 hover:bg-cyan-500/20 hover:text-white transition cursor-pointer"
+                title={slide.image_url ? "Generate or Edit Slide Visual with AI" : "Generate Visual with AI"}
+              >
+                <Wand2 className="size-3.5 text-cyan-400" />
+                <span>{slide.image_url ? "Edit/New Img" : "AI Visual"}</span>
+              </button>
+
+              <div className="h-4 w-px bg-blue-500/25 mx-1" />
+
+              {/* Text Align Controls */}
+              <div className="flex items-center gap-0.5">
+                {(
+                  [
+                    { id: "left", icon: AlignLeft },
+                    { id: "center", icon: AlignCenter },
+                    { id: "right", icon: AlignRight },
+                  ] as const
+                ).map((a) => {
+                  const Icon = a.icon;
+                  return (
+                    <button
+                      key={a.id}
+                      type="button"
+                      onClick={() => setTextAlign(a.id)}
+                      className={cn(
+                        "rounded-full p-1 transition cursor-pointer",
+                        textAlign === a.id ? "bg-blue-600 text-white" : "text-blue-300/70 hover:text-white",
+                      )}
+                      title={`Align ${a.id}`}
+                    >
+                      <Icon className="size-3" />
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="h-4 w-px bg-blue-500/25 mx-1" />
+
+              {/* Layout Switcher Selector */}
+              <div className="flex items-center gap-1 text-xs">
+                <span className="text-[10px] font-semibold uppercase text-blue-300/70 mr-1">Layout:</span>
+                {(["hero", "split", "cards", "timeline", "stats", "comparison", "quote", "standard"] as const).map(
+                  (lay) => (
+                    <button
+                      key={lay}
+                      type="button"
+                      onClick={() => {
+                        updateCurrentSlide({ slide_layout: lay });
+                        toast.success(`Switched slide layout to ${lay}!`);
+                      }}
+                      className={cn(
+                        "rounded-full px-2 py-0.5 text-[10px] font-bold uppercase transition cursor-pointer",
+                        (slide.slide_layout === lay || (!slide.slide_layout && lay === "standard"))
+                          ? "bg-blue-600 text-white shadow-xs"
+                          : "text-blue-300/70 hover:bg-blue-600/15 hover:text-white",
+                      )}
+                    >
+                      {lay}
+                    </button>
+                  ),
+                )}
+              </div>
+
+              <div className="h-4 w-px bg-blue-500/25 mx-1" />
+
+              {/* Voice narration preview */}
+              <button
+                type="button"
+                onClick={speakSlide}
+                className={cn(
+                  "flex items-center gap-1 rounded-full px-2 py-1 text-xs font-semibold transition cursor-pointer",
+                  speaking ? "bg-emerald-600 text-white" : "text-emerald-300 hover:bg-emerald-600/20",
+                )}
+                title="Play Audio Narration"
+              >
+                <Volume2 className="size-3.5" />
+                <span>{speaking ? "Speaking…" : "Narrate"}</span>
+              </button>
+            </div>
+          )}
+
+          {/* ---------------------------------------------------------- */}
+          {/* 16:9 PRESENTATION SLIDE CANVAS (1280x720 Geometry)         */}
+          {/* ---------------------------------------------------------- */}
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setIsDraggingOver(true);
+            }}
+            onDragLeave={() => setIsDraggingOver(false)}
+            onDrop={async (e) => {
+              e.preventDefault();
+              setIsDraggingOver(false);
+              const files = Array.from(e.dataTransfer.files);
+              const imgFile = files.find((f) => f.type.startsWith("image/"));
+              if (imgFile) handleUploadImage(imgFile);
+            }}
+            className={cn(
+              "relative aspect-video w-full max-w-4xl rounded-3xl p-6 sm:p-10 shadow-2xl flex flex-col justify-between transition-all duration-200 border overflow-hidden",
+              isDraggingOver ? "ring-4 ring-cyan-400 border-cyan-400" : "border-white/10",
+            )}
+            style={{
+              background: theme.bg,
+              color: theme.fg,
+              textAlign,
+            }}
+          >
+            {/* Drag & Drop Overlay */}
+            {isDraggingOver && (
+              <div className="absolute inset-0 z-40 flex flex-col items-center justify-center bg-blue-950/85 backdrop-blur-xs text-white">
+                <Upload className="size-10 text-cyan-400 animate-bounce mb-2" />
+                <p className="text-sm font-bold">Drop image here to place onto this slide</p>
               </div>
             )}
 
-            {/* Tool 2: Text */}
-            {activeTool === "text" && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="space-y-3">
-                  <div>
-                    <label className="text-xs font-semibold text-blue-200 block mb-1">
-                      Title Font Size: {titleSize}px
-                    </label>
-                    <input
-                      type="range"
-                      min={20}
-                      max={48}
-                      value={titleSize}
-                      onChange={(e) => setTitleSize(Number(e.target.value))}
-                      className="w-full accent-blue-500"
-                    />
+            {/* Background subtle visual watermark if image exists in Hero layout */}
+            {slide.slide_layout === "hero" && slide.image_url && (
+              <img
+                src={slide.image_url}
+                alt=""
+                className="absolute inset-0 size-full object-cover opacity-20 pointer-events-none"
+              />
+            )}
+
+            {/* TOP HEADER OF SLIDE: Title & Subtitle Inline Editable */}
+            <div className="relative z-10 space-y-2">
+              <input
+                value={slide.title || ""}
+                disabled={isViewOnly}
+                onChange={(e) => updateCurrentSlide({ title: e.target.value })}
+                placeholder="Slide Title..."
+                className={cn(
+                  "w-full border-none bg-transparent font-serif font-black outline-none focus:ring-1 focus:ring-blue-400/40 rounded px-1 transition",
+                  slide.slide_layout === "hero" ? "text-3xl sm:text-5xl text-center" : "text-xl sm:text-3xl",
+                )}
+                style={{ color: theme.fg }}
+              />
+
+              {/* Subtitle */}
+              {(slide.subtitle !== undefined || slide.slide_layout === "hero") && (
+                <input
+                  value={slide.subtitle || ""}
+                  disabled={isViewOnly}
+                  onChange={(e) => updateCurrentSlide({ subtitle: e.target.value })}
+                  placeholder="Subtitle or strategic context..."
+                  className={cn(
+                    "w-full border-none bg-transparent font-sans text-sm sm:text-base outline-none focus:ring-1 focus:ring-blue-400/40 rounded px-1 text-blue-200/90",
+                    slide.slide_layout === "hero" && "text-center",
+                  )}
+                />
+              )}
+            </div>
+
+            {/* DYNAMIC CONTENT AREA BASED ON PRESENTON LAYOUT */}
+            <div className="relative z-10 my-auto py-3">
+              {/* Layout 1: STATS (Big KPI Counter) */}
+              {slide.slide_layout === "stats" && (
+                <div className="my-2 flex flex-col items-center justify-center text-center space-y-2">
+                  <input
+                    value={slide.stat_number || "85%"}
+                    disabled={isViewOnly}
+                    onChange={(e) => updateCurrentSlide({ stat_number: e.target.value })}
+                    className="w-full text-center border-none bg-transparent font-sans text-5xl sm:text-7xl font-black text-cyan-300 outline-none focus:ring-1 focus:ring-cyan-400/40 rounded tracking-tight"
+                  />
+                  <input
+                    value={slide.stat_label || "Growth & Operational Impact"}
+                    disabled={isViewOnly}
+                    onChange={(e) => updateCurrentSlide({ stat_label: e.target.value })}
+                    className="w-full text-center border-none bg-transparent font-sans text-xs sm:text-sm font-bold uppercase tracking-wider text-white/90 outline-none focus:ring-1 focus:ring-blue-400/40 rounded"
+                  />
+                </div>
+              )}
+
+              {/* Layout 2: CARDS (Three-Pillar Glass Cards) */}
+              {slide.slide_layout === "cards" ? (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  {(slide.bullets || []).slice(0, 3).map((bullet, bIdx) => (
+                    <div
+                      key={bIdx}
+                      className="rounded-2xl p-4 shadow-lg backdrop-blur-md border border-white/15 space-y-2 flex flex-col justify-between"
+                      style={{ background: theme.cardBg }}
+                    >
+                      <div className="size-7 rounded-xl bg-blue-500/20 flex items-center justify-center font-bold text-xs text-blue-300">
+                        0{bIdx + 1}
+                      </div>
+                      <textarea
+                        value={bullet}
+                        disabled={isViewOnly}
+                        rows={3}
+                        onChange={(e) => {
+                          const next = [...(slide.bullets || [])];
+                          next[bIdx] = e.target.value;
+                          updateCurrentSlide({ bullets: next });
+                        }}
+                        className="w-full resize-none border-none bg-transparent text-xs sm:text-sm leading-relaxed text-white outline-none focus:ring-1 focus:ring-blue-400/40 rounded"
+                      />
+                    </div>
+                  ))}
+                </div>
+              ) : slide.slide_layout === "timeline" ? (
+                /* Layout 3: TIMELINE / ROADMAP (Fully Inline Editable) */
+                <div className="space-y-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 relative">
+                    {(slide.timeline_steps && slide.timeline_steps.length > 0
+                      ? slide.timeline_steps
+                      : [
+                          { date: "Phase 1", label: "Kickoff", text: slide.bullets?.[0] || "Architecture & Discovery" },
+                          { date: "Phase 2", label: "Delivery", text: slide.bullets?.[1] || "Core Implementation" },
+                          { date: "Phase 3", label: "Scale", text: slide.bullets?.[2] || "Enterprise Deployment" },
+                        ]
+                    ).map((step, tIdx, arr) => (
+                      <div
+                        key={tIdx}
+                        className="rounded-2xl p-3.5 border border-blue-400/30 backdrop-blur-md shadow-lg space-y-1.5 relative group"
+                        style={{ background: theme.cardBg }}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <input
+                            value={step.date || `Q${tIdx + 1}`}
+                            disabled={isViewOnly}
+                            onChange={(e) => {
+                              const next = arr.map((item, i) => (i === tIdx ? { ...item, date: e.target.value } : item));
+                              updateCurrentSlide({ timeline_steps: next });
+                            }}
+                            className="w-24 rounded-full bg-blue-500/25 px-2.5 py-0.5 text-[10px] font-bold text-cyan-300 outline-none focus:ring-1 focus:ring-cyan-400/50"
+                          />
+                          {!isViewOnly && arr.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const next = arr.filter((_, i) => i !== tIdx);
+                                updateCurrentSlide({ timeline_steps: next });
+                              }}
+                              className="opacity-0 group-hover:opacity-100 text-red-400 hover:text-red-300 p-0.5 cursor-pointer transition"
+                              title="Remove milestone"
+                            >
+                              <X className="size-3" />
+                            </button>
+                          )}
+                        </div>
+                        <input
+                          value={step.label}
+                          disabled={isViewOnly}
+                          onChange={(e) => {
+                            const next = arr.map((item, i) => (i === tIdx ? { ...item, label: e.target.value } : item));
+                            updateCurrentSlide({ timeline_steps: next });
+                          }}
+                          className="w-full bg-transparent text-xs font-bold text-white outline-none focus:ring-1 focus:ring-blue-400/40 rounded px-0.5"
+                          placeholder="Milestone title"
+                        />
+                        <textarea
+                          value={step.text}
+                          disabled={isViewOnly}
+                          rows={2}
+                          onChange={(e) => {
+                            const next = arr.map((item, i) => (i === tIdx ? { ...item, text: e.target.value } : item));
+                            updateCurrentSlide({ timeline_steps: next });
+                          }}
+                          className="w-full resize-none bg-transparent text-[11px] text-blue-200/85 leading-relaxed outline-none focus:ring-1 focus:ring-blue-400/40 rounded px-0.5"
+                          placeholder="Milestone details..."
+                        />
+                      </div>
+                    ))}
                   </div>
-                  <div>
-                    <label className="text-xs font-semibold text-blue-200 block mb-1">
-                      Body Font Size: {bodySize}px
-                    </label>
+                  {!isViewOnly && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const base = slide.timeline_steps && slide.timeline_steps.length > 0
+                          ? slide.timeline_steps
+                          : [
+                              { date: "Phase 1", label: "Kickoff", text: slide.bullets?.[0] || "Architecture & Discovery" },
+                              { date: "Phase 2", label: "Delivery", text: slide.bullets?.[1] || "Core Implementation" },
+                              { date: "Phase 3", label: "Scale", text: slide.bullets?.[2] || "Enterprise Deployment" },
+                            ];
+                        updateCurrentSlide({
+                          timeline_steps: [...base, { date: `Phase ${base.length + 1}`, label: "Next Milestone", text: "Key deliverable" }],
+                        });
+                      }}
+                      className="text-[11px] font-semibold text-cyan-300 hover:text-white flex items-center gap-1 cursor-pointer"
+                    >
+                      <Plus className="size-3" /> Add Milestone
+                    </button>
+                  )}
+                </div>
+              ) : slide.slide_layout === "comparison" ? (
+                /* Layout 4: COMPARISON MATRIX (Fully Inline Editable) */
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {(slide.comparison_columns && slide.comparison_columns.length > 0
+                    ? slide.comparison_columns
+                    : [
+                        { title: "Standard Workflow", points: ["Static documents", "Slow revisions", "Manual errors"] },
+                        { title: "My AI Studio", points: ["AI Generation in seconds", "Visual slide canvas", "Instant PPTX & PDF"], accent: "#38bdf8" },
+                      ]
+                  ).map((col, cIdx, colsArr) => (
+                    <div
+                      key={cIdx}
+                      className={cn(
+                        "rounded-2xl p-4 border backdrop-blur-md shadow-lg space-y-2",
+                        col.accent ? "border-cyan-400/50 bg-cyan-950/30" : "border-white/15",
+                      )}
+                      style={{ background: theme.cardBg }}
+                    >
+                      <div className="flex items-center justify-between border-b border-white/10 pb-1.5 gap-2">
+                        <input
+                          value={col.title}
+                          disabled={isViewOnly}
+                          onChange={(e) => {
+                            const next = colsArr.map((item, i) => (i === cIdx ? { ...item, title: e.target.value } : item));
+                            updateCurrentSlide({ comparison_columns: next });
+                          }}
+                          className="w-full bg-transparent text-sm font-bold text-white outline-none focus:ring-1 focus:ring-blue-400/40 rounded px-0.5"
+                        />
+                        {col.accent && <CheckCircle className="size-4 text-cyan-400 shrink-0" />}
+                      </div>
+                      <ul className="space-y-1.5 text-xs text-blue-200/90">
+                        {col.points.map((pt, pIdx) => (
+                          <li key={pIdx} className="group/pt flex items-center gap-2">
+                            <span className="size-1.5 rounded-full bg-cyan-400 shrink-0" />
+                            <input
+                              value={pt}
+                              disabled={isViewOnly}
+                              onChange={(e) => {
+                                const next = colsArr.map((item, i) =>
+                                  i === cIdx
+                                    ? { ...item, points: item.points.map((p, j) => (j === pIdx ? e.target.value : p)) }
+                                    : item,
+                                );
+                                updateCurrentSlide({ comparison_columns: next });
+                              }}
+                              className="w-full bg-transparent text-xs text-blue-100 outline-none focus:ring-1 focus:ring-blue-400/40 rounded px-0.5"
+                            />
+                            {!isViewOnly && col.points.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const next = colsArr.map((item, i) =>
+                                    i === cIdx ? { ...item, points: item.points.filter((_, j) => j !== pIdx) } : item,
+                                  );
+                                  updateCurrentSlide({ comparison_columns: next });
+                                }}
+                                className="opacity-0 group-hover/pt:opacity-100 text-red-400 hover:text-red-300 cursor-pointer"
+                              >
+                                <X className="size-3" />
+                              </button>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                      {!isViewOnly && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = colsArr.map((item, i) =>
+                              i === cIdx ? { ...item, points: [...item.points, "New comparison point"] } : item,
+                            );
+                            updateCurrentSlide({ comparison_columns: next });
+                          }}
+                          className="text-[11px] font-semibold text-blue-300 hover:text-white flex items-center gap-1 cursor-pointer pt-1"
+                        >
+                          <Plus className="size-3" /> Add Point
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : slide.slide_layout === "quote" ? (
+                /* Layout 5: QUOTE / TESTIMONIAL */
+                <div className="my-auto text-center space-y-3 px-4">
+                  <Quote className="size-8 text-cyan-400 mx-auto opacity-70" />
+                  <textarea
+                    value={slide.bullets?.[0] || "“Elevating ideas through intuitive design and intelligence.”"}
+                    disabled={isViewOnly}
+                    rows={2}
+                    onChange={(e) => updateCurrentSlide({ bullets: [e.target.value] })}
+                    className="w-full text-center border-none bg-transparent font-serif italic text-base sm:text-xl text-white outline-none focus:ring-1 focus:ring-cyan-400/40 rounded leading-relaxed resize-none"
+                  />
+                  <div className="space-y-1">
                     <input
-                      type="range"
-                      min={12}
-                      max={22}
-                      value={bodySize}
-                      onChange={(e) => setBodySize(Number(e.target.value))}
-                      className="w-full accent-blue-500"
+                      value={slide.quote_author || "Executive Committee"}
+                      disabled={isViewOnly}
+                      onChange={(e) => updateCurrentSlide({ quote_author: e.target.value })}
+                      placeholder="Author..."
+                      className="w-full border-none bg-transparent text-center text-xs font-bold text-cyan-300 outline-none"
+                    />
+                    <input
+                      value={slide.quote_role || ""}
+                      disabled={isViewOnly}
+                      onChange={(e) => updateCurrentSlide({ quote_role: e.target.value })}
+                      placeholder="Role / Organization (optional)..."
+                      className="w-full border-none bg-transparent text-center text-[11px] text-blue-200/70 outline-none"
                     />
                   </div>
                 </div>
+              ) : (
+                /* Layout 6 & 7: STANDARD / SPLIT BULLETS & MEDIA */
+                <div className={cn("grid gap-4 items-center", slide.image_url ? "grid-cols-1 md:grid-cols-2" : "grid-cols-1")}>
+                  {/* Bullets */}
+                  <div className="space-y-2.5">
+                    {(slide.bullets || []).map((b, bIdx) => (
+                      <div key={bIdx} className="group flex items-start gap-2.5">
+                        <span
+                          className="size-2 rounded-full mt-2 shrink-0 shadow-xs"
+                          style={{ background: theme.accent }}
+                        />
+                        <textarea
+                          value={b}
+                          disabled={isViewOnly}
+                          rows={2}
+                          onChange={(e) => {
+                            const next = [...(slide.bullets || [])];
+                            next[bIdx] = e.target.value;
+                            updateCurrentSlide({ bullets: next });
+                          }}
+                          className="w-full resize-none border-none bg-transparent text-xs sm:text-sm text-white outline-none focus:ring-1 focus:ring-blue-400/30 rounded leading-relaxed"
+                        />
+                        {!isViewOnly && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next = (slide.bullets || []).filter((_, i) => i !== bIdx);
+                              updateCurrentSlide({ bullets: next });
+                            }}
+                            className="p-1 text-white/30 hover:text-red-400 opacity-0 group-hover:opacity-100 transition cursor-pointer"
+                            title="Remove bullet"
+                          >
+                            <X className="size-3" />
+                          </button>
+                        )}
+                      </div>
+                    ))}
 
-                <div className="space-y-3">
-                  <div>
-                    <label className="text-xs font-semibold text-blue-200 block mb-1">
-                      Alignment:
-                    </label>
-                    <div className="flex items-center gap-1.5">
-                      {(["left", "center", "right"] as const).map((a) => (
-                        <button
-                          key={a}
-                          onClick={() => setTextAlign(a)}
-                          className={cn(
-                            "rounded-xl px-3 py-1.5 text-xs font-semibold capitalize transition cursor-pointer",
-                            textAlign === a
-                              ? "bg-blue-600 text-white shadow-xs"
-                              : "bg-[#0c1938] text-blue-300 border border-blue-500/30",
-                          )}
-                        >
-                          {a}
-                        </button>
-                      ))}
-                    </div>
+                    {!isViewOnly && (
+                      <button
+                        type="button"
+                        onClick={() => updateCurrentSlide({ bullets: [...(slide.bullets || []), "Key strategic takeaway point"] })}
+                        className="flex items-center gap-1.5 text-xs font-semibold text-blue-300 hover:text-white pt-1 transition cursor-pointer"
+                      >
+                        <Plus className="size-3" /> Add bullet point
+                      </button>
+                    )}
                   </div>
+
+                  {/* Media / Image Box with Scale, Align & AI Edit Overlay */}
+                  {slide.image_url && (
+                    <div
+                      className={cn(
+                        "flex w-full",
+                        slide.image_align === "left"
+                          ? "justify-start"
+                          : slide.image_align === "right"
+                            ? "justify-end"
+                            : "justify-center",
+                      )}
+                    >
+                      <div
+                        style={{ width: `${slide.image_scale ?? 100}%` }}
+                        className="relative rounded-2xl overflow-hidden border border-white/20 shadow-xl group/img max-h-60 transition-all"
+                      >
+                        <img
+                          src={slide.image_url}
+                          alt={slide.title || "Slide visual"}
+                          className={cn(
+                            "size-full",
+                            slide.image_fit === "contain" ? "object-contain bg-black/40" : "object-cover",
+                          )}
+                        />
+                        {!isViewOnly && (
+                          <div className="absolute top-2 right-2 flex items-center gap-1 opacity-0 group-hover/img:opacity-100 transition-opacity bg-black/85 backdrop-blur-md rounded-lg p-1 border border-white/20">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAiImageMode("edit");
+                                setAiImagePrompt("");
+                                setIsAiImageModalOpen(true);
+                              }}
+                              className="px-1.5 py-0.5 text-[9px] font-bold rounded bg-cyan-600/80 text-white hover:bg-cyan-500 cursor-pointer flex items-center gap-1"
+                              title="Edit image with AI"
+                            >
+                              <Wand2 className="size-2.5" /> AI Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setIsInspectorOpen(true);
+                                setInspectorTab("media");
+                              }}
+                              className="px-1.5 py-0.5 text-[9px] font-bold rounded bg-white/15 text-white hover:bg-white/25 cursor-pointer"
+                              title="Adjust image scale, fit & alignment"
+                            >
+                              Adjust
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => updateCurrentSlide({ image_fit: slide.image_fit === "contain" ? "cover" : "contain" })}
+                              className="px-1.5 py-0.5 text-[9px] font-bold rounded bg-white/10 text-white hover:bg-white/20 cursor-pointer"
+                            >
+                              {slide.image_fit === "contain" ? "Cover" : "Contain"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => updateCurrentSlide({ image_url: undefined })}
+                              className="p-1 text-red-400 hover:text-red-300 cursor-pointer"
+                              title="Remove image"
+                            >
+                              <Trash2 className="size-3" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* SLIDE FOOTER: Speaker Notes Preview & Slide Index */}
+            <div className="relative z-10 flex items-center justify-between text-[11px] text-white/60 border-t border-white/10 pt-2.5 gap-3">
+              <span className="font-serif italic truncate max-w-xs">{title}</span>
+              <span className="font-mono font-bold text-blue-300 tabular-nums">
+                {currentIdx + 1} / {slides.length}
+              </span>
+            </div>
+          </div>
+        </main>
+
+        {/* ------------------------------------------------------------ */}
+        {/* RIGHT SLIDE & MEDIA INSPECTOR DRAWER (Full Manual Editing)   */}
+        {/* ------------------------------------------------------------ */}
+        {isInspectorOpen && !isViewOnly && (
+          <aside className="w-80 sm:w-96 shrink-0 border-l border-blue-900/40 bg-[#081226] flex flex-col justify-between shadow-2xl z-20">
+            {/* Header */}
+            <div className="flex items-center justify-between px-4 py-3 border-b border-blue-900/40">
+              <div className="flex items-center gap-2">
+                <Sliders className="size-4 text-cyan-400" />
+                <span className="text-xs font-bold text-white">Edit Slide #{currentIdx + 1}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsInspectorOpen(false)}
+                className="rounded-lg p-1 text-blue-300 hover:bg-blue-600/20 hover:text-white transition cursor-pointer"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+
+            {/* Inspector Tabs */}
+            <div className="grid grid-cols-2 gap-1 p-2 bg-[#060c18] border-b border-blue-900/30">
+              <button
+                type="button"
+                onClick={() => setInspectorTab("content")}
+                className={cn(
+                  "rounded-xl py-1.5 text-xs font-bold transition cursor-pointer",
+                  inspectorTab === "content" ? "bg-blue-600 text-white" : "text-blue-300/70 hover:text-white",
+                )}
+              >
+                Content &amp; Notes
+              </button>
+              <button
+                type="button"
+                onClick={() => setInspectorTab("media")}
+                className={cn(
+                  "rounded-xl py-1.5 text-xs font-bold transition cursor-pointer",
+                  inspectorTab === "media" ? "bg-blue-600 text-white" : "text-blue-300/70 hover:text-white",
+                )}
+              >
+                Image &amp; Visuals
+              </button>
+            </div>
+
+            {/* Body */}
+            <div className="flex-1 overflow-y-auto p-4 space-y-4 slide-sidebar-scroll">
+              {inspectorTab === "content" ? (
+                <>
+                  <div>
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-blue-300 block mb-1">
+                      Slide Title
+                    </label>
+                    <input
+                      value={slide.title || ""}
+                      onChange={(e) => updateCurrentSlide({ title: e.target.value })}
+                      className="w-full rounded-xl border border-blue-500/30 bg-[#070e20] px-3 py-2 text-xs text-white outline-none focus:border-blue-400"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-blue-300 block mb-1">
+                      Subtitle
+                    </label>
+                    <input
+                      value={slide.subtitle || ""}
+                      onChange={(e) => updateCurrentSlide({ subtitle: e.target.value })}
+                      placeholder="Optional subtitle..."
+                      className="w-full rounded-xl border border-blue-500/30 bg-[#070e20] px-3 py-2 text-xs text-white outline-none focus:border-blue-400"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-blue-300 block mb-1">
+                      Layout Template
+                    </label>
+                    <select
+                      value={slide.slide_layout || "standard"}
+                      onChange={(e) => updateCurrentSlide({ slide_layout: e.target.value as Slide["slide_layout"] })}
+                      className="w-full rounded-xl border border-blue-500/30 bg-[#070e20] px-3 py-2 text-xs text-white outline-none focus:border-blue-400"
+                    >
+                      <option value="hero">Hero Title Cover</option>
+                      <option value="split">Two-Column Split</option>
+                      <option value="cards">Three-Card Pillars</option>
+                      <option value="timeline">Timeline &amp; Roadmap</option>
+                      <option value="stats">KPI &amp; Big Metric</option>
+                      <option value="comparison">Comparison Matrix</option>
+                      <option value="quote">Executive Quote</option>
+                      <option value="standard">Standard Classic</option>
+                    </select>
+                  </div>
+
+                  {slide.slide_layout === "stats" && (
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="text-[10px] font-bold text-blue-300 block mb-1">Big Metric</label>
+                        <input
+                          value={slide.stat_number || ""}
+                          onChange={(e) => updateCurrentSlide({ stat_number: e.target.value })}
+                          placeholder="e.g. 94%"
+                          className="w-full rounded-xl border border-blue-500/30 bg-[#070e20] px-2.5 py-1.5 text-xs text-white outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] font-bold text-blue-300 block mb-1">Metric Label</label>
+                        <input
+                          value={slide.stat_label || ""}
+                          onChange={(e) => updateCurrentSlide({ stat_label: e.target.value })}
+                          placeholder="Impact label"
+                          className="w-full rounded-xl border border-blue-500/30 bg-[#070e20] px-2.5 py-1.5 text-xs text-white outline-none"
+                        />
+                      </div>
+                    </div>
+                  )}
 
                   <div>
                     <div className="flex items-center justify-between mb-1.5">
-                      <label className="text-xs font-semibold text-blue-200">
-                        Text Colors:
+                      <label className="text-[11px] font-bold uppercase tracking-wider text-blue-300">
+                        Bullet Points ({(slide.bullets || []).length})
                       </label>
-                      <label className="flex items-center gap-1.5 text-[11px] text-blue-300 hover:text-white cursor-pointer bg-white/5 border border-white/20 rounded-xl px-2 py-0.5">
-                        <input
-                          type="color"
-                          value={customTextColor || "#ffffff"}
-                          onChange={(e) => {
-                            setCustomTextColor(e.target.value);
-                            setDirty(true);
-                          }}
-                          className="size-4 rounded border-0 bg-transparent p-0 cursor-pointer"
-                        />
-                        <span>Custom Picker</span>
-                      </label>
+                      <button
+                        type="button"
+                        onClick={() => updateCurrentSlide({ bullets: [...(slide.bullets || []), "New key insight"] })}
+                        className="text-[11px] font-bold text-cyan-300 hover:text-white flex items-center gap-0.5 cursor-pointer"
+                      >
+                        <Plus className="size-3" /> Add
+                      </button>
                     </div>
-                    <div className="flex items-center gap-2 flex-wrap">
-                      {COLOR_PRESETS.map((c) => (
-                        <button
-                          key={c}
-                          onClick={() => {
-                            setCustomTextColor(c);
-                            setDirty(true);
-                          }}
-                          className={cn(
-                            "size-6 rounded-full border border-white/20 shadow-xs transition hover:scale-110",
-                            customTextColor === c && "ring-2 ring-blue-400 scale-110",
-                          )}
-                          style={{ background: c }}
-                        />
+                    <div className="space-y-2">
+                      {(slide.bullets || []).map((b, bIdx) => (
+                        <div key={bIdx} className="flex items-start gap-1.5">
+                          <textarea
+                            rows={2}
+                            value={b}
+                            onChange={(e) => {
+                              const next = [...(slide.bullets || [])];
+                              next[bIdx] = e.target.value;
+                              updateCurrentSlide({ bullets: next });
+                            }}
+                            className="flex-1 rounded-xl border border-blue-500/25 bg-[#070e20] p-2 text-xs text-white outline-none focus:border-blue-400"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => updateCurrentSlide({ bullets: (slide.bullets || []).filter((_, i) => i !== bIdx) })}
+                            className="p-1.5 text-red-400 hover:text-red-300 cursor-pointer"
+                            title="Delete bullet"
+                          >
+                            <Trash2 className="size-3.5" />
+                          </button>
+                        </div>
                       ))}
                     </div>
                   </div>
-                </div>
-              </div>
-            )}
 
-            {/* Tool 3: Image Upload & Media Studio */}
-            {activeTool === "image" && (
-              <div className="space-y-4">
-                {/* Studio Sub-Tabs */}
-                <div className="flex flex-wrap items-center gap-1.5 border-b border-blue-500/20 pb-2">
-                  {[
-                    { id: "upload", label: "📁 Upload & Dropzone", icon: Upload },
-                    { id: "size", label: "📏 Size & Placement", icon: Sliders },
-                  ].map((tab) => {
-                    const Icon = tab.icon;
-                    return (
-                      <button
-                        key={tab.id}
-                        type="button"
-                        onClick={() => setImgStudioTab(tab.id as any)}
-                        className={cn(
-                          "flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition cursor-pointer",
-                          imgStudioTab === tab.id
-                            ? "bg-blue-600 text-white shadow-md shadow-blue-500/30"
-                            : "bg-[#0c1938] text-blue-300 hover:bg-blue-600/20 hover:text-white border border-blue-500/20",
-                        )}
-                      >
-                        <Icon className="size-3.5" />
-                        <span>{tab.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {/* TAB 3: Upload & Drag-Drop Studio */}
-                {imgStudioTab === "upload" && (
-                  <div className="space-y-4">
-                    {/* Big Interactive Drag & Drop Box */}
-                    <div
-                      onDragOver={(e) => {
-                        e.preventDefault();
-                        setIsDrawerDragOver(true);
-                      }}
-                      onDragLeave={() => setIsDrawerDragOver(false)}
-                      onDrop={handleStudioDrop}
-                      onClick={() => studioFileInputRef.current?.click()}
-                      className={cn(
-                        "relative flex flex-col items-center justify-center rounded-2xl border-2 border-dashed p-6 text-center transition cursor-pointer group",
-                        isDrawerDragOver
-                          ? "border-cyan-400 bg-cyan-500/15 scale-[1.01]"
-                          : "border-blue-500/35 bg-[#070e20] hover:border-blue-400 hover:bg-[#0c1938]",
-                      )}
-                    >
-                      <input
-                        type="file"
-                        ref={studioFileInputRef}
-                        accept="image/*"
-                        className="hidden"
-                        onChange={handleCustomUpload}
-                      />
-                      <div className="flex size-12 items-center justify-center rounded-2xl bg-blue-600/20 text-cyan-400 group-hover:scale-110 group-hover:bg-blue-600/30 transition shadow-inner mb-2.5">
-                        <Upload className="size-6" />
+                  <div>
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-blue-300 block mb-1">
+                      Speaker Notes
+                    </label>
+                    <textarea
+                      rows={4}
+                      value={slide.notes || ""}
+                      onChange={(e) => updateCurrentSlide({ notes: e.target.value })}
+                      placeholder="Presenter notes & talking points..."
+                      className="w-full rounded-xl border border-blue-500/30 bg-[#070e20] p-2.5 text-xs text-white outline-none focus:border-blue-400"
+                    />
+                  </div>
+                </>
+              ) : (
+                <>
+                  {/* Media & Image Editor */}
+                  {slide.image_url ? (
+                    <div className="space-y-3">
+                      <div className="aspect-video w-full rounded-2xl overflow-hidden border border-blue-500/30 bg-black">
+                        <img
+                          src={slide.image_url}
+                          alt=""
+                          className={cn(
+                            "size-full",
+                            slide.image_fit === "contain" ? "object-contain" : "object-cover",
+                          )}
+                        />
                       </div>
-                      <h4 className="text-xs sm:text-sm font-bold text-white">
-                        {isDrawerDragOver ? "Drop image to place on slide now!" : "Drag & drop image file here, or click to browse"}
-                      </h4>
-                      <p className="text-[11px] text-blue-300/70 mt-1 max-w-sm">
-                        Automatically sets onto the current slide and stores in your studio library.
-                      </p>
-                    </div>
 
-                    {/* Uploaded & Generated Library Tray */}
-                    {uploadedAssets.length > 0 && (
-                      <div className="space-y-1.5 pt-1">
-                        <label className="text-[11px] font-semibold uppercase tracking-wider text-blue-300/70 block">
-                          Recent Studio Library (Click to place on current slide):
+                      {/* Edit Existing Image with AI */}
+                      <div className="space-y-1.5 rounded-2xl border border-cyan-500/30 bg-[#070e20] p-3">
+                        <label className="text-[11px] font-bold text-cyan-300 flex items-center gap-1.5">
+                          <Wand2 className="size-3.5" /> Edit Current Image with AI
                         </label>
-                        <div className="flex gap-2.5 overflow-x-auto pb-1">
-                          {uploadedAssets.map((asset, idx) => (
-                            <div
-                              key={idx}
-                              draggable
-                              onDragStart={(e) => {
-                                e.dataTransfer.setData("text/plain", asset);
-                              }}
-                              onClick={() => applyImageToSlide(asset, "Library image applied to current slide!")}
-                              className="group relative size-16 shrink-0 rounded-2xl border border-blue-500/30 overflow-hidden hover:scale-105 transition cursor-pointer shadow-md"
-                              title="Click to apply or drag onto slide"
-                            >
-                              <img src={asset} alt="" className="h-full w-full object-cover" />
-                              <div className="absolute inset-0 flex items-center justify-center bg-black/60 opacity-0 group-hover:opacity-100 transition">
-                                <Plus className="size-4 text-cyan-300" />
-                              </div>
-                            </div>
-                          ))}
+                        <textarea
+                          rows={2}
+                          value={inlineEditImgPrompt}
+                          onChange={(e) => setInlineEditImgPrompt(e.target.value)}
+                          placeholder="e.g. Make background darker midnight blue, add soft volumetric rim light..."
+                          className="w-full rounded-xl border border-blue-500/25 bg-[#0c1938] p-2 text-xs text-white outline-none focus:border-cyan-400"
+                        />
+                        <button
+                          type="button"
+                          disabled={!inlineEditImgPrompt.trim() || isGeneratingAiImage}
+                          onClick={async () => {
+                            setIsGeneratingAiImage(true);
+                            try {
+                              const res = await editImgFn({
+                                data: {
+                                  id,
+                                  slideIndex: currentIdx,
+                                  currentImageUrl: slide.image_url!,
+                                  editPrompt: inlineEditImgPrompt.trim(),
+                                  style: aiImageStyle,
+                                },
+                              });
+                              if (res?.image_url) {
+                                updateCurrentSlide({ image_url: res.image_url });
+                                setInlineEditImgPrompt("");
+                                toast.success("Slide image updated with AI!");
+                              }
+                            } catch {
+                              toast.error("Could not edit slide image.");
+                            } finally {
+                              setIsGeneratingAiImage(false);
+                            }
+                          }}
+                          className="w-full rounded-xl bg-cyan-600 hover:bg-cyan-500 py-1.5 text-xs font-bold text-white disabled:opacity-50 cursor-pointer flex items-center justify-center gap-1.5"
+                        >
+                          {isGeneratingAiImage ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
+                          <span>{isGeneratingAiImage ? "Editing Image..." : "Apply AI Edit"}</span>
+                        </button>
+                      </div>
+
+                      {/* Scale Slider */}
+                      <div>
+                        <div className="flex justify-between text-[11px] font-semibold text-blue-200 mb-1">
+                          <span>Image Width Scale</span>
+                          <span className="font-mono tabular-nums">{slide.image_scale ?? 100}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={40}
+                          max={100}
+                          step={5}
+                          value={slide.image_scale ?? 100}
+                          onChange={(e) => updateCurrentSlide({ image_scale: Number(e.target.value) })}
+                          className="w-full accent-blue-500 cursor-pointer"
+                        />
+                      </div>
+
+                      {/* Fit & Align */}
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="text-[10px] font-bold text-blue-300 block mb-1">Fit</label>
+                          <div className="grid grid-cols-2 gap-1">
+                            {(["cover", "contain"] as const).map((f) => (
+                              <button
+                                key={f}
+                                type="button"
+                                onClick={() => updateCurrentSlide({ image_fit: f })}
+                                className={cn(
+                                  "rounded-lg py-1 text-[11px] font-semibold capitalize cursor-pointer border",
+                                  (slide.image_fit || "cover") === f
+                                    ? "bg-blue-600 border-blue-400 text-white"
+                                    : "bg-[#070e20] border-blue-500/20 text-blue-200",
+                                )}
+                              >
+                                {f}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                        <div>
+                          <label className="text-[10px] font-bold text-blue-300 block mb-1">Align</label>
+                          <div className="grid grid-cols-3 gap-1">
+                            {(["left", "center", "right"] as const).map((al) => (
+                              <button
+                                key={al}
+                                type="button"
+                                onClick={() => updateCurrentSlide({ image_align: al })}
+                                className={cn(
+                                  "rounded-lg py-1 text-[10px] font-semibold capitalize cursor-pointer border",
+                                  (slide.image_align || "center") === al
+                                    ? "bg-blue-600 border-blue-400 text-white"
+                                    : "bg-[#070e20] border-blue-500/20 text-blue-200",
+                                )}
+                              >
+                                {al}
+                              </button>
+                            ))}
+                          </div>
                         </div>
                       </div>
-                    )}
-                  </div>
-                )}
 
-                {/* TAB 4: Size & Placement Controls */}
-                {imgStudioTab === "size" && (
-                  <div className="space-y-4">
-                    {slide.image_url ? (
-                      (() => {
-                        const currentScale =
-                          slide.image_scale ??
-                          (slide.image_size === "small"
-                            ? 35
-                            : slide.image_size === "medium"
-                              ? 60
-                              : slide.image_size === "large"
-                                ? 85
-                                : 100);
-                        const currentHeight =
-                          slide.image_height ??
-                          (slide.image_size === "small"
-                            ? 130
-                            : slide.image_size === "large"
-                              ? 240
-                              : slide.image_size === "full"
-                                ? 290
-                                : 190);
-                        const currentFit = slide.image_fit || "cover";
-
-                        return (
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-[#070e20] p-4 rounded-2xl border border-blue-500/20">
-                            {/* Width Sizing Steppers & Slider */}
-                            <div className="space-y-2">
-                              <div className="flex items-center justify-between">
-                                <label className="text-xs font-semibold text-blue-200">
-                                  Image Width:
-                                </label>
-                                <span className="font-mono text-xs font-bold text-cyan-300">
-                                  {currentScale}%
-                                </span>
-                              </div>
-
-                              <div className="flex items-center gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    updateCurrentSlide({
-                                      image_scale: Math.max(20, currentScale - 10),
-                                    })
-                                  }
-                                  className="flex items-center gap-1 rounded-xl bg-white/10 px-2.5 py-1 text-xs font-semibold text-white hover:bg-white/20 transition cursor-pointer"
-                                  title="Decrease size by 10%"
-                                >
-                                  <Minus className="size-3" />
-                                  <span>-10%</span>
-                                </button>
-
-                                <input
-                                  type="range"
-                                  min="20"
-                                  max="100"
-                                  step="5"
-                                  value={currentScale}
-                                  onChange={(e) =>
-                                    updateCurrentSlide({
-                                      image_scale: Number(e.target.value),
-                                    })
-                                  }
-                                  className="flex-1 accent-cyan-400 bg-white/20 rounded cursor-pointer"
-                                />
-
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    updateCurrentSlide({
-                                      image_scale: Math.min(100, currentScale + 10),
-                                    })
-                                  }
-                                  className="flex items-center gap-1 rounded-xl bg-white/10 px-2.5 py-1 text-xs font-semibold text-white hover:bg-white/20 transition cursor-pointer"
-                                  title="Increase size by 10%"
-                                >
-                                  <Plus className="size-3" />
-                                  <span>+10%</span>
-                                </button>
-                              </div>
-
-                              {/* Presets */}
-                              <div className="flex items-center gap-1.5 pt-1">
-                                {[
-                                  { label: "25% (Tiny)", val: 25 },
-                                  { label: "50% (Small)", val: 50 },
-                                  { label: "75% (Medium)", val: 75 },
-                                  { label: "100% (Full)", val: 100 },
-                                ].map((pr) => (
-                                  <button
-                                    key={pr.val}
-                                    type="button"
-                                    onClick={() => updateCurrentSlide({ image_scale: pr.val })}
-                                    className={cn(
-                                      "px-2 py-1 text-[10px] font-bold rounded-lg transition cursor-pointer",
-                                      currentScale === pr.val
-                                        ? "bg-cyan-500 text-black font-extrabold"
-                                        : "bg-white/10 text-white/70 hover:bg-white/20",
-                                    )}
-                                  >
-                                    {pr.label}
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-
-                            {/* Height & Alignment */}
-                            <div className="space-y-2">
-                              <div className="flex items-center justify-between">
-                                <label className="text-xs font-semibold text-blue-200">
-                                  Image Height:
-                                </label>
-                                <span className="font-mono text-xs font-bold text-cyan-300">
-                                  {currentHeight}px
-                                </span>
-                              </div>
-
-                              <div className="flex items-center gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    updateCurrentSlide({
-                                      image_height: Math.max(80, currentHeight - 20),
-                                    })
-                                  }
-                                  className="rounded-xl bg-white/10 px-2.5 py-1 text-xs font-semibold text-white hover:bg-white/20 transition cursor-pointer"
-                                >
-                                  ↕ -20px
-                                </button>
-
-                                <input
-                                  type="range"
-                                  min="80"
-                                  max="420"
-                                  step="10"
-                                  value={currentHeight}
-                                  onChange={(e) =>
-                                    updateCurrentSlide({
-                                      image_height: Number(e.target.value),
-                                    })
-                                  }
-                                  className="flex-1 accent-cyan-400 bg-white/20 rounded cursor-pointer"
-                                />
-
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    updateCurrentSlide({
-                                      image_height: Math.min(420, currentHeight + 20),
-                                    })
-                                  }
-                                  className="rounded-xl bg-white/10 px-2.5 py-1 text-xs font-semibold text-white hover:bg-white/20 transition cursor-pointer"
-                                >
-                                  ↕ +20px
-                                </button>
-                              </div>
-
-                              {/* Alignment & Fit */}
-                              <div className="flex items-center justify-between pt-1">
-                                <div className="flex items-center gap-1">
-                                  <span className="text-[10px] font-semibold text-blue-300/80 mr-1">Align:</span>
-                                  {(["left", "center", "right"] as const).map((al) => (
-                                    <button
-                                      key={al}
-                                      type="button"
-                                      onClick={() => updateCurrentSlide({ image_align: al })}
-                                      className={cn(
-                                        "px-2 py-0.5 text-[10px] font-bold rounded capitalize transition cursor-pointer",
-                                        (slide.image_align === al || (!slide.image_align && al === "center"))
-                                          ? "bg-blue-600 text-white"
-                                          : "bg-white/10 text-white/70 hover:bg-white/20",
-                                      )}
-                                    >
-                                      {al}
-                                    </button>
-                                  ))}
-                                </div>
-
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    updateCurrentSlide({
-                                      image_fit: currentFit === "cover" ? "contain" : "cover",
-                                    })
-                                  }
-                                  className="px-2.5 py-0.5 text-[10px] font-bold rounded bg-white/10 text-white hover:bg-white/20 transition cursor-pointer"
-                                >
-                                  Fit: {currentFit === "cover" ? "Crop (Cover)" : "Fit Entire (Contain)"}
-                                </button>
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })()
-                    ) : (
-                      <p className="text-xs text-blue-300/70 p-4 text-center">
-                        Add an image to this slide to adjust its dimensions and alignment.
-                      </p>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Tool 4: Voice */}
-            {activeTool === "voice" && (
-              <div className="space-y-3">
-                <div>
-                  <label className="text-xs font-semibold text-blue-200 block mb-1">
-                    Custom Narration Script:
-                  </label>
-                  <textarea
-                    value={voiceScript}
-                    onChange={(e) => setVoiceScript(e.target.value)}
-                    placeholder="Enter narration text for AI to speak for this slide..."
-                    rows={2}
-                    className="w-full rounded-2xl border border-blue-500/30 bg-[#070e20] p-3 text-xs text-white placeholder:text-blue-300/40 outline-none focus:border-blue-400"
-                  />
-                </div>
-                <button
-                  onClick={speakSlide}
-                  className="flex items-center gap-2 rounded-2xl bg-blue-600 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-blue-500 transition cursor-pointer"
-                >
-                  <Volume2 className="size-4" />
-                  <span>{speaking ? "Stop Narration" : "Play Slide Narration"}</span>
-                </button>
-              </div>
-            )}
-
-            {/* Tool 5: Shapes */}
-            {activeTool === "shapes" && (
-              <div className="space-y-3 max-h-48 overflow-y-auto pr-1">
-                {SHAPE_CATEGORIES.map((cat, cIdx) => (
-                  <div key={cIdx}>
-                    <label className="text-[11px] font-semibold uppercase tracking-wider text-blue-300/70 block mb-1">
-                      {cat.name}:
-                    </label>
-                    <div className="flex flex-wrap gap-2">
-                      {cat.shapes.map((sh, sIdx) => {
-                        const Icon = sh.icon;
-                        return (
-                          <button
-                            key={sIdx}
-                            onClick={() => {
-                              updateCurrentSlide({
-                                bullets: [...(slide.bullets ?? []), `Key Highlight: ${sh.name}`],
-                              });
-                              toast.success(`Inserted ${sh.name} into slide!`);
-                            }}
-                            className="flex items-center gap-1.5 rounded-xl border border-blue-500/25 bg-[#0c1938] px-3 py-1.5 text-xs text-blue-200 hover:text-white hover:border-blue-400 transition cursor-pointer"
-                          >
-                            <Icon className="size-3.5 text-cyan-400" />
-                            <span>{sh.name}</span>
-                          </button>
-                        );
-                      })}
+                      <button
+                        type="button"
+                        onClick={() => updateCurrentSlide({ image_url: undefined })}
+                        className="w-full rounded-xl border border-red-500/30 bg-red-500/10 py-2 text-xs font-bold text-red-300 hover:bg-red-500/20 cursor-pointer flex items-center justify-center gap-1.5"
+                      >
+                        <Trash2 className="size-3.5" /> Remove Image
+                      </button>
                     </div>
+                  ) : (
+                    <div className="rounded-2xl border border-dashed border-blue-500/30 bg-[#070e20] p-6 text-center space-y-3">
+                      <ImageIcon className="size-8 text-blue-400 mx-auto" />
+                      <p className="text-xs text-blue-200/80">No image placed on this slide yet.</p>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-2 pt-2 border-t border-blue-900/40">
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="rounded-xl border border-blue-500/30 bg-[#0c1938] py-2 text-xs font-semibold text-white hover:bg-blue-600/20 cursor-pointer flex items-center justify-center gap-1.5"
+                    >
+                      <Upload className="size-3.5 text-emerald-400" /> Upload
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAiImageMode("generate");
+                        setAiImagePrompt(`${slide.title}. Clean atmospheric editorial visual, 16:9, no text`);
+                        setIsAiImageModalOpen(true);
+                      }}
+                      className="rounded-xl bg-gradient-to-r from-cyan-600 to-blue-600 py-2 text-xs font-bold text-white hover:brightness-110 cursor-pointer flex items-center justify-center gap-1.5"
+                    >
+                      <Wand2 className="size-3.5" /> Generate AI
+                    </button>
                   </div>
+                </>
+              )}
+            </div>
+
+            <div className="p-3 border-t border-blue-900/40 bg-[#060c18]">
+              <button
+                type="button"
+                onClick={() => saveMut.mutate()}
+                disabled={isSaving}
+                className="w-full rounded-xl bg-blue-600 hover:bg-blue-500 py-2 text-xs font-bold text-white transition cursor-pointer flex items-center justify-center gap-1.5"
+              >
+                {isSaving ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />}
+                <span>Save Slide Changes</span>
+              </button>
+            </div>
+          </aside>
+        )}
+
+        {/* ------------------------------------------------------------ */}
+        {/* RIGHT COPILOT PANEL: Chat with AI to Edit Slides             */}
+        {/* ------------------------------------------------------------ */}
+        {isCopilotOpen && !isViewOnly && (
+          <aside className="w-72 sm:w-80 shrink-0 border-l border-blue-900/40 bg-[#081226] flex flex-col justify-between shadow-2xl animate-in slide-in-from-right-4 z-20">
+            {/* Header */}
+            <div className="flex items-center justify-between px-4 py-3 border-b border-blue-900/40">
+              <div className="flex items-center gap-2">
+                <Sparkles className="size-4 text-cyan-400" />
+                <span className="text-xs font-bold text-white">AI Slide Copilot</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsCopilotOpen(false)}
+                className="rounded-lg p-1 text-blue-300 hover:bg-blue-600/20 hover:text-white transition cursor-pointer"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+
+            {/* Quick Prompt Suggestions */}
+            <div className="p-3 border-b border-blue-900/30 bg-[#060c18] space-y-1.5">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-blue-300/70">Quick Actions</span>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  "Make bullets punchier",
+                  "Turn into 3-card layout",
+                  "Turn into timeline roadmap",
+                  "Add comparison matrix",
+                  "Add high-impact speaker notes",
+                ].map((sug, sIdx) => (
+                  <button
+                    key={sIdx}
+                    type="button"
+                    onClick={() => handleSendCopilotPrompt(sug)}
+                    className="rounded-full bg-blue-950/80 border border-blue-500/30 px-2.5 py-1 text-[10px] font-semibold text-blue-200 hover:text-white hover:bg-blue-600/30 transition cursor-pointer"
+                  >
+                    {sug}
+                  </button>
                 ))}
               </div>
-            )}
+            </div>
 
-            {/* Tool 6: Theme */}
-            {activeTool === "theme" && (
-              <div className="space-y-4">
-                <div>
-                  <label className="text-xs font-semibold text-blue-200 block mb-2">
-                    Slide Themes (Unified with Preview):
-                  </label>
-                  <div className="flex flex-wrap gap-2">
-                    {THEMES.map((t) => (
-                      <button
-                        key={t.id}
-                        onClick={() => {
-                          setTheme(t);
-                          setCustomBgColor("");
-                          setDirty(true);
-                        }}
-                        className={cn(
-                          "flex items-center gap-2 rounded-2xl border px-3.5 py-1.5 text-xs font-semibold transition cursor-pointer",
-                          theme.id === t.id && !customBgColor
-                            ? "border-cyan-400 ring-2 ring-cyan-400/50 bg-[#0c1938] text-white"
-                            : "border-blue-500/25 bg-[#070e20] text-blue-200 hover:text-white",
-                        )}
-                      >
-                        <span className="size-3.5 rounded-full border border-white/20" style={{ background: t.bg }} />
-                        <span>{t.name}</span>
-                      </button>
-                    ))}
-                  </div>
+            {/* Conversation Log */}
+            <div ref={copilotScrollRef} className="flex-1 overflow-y-auto p-3 space-y-3">
+              {copilotMessages.map((msg, mIdx) => (
+                <div
+                  key={mIdx}
+                  className={cn(
+                    "rounded-2xl p-3 text-xs leading-relaxed",
+                    msg.role === "user"
+                      ? "ml-6 bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-sm"
+                      : "mr-4 bg-white/5 border border-white/10 text-blue-100",
+                  )}
+                >
+                  {msg.text}
                 </div>
+              ))}
+              {isCopilotThinking && (
+                <div className="flex items-center gap-2 rounded-2xl bg-white/5 border border-white/10 p-3 text-xs text-cyan-300">
+                  <Loader2 className="size-3.5 animate-spin text-cyan-400" />
+                  <span>AI Copilot is modifying slide...</span>
+                </div>
+              )}
+            </div>
 
-                <div>
-                  <label className="text-xs font-semibold text-blue-200 block mb-1.5">
-                    Custom Background Colors:
-                  </label>
-                  <div className="flex items-center gap-2 flex-wrap">
-                    {COLOR_PRESETS.map((c) => (
-                      <button
-                        key={c}
-                        onClick={() => {
-                          setCustomBgColor(c);
-                          setDirty(true);
-                        }}
-                        className={cn(
-                          "size-6 rounded-full border border-white/20 shadow-xs transition hover:scale-110",
-                          customBgColor === c && "ring-2 ring-cyan-400 scale-110",
-                        )}
-                        style={{ background: c }}
-                        title={c}
-                      />
-                    ))}
-                  </div>
-                </div>
+            {/* Prompt Input */}
+            <div className="p-3 border-t border-blue-900/40 bg-[#060c18]">
+              <div className="flex items-center rounded-2xl border border-blue-500/30 bg-[#081226] px-3 py-1.5 focus-within:border-blue-400 transition">
+                <input
+                  value={copilotInput}
+                  onChange={(e) => setCopilotInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      handleSendCopilotPrompt();
+                    }
+                  }}
+                  placeholder="Ask AI to rephrase, add timeline, metrics..."
+                  className="w-full bg-transparent text-xs text-white placeholder:text-blue-300/40 outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => handleSendCopilotPrompt()}
+                  disabled={!copilotInput.trim() || isCopilotThinking}
+                  className="p-1 rounded-xl bg-blue-600 text-white hover:bg-blue-500 disabled:opacity-40 transition cursor-pointer shrink-0"
+                >
+                  <Send className="size-3.5" />
+                </button>
               </div>
-            )}
+            </div>
+          </aside>
+        )}
+      </div>
+
+      {/* ============================================================== */}
+      {/* 3. PRESENTON NEW SLIDE TEMPLATE SELECTOR MODAL                  */}
+      {/* ============================================================== */}
+      {isNewSlideOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in">
+          <div className="w-full max-w-2xl rounded-3xl border border-blue-500/30 bg-[#081226] p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-blue-500/20 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-white flex items-center gap-2">
+                  <Plus className="size-4 text-blue-400" />
+                  <span>Choose Presenton Slide Template</span>
+                </h3>
+                <p className="text-xs text-blue-300/70 mt-0.5">Select a layout designed for executive presentations</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsNewSlideOpen(false)}
+                className="rounded-full p-1.5 text-blue-300 hover:bg-blue-600/20 hover:text-white cursor-pointer"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[60vh] overflow-y-auto pr-1">
+              {PRESENTON_SLIDE_TEMPLATES.map((tmpl) => {
+                const Icon = tmpl.icon;
+                return (
+                  <button
+                    key={tmpl.id}
+                    type="button"
+                    onClick={() => addSlideWithTemplate(tmpl)}
+                    className="flex items-start gap-3 rounded-2xl border border-blue-500/20 bg-[#0c1938]/60 p-3.5 text-left hover:border-blue-400 hover:bg-blue-600/15 transition cursor-pointer group"
+                  >
+                    <div className="size-9 rounded-xl bg-blue-600/20 border border-blue-400/30 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
+                      <Icon className="size-4 text-blue-300" />
+                    </div>
+                    <div>
+                      <div className="text-xs font-bold text-white">{tmpl.name}</div>
+                      <div className="text-[11px] text-blue-200/70 mt-0.5 leading-relaxed">{tmpl.desc}</div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
       )}
 
-      {/* 5. SLIDE THUMBNAIL STRIP */}
-      <div className="shrink-0 border-t border-blue-500/20 bg-[#081226]/80 px-3 py-2">
-        <div className="flex items-center gap-2 overflow-x-auto pb-1">
-          {slides.map((s, idx) => (
-            <div
-              key={idx}
-              onClick={() => setCurrentIdx(idx)}
-              onDragOver={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-              }}
-              onDrop={async (e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                if (isViewOnly) return;
-                const assetUrl = e.dataTransfer.getData("text/plain");
-                if (assetUrl && (assetUrl.startsWith("data:image/") || assetUrl.startsWith("http"))) {
-                  applyImageToSlide(assetUrl, `Image placed onto Slide ${idx + 1}!`, idx);
-                  return;
-                }
-                const files = Array.from(e.dataTransfer.files);
-                const imgFile = files.find((f) => f.type.startsWith("image/"));
-                if (imgFile) {
-                  try {
-                    const compressed = await compressImageToDataUrl(imgFile, 1280, 0.85);
-                    applyImageToSlide(compressed.dataUrl, `Image uploaded onto Slide ${idx + 1}!`, idx);
-                  } catch {
-                    toast.error("Could not process image");
+      {/* ============================================================== */}
+      {/* 4. AI IMAGE GENERATION & EDITING MODAL                          */}
+      {/* ============================================================== */}
+      {isAiImageModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in">
+          <div className="w-full max-w-md rounded-3xl border border-cyan-500/30 bg-[#081226] p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-blue-500/20 pb-3">
+              <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                <Wand2 className="size-4 text-cyan-400" />
+                <span>{aiImageMode === "edit" ? "Edit Slide Image with AI" : "Generate Slide Visual with AI"}</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setIsAiImageModalOpen(false)}
+                className="rounded-full p-1 text-blue-300 hover:bg-blue-600/20 hover:text-white cursor-pointer"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+
+            {slide.image_url && (
+              <div className="grid grid-cols-2 gap-1 rounded-xl bg-[#070e20] p-1 border border-blue-500/20 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setAiImageMode("generate")}
+                  className={cn(
+                    "rounded-lg py-1.5 font-semibold cursor-pointer transition",
+                    aiImageMode === "generate" ? "bg-blue-600 text-white" : "text-blue-300/70 hover:text-white",
+                  )}
+                >
+                  Generate New
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAiImageMode("edit")}
+                  className={cn(
+                    "rounded-lg py-1.5 font-semibold cursor-pointer transition",
+                    aiImageMode === "edit" ? "bg-cyan-600 text-white" : "text-blue-300/70 hover:text-white",
+                  )}
+                >
+                  Edit Existing
+                </button>
+              </div>
+            )}
+
+            <div className="space-y-3">
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs font-semibold text-blue-200">
+                    {aiImageMode === "edit" ? "What would you like to change?" : "Visual Prompt:"}
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleEnhanceImagePrompt}
+                    disabled={!aiImagePrompt.trim() || isEnhancingPrompt}
+                    className="text-[11px] font-semibold text-cyan-300 hover:text-white disabled:opacity-40 cursor-pointer flex items-center gap-1"
+                  >
+                    {isEnhancingPrompt ? <Loader2 className="size-3 animate-spin" /> : <Sparkles className="size-3" />}
+                    <span>Enhance Prompt</span>
+                  </button>
+                </div>
+                <textarea
+                  value={aiImagePrompt}
+                  onChange={(e) => setAiImagePrompt(e.target.value)}
+                  placeholder={
+                    aiImageMode === "edit"
+                      ? "e.g. Shift color palette to deep cobalt blue, soften lighting, remove background clutter..."
+                      : "Describe the image (e.g. sleek modern glass architecture at twilight, editorial lighting)..."
                   }
-                }
-              }}
-              className={cn(
-                "relative flex h-14 w-28 shrink-0 flex-col justify-between overflow-hidden rounded-2xl border p-2 text-left text-[10px] transition-all shadow-xs cursor-pointer group",
-                idx === currentIdx
-                  ? "border-blue-400 ring-2 ring-blue-400/60 bg-[#0c1938] text-white shadow-md shadow-blue-950"
-                  : "border-blue-500/25 bg-[#070e20] text-blue-300/70 hover:border-blue-400/60",
-              )}
-            >
-              {s.image_url && (
-                <img
-                  src={s.image_url}
-                  alt=""
-                  className="absolute inset-0 h-full w-full object-cover opacity-20 group-hover:opacity-35 transition pointer-events-none"
+                  rows={3}
+                  className="w-full rounded-2xl border border-blue-500/30 bg-[#070e20] p-3 text-xs text-white placeholder:text-blue-300/40 outline-none focus:border-cyan-400"
                 />
-              )}
-              <span className="relative z-10 line-clamp-1 font-bold">{s.title || `Slide ${idx + 1}`}</span>
-              <div className="relative z-10 flex items-center justify-between w-full">
-                {s.image_url ? (
-                  <span className="text-[8px] bg-cyan-500/30 text-cyan-200 px-1 py-0.2 rounded font-mono font-bold">
-                    IMG
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-blue-200 block mb-1">Style:</label>
+                <select
+                  value={aiImageStyle}
+                  onChange={(e) => setAiImageStyle(e.target.value)}
+                  className="w-full rounded-xl border border-blue-500/30 bg-[#070e20] p-2 text-xs text-white outline-none focus:border-cyan-400"
+                >
+                  <option value="photorealistic">Photorealistic</option>
+                  <option value="cinematic">Cinematic Shot</option>
+                  <option value="3d_render">3D Isometric Render</option>
+                  <option value="vector">Vector Flat Art</option>
+                  <option value="minimalist">Minimalist Studio</option>
+                  <option value="cyberpunk">Cyberpunk Tech</option>
+                </select>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setIsAiImageModalOpen(false)}
+                  className="rounded-xl px-4 py-2 text-xs font-semibold text-blue-200 hover:text-white cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleGenerateAiImage()}
+                  disabled={!aiImagePrompt.trim() || isGeneratingAiImage}
+                  className="flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 px-4 py-2 text-xs font-bold text-white shadow-md hover:brightness-110 disabled:opacity-50 cursor-pointer"
+                >
+                  {isGeneratingAiImage ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
+                  <span>
+                    {isGeneratingAiImage
+                      ? aiImageMode === "edit"
+                        ? "Editing Image…"
+                        : "Generating Visual…"
+                      : aiImageMode === "edit"
+                        ? "Apply AI Edit"
+                        : "Generate & Insert"}
                   </span>
-                ) : (
-                  <span />
-                )}
-                <span className="text-[9px] font-mono text-blue-400 font-bold">{idx + 1}</span>
+                </button>
               </div>
             </div>
-          ))}
-
-          {!isViewOnly && (
-            <button
-              onClick={() => addSlide()}
-              className="flex h-14 w-12 shrink-0 items-center justify-center rounded-2xl border-2 border-dashed border-blue-500/30 text-blue-300 hover:border-blue-400 hover:text-white transition cursor-pointer"
-              title="Add new slide"
-            >
-              <Plus className="size-4" />
-            </button>
-          )}
+          </div>
         </div>
-      </div>
+      )}
 
-      {/* 6. BOTTOM TOOLBAR (Slides, Edit Text, Image Studio, AI Voice, Shapes, Theme) */}
-      {!isViewOnly && (
-        <footer className="flex h-16 shrink-0 items-center justify-around border-t border-blue-500/20 bg-[#081226] px-2 text-blue-300/70">
-          <button
-            onClick={() => setActiveTool(activeTool === "slides" ? null : "slides")}
-            className={cn(
-              "flex flex-col items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer",
-              activeTool === "slides" ? "text-cyan-300" : "hover:text-white",
-            )}
+      {/* ============================================================== */}
+      {/* 5. FULL-SCREEN PRESENTATION MODE                                */}
+      {/* ============================================================== */}
+      {present && (
+        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black p-4 select-none animate-in fade-in">
+          {/* Main 16:9 Slide in Presentation Mode */}
+          <div
+            className="relative aspect-video w-full max-w-6xl rounded-3xl p-8 sm:p-14 shadow-2xl flex flex-col justify-between border border-white/10"
+            style={{ background: theme.bg, color: theme.fg }}
           >
-            <LayoutGrid className="size-5" />
-            <span>Slides</span>
-          </button>
+            {slide.slide_layout === "hero" && slide.image_url && (
+              <img
+                src={slide.image_url}
+                alt=""
+                className="absolute inset-0 size-full object-cover opacity-20 pointer-events-none"
+              />
+            )}
 
-          <button
-            onClick={() => setActiveTool(activeTool === "text" ? null : "text")}
-            className={cn(
-              "flex flex-col items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer",
-              activeTool === "text" ? "text-cyan-300" : "hover:text-white",
-            )}
-          >
-            <TypeIcon className="size-5" />
-            <span>Edit Text</span>
-          </button>
+            <div className="relative z-10 space-y-3">
+              <h1 className={cn("font-serif font-black", slide.slide_layout === "hero" ? "text-4xl sm:text-6xl text-center" : "text-3xl sm:text-4xl")}>
+                {slide.title}
+              </h1>
+              {slide.subtitle && (
+                <p className={cn("text-lg sm:text-xl text-blue-200/90", slide.slide_layout === "hero" && "text-center")}>
+                  {slide.subtitle}
+                </p>
+              )}
+            </div>
 
-          <button
-            onClick={() => setActiveTool(activeTool === "image" ? null : "image")}
-            className={cn(
-              "flex flex-col items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer",
-              activeTool === "image" ? "text-cyan-300" : "hover:text-white",
-            )}
-          >
-            <ImageIcon className="size-5" />
-            <span>Image Studio</span>
-          </button>
+            {/* Content Display */}
+            <div className="relative z-10 my-auto py-4">
+              {slide.slide_layout === "stats" && (
+                <div className="text-center space-y-2 mb-4">
+                  <div className="text-6xl sm:text-8xl font-black text-cyan-300 tracking-tight tabular-nums">{slide.stat_number}</div>
+                  <div className="text-sm sm:text-base font-bold uppercase tracking-wider text-white/90">{slide.stat_label}</div>
+                </div>
+              )}
 
-          <button
-            onClick={() => setActiveTool(activeTool === "voice" ? null : "voice")}
-            className={cn(
-              "flex flex-col items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer",
-              activeTool === "voice" ? "text-cyan-300" : "hover:text-white",
-            )}
-          >
-            <Volume2 className="size-5" />
-            <span>AI Voice</span>
-          </button>
+              {slide.slide_layout === "cards" ? (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  {(slide.bullets || []).map((b, idx) => (
+                    <div key={idx} className="rounded-2xl p-5 border border-white/20 backdrop-blur-md" style={{ background: theme.cardBg }}>
+                      <div className="size-8 rounded-xl bg-blue-500/20 font-bold flex items-center justify-center text-blue-300 mb-2">
+                        0{idx + 1}
+                      </div>
+                      <p className="text-sm leading-relaxed text-white">{b}</p>
+                    </div>
+                  ))}
+                </div>
+              ) : slide.slide_layout === "timeline" ? (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  {(slide.timeline_steps || []).map((step, idx) => (
+                    <div key={idx} className="rounded-2xl p-5 border border-blue-400/30 backdrop-blur-md space-y-2" style={{ background: theme.cardBg }}>
+                      <span className="inline-block rounded-full bg-blue-500/30 px-2.5 py-0.5 text-xs font-bold text-cyan-300">
+                        {step.date || `Phase ${idx + 1}`}
+                      </span>
+                      <div className="text-base font-bold text-white">{step.label}</div>
+                      <p className="text-sm text-blue-200/85 leading-relaxed">{step.text}</p>
+                    </div>
+                  ))}
+                </div>
+              ) : slide.slide_layout === "comparison" ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+                  {(slide.comparison_columns || []).map((col, cIdx) => (
+                    <div key={cIdx} className="rounded-2xl p-6 border border-white/20 backdrop-blur-md space-y-3" style={{ background: theme.cardBg }}>
+                      <h4 className="text-lg font-bold text-white border-b border-white/10 pb-2">{col.title}</h4>
+                      <ul className="space-y-2 text-sm text-blue-100">
+                        {col.points.map((pt, pIdx) => (
+                          <li key={pIdx} className="flex items-start gap-2.5">
+                            <span className="size-2 rounded-full bg-cyan-400 mt-1.5 shrink-0" />
+                            <span>{pt}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              ) : slide.slide_layout === "quote" ? (
+                <div className="text-center space-y-4 px-8">
+                  <Quote className="size-10 text-cyan-400 mx-auto opacity-75" />
+                  <p className="font-serif italic text-2xl sm:text-3xl text-white leading-relaxed">
+                    {slide.bullets?.[0]}
+                  </p>
+                  {slide.quote_author && (
+                    <div className="text-sm font-bold text-cyan-300">
+                      {slide.quote_author}{slide.quote_role ? ` — ${slide.quote_role}` : ""}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className={cn("grid gap-6 items-center", slide.image_url ? "grid-cols-2" : "grid-cols-1")}>
+                  <ul className="space-y-4">
+                    {(slide.bullets || []).map((b, idx) => (
+                      <li key={idx} className="flex items-start gap-3 text-base sm:text-lg">
+                        <span className="size-2.5 rounded-full mt-2.5 shrink-0" style={{ background: theme.accent }} />
+                        <span>{b}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  {slide.image_url && (
+                    <img
+                      src={slide.image_url}
+                      alt=""
+                      className={cn(
+                        "rounded-2xl max-h-80 w-full border border-white/20 shadow-xl",
+                        slide.image_fit === "contain" ? "object-contain bg-black/40" : "object-cover",
+                      )}
+                    />
+                  )}
+                </div>
+              )}
+            </div>
 
-          <button
-            onClick={() => setActiveTool(activeTool === "shapes" ? null : "shapes")}
-            className={cn(
-              "flex flex-col items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer",
-              activeTool === "shapes" ? "text-cyan-300" : "hover:text-white",
-            )}
-          >
-            <Shapes className="size-5" />
-            <span>Shapes</span>
-          </button>
+            <div className="relative z-10 flex items-center justify-between text-xs text-white/60 border-t border-white/10 pt-3">
+              <span className="font-serif italic">{title}</span>
+              <span className="font-mono font-bold text-blue-300 tabular-nums">
+                {currentIdx + 1} / {slides.length}
+              </span>
+            </div>
+          </div>
 
-          <button
-            onClick={() => setActiveTool(activeTool === "theme" ? null : "theme")}
-            className={cn(
-              "flex flex-col items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer",
-              activeTool === "theme" ? "text-cyan-300" : "hover:text-white",
-            )}
-          >
-            <Palette className="size-5" />
-            <span>Theme</span>
-          </button>
-        </footer>
+          {/* Floating Presentation Controls */}
+          <div className="fixed bottom-6 flex items-center gap-3 rounded-full bg-black/80 border border-white/20 px-4 py-2 backdrop-blur-md shadow-2xl">
+            <button
+              type="button"
+              onClick={() => setCurrentIdx(Math.max(0, currentIdx - 1))}
+              disabled={currentIdx === 0}
+              className="p-1.5 text-white hover:text-cyan-400 disabled:opacity-30 cursor-pointer"
+            >
+              <ChevronLeft className="size-5" />
+            </button>
+            <span className="font-mono text-xs font-bold text-white px-2">
+              {currentIdx + 1} of {slides.length}
+            </span>
+            <button
+              type="button"
+              onClick={() => setCurrentIdx(Math.min(slides.length - 1, currentIdx + 1))}
+              disabled={currentIdx === slides.length - 1}
+              className="p-1.5 text-white hover:text-cyan-400 disabled:opacity-30 cursor-pointer"
+            >
+              <ChevronRight className="size-5" />
+            </button>
+            <div className="h-4 w-px bg-white/20" />
+            <button
+              type="button"
+              onClick={speakSlide}
+              className={cn("p-1.5 text-white transition", speaking && "text-emerald-400 animate-pulse")}
+              title="Narrate Slide"
+            >
+              <Volume2 className="size-5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setPresent(false)}
+              className="rounded-full bg-white/10 px-3 py-1 text-xs font-bold text-white hover:bg-white/20 cursor-pointer"
+            >
+              Exit (Esc)
+            </button>
+          </div>
+        </div>
       )}
 
       {/* Share Presentation Modal */}

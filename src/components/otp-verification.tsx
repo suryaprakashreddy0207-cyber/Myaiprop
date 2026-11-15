@@ -1,0 +1,331 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  AlertCircle,
+  ArrowRight,
+  CheckCircle2,
+  Clock,
+  Edit2,
+  Loader2,
+  Mail,
+} from "lucide-react";
+import { cn } from "@/lib/utils";
+
+export interface OtpVerificationProps {
+  target: string;
+  verifying?: boolean;
+  resendLoading?: boolean;
+  countdown: number;
+  notice?: string | null;
+  serverError?: string | null;
+  onClearServerError?: () => void;
+  onVerify: (code: string) => Promise<void> | void;
+  onResend: () => Promise<void> | void;
+  onBack: () => void;
+}
+
+export function OtpVerification({
+  target,
+  verifying = false,
+  resendLoading = false,
+  countdown,
+  notice,
+  serverError,
+  onClearServerError,
+  onVerify,
+  onResend,
+  onBack,
+}: OtpVerificationProps) {
+  const [digits, setDigits] = useState<string[]>(["", "", "", "", "", ""]);
+  const [validationError, setValidationError] = useState<string | null>(null);
+  const inputRefs = useRef<(HTMLInputElement | null)[]>([]);
+
+  // Auto-focus first input box when component mounts or email changes
+  useEffect(() => {
+    setDigits(["", "", "", "", "", ""]);
+    setValidationError(null);
+    const raf = requestAnimationFrame(() => {
+      inputRefs.current[0]?.focus();
+    });
+    const timer = setTimeout(() => {
+      inputRefs.current[0]?.focus();
+    }, 80);
+    return () => {
+      cancelAnimationFrame(raf);
+      clearTimeout(timer);
+    };
+  }, [target]);
+
+  const activeError = validationError || serverError || null;
+  const isComplete = digits.every((d) => /^[0-9]$/.test(d));
+
+  function validateAndSubmit(codeOverride?: string) {
+    const code = codeOverride ?? digits.join("");
+    if (code.length < 6 || !/^[0-9]{6}$/.test(code)) {
+      setValidationError("Please enter all 6 numeric digits of your verification code.");
+      const firstEmpty = digits.findIndex((d) => !/^[0-9]$/.test(d));
+      inputRefs.current[firstEmpty >= 0 ? firstEmpty : 0]?.focus();
+      return;
+    }
+    setValidationError(null);
+    void onVerify(code);
+  }
+
+  function handleChange(index: number, rawValue: string) {
+    onClearServerError?.();
+
+    if (rawValue && !/[0-9]/.test(rawValue)) {
+      setValidationError("Only numeric digits (0–9) are allowed.");
+      return;
+    }
+
+    const cleaned = rawValue.replace(/[^0-9]/g, "");
+    setValidationError(null);
+
+    if (cleaned.length > 1) {
+      const next = [...digits];
+      const chars = cleaned.slice(0, 6 - index).split("");
+      if (cleaned.length >= 6) {
+        const full = cleaned.slice(0, 6).split("");
+        setDigits(full);
+        inputRefs.current[5]?.focus();
+        validateAndSubmit(full.join(""));
+        return;
+      }
+      chars.forEach((ch, offset) => {
+        if (index + offset < 6) {
+          next[index + offset] = ch;
+        }
+      });
+      setDigits(next);
+      const nextFocus = Math.min(index + chars.length, 5);
+      inputRefs.current[nextFocus]?.focus();
+      if (next.every((d) => /^[0-9]$/.test(d))) {
+        validateAndSubmit(next.join(""));
+      }
+      return;
+    }
+
+    const next = [...digits];
+    next[index] = cleaned;
+    setDigits(next);
+
+    if (cleaned && index < 5) {
+      inputRefs.current[index + 1]?.focus();
+    }
+
+    if (next.every((d) => /^[0-9]$/.test(d))) {
+      validateAndSubmit(next.join(""));
+    }
+  }
+
+  function handleKeyDown(index: number, e: React.KeyboardEvent<HTMLInputElement>) {
+    if (e.key === "Backspace") {
+      onClearServerError?.();
+      setValidationError(null);
+      if (digits[index]) {
+        const next = [...digits];
+        next[index] = "";
+        setDigits(next);
+        e.preventDefault();
+        return;
+      }
+      if (index > 0) {
+        const next = [...digits];
+        next[index - 1] = "";
+        setDigits(next);
+        inputRefs.current[index - 1]?.focus();
+        e.preventDefault();
+      }
+    } else if (e.key === "ArrowLeft" && index > 0) {
+      inputRefs.current[index - 1]?.focus();
+      e.preventDefault();
+    } else if (e.key === "ArrowRight" && index < 5) {
+      inputRefs.current[index + 1]?.focus();
+      e.preventDefault();
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      validateAndSubmit();
+    }
+  }
+
+  function handlePaste(index: number, e: React.ClipboardEvent<HTMLInputElement>) {
+    const text = e.clipboardData.getData("text");
+    const cleaned = text.replace(/[^0-9]/g, "");
+    if (!cleaned) {
+      e.preventDefault();
+      setValidationError("Clipboard does not contain numeric OTP digits.");
+      return;
+    }
+    e.preventDefault();
+    onClearServerError?.();
+    setValidationError(null);
+
+    if (cleaned.length >= 6) {
+      const full = cleaned.slice(0, 6).split("");
+      setDigits(full);
+      inputRefs.current[5]?.focus();
+      validateAndSubmit(full.join(""));
+      return;
+    }
+
+    const next = [...digits];
+    for (let i = 0; i < cleaned.length && index + i < 6; i++) {
+      next[index + i] = cleaned[i];
+    }
+    setDigits(next);
+    const targetIdx = Math.min(index + cleaned.length, 5);
+    inputRefs.current[targetIdx]?.focus();
+    if (next.every((d) => /^[0-9]$/.test(d))) {
+      validateAndSubmit(next.join(""));
+    }
+  }
+
+  async function handleResendClick() {
+    if (countdown > 0 || resendLoading) return;
+    setDigits(["", "", "", "", "", ""]);
+    setValidationError(null);
+    onClearServerError?.();
+    await onResend();
+    requestAnimationFrame(() => {
+      inputRefs.current[0]?.focus();
+    });
+  }
+
+  return (
+    <div>
+      {/* Header */}
+      <div className="mb-5">
+        <div className="flex items-center gap-2.5 mb-2">
+          <div className="flex size-9 items-center justify-center rounded-xl bg-blue-600/15 border border-blue-500/30 text-blue-400">
+            <Mail className="size-5" />
+          </div>
+          <div>
+            <h2 className="text-xl font-bold tracking-tight text-white">Verify OTP Code</h2>
+            <p className="text-[11px] text-slate-400">Check your email inbox for your 6-digit code</p>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-[#060c1d] px-3 py-2 text-xs text-slate-400 mt-3">
+          <span className="font-mono text-slate-200 truncate">{target}</span>
+          <button
+            type="button"
+            onClick={onBack}
+            className="inline-flex items-center gap-1 text-blue-400 hover:text-blue-300 font-medium shrink-0 cursor-pointer"
+          >
+            <Edit2 className="size-3" />
+            <span>Change</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Email Sent Confirmation Banner */}
+      <div className="mb-4 flex items-start gap-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs leading-relaxed text-emerald-200">
+        <CheckCircle2 className="size-4 text-emerald-400 shrink-0 mt-0.5" />
+        <p>
+          {notice ||
+            `We sent a 6-digit verification code to ${target}. Enter the code from your email below (check spam/promotions if needed).`}
+        </p>
+      </div>
+
+      {/* 6-Digit Auto-Focus OTP Inputs */}
+      <div className="my-4">
+        <div className="grid grid-cols-6 gap-2" role="group" aria-label="6-digit OTP verification code">
+          {digits.map((digit, idx) => (
+            <input
+              key={idx}
+              ref={(el) => {
+                inputRefs.current[idx] = el;
+              }}
+              type="text"
+              inputMode="numeric"
+              autoComplete={idx === 0 ? "one-time-code" : "off"}
+              aria-label={`OTP digit ${idx + 1}`}
+              maxLength={6}
+              value={digit}
+              onChange={(e) => handleChange(idx, e.target.value)}
+              onKeyDown={(e) => handleKeyDown(idx, e)}
+              onPaste={(e) => handlePaste(idx, e)}
+              onFocus={(e) => e.target.select()}
+              className={cn(
+                "h-12 w-full rounded-xl text-center text-lg font-bold font-mono tabular-nums outline-none transition",
+                activeError
+                  ? "border-2 border-red-500/70 bg-red-950/20 text-white focus:border-red-400"
+                  : digit
+                    ? "border-2 border-blue-500 bg-blue-950/60 text-white"
+                    : "border border-slate-800 bg-[#060c1d] text-slate-200 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20",
+              )}
+            />
+          ))}
+        </div>
+
+        {/* Inline Validation / Server Error */}
+        {activeError && (
+          <div
+            role="alert"
+            className="mt-2.5 flex items-center gap-1.5 text-xs text-red-400 font-medium"
+          >
+            <AlertCircle className="size-3.5 shrink-0" />
+            <span>{activeError}</span>
+          </div>
+        )}
+      </div>
+
+      {/* Submit Verify Button */}
+      <button
+        type="button"
+        onClick={() => validateAndSubmit()}
+        disabled={verifying || !isComplete}
+        className="flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-semibold py-3 text-sm transition disabled:opacity-40 cursor-pointer"
+      >
+        {verifying ? (
+          <>
+            <Loader2 className="size-4 animate-spin" />
+            <span>Verifying…</span>
+          </>
+        ) : (
+          <>
+            <span>Verify &amp; Sign In</span>
+            <ArrowRight className="size-4" />
+          </>
+        )}
+      </button>
+
+      {/* Footer: Back + Live Countdown Timer */}
+      <div className="mt-5 flex items-center justify-between text-xs text-slate-400">
+        <button
+          type="button"
+          onClick={onBack}
+          className="hover:text-white transition cursor-pointer"
+        >
+          ← Back to Sign In
+        </button>
+
+        <button
+          type="button"
+          disabled={countdown > 0 || resendLoading}
+          onClick={handleResendClick}
+          className={cn(
+            "inline-flex items-center gap-1.5 font-medium transition tabular-nums",
+            countdown > 0 || resendLoading
+              ? "text-slate-500 cursor-not-allowed"
+              : "text-blue-400 hover:text-blue-300 cursor-pointer",
+          )}
+        >
+          {resendLoading ? (
+            <>
+              <Loader2 className="size-3 animate-spin" />
+              <span>Sending…</span>
+            </>
+          ) : countdown > 0 ? (
+            <>
+              <Clock className="size-3" />
+              <span className="font-mono">Resend in {countdown}s</span>
+            </>
+          ) : (
+            <span>Resend OTP</span>
+          )}
+        </button>
+      </div>
+    </div>
+  );
+}

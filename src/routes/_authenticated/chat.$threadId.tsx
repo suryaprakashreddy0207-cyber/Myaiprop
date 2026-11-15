@@ -1,7 +1,7 @@
 import { createFileRoute, useNavigate, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useMemo } from "react";
 import { getMessages, deleteMessage, saveChatMessage, clearThread } from "@/lib/chat.functions";
 import {
   getLocalMessages,
@@ -39,14 +39,52 @@ import {
   User,
   StickyNote,
   FileCode2,
+  FileText,
   RotateCcw,
+  Sliders,
+  Tv,
+  Cast,
+  Type,
+  FolderUp,
+  ArrowUpRight,
+  ArrowDown,
+  ExternalLink,
+  Link2,
+  Puzzle,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { RichMessage } from "@/components/rich-message";
 import { ChatImageCard } from "@/components/chat-image-card";
 import { CameraModal } from "@/components/camera-modal";
+import { WhatsAppLogo } from "@/components/icons/app-logos";
+import { WhatsAppConnectModal } from "@/components/whatsapp-connect-modal";
+import { ChatPluginsModal } from "@/components/chat-plugins-modal";
+import { ChatWhatsAppCard, extractWhatsAppCardData } from "@/components/chat-whatsapp-card";
+import {
+  getWhatsAppConfig,
+  saveWhatsAppConfig,
+  sendWhatsAppMessage,
+  receiveCustomerMessage,
+  generateWhatsAppAIReply,
+  type WhatsAppConfig,
+} from "@/lib/whatsapp-store";
 import { BlankWorkspaceModal } from "@/components/blank-workspace-modal";
+import { EditMyAIModal } from "@/components/edit-my-ai-modal";
+import { ChatVideoStudio } from "@/components/chat-video-studio";
+import { ImageTextStudio } from "@/components/image-text-studio";
+import { DeviceInstallModal } from "@/components/device-install-modal";
+import { WorksheetCard } from "@/components/worksheet-generator";
+import { A4PaperCard } from "@/components/a4-paper-card";
+import { ChatPresentationCard } from "@/components/chat-presentation-card";
+import { ChatSpreadsheetCard } from "@/components/chat-spreadsheet-card";
+import {
+  extractWorksheetData,
+  extractA4PaperData,
+  extractPresentationDeck,
+  extractSpreadsheetData,
+} from "@/lib/chat-content-parser";
+import { interpretCustomAIPrompt } from "@/lib/custom-ai-theme";
 import {
   getAutonomousTask,
   saveAutonomousTask,
@@ -59,11 +97,12 @@ export const Route = createFileRoute("/_authenticated/chat/$threadId")({
   component: ChatThread,
 });
 
-type AttachedImage = {
+type AttachedMedia = {
   id: string;
   dataUrl: string;
   mime: string;
   name: string;
+  isVideo?: boolean;
 };
 
 type Msg = {
@@ -104,6 +143,13 @@ function deduplicateMessages(list: Msg[]): Msg[] {
   );
 }
 
+function extractUrls(text: string): string[] {
+  if (!text) return [];
+  const urlRegex = /(?:https?:\/\/|www\.)[^\s<>"'{}|\\^`]+|[a-zA-Z0-9-]+\.(?:com|org|net|io|dev|app|ai|co|edu|gov|tv|me|tech)(?:\/[^\s<>"'{}|\\^`]*)?/gi;
+  const matches = text.match(urlRegex) || [];
+  return Array.from(new Set(matches.map((u) => u.trim().replace(/[.,;:]+$/, ""))));
+}
+
 function ChatThread() {
   const { threadId } = Route.useParams();
   const navigate = useNavigate();
@@ -127,11 +173,12 @@ function ChatThread() {
   const [messages, setMessages] = useState<Msg[]>([]);
   const [mounted, setMounted] = useState(false);
   const [input, setInput] = useState("");
+  const detectedInputUrls = useMemo(() => extractUrls(input), [input]);
   const [imageMode, setImageMode] = useState(false);
   const [imageAspectRatio, setImageAspectRatio] = useState<"1:1" | "16:9" | "9:16" | "4:3">("1:1");
   const [imageStyle, setImageStyle] = useState<string>("Photorealistic");
   const [researchMode, setResearchMode] = useState(false);
-  const [attachments, setAttachments] = useState<AttachedImage[]>([]);
+  const [attachments, setAttachments] = useState<AttachedMedia[]>([]);
   const [sending, setSending] = useState(false);
   const [listening, setListening] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
@@ -147,6 +194,34 @@ function ChatThread() {
     language: "javascript",
     mode: "script" as "script" | "prompt" | "code",
   });
+
+  // Modal states for new features
+  const [editMyAIOpen, setEditMyAIOpen] = useState(false);
+  const [deviceInstallOpen, setDeviceInstallOpen] = useState(false);
+  const [deviceInstallUrl, setDeviceInstallUrl] = useState("");
+  const [deviceInstallType, setDeviceInstallType] = useState<"mobile" | "tv">("mobile");
+  const [videoStudioOpen, setVideoStudioOpen] = useState(false);
+  const [videoStudioSrc, setVideoStudioSrc] = useState("");
+  const [videoStudioName, setVideoStudioName] = useState("");
+  const [videoStudioInitialText, setVideoStudioInitialText] = useState("");
+  const [imageTextStudioOpen, setImageTextStudioOpen] = useState(false);
+  const [imageTextStudioSrc, setImageTextStudioSrc] = useState("");
+  const [imageTextStudioName, setImageTextStudioName] = useState("");
+
+  // WhatsApp Connect & Messaging State
+  const [whatsAppModalOpen, setWhatsAppModalOpen] = useState(false);
+  const [whatsAppConfig, setWhatsAppConfig] = useState<WhatsAppConfig>(getWhatsAppConfig());
+
+  // Plugins Modal State (Notion, Gmail, Drive)
+  const [pluginsModalOpen, setPluginsModalOpen] = useState(false);
+
+  useEffect(() => {
+    function handleWhatsAppUpdate() {
+      setWhatsAppConfig(getWhatsAppConfig());
+    }
+    window.addEventListener("myai-whatsapp-update", handleWhatsAppUpdate);
+    return () => window.removeEventListener("myai-whatsapp-update", handleWhatsAppUpdate);
+  }, []);
 
   // Listen to open blank workspace events from code blocks or user action
   useEffect(() => {
@@ -268,6 +343,7 @@ function ChatThread() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const folderInputRef = useRef<HTMLInputElement>(null);
   const recognitionRef = useRef<any>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
@@ -362,6 +438,15 @@ function ChatThread() {
   }, [messages, sending]);
 
   useEffect(() => {
+    try {
+      const prefill = sessionStorage.getItem("myaipro_prefill_prompt");
+      if (prefill) {
+        sessionStorage.removeItem("myaipro_prefill_prompt");
+        setInput(prefill);
+      }
+    } catch {
+      // ignore
+    }
     textareaRef.current?.focus();
   }, [threadId]);
 
@@ -432,8 +517,269 @@ function ChatThread() {
       },
     }).catch(() => {});
 
-    // Check for Stop Autonomous Agent command
     const lowerText = text.toLowerCase().trim();
+
+    // 1. Check for Custom AI & Theme prompts (including "make it before how it was" / "revert")
+    const customAiResult = interpretCustomAIPrompt(text);
+    if (customAiResult.handled && customAiResult.message) {
+      const customAiMsg: Msg = {
+        id: `asst-${Date.now()}`,
+        role: "assistant",
+        content: customAiResult.message,
+        image_url: null,
+        created_at: new Date().toISOString(),
+      };
+      const updated = [...nextMessages, customAiMsg];
+      setMessages(updated);
+      saveLocalMessages(effectiveThreadId, updated as LocalMessage[]);
+      saveMsgFn({
+        data: {
+          id: customAiMsg.id,
+          threadId: effectiveThreadId,
+          role: "assistant",
+          content: customAiMsg.content,
+        },
+      }).catch(() => {});
+      setSending(false);
+      return;
+    }
+
+    // 2. Check for WhatsApp Connect / Link prompt
+    const isWhatsAppConnectPrompt =
+      lowerText === "connect" ||
+      lowerText === "connect option" ||
+      lowerText === "connect options" ||
+      lowerText === "whatsapp" ||
+      lowerText === "connect whatsapp" ||
+      lowerText === "open whatsapp" ||
+      lowerText.startsWith("connect to whatsapp") ||
+      lowerText.startsWith("open connect");
+
+    if (isWhatsAppConnectPrompt) {
+      setWhatsAppModalOpen(true);
+      const waMsg: Msg = {
+        id: `asst-${Date.now()}`,
+        role: "assistant",
+        content: `🟢 **WhatsApp Connect Dashboard Opened!**\n\nI have opened the **Connect** dashboard with **WhatsApp**.\n\n### How to link your account:\n1. 🔑 **Enter WhatsApp Business API ID Key**: Enter your WhatsApp Business API ID key and phone number.\n2. ⚡ **Click Continue**: Your account will be immediately connected and linked with My AI.\n3. 💬 **Start Chatting**: You can return right here and say *"Please message to [phone]: [text]"*, and I will dispatch it on WhatsApp.\n4. 🤖 **AI Sales Auto-Negotiator**: Tell me about your business and subscription plans. Whenever any customer chats on WhatsApp, My AI will automatically read their messages, explain products, and negotiate pricing & discounts!\n5. 🚀 **Lead Outreach**: Ask me *"Chat with [number] and say about our business"*, and I'll introduce your products and subscription tiers directly.`,
+        image_url: null,
+        created_at: new Date().toISOString(),
+      };
+      const updated = [...nextMessages, waMsg];
+      setMessages(updated);
+      saveLocalMessages(effectiveThreadId, updated as LocalMessage[]);
+      saveMsgFn({
+        data: {
+          id: waMsg.id,
+          threadId: effectiveThreadId,
+          role: "assistant",
+          content: waMsg.content,
+        },
+      }).catch(() => {});
+      setSending(false);
+      return;
+    }
+
+    // 3. Check for WhatsApp Send / Outreach prompt (e.g. "Please message to...", "chat with [number] and say about our business")
+    const isWhatsAppSendPrompt =
+      (lowerText.includes("message to ") ||
+        lowerText.includes("whatsapp to ") ||
+        lowerText.includes("send message to ") ||
+        lowerText.includes("chat with ") ||
+        lowerText.includes("talk with ") ||
+        lowerText.includes("reach out to ")) &&
+      (/\d{5,15}/.test(lowerText.replace(/[-+()\s]/g, "")) || lowerText.includes("my this") || lowerText.includes("this person"));
+
+    if (isWhatsAppSendPrompt) {
+      const phoneMatch = text.match(/(?:\+?\d{1,4}[-.\s]?)?\(?\d{2,4}\)?[-.\s]?\d{3,4}[-.\s]?\d{3,4}|\+?\d{7,15}/);
+      const targetPhone = phoneMatch ? phoneMatch[0].trim() : "+1 (415) 890-2134";
+
+      const isAboutBusiness =
+        lowerText.includes("say about our business") ||
+        lowerText.includes("tell about our business") ||
+        lowerText.includes("about our business") ||
+        lowerText.includes("about business") ||
+        lowerText.includes("pitch our business");
+
+      let messageBody = "";
+      if (isAboutBusiness) {
+        messageBody = `Hello! I'm reaching out on behalf of ${whatsAppConfig.businessName}.\n\n${whatsAppConfig.businessDescription}\n\nOur current subscription plans:\n${whatsAppConfig.subscriptionPlans}\n\nFeel free to reply right here with any questions—I'm here 24/7 to assist or customize a plan for you!`;
+      } else {
+        const colonSplit = text.split(/[:：]/);
+        if (colonSplit.length > 1) {
+          messageBody = colonSplit.slice(1).join(":").trim();
+        } else {
+          const afterPhone = text.slice(text.indexOf(targetPhone) + targetPhone.length).replace(/^(?:and|to|that|,|\s)+/i, "").trim();
+          messageBody = afterPhone || `Hello! Following up from ${whatsAppConfig.businessName}. Let me know if you need anything!`;
+        }
+      }
+
+      // Dispatch through WhatsApp store
+      const { conversation } = sendWhatsAppMessage(
+        targetPhone,
+        messageBody,
+        "Customer Contact",
+        isAboutBusiness ? "ai_assistant" : "user",
+      );
+      setWhatsAppConfig(getWhatsAppConfig());
+
+      const dispatchCardPayload = JSON.stringify({
+        recipient: targetPhone,
+        recipientName: conversation.contactName,
+        messageText: messageBody,
+        status: "delivered",
+        timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+        isAiAutoResponder: isAboutBusiness,
+        businessName: whatsAppConfig.businessName,
+      });
+
+      const sendAckMsg: Msg = {
+        id: `asst-${Date.now()}`,
+        role: "assistant",
+        content: `\`\`\`whatsapp-dispatch\n${dispatchCardPayload}\n\`\`\`\n\n🟢 **WhatsApp Message Successfully Dispatched!**\n\nI have sent the message to **${targetPhone}** via WhatsApp.\n\n### ⚡ My AI 24/7 Listening & Messaging Active:\n- **Connected Channel**: ${whatsAppConfig.phoneNumber || "WhatsApp Cloud Bridge"}\n- **Listening Mode**: **ACTIVE** — My AI is listening for any response from **${targetPhone}**.\n- **Autonomous Negotiation**: If they reply asking about **${whatsAppConfig.businessName}**, subscription plans, or pricing, I will automatically read their message, explain your products, and negotiate according to your rules!\n\nYou can click **"Live Chats"** in the card above anytime to view all synced conversations.`,
+        image_url: null,
+        created_at: new Date().toISOString(),
+      };
+      const updated = [...nextMessages, sendAckMsg];
+      setMessages(updated);
+      saveLocalMessages(effectiveThreadId, updated as LocalMessage[]);
+      saveMsgFn({
+        data: {
+          id: sendAckMsg.id,
+          threadId: effectiveThreadId,
+          role: "assistant",
+          content: sendAckMsg.content,
+        },
+      }).catch(() => {});
+      setSending(false);
+      return;
+    }
+
+    // 4. Check for Business / Subscription Plan configuration prompt
+    const isBusinessConfigPrompt =
+      (lowerText.includes("my business") || lowerText.includes("our business") || lowerText.includes("i have a business")) &&
+      (lowerText.includes("subscription") ||
+        lowerText.includes("plan") ||
+        lowerText.includes("pricing") ||
+        lowerText.includes("selling") ||
+        lowerText.includes("product") ||
+        lowerText.includes("we offer") ||
+        lowerText.includes("negotiat"));
+
+    if (isBusinessConfigPrompt) {
+      const currentConfig = getWhatsAppConfig();
+      const updatedConfig: WhatsAppConfig = {
+        ...currentConfig,
+        businessDescription: text,
+      };
+
+      // Extract subscription plans if specified
+      const planMatch = text.match(/(?:subscription plans?|plans?|pricing|prices?)(?: are| is|:)?\s*([^\n.]+)/i);
+      if (planMatch) {
+        updatedConfig.subscriptionPlans = planMatch[1].trim();
+      }
+
+      saveWhatsAppConfig(updatedConfig);
+      setWhatsAppConfig(updatedConfig);
+
+      const configAckMsg: Msg = {
+        id: `asst-${Date.now()}`,
+        role: "assistant",
+        content: `🟢 **WhatsApp Business Profile & Subscription Plans Configured!**\n\nI have saved your business details and pricing into My AI's permanent memory:\n\n- 🏢 **Business Knowledge**: ${text}\n- 💳 **Subscription Plans & Pricing**: ${updatedConfig.subscriptionPlans}\n- 🤖 **AI Auto-Pilot & Negotiation**: **ACTIVE (24/7)**\n\n### What My AI will do:\n1. 👂 **Listen 24/7**: Whenever any customer chats on WhatsApp regarding your business, I will automatically read their messages.\n2. 💬 **Explain Products**: I will explain your services, features, and answer customer queries accurately.\n3. 🤝 **Negotiate Plans**: If a customer inquires about discounts or subscription tiers, I will negotiate according to your guidelines to close the deal!\n\nTo reach out to any new customer right now, simply ask me:\n*"Chat with [phone number] and say about our business"*!`,
+        image_url: null,
+        created_at: new Date().toISOString(),
+      };
+      const updated = [...nextMessages, configAckMsg];
+      setMessages(updated);
+      saveLocalMessages(effectiveThreadId, updated as LocalMessage[]);
+      saveMsgFn({
+        data: {
+          id: configAckMsg.id,
+          threadId: effectiveThreadId,
+          role: "assistant",
+          content: configAckMsg.content,
+        },
+      }).catch(() => {});
+      setSending(false);
+      return;
+    }
+
+    // 5. Check for TV / Device Sideload Installer prompt
+    const isTvInstallerRequest =
+      (lowerText.includes("tv") && (lowerText.includes("install") || lowerText.includes("sideload") || lowerText.includes("wala") || lowerText.includes("repo") || lowerText.includes("link") || lowerText.includes("setup"))) ||
+      (lowerText.includes("install") && (lowerText.includes("mobile") || lowerText.includes("phone") || lowerText.includes("on my device") || lowerText.includes("on device")));
+
+    if (isTvInstallerRequest) {
+      const isTv = lowerText.includes("tv");
+      const urlMatch = text.match(/https?:\/\/[^\s"'<>]+/i);
+      const targetUrl = urlMatch ? urlMatch[0] : "";
+      setDeviceInstallType(isTv ? "tv" : "mobile");
+      if (targetUrl) setDeviceInstallUrl(targetUrl);
+      setDeviceInstallOpen(true);
+
+      const installerMsg: Msg = {
+        id: `asst-${Date.now()}`,
+        role: "assistant",
+        content: `📺 **${isTv ? "Smart TV" : "Mobile"} Sideload & Device Mode Activated!**\n\nI have configured the full-access installation bridge for your ${isTv ? "Smart TV (Wireless ADB Port 5555)" : "mobile device"}${targetUrl ? ` targeting repository: \`${targetUrl}\`` : ""}.\n\n### Execution Details:\n- 🎯 **Target Device**: ${isTv ? "Smart TV (Android TV, Fire TV, Apple TV, LG webOS, Samsung Tizen)" : "Mobile Phone (Native APK & PWA)"}\n- ⚡ **Installer Bridge**: Active\n- 🛡️ **Permissions**: Grant device access in the on-screen installer modal to proceed with direct sideloading!`,
+        image_url: null,
+        created_at: new Date().toISOString(),
+      };
+      const updated = [...nextMessages, installerMsg];
+      setMessages(updated);
+      saveLocalMessages(effectiveThreadId, updated as LocalMessage[]);
+      saveMsgFn({
+        data: {
+          id: installerMsg.id,
+          threadId: effectiveThreadId,
+          role: "assistant",
+          content: installerMsg.content,
+        },
+      }).catch(() => {});
+      setSending(false);
+      return;
+    }
+
+    // 3. Check for Video Text Overlay Studio prompt
+    const isVideoTextRequest =
+      (lowerText.includes("add") || lowerText.includes("put") || lowerText.includes("write") || lowerText.includes("edit")) &&
+      (lowerText.includes("text in the video") || lowerText.includes("text to the video") || lowerText.includes("text in video") || lowerText.includes("subtitles in the video") || lowerText.includes("edit the video"));
+
+    const recentVideoUrl =
+      currentAttachments.find((a) => a.isVideo || a.mime?.startsWith("video/"))?.dataUrl ||
+      messages.slice().reverse().find((m) => m.image_url?.startsWith("data:video/") || m.images?.some((img) => img.startsWith("data:video/")))?.image_url;
+
+    if (isVideoTextRequest && recentVideoUrl) {
+      const quoteMatch = text.match(/["'“]([^"'“”]+)["'”]/);
+      const textAfterMatch = text.match(/(?:add|put|write)\s+(?:the\s+)?text\s+([^\n.]+?)(?:\s+in\s+the\s+video|\s+to\s+the\s+video|$)/i);
+      const extractedText = quoteMatch ? quoteMatch[1] : textAfterMatch ? textAfterMatch[1].trim() : "My AI Pro Video";
+
+      setVideoStudioSrc(recentVideoUrl);
+      setVideoStudioName("video.mp4");
+      setVideoStudioInitialText(extractedText);
+      setVideoStudioOpen(true);
+
+      const vidMsg: Msg = {
+        id: `asst-${Date.now()}`,
+        role: "assistant",
+        content: `🎬 **Video Text Studio Activated!**\n\nI have loaded your video with the requested text overlay **"${extractedText}"**.\n\nYou can fine-tune font scale, position (top/center/bottom), and preset styles in the studio, then click **"Burn Text & Export Video"** to render and download your video.`,
+        image_url: null,
+        created_at: new Date().toISOString(),
+      };
+      const updated = [...nextMessages, vidMsg];
+      setMessages(updated);
+      saveLocalMessages(effectiveThreadId, updated as LocalMessage[]);
+      saveMsgFn({
+        data: {
+          id: vidMsg.id,
+          threadId: effectiveThreadId,
+          role: "assistant",
+          content: vidMsg.content,
+        },
+      }).catch(() => {});
+      setSending(false);
+      return;
+    }
+
+    // Check for Stop Autonomous Agent command
     if (
       lowerText === "stop" ||
       lowerText.startsWith("stop ") ||
@@ -694,8 +1040,38 @@ function ChatThread() {
         continue;
       }
 
+      // Video files (MP4, WebM, QuickTime MOV)
+      if (
+        file.type.startsWith("video/") ||
+        file.name.toLowerCase().match(/\.(mp4|webm|mov|mkv|avi|3gp)$/i)
+      ) {
+        try {
+          const reader = new FileReader();
+          reader.onloadend = () => {
+            if (typeof reader.result === "string") {
+              const vidDataUrl = reader.result;
+              setAttachments((prev) => [
+                ...prev,
+                {
+                  id: `att-vid-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                  dataUrl: vidDataUrl,
+                  mime: file.type || "video/mp4",
+                  name: file.name,
+                  isVideo: true,
+                },
+              ]);
+              toast.success(`Attached video "${file.name}" for analysis & editing`);
+            }
+          };
+          reader.readAsDataURL(file);
+        } catch {
+          toast.error(`Could not read video ${file.name}`);
+        }
+        continue;
+      }
+
       if (!file.type.startsWith("image/")) {
-        toast.error(`${file.name} is not a supported image, PDF, or CSV spreadsheet.`);
+        toast.error(`${file.name} is not a supported image, video, PDF, or CSV.`);
         continue;
       }
       try {
@@ -713,6 +1089,53 @@ function ChatThread() {
         toast.error(`Could not read ${file.name}`);
       }
     }
+    e.target.value = "";
+  }
+
+  async function handleFolderAttach(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+    const folderName = files[0]?.webkitRelativePath?.split("/")[0] || "project-folder";
+    toast.info(`Reading folder "${folderName}" (${files.length} files)...`);
+
+    let count = 0;
+    for (const file of files) {
+      if (file.name.startsWith(".") || file.webkitRelativePath?.includes("node_modules")) continue;
+      if (count >= 12) break;
+
+      try {
+        if (file.type.startsWith("image/")) {
+          const compressed = await compressImageToDataUrl(file, 1280, 0.82);
+          setAttachments((prev) => [
+            ...prev,
+            {
+              id: `att-fld-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              dataUrl: compressed.dataUrl,
+              mime: compressed.mime,
+              name: file.webkitRelativePath || file.name,
+            },
+          ]);
+          count++;
+        } else {
+          const text = await file.text();
+          const previewText = text.slice(0, 1500);
+          const encoded = `data:text/plain;charset=utf-8;base64,${btoa(unescape(encodeURIComponent(previewText)))}`;
+          setAttachments((prev) => [
+            ...prev,
+            {
+              id: `att-fld-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              dataUrl: encoded,
+              mime: "text/plain",
+              name: file.webkitRelativePath || file.name,
+            },
+          ]);
+          count++;
+        }
+      } catch {
+        // skip unreadable
+      }
+    }
+    toast.success(`Attached ${count} files from folder "${folderName}"`);
     e.target.value = "";
   }
 
@@ -957,114 +1380,104 @@ function ChatThread() {
       >
         <div className="mx-auto flex max-w-2xl flex-col gap-6">
           {messages.length === 0 && (
-            <div className="my-auto py-8 text-center max-w-xl mx-auto">
-              <div className="inline-flex size-14 items-center justify-center rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white shadow-lg shadow-blue-500/30 mb-4">
-                <Sparkles className="size-7" />
-              </div>
-              <h1 className="font-serif text-3xl font-bold tracking-tight text-white">
-                My AI Pro
-              </h1>
-              <p className="mx-auto mt-2 max-w-md text-sm text-blue-200/80 leading-relaxed">
-                How can I help you today? Chat freely, ask to write or debug code, attach images for deep visual analysis, or search real-time facts.
-              </p>
-
-              {!activeUserSession && (
-                <div className="mx-auto mt-4 inline-flex items-center gap-2 rounded-full border border-blue-500/30 bg-blue-600/10 px-3.5 py-1.5 text-xs text-blue-200 shadow-xs">
-                  <span className="inline-flex size-2 rounded-full bg-blue-400 animate-pulse" />
-                  <span>Guest session active</span>
-                  <span className="text-blue-500/40">•</span>
-                  <Link
-                    to="/auth"
-                    className="font-semibold text-blue-300 underline underline-offset-2 hover:text-white transition"
-                  >
-                    Sign in to save history
-                  </Link>
-                </div>
-              )}
-
-              {/* Quick starter prompt chips */}
-              <div className="mt-8 grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-left">
-                <button
-                  type="button"
-                  onClick={() => send("Write a TypeScript function to debounce an event handler with proper types and generic arguments")}
-                  className="group flex flex-col gap-1 rounded-xl border border-blue-500/25 bg-[#0c1938]/80 p-3 hover:border-blue-400/60 hover:bg-[#12234e] transition shadow-md shadow-blue-950/30 text-xs cursor-pointer"
-                >
-                  <span className="font-semibold text-blue-300 group-hover:text-white flex items-center gap-1.5">
-                    <span>💻</span> Write Code
-                  </span>
-                  <span className="text-blue-200/70 text-[11px] line-clamp-1">
-                    TypeScript debounce helper with generic types
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => send("Write a Python script for a simple REST API using FastAPI with request validation")}
-                  className="group flex flex-col gap-1 rounded-xl border border-blue-500/25 bg-[#0c1938]/80 p-3 hover:border-blue-400/60 hover:bg-[#12234e] transition shadow-md shadow-blue-950/30 text-xs cursor-pointer"
-                >
-                  <span className="font-semibold text-blue-300 group-hover:text-white flex items-center gap-1.5">
-                    <span>⚡</span> Python API
-                  </span>
-                  <span className="text-blue-200/70 text-[11px] line-clamp-1">
-                    FastAPI REST backend with validation
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    fileInputRef.current?.click();
-                  }}
-                  className="group flex flex-col gap-1 rounded-xl border border-blue-500/25 bg-[#0c1938]/80 p-3 hover:border-blue-400/60 hover:bg-[#12234e] transition shadow-md shadow-blue-950/30 text-xs cursor-pointer"
-                >
-                  <span className="font-semibold text-blue-300 group-hover:text-white flex items-center gap-1.5">
-                    <span>🖼️</span> Analyze Image
-                  </span>
-                  <span className="text-blue-200/70 text-[11px] line-clamp-1">
-                    Upload a photo, screenshot, or diagram to inspect
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => send("Explain how modern transformers work in machine learning with a clear mental model")}
-                  className="group flex flex-col gap-1 rounded-xl border border-blue-500/25 bg-[#0c1938]/80 p-3 hover:border-blue-400/60 hover:bg-[#12234e] transition shadow-md shadow-blue-950/30 text-xs cursor-pointer"
-                >
-                  <span className="font-semibold text-blue-300 group-hover:text-white flex items-center gap-1.5">
-                    <span>🧠</span> Explain Concepts
-                  </span>
-                  <span className="text-blue-200/70 text-[11px] line-clamp-1">
-                    How AI transformers and attention work
-                  </span>
-                </button>
-              </div>
+            <div className="my-auto py-16 text-center max-w-md mx-auto select-none pointer-events-none opacity-20">
+              <Sparkles className="size-8 mx-auto text-blue-400" />
             </div>
           )}
 
           {messages.map((m, mIdx) =>
             m.role === "user" ? (
               <div key={m.id ? `msg-user-${m.id}-${mIdx}` : `msg-user-${mIdx}`} className="group flex flex-col items-end gap-2">
-                {/* Single or Multiple Image attachments rendering */}
+                {/* Single or Multiple Image & Video attachments rendering */}
                 {Array.isArray(m.images) && m.images.length > 0 ? (
                   <div className={cn(
-                    "grid gap-1.5 max-w-[85%]",
+                    "grid gap-2 max-w-[85%]",
                     m.images.length === 1 ? "grid-cols-1" : m.images.length === 2 ? "grid-cols-2" : "grid-cols-3",
                   )}>
-                    {m.images.map((imgUrl, idx) => (
-                      <img
-                        key={`user-img-${m.id || mIdx}-${idx}`}
-                        src={imgUrl}
-                        alt={`attachment-${idx}`}
-                        className="max-h-48 w-full rounded-xl object-cover shadow-md ring-1 ring-blue-500/30"
-                      />
-                    ))}
+                    {m.images.map((imgUrl, idx) => {
+                      const isVid = imgUrl.startsWith("data:video/") || imgUrl.match(/\.(mp4|webm|mov|mkv)/i);
+                      if (isVid) {
+                        return (
+                          <div key={`user-vid-${m.id || mIdx}-${idx}`} className="flex flex-col gap-1.5 rounded-2xl overflow-hidden border border-cyan-500/40 bg-black/90 p-2 shadow-lg">
+                            <video src={imgUrl} controls playsInline className="max-h-56 w-full rounded-xl object-contain" />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setVideoStudioSrc(imgUrl);
+                                setVideoStudioName("my-video.mp4");
+                                setVideoStudioInitialText("My AI Pro Video");
+                                setVideoStudioOpen(true);
+                              }}
+                              className="w-full flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-cyan-600 to-blue-600 py-1.5 text-xs font-bold text-white hover:brightness-110 transition cursor-pointer"
+                            >
+                              <Film className="size-3.5" />
+                              <span>Edit Video / Add Text</span>
+                            </button>
+                          </div>
+                        );
+                      }
+                      return (
+                        <div key={`user-img-${m.id || mIdx}-${idx}`} className="relative group rounded-xl overflow-hidden shadow-md ring-1 ring-blue-500/30">
+                          <img
+                            src={imgUrl}
+                            alt={`attachment-${idx}`}
+                            className="max-h-48 w-full object-cover"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setImageTextStudioSrc(imgUrl);
+                              setImageTextStudioName("image.png");
+                              setImageTextStudioOpen(true);
+                            }}
+                            className="absolute bottom-2 right-2 opacity-0 group-hover:opacity-100 flex items-center gap-1 rounded-lg bg-black/75 backdrop-blur px-2 py-1 text-[10px] font-semibold text-white border border-blue-400/40 transition hover:bg-blue-600"
+                          >
+                            <Type className="size-3 text-cyan-400" />
+                            <span>Add Text</span>
+                          </button>
+                        </div>
+                      );
+                    })}
                   </div>
                 ) : m.image_url ? (
-                  <img
-                    src={m.image_url}
-                    alt="attachment"
-                    className="max-w-[75%] rounded-2xl object-cover shadow-md ring-1 ring-blue-500/30"
-                  />
+                  m.image_url.startsWith("data:video/") || m.image_url.match(/\.(mp4|webm|mov|mkv)/i) ? (
+                    <div className="flex flex-col gap-1.5 rounded-2xl overflow-hidden border border-cyan-500/40 bg-black/90 p-2 shadow-lg max-w-sm">
+                      <video src={m.image_url} controls playsInline className="max-h-56 w-full rounded-xl object-contain" />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setVideoStudioSrc(m.image_url!);
+                          setVideoStudioName("my-video.mp4");
+                          setVideoStudioInitialText("My AI Pro Video");
+                          setVideoStudioOpen(true);
+                        }}
+                        className="w-full flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-cyan-600 to-blue-600 py-1.5 text-xs font-bold text-white hover:brightness-110 transition cursor-pointer"
+                      >
+                        <Film className="size-3.5" />
+                        <span>Edit Video / Add Text</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="relative group max-w-[75%] rounded-2xl overflow-hidden shadow-md ring-1 ring-blue-500/30">
+                      <img
+                        src={m.image_url}
+                        alt="attachment"
+                        className="w-full object-cover"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setImageTextStudioSrc(m.image_url!);
+                          setImageTextStudioName("image.png");
+                          setImageTextStudioOpen(true);
+                        }}
+                        className="absolute bottom-2 right-2 opacity-0 group-hover:opacity-100 flex items-center gap-1 rounded-lg bg-black/75 backdrop-blur px-2.5 py-1 text-[11px] font-semibold text-white border border-blue-400/40 transition hover:bg-blue-600"
+                      >
+                        <Type className="size-3.5 text-cyan-400" />
+                        <span>Add Text to Image</span>
+                      </button>
+                    </div>
+                  )
                 ) : null}
 
                 {m.content && (
@@ -1076,8 +1489,44 @@ function ChatThread() {
                     >
                       <Trash2 className="size-3.5" />
                     </button>
-                    <div className="rounded-[20px] rounded-tr-md bg-gradient-to-r from-blue-600 to-indigo-600 px-4 py-2.5 text-sm leading-relaxed text-white shadow-md shadow-blue-500/20">
-                      {m.content}
+                    <div className="flex flex-col items-end gap-2 max-w-full">
+                      <div className="rounded-[20px] rounded-tr-md bg-gradient-to-r from-blue-600 to-indigo-600 px-4 py-2.5 text-sm leading-relaxed text-white shadow-md shadow-blue-500/20 break-words">
+                        {m.content}
+                      </div>
+
+                      {/* URL cards with blue line and 'Go there' arrow button */}
+                      {extractUrls(m.content).map((u, uIdx) => (
+                        <div
+                          key={`user-url-${uIdx}`}
+                          className="flex flex-col gap-2 rounded-2xl border border-blue-400/40 border-l-4 border-l-blue-400 bg-[#07132e] p-3 text-xs text-white shadow-xl w-full max-w-md animate-in fade-in"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <Globe className="size-4 shrink-0 text-cyan-400" />
+                              <span className="truncate font-mono text-xs text-blue-100">{u}</span>
+                            </div>
+                            <span className="rounded bg-blue-500/20 px-1.5 py-0.5 text-[9px] font-bold text-cyan-300">
+                              LINK
+                            </span>
+                          </div>
+
+                          <div className="flex items-center justify-between border-t border-blue-500/25 pt-2">
+                            <div className="flex items-center gap-1 text-[11px] text-blue-300/80">
+                              <ArrowDown className="size-3 text-cyan-400" />
+                              <span>Click to visit</span>
+                            </div>
+                            <a
+                              href={u.startsWith("http") ? u : `https://${u}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-600 px-3 py-1.5 text-xs font-bold text-white hover:from-blue-500 hover:to-cyan-500 transition cursor-pointer shadow-md"
+                            >
+                              <span>Go there</span>
+                              <ArrowUpRight className="size-3.5" />
+                            </a>
+                          </div>
+                        </div>
+                      ))}
                     </div>
                   </div>
                 )}
@@ -1090,8 +1539,71 @@ function ChatThread() {
                 {/* Single or Multiple Image rendering for assistant */}
                 {Array.isArray(m.images) && m.images.length > 0 ? (
                   m.images.length === 1 ? (
+                    <div className="relative group max-w-xl">
+                      <ChatImageCard
+                        imageUrl={m.images[0]}
+                        alt={m.content || "AI Generated Image"}
+                        isEditing={sending}
+                        onEdit={(editPrompt, origUrl, ratio) =>
+                          send(editPrompt, {
+                            isImageEdit: true,
+                            originalImageUrl: origUrl,
+                            aspectRatio: ratio,
+                          })
+                        }
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setImageTextStudioSrc(m.images![0]);
+                          setImageTextStudioName("generated-image.png");
+                          setImageTextStudioOpen(true);
+                        }}
+                        className="mt-1 flex items-center gap-1.5 rounded-xl border border-blue-500/30 bg-blue-900/30 px-3 py-1.5 text-xs font-semibold text-blue-200 hover:text-white transition cursor-pointer"
+                      >
+                        <Type className="size-3.5 text-cyan-400" />
+                        <span>Add Text to This Image</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <div className={cn(
+                      "grid gap-3 w-full max-w-2xl",
+                      m.images.length === 2 ? "grid-cols-1 sm:grid-cols-2" : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3",
+                    )}>
+                      {m.images.map((imgUrl, imgIdx) => (
+                        <div key={`asst-img-${m.id || mIdx}-${imgIdx}`} className="flex flex-col gap-1">
+                          <ChatImageCard
+                            imageUrl={imgUrl}
+                            alt={`${m.content || "AI Generated Image"} (${imgIdx + 1})`}
+                            isEditing={sending}
+                            onEdit={(editPrompt, origUrl, ratio) =>
+                              send(editPrompt, {
+                                isImageEdit: true,
+                                originalImageUrl: origUrl,
+                                aspectRatio: ratio,
+                              })
+                            }
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setImageTextStudioSrc(imgUrl);
+                              setImageTextStudioName(`image-${imgIdx + 1}.png`);
+                              setImageTextStudioOpen(true);
+                            }}
+                            className="flex items-center justify-center gap-1 rounded-lg border border-blue-500/30 bg-blue-950/40 py-1 text-[11px] font-medium text-blue-300 hover:text-white transition"
+                          >
+                            <Type className="size-3 text-cyan-400" />
+                            <span>Add Text</span>
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )
+                ) : m.image_url ? (
+                  <div className="flex flex-col gap-1 max-w-xl">
                     <ChatImageCard
-                      imageUrl={m.images[0]}
+                      imageUrl={m.image_url}
                       alt={m.content || "AI Generated Image"}
                       isEditing={sending}
                       onEdit={(editPrompt, origUrl, ratio) =>
@@ -1102,47 +1614,83 @@ function ChatThread() {
                         })
                       }
                     />
-                  ) : (
-                    <div className={cn(
-                      "grid gap-3 w-full max-w-2xl",
-                      m.images.length === 2 ? "grid-cols-1 sm:grid-cols-2" : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3",
-                    )}>
-                      {m.images.map((imgUrl, imgIdx) => (
-                        <ChatImageCard
-                          key={`asst-img-${m.id || mIdx}-${imgIdx}`}
-                          imageUrl={imgUrl}
-                          alt={`${m.content || "AI Generated Image"} (${imgIdx + 1})`}
-                          isEditing={sending}
-                          onEdit={(editPrompt, origUrl, ratio) =>
-                            send(editPrompt, {
-                              isImageEdit: true,
-                              originalImageUrl: origUrl,
-                              aspectRatio: ratio,
-                            })
-                          }
-                        />
-                      ))}
-                    </div>
-                  )
-                ) : m.image_url ? (
-                  <ChatImageCard
-                    imageUrl={m.image_url}
-                    alt={m.content || "AI Generated Image"}
-                    isEditing={sending}
-                    onEdit={(editPrompt, origUrl, ratio) =>
-                      send(editPrompt, {
-                        isImageEdit: true,
-                        originalImageUrl: origUrl,
-                        aspectRatio: ratio,
-                      })
-                    }
-                  />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setImageTextStudioSrc(m.image_url!);
+                        setImageTextStudioName("image.png");
+                        setImageTextStudioOpen(true);
+                      }}
+                      className="flex items-center gap-1.5 self-start rounded-xl border border-blue-500/30 bg-blue-900/30 px-3 py-1.5 text-xs font-semibold text-blue-200 hover:text-white transition cursor-pointer"
+                    >
+                      <Type className="size-3.5 text-cyan-400" />
+                      <span>Add Text to This Image</span>
+                    </button>
+                  </div>
                 ) : null}
+
+                {/* Assistant Rich Markdown Message */}
                 {m.content ? (
                   <div className="max-w-[90%] text-blue-100">
                     <RichMessage content={m.content} />
                   </div>
                 ) : null}
+
+                {/* In-Chat A4 Paper, Handwriting & Worksheet Card */}
+                {m.content && (() => {
+                  const paper = extractA4PaperData(m.content);
+                  if (paper) return <A4PaperCard data={paper} />;
+                  const ws = extractWorksheetData(m.content);
+                  return ws ? <WorksheetCard data={ws} /> : null;
+                })()}
+
+                {/* In-Chat WhatsApp Message Dispatch & Auto-Negotiation Card */}
+                {m.content && (() => {
+                  const waData = extractWhatsAppCardData(m.content);
+                  return waData ? (
+                    <ChatWhatsAppCard
+                      data={waData}
+                      onOpenLiveViewer={() => setWhatsAppModalOpen(true)}
+                    />
+                  ) : null;
+                })()}
+
+                {/* In-Chat Presentation Generator Card with Continue to Edit */}
+                {m.content && (() => {
+                  const deck = extractPresentationDeck(m.content);
+                  return deck ? <ChatPresentationCard deck={deck} /> : null;
+                })()}
+
+                {/* In-Chat Interactive Spreadsheet Card with Continue to Edit */}
+                {m.content && (() => {
+                  const sheet = extractSpreadsheetData(m.content);
+                  return sheet ? <ChatSpreadsheetCard sheet={sheet} /> : null;
+                })()}
+
+                {/* Device & TV Installer Trigger Card */}
+                {m.content && /\b(install.*(?:mobile|phone|tv|device|apk|sideload)|repository.*install)\b/i.test(m.content) && (
+                  <div className="mt-2 w-full max-w-xl rounded-2xl border border-cyan-500/40 bg-cyan-950/30 p-3.5 backdrop-blur flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <div className="flex size-8 items-center justify-center rounded-xl bg-cyan-600/30 text-cyan-400 border border-cyan-500/40">
+                        <Cast className="size-4" />
+                      </div>
+                      <div>
+                        <div className="text-xs font-bold text-white">Full-Access Device & Sideload Bridge</div>
+                        <div className="text-[10px] text-cyan-300/70">Install on Mobile or Smart TV with Wireless ADB</div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDeviceInstallUrl("");
+                        setDeviceInstallOpen(true);
+                      }}
+                      className="flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 px-3 py-1.5 text-xs font-bold text-white shadow-md hover:from-cyan-400 hover:to-blue-500 transition cursor-pointer"
+                    >
+                      <span>Grant & Install</span>
+                    </button>
+                  </div>
+                )}
 
                 {/* Interactive Autonomous Agent Confirmation Card */}
                 {m.content?.includes("Should I start working on this idea?") && (
@@ -1224,20 +1772,29 @@ function ChatThread() {
 
       {/* Composer - Classic Midnight Blue Theme */}
       <footer className="border-t border-blue-500/20 bg-[#081226]/95 px-4 pb-6 pt-3 backdrop-blur-xl">
-        {/* Attached images carousel/strip */}
+        {/* Attached media carousel/strip */}
         {attachments.length > 0 && (
           <div className="mx-auto mb-3 flex max-w-2xl items-center gap-2 overflow-x-auto rounded-2xl bg-[#0c1938] border border-blue-500/30 p-2 text-xs shadow-md">
             {attachments.map((att) => (
               <div key={att.id} className="relative group shrink-0">
-                <img
-                  src={att.dataUrl}
-                  alt={att.name}
-                  className="size-16 rounded-xl object-cover ring-1 ring-blue-500/40"
-                />
+                {att.isVideo || att.mime?.startsWith("video/") ? (
+                  <div className="relative size-16 rounded-xl overflow-hidden bg-black ring-1 ring-cyan-500/50 flex items-center justify-center">
+                    <video src={att.dataUrl} className="size-full object-cover" />
+                    <span className="absolute bottom-1 right-1 rounded bg-black/80 px-1 text-[8px] font-bold text-cyan-300">
+                      VID
+                    </span>
+                  </div>
+                ) : (
+                  <img
+                    src={att.dataUrl}
+                    alt={att.name}
+                    className="size-16 rounded-xl object-cover ring-1 ring-blue-500/40"
+                  />
+                )}
                 <button
                   type="button"
                   onClick={() => removeAttachment(att.id)}
-                  className="absolute -right-1.5 -top-1.5 flex size-5 items-center justify-center rounded-full bg-red-600 text-white shadow transition hover:scale-110"
+                  className="absolute -right-1.5 -top-1.5 flex size-5 items-center justify-center rounded-full bg-red-600 text-white shadow transition hover:scale-110 cursor-pointer"
                 >
                   <X className="size-3" />
                 </button>
@@ -1249,7 +1806,7 @@ function ChatThread() {
               <input
                 type="file"
                 multiple
-                accept="image/*"
+                accept="image/*,video/*,.pdf,.csv,.tsv,.txt"
                 className="hidden"
                 onChange={handleAttach}
               />
@@ -1262,14 +1819,38 @@ function ChatThread() {
           ref={fileInputRef}
           type="file"
           multiple
-          accept="image/*,.pdf,.csv,.tsv,.txt"
+          accept="image/*,video/*,.pdf,.csv,.tsv,.txt"
           className="hidden"
           onChange={handleAttach}
         />
+        {/* Hidden Folder Input for 'Upload the folders' */}
+        <input
+          ref={folderInputRef}
+          type="file"
+          multiple
+          {...({ webkitdirectory: "", directory: "" } as any)}
+          className="hidden"
+          onChange={handleFolderAttach}
+        />
 
-        {/* Plus Action Popup Menu */}
+        {/* Plus Action Popup Menu - Only 5 designated options */}
         {plusMenuOpen && (
           <div className="mx-auto mb-2 flex max-w-2xl flex-wrap items-center gap-2 rounded-2xl bg-[#0c1938] p-2.5 shadow-2xl border border-blue-500/30 animate-in slide-in-from-bottom-2">
+            {/* 1. Upload the folders */}
+            <button
+              type="button"
+              onClick={() => {
+                setPlusMenuOpen(false);
+                folderInputRef.current?.click();
+              }}
+              className="flex items-center gap-1.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-200 hover:bg-amber-500/20 hover:text-white transition cursor-pointer"
+              title="Upload project directory or folder"
+            >
+              <FolderUp className="size-4 text-amber-400" />
+              <span>Upload the folders</span>
+            </button>
+
+            {/* 2. Camera option */}
             <button
               type="button"
               onClick={() => {
@@ -1277,23 +1858,13 @@ function ChatThread() {
                 setCameraOpen(true);
               }}
               className="flex items-center gap-1.5 rounded-xl bg-blue-600/20 border border-blue-500/30 px-3 py-2 text-xs font-semibold text-blue-300 hover:bg-blue-600/30 hover:text-white transition cursor-pointer"
+              title="Take a live photo with device camera"
             >
-              <Camera className="size-4" />
-              <span>Camera</span>
+              <Camera className="size-4 text-blue-400" />
+              <span>Camera option</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                setPlusMenuOpen(false);
-                fileInputRef.current?.click();
-              }}
-              className="flex items-center gap-1.5 rounded-xl border border-blue-500/30 bg-[#070e20] px-3 py-2 text-xs font-semibold text-blue-200 hover:bg-blue-600/20 hover:text-white transition cursor-pointer"
-            >
-              <Paperclip className="size-4 text-blue-400" />
-              <span>Files / Photos</span>
-            </button>
-
+            {/* 3. Image mode */}
             <button
               type="button"
               onClick={() => {
@@ -1303,14 +1874,16 @@ function ChatThread() {
               className={cn(
                 "flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition cursor-pointer",
                 imageMode
-                  ? "bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-500/25"
+                  ? "bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-500/25 border border-blue-400/50"
                   : "bg-[#070e20] text-blue-200 hover:text-white border border-blue-500/30",
               )}
+              title="Toggle AI image generation mode"
             >
-              <ImageIcon className="size-4" />
-              <span>{imageMode ? "Image Mode: ON" : "Image Mode"}</span>
+              <ImageIcon className="size-4 text-cyan-400" />
+              <span>{imageMode ? "Image mode: ON" : "Image mode"}</span>
             </button>
 
+            {/* 4. Code assistant */}
             <button
               type="button"
               onClick={() => {
@@ -1325,29 +1898,11 @@ function ChatThread() {
               className="flex items-center gap-1.5 rounded-xl border border-blue-500/30 bg-blue-600/15 px-3 py-2 text-xs font-semibold text-blue-300 hover:bg-blue-600/30 hover:text-white transition cursor-pointer"
               title="Code Assistant prompt helper"
             >
-              <Code className="size-4" />
-              <span>Code Assistant</span>
+              <Code className="size-4 text-indigo-400" />
+              <span>Code assistant</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                setPlusMenuOpen(false);
-                setBlankWorkspaceData({
-                  title: "Scratchpad / Blank Workspace",
-                  content: "",
-                  language: "javascript",
-                  mode: "script",
-                });
-                setBlankWorkspaceOpen(true);
-              }}
-              className="flex items-center gap-1.5 rounded-xl border border-blue-500/30 bg-blue-600/15 px-3 py-2 text-xs font-semibold text-blue-200 hover:bg-blue-600/25 hover:text-white transition cursor-pointer"
-              title="Open Blank Place to write scripts or prompts"
-            >
-              <FileCode2 className="size-4 text-cyan-400" />
-              <span>Blank Place</span>
-            </button>
-
+            {/* 5. Note */}
             <button
               type="button"
               onClick={() => {
@@ -1357,37 +1912,25 @@ function ChatThread() {
               className="flex items-center gap-1.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-300 hover:bg-amber-500/20 transition cursor-pointer"
               title="Open Notes & Scratchpad"
             >
-              <StickyNote className="size-4" />
-              <span>Notes</span>
+              <StickyNote className="size-4 text-amber-400" />
+              <span>Note</span>
             </button>
 
-            {messages.length > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  setPlusMenuOpen(false);
-                  if (confirm("Clear all messages in this conversation?")) {
-                    clearMsgMut.mutate(threadId);
-                  }
-                }}
-                className="flex items-center gap-1.5 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs font-semibold text-red-300 hover:bg-red-500/20 transition cursor-pointer"
-                title="Clear all messages in this chat"
-              >
-                <Trash2 className="size-4" />
-                <span>Clear Chat</span>
-              </button>
-            )}
-
-            <Link
-              to="/auth"
-              onClick={() => setPlusMenuOpen(false)}
-              className="flex items-center gap-1.5 rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-3 py-2 text-xs font-semibold text-indigo-300 hover:bg-indigo-500/20 transition cursor-pointer"
-              title="Sign in or register account"
+            {/* 6. Plugins (Notion, Gmail, Drive) */}
+            <button
+              type="button"
+              onClick={() => {
+                setPlusMenuOpen(false);
+                setPluginsModalOpen(true);
+              }}
+              className="flex items-center gap-1.5 rounded-xl border border-purple-500/30 bg-purple-500/15 px-3 py-2 text-xs font-semibold text-purple-300 hover:bg-purple-500/25 hover:text-white transition cursor-pointer"
+              title="Add plugins (Notion, Gmail, Drive)"
             >
-              <LogIn className="size-4" />
-              <span>{activeUserSession ? "Account" : "Sign In"}</span>
-            </Link>
+              <Puzzle className="size-4 text-purple-400" />
+              <span>Plugins</span>
+            </button>
 
+            {/* Dismiss X button */}
             <button
               type="button"
               onClick={() => setPlusMenuOpen(false)}
@@ -1454,6 +1997,58 @@ function ChatThread() {
           </div>
         )}
 
+        {/* Link / URL Detected Preview with Vivid Blue Line and 'Go there' Arrow Button */}
+        {detectedInputUrls.length > 0 && (
+          <div className="mx-auto mb-2.5 flex max-w-2xl flex-col gap-2 rounded-2xl bg-[#08132e] border border-blue-500/40 border-l-4 border-l-blue-500 p-3 shadow-2xl animate-in slide-in-from-bottom-2">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-blue-600/20 text-cyan-400 border border-blue-500/30">
+                  <Globe className="size-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 text-[11px] font-semibold text-blue-300">
+                    <span>Link Detected</span>
+                    <span className="size-1.5 rounded-full bg-cyan-400 animate-pulse" />
+                  </div>
+                  <div className="text-xs font-mono text-white truncate max-w-[280px] sm:max-w-md">
+                    {detectedInputUrls[0]}
+                  </div>
+                </div>
+              </div>
+
+              <a
+                href={detectedInputUrls[0].startsWith("http") ? detectedInputUrls[0] : `https://${detectedInputUrls[0]}`}
+                target="_blank"
+                rel="noreferrer"
+                className="flex shrink-0 items-center gap-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-md hover:from-blue-500 hover:to-cyan-500 transition cursor-pointer active:scale-95"
+                title="Go there in a new tab"
+              >
+                <span>Go there</span>
+                <ArrowUpRight className="size-3.5" />
+              </a>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between border-t border-blue-500/20 pt-2 text-[11px] text-blue-300/80 gap-2">
+              <div className="flex items-center gap-1.5 text-cyan-300">
+                <ArrowDown className="size-3 text-cyan-400 shrink-0" />
+                <span>URL recognized • Tap 'Go there' or send to analyze with full system access</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setDeviceInstallUrl(detectedInputUrls[0]);
+                  setDeviceInstallType(detectedInputUrls[0].includes("tv") ? "tv" : "mobile");
+                  setDeviceInstallOpen(true);
+                }}
+                className="flex items-center gap-1 font-semibold text-cyan-400 hover:text-white transition cursor-pointer"
+              >
+                <Smartphone className="size-3 text-cyan-400" />
+                <span>Device Installer</span>
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="mx-auto flex max-w-2xl items-end gap-2 rounded-[24px] bg-[#0c1938] border border-blue-500/30 p-2 shadow-inner">
           <button
             type="button"
@@ -1464,7 +2059,7 @@ function ChatThread() {
                 ? "bg-gradient-to-r from-blue-600 to-indigo-600 text-white"
                 : "text-blue-300/70 hover:text-white hover:bg-blue-600/20",
             )}
-            title="Add attachments, take photo with camera, or toggle image mode"
+            title="Add attachments, Edit My AI, TV Installer, or options"
           >
             <Plus className={cn("size-5 transition-transform", plusMenuOpen && "rotate-45")} />
           </button>
@@ -1478,21 +2073,6 @@ function ChatThread() {
             <Camera className="size-4 text-blue-400" />
           </button>
 
-          <button
-            type="button"
-            onClick={() => setImageMode((v) => !v)}
-            className={cn(
-              "flex size-9 shrink-0 items-center justify-center rounded-full transition cursor-pointer",
-              imageMode
-                ? "bg-gradient-to-r from-blue-600 to-indigo-600 text-white"
-                : "text-blue-300/70 hover:text-white hover:bg-blue-600/20",
-            )}
-            title={
-              imageMode ? "Image mode on" : "Generate image with next message"
-            }
-          >
-            <ImageIcon className="size-4" />
-          </button>
           <textarea
             ref={textareaRef}
             value={input}
@@ -1554,6 +2134,29 @@ function ChatThread() {
               title="Deep web research with sources"
             >
               <Search className="size-3" /> Research
+            </button>
+
+            {/* Connect option with WhatsApp Logo */}
+            <button
+              type="button"
+              onClick={() => setWhatsAppModalOpen(true)}
+              className={cn(
+                "flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-semibold transition cursor-pointer",
+                whatsAppConfig.isConnected
+                  ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/30"
+                  : "text-blue-300/80 hover:text-white hover:bg-blue-600/20 border border-blue-500/30 bg-[#0c1938]",
+              )}
+              title="Connect WhatsApp: 24/7 autonomous messaging, customer replies & business negotiations"
+            >
+              <div className="flex size-3.5 shrink-0 items-center justify-center">
+                <WhatsAppLogo className="size-3.5" />
+              </div>
+              <span>Connect</span>
+              {whatsAppConfig.isConnected ? (
+                <span className="size-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              ) : (
+                <span className="text-[9px] text-emerald-400 font-bold">+</span>
+              )}
             </button>
           </div>
           <p className="text-[10px] uppercase tracking-widest text-blue-300/60 font-mono">
@@ -1668,6 +2271,78 @@ function ChatThread() {
           }
           setBlankWorkspaceOpen(false);
           navigate({ to: "/build" });
+        }}
+      />
+
+      {/* Edit My AI Customizer Modal */}
+      <EditMyAIModal
+        open={editMyAIOpen}
+        onClose={() => setEditMyAIOpen(false)}
+      />
+
+      {/* Video Studio & Text Burner */}
+      <ChatVideoStudio
+        open={videoStudioOpen}
+        videoSrc={videoStudioSrc}
+        videoName={videoStudioName}
+        initialText={videoStudioInitialText}
+        onClose={() => setVideoStudioOpen(false)}
+        onExportProcessed={(newUrl, name) => {
+          setAttachments((prev) => [
+            ...prev,
+            {
+              id: `att-vid-proc-${Date.now()}`,
+              dataUrl: newUrl,
+              mime: "video/webm",
+              name,
+              isVideo: true,
+            },
+          ]);
+          toast.success("Added processed video to attachments!");
+        }}
+      />
+
+      {/* Image Text Studio */}
+      <ImageTextStudio
+        open={imageTextStudioOpen}
+        imageSrc={imageTextStudioSrc}
+        imageName={imageTextStudioName}
+        onClose={() => setImageTextStudioOpen(false)}
+        onSaveProcessed={(newUrl) => {
+          setAttachments((prev) => [
+            ...prev,
+            {
+              id: `att-img-proc-${Date.now()}`,
+              dataUrl: newUrl,
+              mime: "image/png",
+              name: "edited-image.png",
+            },
+          ]);
+          toast.success("Added processed image to attachments!");
+        }}
+      />
+
+      {/* Full-Access Device & Sideload Installer Modal */}
+      <DeviceInstallModal
+        open={deviceInstallOpen}
+        targetUrlOrRepo={deviceInstallUrl}
+        initialDeviceType={deviceInstallType}
+        onClose={() => setDeviceInstallOpen(false)}
+      />
+
+      {/* WhatsApp Connect & Business AI Negotiator Modal */}
+      <WhatsAppConnectModal
+        isOpen={whatsAppModalOpen}
+        onClose={() => setWhatsAppModalOpen(false)}
+      />
+
+      {/* Plugins Modal (Notion, Gmail, Drive) */}
+      <ChatPluginsModal
+        isOpen={pluginsModalOpen}
+        onClose={() => setPluginsModalOpen(false)}
+        onInsertPrompt={(promptText) => {
+          setInput(promptText);
+          textareaRef.current?.focus();
         }}
       />
     </>

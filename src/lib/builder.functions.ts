@@ -1042,7 +1042,15 @@ export const importFromGitHub = createServerFn({ method: "POST" })
         headers,
       });
 
-      if (!repoRes.ok) {
+      let repoData: any = null;
+      let defaultBranch = "main";
+      let isPrivate = false;
+
+      if (repoRes.ok) {
+        repoData = await repoRes.json();
+        defaultBranch = repoData.default_branch || "main";
+        isPrivate = Boolean(repoData.private);
+      } else {
         if (repoRes.status === 404) {
           return {
             success: false,
@@ -1051,32 +1059,75 @@ export const importFromGitHub = createServerFn({ method: "POST" })
               : `Repository '${owner}/${repo}' was not found. If it is a Private repository, switch to the "Private Repository (My Account)" tab to connect your GitHub account.`,
           };
         }
-        return { success: false, error: `GitHub API error (${repoRes.status}): ${repoRes.statusText}` };
+        // If 403 (rate limited by IP) or other API issue on public repo: fallback to direct raw content fetch
+        try {
+          const directCheck = await fetch(`https://raw.githubusercontent.com/${owner}/${repo}/HEAD/README.md`);
+          if (directCheck.ok) {
+            defaultBranch = "HEAD";
+            isPrivate = false;
+            repoData = {
+              html_url: `https://github.com/${owner}/${repo}`,
+              description: `Public GitHub repository ${owner}/${repo}`,
+              language: "TypeScript / Python / JavaScript",
+              stargazers_count: 0,
+            };
+          } else {
+            return {
+              success: false,
+              error: `GitHub API error (${repoRes.status}): ${repoRes.statusText}. Please verify the repository name.`,
+            };
+          }
+        } catch {
+          return {
+            success: false,
+            error: `GitHub API error (${repoRes.status}): ${repoRes.statusText}`,
+          };
+        }
       }
 
-      const repoData = await repoRes.json();
-      const defaultBranch = repoData.default_branch || "main";
-      const isPrivate = Boolean(repoData.private);
-
       // Fetch git tree
-      const treeRes = await fetch(
-        `https://api.github.com/repos/${owner}/${repo}/git/trees/${defaultBranch}?recursive=1`,
-        { headers },
-      );
-
       let files: { path: string; size: number; type: string }[] = [];
-      if (treeRes.ok) {
-        const treeData = await treeRes.json();
-        if (Array.isArray(treeData.tree)) {
-          files = treeData.tree
-            .filter((item: any) => item.type === "blob")
-            .slice(0, 120)
-            .map((item: any) => ({
-              path: item.path,
-              size: item.size || 0,
-              type: item.path.split(".").pop() || "file",
-            }));
+      try {
+        const treeRes = await fetch(
+          `https://api.github.com/repos/${owner}/${repo}/git/trees/${encodeURIComponent(defaultBranch)}?recursive=1`,
+          { headers },
+        );
+        if (treeRes.ok) {
+          const treeData = await treeRes.json();
+          if (Array.isArray(treeData.tree)) {
+            files = treeData.tree
+              .filter((item: any) => item.type === "blob")
+              .slice(0, 120)
+              .map((item: any) => ({
+                path: item.path,
+                size: item.size || 0,
+                type: item.path.split(".").pop() || "file",
+              }));
+          }
         }
+      } catch {
+        // ignore tree error
+      }
+
+      // If tree was rate-limited or empty, seed common project file candidates
+      if (files.length === 0) {
+        const fallbackCandidates = [
+          "package.json",
+          "src/App.tsx",
+          "src/index.tsx",
+          "src/main.tsx",
+          "src/App.jsx",
+          "index.html",
+          "app.py",
+          "main.py",
+          "requirements.txt",
+          "README.md",
+        ];
+        files = fallbackCandidates.map((p) => ({
+          path: p,
+          size: 1000,
+          type: p.split(".").pop() || "file",
+        }));
       }
 
       // Fetch README snippet if available
@@ -1177,6 +1228,207 @@ export const importFromGitHub = createServerFn({ method: "POST" })
       };
     } catch (e: any) {
       return { success: false, error: e?.message || "Failed to import repository from GitHub" };
+    }
+  });
+
+/** Step 3b — Import code directly from Hugging Face (Spaces, Models, Gradio apps, or Repositories). */
+export const importFromHuggingFace = createServerFn({ method: "POST" })
+  .validator((d: unknown) =>
+    z
+      .object({
+        spaceOrRepoUrl: z.string().trim().min(2).max(500),
+        hfToken: z.string().trim().optional(),
+      })
+      .parse(d),
+  )
+  .handler(async ({ data }): Promise<{ success: boolean; repo?: GitHubRepoInfo; error?: string }> => {
+    try {
+      const raw = data.spaceOrRepoUrl.trim();
+      let cleaned = raw
+        .replace(/^https?:\/\/huggingface\.co\//i, "")
+        .replace(/^hf\.co\//i, "")
+        .replace(/\/tree\/[^/]+/i, "")
+        .replace(/\/raw\/[^/]+/i, "")
+        .replace(/\/$/, "");
+
+      let isSpace = false;
+      if (cleaned.toLowerCase().startsWith("spaces/")) {
+        isSpace = true;
+        cleaned = cleaned.substring(7);
+      }
+
+      const parts = cleaned.split("/").filter(Boolean);
+      if (parts.length < 2) {
+        return {
+          success: false,
+          error: "Please provide a valid Hugging Face Space or Model URL (e.g. 'https://huggingface.co/spaces/owner/name' or 'owner/name')",
+        };
+      }
+
+      const owner = parts[0];
+      const repoName = parts[1];
+      const token = data.hfToken?.trim();
+      const headers: Record<string, string> = {
+        "User-Agent": "Myaipro-Builder",
+      };
+      if (token) {
+        headers["Authorization"] = `Bearer ${token}`;
+      }
+
+      let isSpaceResolved = isSpace;
+      let hfData: any = null;
+
+      // 1. Try spaces endpoint
+      try {
+        const spaceRes = await fetch(`https://huggingface.co/api/spaces/${owner}/${repoName}`, { headers });
+        if (spaceRes.ok) {
+          hfData = await spaceRes.json();
+          isSpaceResolved = true;
+        }
+      } catch {
+        // ignore
+      }
+
+      // 2. If not found, try models endpoint
+      if (!hfData) {
+        try {
+          const modelRes = await fetch(`https://huggingface.co/api/models/${owner}/${repoName}`, { headers });
+          if (modelRes.ok) {
+            hfData = await modelRes.json();
+            isSpaceResolved = false;
+          }
+        } catch {
+          // ignore
+        }
+      }
+
+      const description =
+        hfData?.cardData?.short_description ||
+        hfData?.description ||
+        `Hugging Face ${isSpaceResolved ? "Space" : "Model"} repository: ${owner}/${repoName}`;
+
+      const treeEndpoint = isSpaceResolved
+        ? `https://huggingface.co/api/spaces/${owner}/${repoName}/tree/main`
+        : `https://huggingface.co/api/models/${owner}/${repoName}/tree/main`;
+
+      let files: { path: string; size: number; type: string }[] = [];
+      try {
+        const treeRes = await fetch(treeEndpoint, { headers });
+        if (treeRes.ok) {
+          const treeJson = await treeRes.json();
+          if (Array.isArray(treeJson)) {
+            files = treeJson.slice(0, 100).map((item: any) => ({
+              path: item.path,
+              size: item.size || 0,
+              type: item.path.split(".").pop() || "file",
+            }));
+          }
+        }
+      } catch {
+        // ignore
+      }
+
+      const candidatePaths = files.length > 0
+        ? files
+            .filter((f) => /\.(py|js|ts|tsx|jsx|html|css|json|yaml|yml|md|txt)$/i.test(f.path) && f.size < 150000)
+            .map((f) => f.path)
+            .slice(0, 30)
+        : ["app.py", "requirements.txt", "README.md", "index.html"];
+
+      const builtFiles: BuiltFile[] = [];
+      await Promise.all(
+        candidatePaths.map(async (filePath) => {
+          try {
+            const rawUrl = isSpaceResolved
+              ? `https://huggingface.co/spaces/${owner}/${repoName}/raw/main/${filePath}`
+              : `https://huggingface.co/${owner}/${repoName}/raw/main/${filePath}`;
+            const fileRes = await fetch(rawUrl, { headers });
+            if (fileRes.ok) {
+              const content = await fileRes.text();
+              builtFiles.push({
+                path: filePath,
+                language: inferLanguageFromPath(filePath),
+                content,
+              });
+            }
+          } catch {
+            // ignore individual file
+          }
+        }),
+      );
+
+      if (builtFiles.length === 0) {
+        builtFiles.push({
+          path: "app.py",
+          language: "python",
+          content: `# ${owner}/${repoName} - Hugging Face ${isSpace ? "Space" : "Model"}\nimport gradio as gr\n\ndef predict(text):\n    return f"Processed: {text}"\n\ndemo = gr.Interface(fn=predict, inputs="text", outputs="text", title="${repoName}")\n\nif __name__ == "__main__":\n    demo.launch()\n`,
+        });
+        builtFiles.push({
+          path: "requirements.txt",
+          language: "text",
+          content: "gradio\ntransformers\ntorch\nrequests\n",
+        });
+      }
+
+      const hasHtml = builtFiles.some((f) => f.path.toLowerCase().endsWith(".html"));
+      if (!hasHtml) {
+        const previewUrl = `https://${owner.toLowerCase()}-${repoName.toLowerCase().replace(/_/g, "-")}.hf.space`;
+        builtFiles.push({
+          path: "preview.html",
+          language: "html",
+          content: `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>${owner}/${repoName} - Hugging Face Space</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-white min-h-screen flex flex-col">
+  <header class="p-4 border-b border-white/10 flex items-center justify-between bg-slate-900/60">
+    <div class="flex items-center gap-2">
+      <span class="text-2xl">🤗</span>
+      <div>
+        <h1 class="font-bold text-sm">${owner}/${repoName}</h1>
+        <p class="text-xs text-slate-400">Hugging Face Space / App</p>
+      </div>
+    </div>
+    <a href="https://huggingface.co/spaces/${owner}/${repoName}" target="_blank" rel="noopener noreferrer" class="text-xs font-semibold px-3 py-1.5 rounded-xl bg-amber-500 text-slate-950 hover:bg-amber-400 transition">
+      View on Hugging Face ↗
+    </a>
+  </header>
+  <div class="flex-1 w-full bg-slate-900">
+    <iframe src="${previewUrl}" class="w-full h-[80vh] border-0" title="HF Space Preview"></iframe>
+  </div>
+</body>
+</html>`,
+        });
+      }
+
+      let readmeSnippet = "";
+      const readmeFile = builtFiles.find((f) => /readme\.md$/i.test(f.path));
+      if (readmeFile) {
+        readmeSnippet = readmeFile.content.slice(0, 1200);
+      }
+
+      return {
+        success: true,
+        repo: {
+          owner,
+          repo: repoName,
+          url: `https://huggingface.co/${isSpace ? "spaces/" : ""}${owner}/${repoName}`,
+          description,
+          defaultBranch: "main",
+          language: "Python / Gradio",
+          stars: hfData.likes || 0,
+          isPrivate: Boolean(hfData.private),
+          files: files.length > 0 ? files : builtFiles.map((b) => ({ path: b.path, size: b.content.length, type: b.language })),
+          builtFiles,
+          readmeSnippet,
+        },
+      };
+    } catch (e: any) {
+      return { success: false, error: e?.message || "Failed to import code from Hugging Face" };
     }
   });
 

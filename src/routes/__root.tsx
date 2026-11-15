@@ -11,7 +11,7 @@ import {
 import { useEffect, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
-import { reportLovableError } from "../lib/lovable-error-reporting";
+import { reportLovableError } from "@/lib/lovable-error-reporting";
 import { auth } from "@/lib/firebase";
 import { onAuthStateChanged } from "firebase/auth";
 import { supabase } from "@/integrations/supabase/client";
@@ -115,9 +115,9 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         },
         {
           rel: "stylesheet",
-          href: "https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&display=swap",
+          href: "https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap",
         },
-        { rel: "icon", type: "image/x-icon", href: "/favicon.ico" },
+        { rel: "icon", type: "image/png", href: "/logo.png" },
       ],
     }),
     shellComponent: RootShell,
@@ -171,6 +171,34 @@ function RootComponent() {
       data.subscription.unsubscribe();
     };
   }, [router, queryClient]);
+
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem("myaipro_custom_config");
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (parsed.themeId) {
+          const paletteMap: Record<string, { p: string; a: string; g: string }> = {
+            "cosmic-blue": { p: "#2563eb", a: "#38bdf8", g: "rgba(59, 130, 246, 0.4)" },
+            "cyber-purple": { p: "#9333ea", a: "#ec4899", g: "rgba(236, 72, 153, 0.4)" },
+            "emerald-matrix": { p: "#059669", a: "#10b981", g: "rgba(16, 185, 129, 0.4)" },
+            "sunset-gold": { p: "#d97706", a: "#f59e0b", g: "rgba(245, 158, 11, 0.4)" },
+            "crimson-ruby": { p: "#e11d48", a: "#f43f5e", g: "rgba(244, 63, 94, 0.4)" },
+            "stealth-dark": { p: "#475569", a: "#94a3b8", g: "rgba(148, 163, 184, 0.3)" },
+          };
+          const pal = paletteMap[parsed.themeId];
+          if (pal) {
+            document.documentElement.style.setProperty("--custom-theme-primary", pal.p);
+            document.documentElement.style.setProperty("--custom-theme-accent", pal.a);
+            document.documentElement.style.setProperty("--custom-theme-glow", pal.g);
+            document.documentElement.setAttribute("data-myai-theme", parsed.themeId);
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
 
   return (
     <QueryClientProvider client={queryClient}>

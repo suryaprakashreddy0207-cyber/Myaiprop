@@ -8,15 +8,21 @@ export type Slide = {
   title: string;
   bullets: string[];
   notes?: string;
+  subtitle?: string;
+  visual_prompt?: string;
   image_url?: string;
   image_size?: "small" | "medium" | "large" | "full";
   image_scale?: number;
   image_fit?: "cover" | "contain";
   image_align?: "left" | "center" | "right";
   image_height?: number;
-  slide_layout?: "standard" | "hero" | "stats" | "cards" | "timeline" | "comparison" | "quote";
+  slide_layout?: "standard" | "hero" | "stats" | "cards" | "timeline" | "comparison" | "quote" | "split";
   stat_number?: string;
   stat_label?: string;
+  timeline_steps?: Array<{ label: string; text: string; date?: string }>;
+  comparison_columns?: Array<{ title: string; points: string[]; accent?: string }>;
+  quote_author?: string;
+  quote_role?: string;
 };
 
 type DeckRecord = {
@@ -249,6 +255,15 @@ export const updatePresentation = createServerFn({ method: "POST" })
       if (patch.title) existing.title = patch.title;
       if (patch.slides) existing.slides = patch.slides;
       existing.updated_at = patch.updated_at;
+    } else if (patch.slides || patch.title) {
+      memoryDecks.set(data.id, {
+        id: data.id,
+        user_id: context.userId || "guest-user",
+        title: patch.title || "Presentation Deck",
+        topic: patch.title || "Presentation",
+        slides: patch.slides || [],
+        updated_at: patch.updated_at,
+      });
     }
 
     return { ok: true };
@@ -394,34 +409,49 @@ export const generatePresentation = createServerFn({ method: "POST" })
         ? `Use this exact confirmed user outline:\n${data.outlineSlides.map((s, i) => `${i + 1}. ${s.title}: ${(s.bullets || []).join(", ")}`).join("\n")}`
         : `Topic: "${data.topic}"`;
 
-      const systemPrompt = `You are a world-class presentation designer built for My AI Studio presentation generation.
-Create exactly ${targetCount} stunning, visually diverse slides in valid JSON:
+      const systemPrompt = `You are a Principal Presentation Architect combining Presenton modular slide design with My AI Studio intelligence.
+Create an executive, visually diverse presentation with exactly ${targetCount} slides in strict valid JSON:
 {
-  "title": "Clean concise presentation title",
+  "title": "Clean memorable presentation title",
   "slides": [
     {
-      "title": "Slide Title",
+      "title": "Crisp high-impact slide title (3-7 words)",
+      "subtitle": "Optional concise contextual subtitle",
       "bullets": [
-        "**Key Point 1**: Clear concise detail or metric",
-        "**Key Point 2**: Actionable strategy or driver",
-        "**Key Point 3**: High impact takeaway"
+        "**Strategic Point**: Concrete insight with numbers or real-world specificity",
+        "**Actionable Driver**: Specific capability or outcome",
+        "**Competitive Moat**: Quantified advantage or takeaway"
       ],
-      "notes": "Natural presenter speaker notes.",
-      "slide_layout": "standard" | "hero" | "stats" | "cards" | "timeline" | "comparison" | "quote",
-      "stat_number": "85% (only if stats layout)",
-      "stat_label": "Efficiency Increase (only if stats layout)"
+      "notes": "Rich, natural spoken presenter notes (2-3 sentences).",
+      "slide_layout": "hero" | "split" | "cards" | "timeline" | "stats" | "comparison" | "quote" | "standard",
+      "stat_number": "94.2% or $4.8B (required when slide_layout is 'stats')",
+      "stat_label": "Metric context label (required when slide_layout is 'stats')",
+      "timeline_steps": [
+        { "date": "Phase 1", "label": "Milestone Title", "text": "Concise deliverable" },
+        { "date": "Phase 2", "label": "Milestone Title", "text": "Concise deliverable" },
+        { "date": "Phase 3", "label": "Milestone Title", "text": "Concise deliverable" }
+      ],
+      "comparison_columns": [
+        { "title": "Current Baseline", "points": ["Limitation 1", "Limitation 2", "Limitation 3"] },
+        { "title": "Next-Gen Approach", "points": ["Breakthrough 1", "Breakthrough 2", "Breakthrough 3"], "accent": "#38bdf8" }
+      ],
+      "quote_author": "Attribution name (when layout is 'quote')",
+      "quote_role": "Role or Organization (when layout is 'quote')",
+      "visual_prompt": "Detailed visual scene description tailored specifically to this slide's metaphor (composition, lighting, mood, subject). NEVER include embedded text, letters, charts with text, or watermarks."
     }
   ]
 }
-Design guidelines:
-- Mix layouts across slides (hero for slide 1, cards for features, stats for metrics, timeline for roadmap).
-- Bold key terms with markdown like **Term**: explanation.
-Return ONLY valid JSON. No markdown code blocks.`;
+Design rules:
+1. Slide 1 MUST use "hero" layout with an inspiring title and crisp subtitle.
+2. Vary layouts deliberately across the deck (use "cards" for 3 pillars, "stats" for a standout KPI/benchmark, "timeline" for roadmap/phases, "comparison" for before/after or vs analysis, "split" for key insights + hero visual).
+3. Populate "timeline_steps" whenever slide_layout is "timeline", and "comparison_columns" whenever slide_layout is "comparison".
+4. Bold key lead-in phrases in bullets like **Term**: concise explanation (max 16 words per bullet).
+5. Return ONLY valid raw JSON. No markdown code fences.`;
 
       const raw = await askModel(
         "myai",
         systemPrompt,
-        `Generate an executive presentation deck based on:\n${outlineContext}`
+        `Generate an executive presentation deck based on:\n${outlineContext}\nVisual style mood: ${data.style || "photorealistic editorial"}`
       );
       const start = raw.indexOf("{");
       const end = raw.lastIndexOf("}");
@@ -453,39 +483,43 @@ Return ONLY valid JSON. No markdown code blocks.`;
       slides = createStructuredSlides(data.topic, data.slideCount);
     }
 
-    // Attach high-quality images if requested or if Ghibli / style requested
+    // Attach high-resolution bespoke visuals tailored per slide metaphor (no generic off-topic fallbacks)
     if (isImagesRequested) {
       const imageCount = Math.min(slides.length, 6);
       const styleModifier = data.style === "ghibli" || isGhibliRequested
-        ? "Hayao Miyazaki Studio Ghibli anime style, painterly watercolor, whimsical, 16:9, masterwork"
+        ? "Hayao Miyazaki Studio Ghibli anime style, painterly watercolor, luminous atmosphere, 16:9, no text"
         : data.style === "3d_render"
-        ? "3D digital render, Octane render, Unreal Engine 5, smooth glass and clay materials, 8k, 16:9"
+        ? "Clean 3D isometric glass and brushed metal render, soft studio rim lighting, Octane render aesthetics, 16:9, no text"
         : data.style === "vector"
-        ? "Modern vector flat art, tech presentation graphic, clean SVG aesthetic, gradient, 16:9"
+        ? "Editorial flat geometric illustration, cohesive gradient lighting, modern keynote graphic, 16:9, no text"
         : data.style === "cyberpunk"
-        ? "Cyberpunk neon aesthetic, futuristic dark tech, glowing blue and purple accents, 16:9"
+        ? "Futuristic dark architectural environment, volumetric cyan and indigo neon accents, 16:9, no text"
         : data.style === "minimalist"
-        ? "Minimalist corporate presentation graphic, soft studio lighting, clean Apple aesthetic, 16:9"
-        : "Professional modern presentation illustration, clean cinematic lighting, 16:9, digital art";
+        ? "Minimalist studio photography, architectural symmetry, clean natural depth of field, 16:9, no text"
+        : "Editorial high-resolution photography, cinematic natural lighting, clean visual metaphor, 16:9, no text";
 
       await Promise.all(
         slides.slice(0, imageCount).map(async (slide) => {
           try {
-            const prompt = `${slide.title}, ${data.topic}. ${styleModifier}`;
-            const imgUrl = await generateImage(prompt, { speedOptimized: true, aspectRatio: "16:9" });
+            const subjectVisual =
+              slide.visual_prompt && slide.visual_prompt.length > 10
+                ? slide.visual_prompt
+                : `Abstract conceptual visual representing ${slide.title} in the context of ${data.topic}`;
+            const prompt = `${subjectVisual}. ${styleModifier}`;
+            const imgUrl = await generateImage(prompt, {
+              speedOptimized: true,
+              aspectRatio: "16:9",
+              style: data.style,
+            });
             if (imgUrl) {
               slide.image_url = imgUrl;
-              slide.image_scale = 75;
+              slide.image_scale = 80;
               slide.image_size = "medium";
               slide.image_align = "center";
+              slide.image_fit = "cover";
             }
           } catch {
-            slide.image_url = isGhibliRequested
-              ? "https://images.unsplash.com/photo-1579783900882-c0d3dad7b119?q=80&w=1080&auto=format&fit=crop"
-              : "https://images.unsplash.com/photo-1451187580459-43490279c0fa?q=80&w=1080&auto=format&fit=crop";
-            slide.image_scale = 75;
-            slide.image_size = "medium";
-            slide.image_align = "center";
+            // generateImage handles bespoke vector SVG fallback cleanly
           }
         })
       );
@@ -657,15 +691,11 @@ export const generateSlideImage = createServerFn({ method: "POST" })
       finalPrompt = `${finalPrompt}. Negative prompt: ${data.negativePrompt.trim()}`;
     }
 
-    let image_url = "";
-    try {
-      image_url = await generateImage(finalPrompt, {
-        aspectRatio: data.aspectRatio || "16:9",
-        speedOptimized: true,
-      });
-    } catch {
-      image_url = `https://images.unsplash.com/photo-1451187580459-43490279c0fa?q=80&w=1080&auto=format&fit=crop`;
-    }
+    const image_url = await generateImage(finalPrompt, {
+      aspectRatio: data.aspectRatio || "16:9",
+      speedOptimized: true,
+      style: data.style,
+    });
 
     try {
       const { data: row, error: e1 } = await context.supabase
@@ -806,22 +836,18 @@ export const illustrateDeck = createServerFn({ method: "POST" })
     let added = 0;
     for (let i = 0; i < slides.length; i++) {
       if (slides[i]?.image_url) continue;
-      try {
-        slides[i] = {
-          ...slides[i],
-          image_url: await generateImage(
-            `${slides[i].title}. Context: ${topic}. Clean, photoreal, professional presentation illustration, 16:9, no text.`,
-          ),
-        };
-        added++;
-      } catch {
-        // fallback placeholder
-        slides[i] = {
-          ...slides[i],
-          image_url: `https://images.unsplash.com/photo-1518770660439-4636190af475?q=80&w=1080&auto=format&fit=crop`,
-        };
-        added++;
-      }
+      slides[i] = {
+        ...slides[i],
+        image_url: await generateImage(
+          slides[i].visual_prompt ||
+            `Conceptual editorial illustration for "${slides[i].title}" in presentation "${topic}". Clean atmospheric lighting, 16:9, no embedded text.`,
+          { aspectRatio: "16:9", speedOptimized: true },
+        ),
+        image_scale: 80,
+        image_align: "center",
+        image_fit: "cover",
+      };
+      added++;
     }
 
     try {
@@ -999,4 +1025,91 @@ export const useTemplate = createServerFn({ method: "POST" })
 
     memoryDecks.set(newId, newDeck);
     return { id: newId };
+  });
+
+/**
+ * Presenton AI Slide Copilot
+ * Allows users to edit and modernize slides using natural language prompts.
+ */
+export const chatWithSlideCopilot = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((d: unknown) =>
+    z
+      .object({
+        deckId: z.string(),
+        slideIndex: z.number().int().min(0),
+        userPrompt: z.string().trim().min(1).max(1000),
+        currentSlide: z.any(),
+        deckTitle: z.string().optional(),
+      })
+      .parse(d),
+  )
+  .handler(async ({ data }) => {
+    try {
+      const { askModel } = await import("@/lib/ai-providers.server");
+      const systemPrompt = `You are the Presenton AI Presentation Copilot for My AI Studio.
+The user wants to modify or enhance a presentation slide.
+Analyze the user's request and the current slide data.
+Return a JSON object with the updated slide data and a friendly conversational response:
+{
+  "message": "Brief friendly summary of what was changed",
+  "updatedSlide": {
+    "title": "Slide Title",
+    "subtitle": "Optional subtitle",
+    "bullets": ["Bullet 1", "Bullet 2", "Bullet 3"],
+    "notes": "Speaker notes",
+    "slide_layout": "hero" | "split" | "cards" | "timeline" | "stats" | "comparison" | "quote" | "standard",
+    "stat_number": "Optional stat number like 94% or $2.5M",
+    "stat_label": "Optional stat label",
+    "timeline_steps": [
+      { "date": "Q1 2026", "label": "Milestone 1", "text": "Key deliverable" },
+      { "date": "Q2 2026", "label": "Milestone 2", "text": "Next phase" }
+    ],
+    "comparison_columns": [
+      { "title": "Traditional Approach", "points": ["Point 1", "Point 2"] },
+      { "title": "Our Solution", "points": ["Advantage 1", "Advantage 2"] }
+    ],
+    "quote_author": "Optional author name",
+    "quote_role": "Optional author title/company"
+  }
+}
+Rules:
+1. Preserve good existing content unless the user asks to change or replace it.
+2. If the user asks for a timeline or roadmap, set slide_layout to "timeline" and populate timeline_steps.
+3. If the user asks for comparison or pros/cons, set slide_layout to "comparison" and populate comparison_columns.
+4. If the user asks for statistics or metrics, set slide_layout to "stats" and populate stat_number & stat_label.
+5. If the user asks for cards/features, set slide_layout to "cards".
+6. If the user asks to simplify or make punchier, shorten the bullets to 3 crisp points with bold headers.
+7. Return ONLY valid JSON. No markdown code blocks.`;
+
+      const prompt = `Deck Title: "${data.deckTitle || "Presentation"}"
+Slide Index: ${data.slideIndex + 1}
+Current Slide Content: ${JSON.stringify(data.currentSlide)}
+User Request: "${data.userPrompt}"`;
+
+      const raw = await askModel("myai", systemPrompt, prompt);
+      const start = raw.indexOf("{");
+      const end = raw.lastIndexOf("}");
+      if (start !== -1 && end !== -1) {
+        const parsed = JSON.parse(raw.slice(start, end + 1));
+        if (parsed.updatedSlide) {
+          return {
+            success: true,
+            message: parsed.message || "Slide updated successfully with AI Copilot.",
+            updatedSlide: parsed.updatedSlide as Slide,
+          };
+        }
+      }
+      return {
+        success: false,
+        message: "Could not apply changes. Please try a different prompt.",
+        updatedSlide: data.currentSlide,
+      };
+    } catch (e: any) {
+      return {
+        success: false,
+        message: e?.message || "Failed to communicate with AI model.",
+        updatedSlide: data.currentSlide,
+      };
+    }
   });

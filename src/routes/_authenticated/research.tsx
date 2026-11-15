@@ -65,9 +65,9 @@ import { cn } from "@/lib/utils";
 export const Route = createFileRoute("/_authenticated/research")({
   head: () => ({
     meta: [
-      { title: "Deep research — My AI Bro" },
+      { title: "Deep research — My AI Pro" },
       { name: "description", content: "Give a topic, answer a few questions, and get a cited research report you can download or email." },
-      { property: "og:title", content: "Deep research — My AI Bro" },
+      { property: "og:title", content: "Deep research — My AI Pro" },
       { property: "og:description", content: "Give a topic, answer a few questions, and get a cited research report." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
@@ -566,14 +566,14 @@ The synthesized findings demonstrate that **${topic}** has advanced from experim
 
   if (report) {
     return (
-      <div className="flex h-[100dvh] flex-col bg-canvas font-sans text-ink overflow-hidden">
+      <div className="flex h-[100dvh] flex-col bg-[#070e20] font-sans text-blue-100 overflow-hidden">
         {/* Top Header */}
-        <header className="flex h-14 shrink-0 items-center justify-between border-b border-black/5 bg-surface/90 backdrop-blur-md px-3 sm:px-5 z-30">
+        <header className="flex h-14 shrink-0 items-center justify-between border-b border-blue-500/20 bg-[#0a1530]/95 backdrop-blur-md px-3 sm:px-5 z-30">
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={reset}
-              className="flex items-center gap-1.5 rounded-full bg-canvas border border-border/80 px-3.5 py-1.5 text-xs font-semibold text-muted-foreground hover:text-ink hover:bg-surface transition cursor-pointer"
+              className="flex items-center gap-1.5 rounded-full bg-blue-900/30 border border-blue-500/30 px-3.5 py-1.5 text-xs font-semibold text-blue-200 hover:text-white hover:bg-blue-800/40 transition cursor-pointer"
             >
               <ArrowLeft className="size-3.5" />
               <span>New Research</span>
@@ -581,15 +581,15 @@ The synthesized findings demonstrate that **${topic}** has advanced from experim
           </div>
 
           <div className="flex items-center gap-2 truncate max-w-xs sm:max-w-md px-2">
-            <Telescope className="size-4 shrink-0 text-brand" />
-            <h1 className="truncate font-serif text-sm sm:text-base font-semibold">{topic || "Research Paper"}</h1>
+            <Telescope className="size-4 shrink-0 text-cyan-400" />
+            <h1 className="truncate font-serif text-sm sm:text-base font-semibold text-white">{topic || "Research Paper"}</h1>
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2">
             <button
               type="button"
               onClick={copyReport}
-              className="flex items-center gap-1 rounded-full border border-border/80 bg-canvas px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:text-ink hover:bg-surface transition cursor-pointer"
+              className="flex items-center gap-1 rounded-full border border-blue-500/30 bg-blue-900/30 px-2.5 py-1.5 text-xs font-medium text-blue-200 hover:text-white hover:bg-blue-800/40 transition cursor-pointer"
               title="Copy markdown report"
             >
               <Copy className="size-3.5" />
@@ -598,7 +598,7 @@ The synthesized findings demonstrate that **${topic}** has advanced from experim
             <button
               type="button"
               onClick={download}
-              className="flex items-center gap-1 rounded-full border border-border/80 bg-canvas px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:text-ink hover:bg-surface transition cursor-pointer"
+              className="flex items-center gap-1 rounded-full border border-blue-500/30 bg-blue-900/30 px-2.5 py-1.5 text-xs font-medium text-blue-200 hover:text-white hover:bg-blue-800/40 transition cursor-pointer"
               title="Download Markdown"
             >
               <Download className="size-3.5" />
@@ -606,7 +606,7 @@ The synthesized findings demonstrate that **${topic}** has advanced from experim
             </button>
             <a
               href={`mailto:?subject=${encodeURIComponent("Research: " + topic)}&body=${encodeURIComponent(report.slice(0, 1800))}`}
-              className="flex items-center justify-center size-8 rounded-full border border-border/80 bg-canvas text-muted-foreground hover:text-ink hover:bg-surface transition"
+              className="flex items-center justify-center size-8 rounded-full border border-blue-500/30 bg-blue-900/30 text-blue-200 hover:text-white hover:bg-blue-800/40 transition"
               title="Email Report"
             >
               <Mail className="size-3.5" />
@@ -619,7 +619,7 @@ The synthesized findings demonstrate that **${topic}** has advanced from experim
           {/* Main Article Document */}
           <div
             ref={articleRef}
-            className="flex-1 overflow-y-auto px-4 sm:px-12 py-10 scroll-smooth bg-canvas"
+            className="flex-1 overflow-y-auto px-4 sm:px-12 py-10 scroll-smooth bg-[#070e20] text-blue-100"
           >
             <div className="mx-auto max-w-4xl space-y-10">
               {sections.map((sec, idx) => (
@@ -629,17 +629,17 @@ The synthesized findings demonstrate that **${topic}** has advanced from experim
                   ref={(el) => {
                     sectionRefs.current[idx] = el;
                   }}
-                  className="scroll-mt-8 pb-8 border-b border-border/30 last:border-b-0 space-y-4"
+                  className="scroll-mt-8 pb-8 border-b border-blue-900/30 last:border-b-0 space-y-4"
                 >
                   <div className="flex items-center gap-2">
-                    <span className="flex size-6 items-center justify-center rounded-lg bg-amber-500/15 text-amber-600 font-mono text-xs font-bold">
+                    <span className="flex size-6 items-center justify-center rounded-lg bg-blue-500/20 text-cyan-300 font-mono text-xs font-bold border border-blue-500/30">
                       {String(idx + 1).padStart(2, "0")}
                     </span>
-                    <h2 className="font-serif text-xl sm:text-2xl font-bold text-ink">
+                    <h2 className="font-serif text-xl sm:text-2xl font-bold text-white">
                       {sec.title}
                     </h2>
                   </div>
-                  <div className="prose prose-sm sm:prose-base max-w-none text-ink/90 leading-relaxed prose-headings:font-serif prose-headings:text-ink prose-a:text-brand prose-code:bg-surface prose-code:px-1.5 prose-code:py-0.5 prose-code:rounded">
+                  <div className="prose prose-invert prose-sm sm:prose-base max-w-none text-blue-100/90 leading-relaxed prose-headings:font-serif prose-headings:text-white prose-a:text-cyan-400 prose-code:bg-blue-950/80 prose-code:text-cyan-300 prose-code:px-1.5 prose-code:py-0.5 prose-code:rounded">
                     <ReactMarkdown>{sec.content}</ReactMarkdown>
                   </div>
                 </section>

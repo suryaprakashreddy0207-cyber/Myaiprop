@@ -11,7 +11,7 @@ import {
   Code2, MonitorPlay, Lock, Search, RefreshCw, Trash2, Settings, LayoutGrid, Telescope,
   Presentation, Bot, MessageSquare, Blocks, CreditCard, BookOpen, Bell, Maximize2,
   Mail, ShoppingBag, HardDrive, FileText, Flame, PhoneCall, FileCode2, Download, MoreVertical,
-  Smartphone, Monitor, RotateCcw,
+  Smartphone, Monitor, RotateCcw, AlertTriangle,
 } from "lucide-react";
 import amberWavesBg from "@/assets/images/amber_waves_bg_1791883311977.jpg";
 import amberGlassOrb from "@/assets/images/amber_glass_orb_1791883331076.jpg";
@@ -21,6 +21,7 @@ import {
   planQuestions,
   planProject,
   importFromGitHub,
+  importFromHuggingFace,
   listUserGitHubRepos,
   type GitHubRepoInfo,
   type GitHubUserRepoItem,
@@ -38,7 +39,9 @@ import { ProjectControlCenter } from "@/components/project-control-center";
 import { UpgradeModal } from "@/components/upgrade-modal";
 import { Preview } from "@/components/preview-view";
 import { GitHubSyncModal } from "@/components/github-sync-modal";
-import { getActiveUserSession, getActiveUserStorageKey } from "@/lib/user-session";
+import { getActiveUserSession, getActiveUserStorageKey, clearActiveUserSession } from "@/lib/user-session";
+import { auth, db } from "@/lib/firebase";
+import { doc, setDoc } from "firebase/firestore";
 import {
   GmailLogo,
   GoogleMapsLogo,
@@ -56,11 +59,69 @@ import {
   GoogleAnalyticsLogo,
   PostHogLogo,
   MixpanelLogo,
+  ChatGPTLogo,
+  GeminiLogo,
+  ElevenLabsLogo,
+  ClaudeLogo,
+  PerplexityLogo,
+  SpotifyLogo,
+  ZoomLogo,
+  AppleLogo,
+  PayPalLogo,
+  RunwayLogo,
+  AirtableLogo,
+  LinearLogo,
+  RazorpayLogo,
+  RuPayLogo,
+  PayULogo,
+  HuggingFaceLogo,
+  WhatsAppLogo,
+  SuperpayLogo,
 } from "@/components/icons/app-logos";
+import { openGooglePicker } from "@/lib/google-picker";
 import { FeatureNavBar } from "@/components/feature-nav-bar";
 import { ToolConnectionModal } from "@/components/tool-connection-modal";
 import { ConnectorsModal, type ConnectorItem } from "@/components/connectors-modal";
+import { CustomDnsModal } from "@/components/custom-dns-modal";
 import { cn } from "@/lib/utils";
+
+function preparePreviewSrcDoc(rawHtml: string): string {
+  if (!rawHtml || !rawHtml.trim()) return "";
+  const errorTrapScript = `
+<script>
+(function() {
+  window.addEventListener('error', function(e) {
+    try {
+      window.parent.postMessage({
+        type: 'MYAI_CODE_ERROR',
+        message: e.message || 'Script error',
+        filename: e.filename || '',
+        lineno: e.lineno || 0,
+        stack: e.error && e.error.stack ? e.error.stack : ''
+      }, '*');
+    } catch(err) {}
+  });
+  window.addEventListener('unhandledrejection', function(e) {
+    try {
+      var msg = e.reason ? (e.reason.message || String(e.reason)) : 'Unhandled Promise Rejection';
+      window.parent.postMessage({
+        type: 'MYAI_CODE_ERROR',
+        message: msg,
+        stack: e.reason && e.reason.stack ? e.reason.stack : ''
+      }, '*');
+    } catch(err) {}
+  });
+})();
+</script>`;
+
+  if (rawHtml.includes("<head>")) {
+    return rawHtml.replace("<head>", `<head>${errorTrapScript}`);
+  } else if (rawHtml.includes("<html")) {
+    return rawHtml.replace(/<html[^>]*>/, `$&<head>${errorTrapScript}</head>`);
+  } else {
+    return `<!DOCTYPE html><html><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><script src="https://cdn.tailwindcss.com"></script>${errorTrapScript}</head><body class="bg-slate-950 text-white p-6 font-sans">${rawHtml}</body></html>`;
+  }
+}
 
 export const Route = createFileRoute("/_authenticated/build")({
   validateSearch: (search: Record<string, unknown>) => {
@@ -71,10 +132,10 @@ export const Route = createFileRoute("/_authenticated/build")({
   },
   head: () => ({
     meta: [
-      { title: "Build your idea — My AI Bro" },
-      { name: "description", content: "Describe an idea and My AI Bro scopes it, writes the code and previews the app." },
-      { property: "og:title", content: "Build your idea — My AI Bro" },
-      { property: "og:description", content: "Describe an idea and My AI Bro scopes it, writes the code and previews the app." },
+      { title: "Build your idea — My AI Pro" },
+      { name: "description", content: "Describe an idea and My AI Pro scopes it, writes the code and previews the app." },
+      { property: "og:title", content: "Build your idea — My AI Pro" },
+      { property: "og:description", content: "Describe an idea and My AI Pro scopes it, writes the code and previews the app." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
     ],
@@ -343,6 +404,7 @@ function BuildPage() {
   const planFn = useServerFn(planQuestions);
   const planProjectFn = useServerFn(planProject);
   const importGithubFn = useServerFn(importFromGitHub);
+  const importHuggingFaceFn = useServerFn(importFromHuggingFace);
   const listGithubReposFn = useServerFn(listUserGitHubRepos);
   const startBgBuildFn = useServerFn(startBackgroundBuild);
   const getBuildStatusFn = useServerFn(getBuildJobStatus);
@@ -350,12 +412,52 @@ function BuildPage() {
   const publishAppFn = useServerFn(publishBuiltApp);
   const suggestFn = useServerFn(suggestUpgrades);
 
+  // Runtime error detection for preview code
+  const [detectedCodeError, setDetectedCodeError] = useState<{
+    message: string;
+    stack?: string;
+  } | null>(null);
+
+  useEffect(() => {
+    function handleWindowMessage(e: MessageEvent) {
+      if (e.data?.type === "MYAI_CODE_ERROR") {
+        const msg = String(e.data.message || "");
+        if (msg && !msg.includes("ResizeObserver") && !msg.includes("favicon.ico") && !msg.includes("Load failed")) {
+          setDetectedCodeError({
+            message: msg,
+            stack: e.data.stack,
+          });
+        }
+      }
+    }
+    window.addEventListener("message", handleWindowMessage);
+    return () => window.removeEventListener("message", handleWindowMessage);
+  }, []);
+
   const [progress, setProgress] = useState<string[]>([]);
   const [credits, setCredits] = useState<number>(() => getUserCredits());
   const [activeSub, setActiveSub] = useState<any>(() => getActiveSubscription());
   const [showUpgradeModal, setShowUpgradeModal] = useState<boolean>(false);
   const [activeScopingIdea, setActiveScopingIdea] = useState<string>("");
   const [name, setName] = useState("there");
+  const userDisplayName = useMemo(() => {
+    if (name && name !== "there" && name !== "Lucky") {
+      return name;
+    }
+    const activeSession = getActiveUserSession();
+    const fbUser = auth.currentUser;
+    const raw =
+      activeSession?.displayName ||
+      (activeSession as any)?.fullName ||
+      fbUser?.displayName ||
+      activeSession?.email ||
+      fbUser?.email;
+    if (raw) {
+      const first = raw.split(" ")[0].split("@")[0];
+      if (first) return first.charAt(0).toUpperCase() + first.slice(1);
+    }
+    return "Suryaprakash";
+  }, [name]);
   const [idea, setIdea] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
   const [openGroup, setOpenGroup] = useState<string | null>(null);
@@ -375,6 +477,23 @@ function BuildPage() {
 
   function handleAddConnector(connector: ConnectorItem) {
     setConnectorsModalOpen(false);
+
+    if (connector.id === "github") {
+      setGithubModalOpen(true);
+      return;
+    }
+
+    if (connector.id === "google-login") {
+      setAddedConnectors((prev) => (prev.includes(connector.id) ? prev : [...prev, connector.id]));
+      toast.success("Google Login configured!");
+      if (built) {
+        triggerUpgrade("Integrate Google Sign-In with official Google login button and user state into the app.", false);
+      } else {
+        setIdea((prev) => (prev ? `${prev} with Google Login` : "Web app with Google Login"));
+      }
+      return;
+    }
+
     setAddedConnectors((prev) => (prev.includes(connector.id) ? prev : [...prev, connector.id]));
     toast.success(`Selected ${connector.name}`);
     const promptIdea = `Integrate ${connector.name} into the application`;
@@ -455,7 +574,13 @@ function BuildPage() {
   const [selectedToolForApiKey, setSelectedToolForApiKey] = useState<string | null>(null);
   const [toolApiKeyValue, setToolApiKeyValue] = useState<string>("");
 
-  // GitHub & folder context state (Public URL + Private Account)
+  // Multi-App Code Import state (GitHub, Hugging Face Spaces & Models, Direct Snippets)
+  const [activeCodeImportTab, setActiveCodeImportTab] = useState<"github" | "huggingface" | "paste">("github");
+  const [hfUrlInput, setHfUrlInput] = useState("");
+  const [hfTokenInput, setHfTokenInput] = useState("");
+  const [isImportingHf, setIsImportingHf] = useState(false);
+  const [pastedCodeInput, setPastedCodeInput] = useState("");
+  const [pastedFileName, setPastedFileName] = useState("App.tsx");
   const [githubModalOpen, setGithubModalOpen] = useState(false);
   const [githubImportTab, setGithubImportTab] = useState<"public" | "private">("public");
   const [githubUrlInput, setGithubUrlInput] = useState("");
@@ -560,6 +685,7 @@ function BuildPage() {
   const [customDomain, setCustomDomain] = useState("");
   const [domainVerified, setDomainVerified] = useState(false);
   const [verifyingDomain, setVerifyingDomain] = useState(false);
+  const [customDnsModalOpen, setCustomDnsModalOpen] = useState(false);
 
   const [upgrade, setUpgrade] = useState("");
   const [ideas, setIdeas] = useState<string[]>([]);
@@ -624,9 +750,39 @@ function BuildPage() {
     return getActiveUserStorageKey("myaibro_active_build_v2");
   }
 
+  const DELETED_PROJECTS_KEY = "myaipro_deleted_project_ids_v1";
+
+  function getDeletedProjectIds(): Set<string> {
+    try {
+      const raw = localStorage.getItem(DELETED_PROJECTS_KEY);
+      if (raw) return new Set(JSON.parse(raw));
+    } catch {
+      /* ignore */
+    }
+    return new Set<string>();
+  }
+
+  function markProjectAsDeleted(id: string, name?: string) {
+    try {
+      const set = getDeletedProjectIds();
+      if (id) set.add(id);
+      if (name) {
+        set.add(name);
+        set.add(name.toLowerCase());
+      }
+      localStorage.setItem(DELETED_PROJECTS_KEY, JSON.stringify(Array.from(set)));
+    } catch {
+      /* ignore */
+    }
+  }
+
   function saveUserBuilds(items: HistoryItem[]) {
     try {
-      localStorage.setItem(getBuildsStorageKey(), JSON.stringify(items.slice(0, 30)));
+      const deletedSet = getDeletedProjectIds();
+      const filtered = items.filter(
+        (x) => !deletedSet.has(x.id) && !deletedSet.has(x.name) && !deletedSet.has(x.name?.toLowerCase()),
+      );
+      localStorage.setItem(getBuildsStorageKey(), JSON.stringify(filtered.slice(0, 30)));
     } catch {
       /* ignore */
     }
@@ -634,17 +790,26 @@ function BuildPage() {
 
   useEffect(() => {
     const activeSession = getActiveUserSession();
-    if (activeSession?.fullName) {
-      setName(activeSession.fullName.split(" ")[0]);
-    } else if (activeSession?.email) {
-      setName(activeSession.email.split("@")[0]);
+    const fbUser = auth.currentUser;
+    const raw =
+      activeSession?.displayName ||
+      (activeSession as any)?.fullName ||
+      fbUser?.displayName ||
+      activeSession?.email ||
+      fbUser?.email;
+    if (raw) {
+      const first = raw.split(" ")[0].split("@")[0];
+      if (first) setName(first.charAt(0).toUpperCase() + first.slice(1));
     }
 
     supabase.auth.getSession().then(({ data }) => {
       const s = data.session;
       const u = s?.user;
-      const n = (u?.user_metadata?.full_name as string) || u?.email?.split("@")[0];
-      if (n) setName(n.split(" ")[0]);
+      const n = (u?.user_metadata?.full_name as string) || (u?.user_metadata?.name as string) || u?.email?.split("@")[0];
+      if (n) {
+        const first = n.split(" ")[0];
+        setName(first.charAt(0).toUpperCase() + first.slice(1));
+      }
       // If user signed in with GitHub OAuth and has a provider_token, auto-load it
       if (s?.provider_token) {
         setGithubToken(s.provider_token);
@@ -662,11 +827,13 @@ function BuildPage() {
         "myaibro.builds",
         "myaibro_builds_v2_guest",
         ...Object.keys(localStorage).filter(
-          (k) => k.startsWith("myaibro_builds_v2") || k.startsWith("myaibro.builds"),
+          (k) => k.startsWith("myaibro_builds") || k.startsWith("myaibro.builds"),
         ),
       ];
       const loaded: HistoryItem[] = [];
       const seenIds = new Set<string>();
+      const deletedSet = getDeletedProjectIds();
+
       for (const k of candidateKeys) {
         const raw = localStorage.getItem(k);
         if (raw) {
@@ -674,7 +841,14 @@ function BuildPage() {
             const parsed = JSON.parse(raw);
             if (Array.isArray(parsed)) {
               for (const item of parsed) {
-                if (item && item.id && !seenIds.has(item.id)) {
+                if (
+                  item &&
+                  item.id &&
+                  !seenIds.has(item.id) &&
+                  !deletedSet.has(item.id) &&
+                  !deletedSet.has(item.name) &&
+                  !deletedSet.has(item.name?.toLowerCase())
+                ) {
                   seenIds.add(item.id);
                   loaded.push(item);
                 }
@@ -728,6 +902,16 @@ function BuildPage() {
           projectToOpen = matchingJob;
         }
         startPollingJob(activeBuildId, undefined, matchingJob?.id || activeBuildId);
+      }
+
+      if (projectToOpen) {
+        if (
+          deletedSet.has(projectToOpen.id) ||
+          deletedSet.has(projectToOpen.name) ||
+          deletedSet.has(projectToOpen.name?.toLowerCase())
+        ) {
+          projectToOpen = null;
+        }
       }
 
       if (projectToOpen) {
@@ -888,9 +1072,17 @@ function BuildPage() {
         }
       } catch (err) {
         console.debug("Poll error notice:", err);
+        pollFailures++;
+        if (pollFailures >= 8) {
+          stopPolling();
+          setIsBuilding(false);
+          setActiveJobId(null);
+          localStorage.removeItem(getActiveBuildStorageKey());
+        }
       }
     };
 
+    let pollFailures = 0;
     checkJob();
     pollTimerRef.current = setInterval(checkJob, 1200);
   }
@@ -1019,155 +1211,183 @@ function BuildPage() {
       setGithubModalOpen(false);
       setMenuOpen(false);
 
-      // Generate rich interactive preview HTML if no standalone index.html exists
-      let previewHtml = "";
-      const htmlFile = res.repo.builtFiles?.find(
-        (f) =>
-          (f.path.toLowerCase().endsWith("index.html") || f.path.toLowerCase().endsWith(".html")) &&
-          (f.content.includes("<body") || f.content.includes("<div")),
+      // Populate the prompt input place directly with the imported code and designed AI instructions
+      const primaryFile =
+        res.repo.builtFiles?.find((f) => {
+          const p = f.path.toLowerCase();
+          return (
+            p.endsWith("app.tsx") ||
+            p.endsWith("app.jsx") ||
+            p.endsWith("main.tsx") ||
+            p.endsWith("index.tsx") ||
+            p.endsWith("index.html") ||
+            p.endsWith("app.py") ||
+            p.endsWith("main.py") ||
+            p.endsWith("index.js") ||
+            p.endsWith("server.ts")
+          );
+        }) ||
+        res.repo.builtFiles?.find((f) => !f.path.toLowerCase().endsWith(".md")) ||
+        res.repo.builtFiles?.[0];
+
+      const codeSnippet = primaryFile
+        ? `// Primary File: ${primaryFile.path}\n${primaryFile.content}`
+        : (res.repo.readme || `// Repository: ${res.repo.owner}/${res.repo.repo}\n// Files loaded: ${res.repo.files.map((f) => f.path).join(", ")}`);
+
+      const otherFilesSummary =
+        res.repo.builtFiles && res.repo.builtFiles.length > 1
+          ? `\n// Other Loaded Files (${res.repo.builtFiles.length - 1}):\n` +
+            res.repo.builtFiles
+              .filter((f) => f.path !== primaryFile?.path)
+              .slice(0, 8)
+              .map((f) => `// - ${f.path} (${f.content.length} chars)`)
+              .join("\n") +
+            (res.repo.builtFiles.length > 9 ? `\n// ... and ${res.repo.builtFiles.length - 9} more files` : "")
+          : "";
+
+      const designedPrompt = `// ==========================================
+// IMPORTED CODE FROM GITHUB: ${res.repo.owner}/${res.repo.repo}
+// Repository Stack: ${res.repo.language || "Web Application"}
+// Primary Source File: ${primaryFile?.path || "repository source"}
+// Total Files Loaded: ${res.repo.builtFiles?.length || res.repo.files.length} files
+// ==========================================
+
+${codeSnippet}${otherFilesSummary}
+
+// ==========================================
+// DESIGNED AI BUILD PROMPT:
+// ==========================================
+Please build, modernize, and run this imported ${res.repo.owner}/${res.repo.repo} project:
+1. Retain the core business logic, components, and state from the imported code above.
+2. Upgrade the UI with sleek styling, responsive layout, smooth interactions, and complete features.
+3. Deliver the full, working production web application ready to preview and deploy.`;
+
+      if (built) {
+        setUpgrade(designedPrompt);
+        setActiveSlide("chat");
+      } else {
+        setIdea(designedPrompt);
+        setActiveSlide("chat");
+      }
+
+      toast.success(
+        `Imported code from ${res.repo.owner}/${res.repo.repo} directly into prompt input! Ready to build.`,
+        { duration: 5000 },
       );
-      if (htmlFile) {
-        previewHtml = htmlFile.content;
-      } else {
-        const repoFilesList =
-          res.repo.builtFiles && res.repo.builtFiles.length > 0
-            ? res.repo.builtFiles
-            : res.repo.files.map((f) => ({
-                path: f.path,
-                language: f.type,
-                content: `// Source file: ${f.path}\n// Repository: ${res.repo!.owner}/${res.repo!.repo}\n// Size: ${f.size} bytes`,
-              }));
-
-        const cleanReadme = (res.repo.readme || `# ${res.repo.repo}\n\n${res.repo.description || ""}`)
-          .replace(/"/g, "&quot;")
-          .replace(/</g, "&lt;")
-          .replace(/>/g, "&gt;");
-
-        previewHtml = `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8"/>
-  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-  <title>${res.repo.repo}</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-</head>
-<body class="bg-slate-950 text-slate-100 font-sans min-h-screen antialiased p-6">
-  <div class="max-w-5xl mx-auto space-y-6">
-    <header class="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-5">
-      <div class="flex items-center gap-3">
-        <div class="size-11 rounded-2xl bg-indigo-600 flex items-center justify-center font-bold text-white text-lg shadow-lg">
-          ★
-        </div>
-        <div>
-          <div class="flex items-center gap-2">
-            <h1 class="text-2xl font-bold text-white">${res.repo.owner}/${res.repo.repo}</h1>
-            <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold ${res.repo.isPrivate ? "bg-amber-500/20 text-amber-300 border border-amber-500/30" : "bg-blue-500/20 text-blue-300 border border-blue-500/30"}">
-              ${res.repo.isPrivate ? "Private" : "Public"}
-            </span>
-          </div>
-          <p class="text-xs text-slate-400 mt-0.5">${res.repo.description || "Imported GitHub Repository"}</p>
-        </div>
-      </div>
-      <div class="flex items-center gap-2">
-        <a href="${res.repo.url}" target="_blank" rel="noreferrer" class="px-3.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs font-semibold text-white hover:bg-slate-800 transition flex items-center gap-1.5">
-          <span>View on GitHub</span> ↗
-        </a>
-      </div>
-    </header>
-
-    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-      <div class="bg-slate-900 border border-slate-800 p-5 rounded-2xl">
-        <div class="text-xs text-slate-400 uppercase font-semibold">Default Branch</div>
-        <div class="text-xl font-bold text-white mt-1">${res.repo.defaultBranch || "main"}</div>
-      </div>
-      <div class="bg-slate-900 border border-slate-800 p-5 rounded-2xl">
-        <div class="text-xs text-slate-400 uppercase font-semibold">Language / Stack</div>
-        <div class="text-xl font-bold text-indigo-400 mt-1">${res.repo.language || "JavaScript / TypeScript"}</div>
-      </div>
-      <div class="bg-slate-900 border border-slate-800 p-5 rounded-2xl">
-        <div class="text-xs text-slate-400 uppercase font-semibold">Imported Code Files</div>
-        <div class="text-xl font-bold text-emerald-400 mt-1">${repoFilesList.length} Files</div>
-      </div>
-    </div>
-
-    <div class="bg-slate-900 border border-slate-800 p-6 rounded-2xl space-y-3">
-      <h2 class="text-sm font-bold text-white uppercase tracking-wider">Repository Documentation (README)</h2>
-      <pre class="bg-slate-950 p-4 rounded-xl border border-slate-800/80 text-xs text-slate-300 font-mono overflow-x-auto whitespace-pre-wrap">${cleanReadme}</pre>
-    </div>
-  </div>
-</body>
-</html>`;
-      }
-
-      const filesToUse: BuiltFile[] =
-        res.repo.builtFiles && res.repo.builtFiles.length > 0
-          ? res.repo.builtFiles
-          : [
-              {
-                path: "README.md",
-                language: "markdown",
-                content: res.repo.readme || `# ${res.repo.repo}\n\n${res.repo.description || ""}`,
-              },
-            ];
-
-      // If an app is already open in the workspace, merge the imported repo files into the current app so edits happen in-place
-      if (built && res.repo.builtFiles && res.repo.builtFiles.length > 0) {
-        const existingMap = new Map<string, BuiltFile>();
-        for (const f of built.files) existingMap.set(f.path, f);
-        for (const f of res.repo.builtFiles) existingMap.set(f.path, f);
-        const mergedFiles = Array.from(existingMap.values());
-        const updatedBuilt: Built = {
-          ...built,
-          files: mergedFiles,
-          preview_html: previewHtml || built.preview_html,
-        };
-        setBuilt(updatedBuilt);
-        goToSlide("preview");
-        toast.success(
-          `Imported ${res.repo.isPrivate ? "private" : "public"} repo ${res.repo.owner}/${res.repo.repo} into "${built.name}"!`,
-        );
-      } else {
-        const newBuilt: Built = {
-          name: res.repo.repo,
-          description: res.repo.description || `Imported GitHub repository ${res.repo.owner}/${res.repo.repo}`,
-          preview_html: previewHtml,
-          files: filesToUse,
-        };
-        setBuilt(newBuilt);
-        const newHistoryItem: HistoryItem = {
-          ...newBuilt,
-          id: `gh-${Date.now()}`,
-          idea: `GitHub: ${res.repo.owner}/${res.repo.repo}`,
-          at: Date.now(),
-          status: "completed",
-          totalFiles: filesToUse.length,
-          completedFiles: filesToUse.length,
-          stack: res.repo.language || "GitHub Project",
-          turns: [
-            {
-              id: `turn-gh-${Date.now()}`,
-              prompt: `Imported GitHub repository: ${res.repo.owner}/${res.repo.repo}`,
-              at: Date.now(),
-              thoughtSeconds: 2,
-              aiSummary: `Imported ${res.repo.isPrivate ? "private" : "public"} repository ${res.repo.owner}/${res.repo.repo} with ${filesToUse.length} source code files. Code Explorer and live preview are ready for inspection and editing.`,
-              activityLabel: `Loaded GitHub repo ${res.repo.owner}/${res.repo.repo}`,
-              status: "completed",
-            },
-          ],
-        };
-        setTurns(newHistoryItem.turns || []);
-        setHistory((prev) => [newHistoryItem, ...prev.filter((h) => h.name !== newBuilt.name)]);
-        saveUserBuilds([newHistoryItem, ...history.filter((h) => h.name !== newBuilt.name)]);
-        goToSlide("preview");
-        toast.success(
-          `Imported repository ${res.repo.owner}/${res.repo.repo} (${filesToUse.length} files loaded)!`,
-        );
-      }
     } catch (e: any) {
       toast.error(e?.message || "Failed to import GitHub repo");
     } finally {
       setIsImportingGithub(false);
     }
+  }
+
+  async function handleImportHuggingFace(urlOverride?: string) {
+    const input = (urlOverride ?? hfUrlInput).trim();
+    if (!input) {
+      toast.error("Please enter a Hugging Face Space or Model URL (e.g. 'https://huggingface.co/spaces/owner/name').");
+      return;
+    }
+    setIsImportingHf(true);
+    try {
+      const res = await importHuggingFaceFn({
+        data: {
+          spaceOrRepoUrl: input,
+          hfToken: hfTokenInput.trim() || undefined,
+        },
+      });
+      if (!res.success || !res.repo) {
+        toast.error(res.error || "Could not import that Hugging Face repository.");
+        setIsImportingHf(false);
+        return;
+      }
+      setImportedRepo(res.repo);
+      setGithubModalOpen(false);
+      setMenuOpen(false);
+
+      const primaryFile =
+        res.repo.builtFiles?.find((f) => {
+          const p = f.path.toLowerCase();
+          return (
+            p.endsWith("app.py") ||
+            p.endsWith("main.py") ||
+            p.endsWith("demo.py") ||
+            p.endsWith("index.html") ||
+            p.endsWith("requirements.txt")
+          );
+        }) || res.repo.builtFiles?.[0];
+
+      const codeSnippet = primaryFile
+        ? `// Primary File: ${primaryFile.path}\n${primaryFile.content}`
+        : (res.repo.readmeSnippet || `// Hugging Face Space: ${res.repo.owner}/${res.repo.repo}`);
+
+      const designedPrompt = `// ==========================================
+// IMPORTED CODE FROM HUGGING FACE: ${res.repo.owner}/${res.repo.repo}
+// Primary Source File: ${primaryFile?.path || "app.py"}
+// Total Files Loaded: ${res.repo.builtFiles?.length || 1} files
+// ==========================================
+
+${codeSnippet}
+
+// ==========================================
+// DESIGNED AI BUILD PROMPT:
+// ==========================================
+Please transform this Hugging Face Space (${res.repo.owner}/${res.repo.repo}) into a complete web application:
+1. Re-implement the AI model / inference interface in modern React + TypeScript with an intuitive UI.
+2. Provide interactive controls, model parameters, and real-time generation previews.
+3. Deliver the complete, working production code ready to run and test.`;
+
+      if (built) {
+        setUpgrade(designedPrompt);
+        setActiveSlide("chat");
+      } else {
+        setIdea(designedPrompt);
+        setActiveSlide("chat");
+      }
+
+      toast.success(
+        `Imported Hugging Face code for ${res.repo.owner}/${res.repo.repo} directly into prompt input! Ready to build.`,
+        { duration: 5000 },
+      );
+    } catch (e: any) {
+      toast.error(e?.message || "Failed to import Hugging Face repo");
+    } finally {
+      setIsImportingHf(false);
+    }
+  }
+
+  function handleImportPastedCode() {
+    const code = pastedCodeInput.trim();
+    if (!code) {
+      toast.error("Please paste code before importing.");
+      return;
+    }
+    const filename = pastedFileName.trim() || (code.includes("import React") ? "src/App.tsx" : code.includes("def ") ? "app.py" : "index.html");
+
+    const designedPrompt = `// ==========================================
+// IMPORTED CODE: ${filename}
+// ==========================================
+
+${code}
+
+// ==========================================
+// DESIGNED AI BUILD PROMPT:
+// ==========================================
+Please build, modernize, and run this imported code:
+1. Retain the core behavior, component hierarchy, and functionality from the code above.
+2. Polish the interface with modern typography, responsive design, and interactive controls.
+3. Deliver the full, working production web application ready to test and deploy.`;
+
+    if (built) {
+      setUpgrade(designedPrompt);
+      setActiveSlide("chat");
+    } else {
+      setIdea(designedPrompt);
+      setActiveSlide("chat");
+    }
+
+    setGithubModalOpen(false);
+    setPastedCodeInput("");
+    toast.success(`Imported code from '${filename}' into prompt input! Ready to build.`);
   }
 
   const plan = useMutation({
@@ -1576,13 +1796,46 @@ function BuildPage() {
       e.stopPropagation();
       e.preventDefault();
     }
+
+    // 1. Mark in permanent tombstone set
+    markProjectAsDeleted(h.id, h.name);
+
+    // 2. Remove from React state immediately
     setHistory((prev) => {
-      const filtered = prev.filter((x) => x.id !== h.id);
+      const filtered = prev.filter((x) => x.id !== h.id && x.name !== h.name);
       saveUserBuilds(filtered);
       return filtered;
     });
 
+    // 3. Remove from ALL candidate keys in localStorage
     try {
+      const candidateKeys = [
+        getBuildsStorageKey(),
+        "myaibro_builds_v2",
+        "myaibro.builds",
+        "myaibro_builds_v2_guest",
+        ...Object.keys(localStorage).filter(
+          (k) => k.startsWith("myaibro_builds") || k.startsWith("myaibro.builds"),
+        ),
+      ];
+
+      for (const k of candidateKeys) {
+        try {
+          const raw = localStorage.getItem(k);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) {
+              const cleaned = parsed.filter(
+                (item: any) => item && item.id !== h.id && item.name !== h.name,
+              );
+              localStorage.setItem(k, JSON.stringify(cleaned));
+            }
+          }
+        } catch {
+          /* ignore */
+        }
+      }
+
       const pubRaw = localStorage.getItem("myai_published_apps");
       if (pubRaw) {
         const pub = JSON.parse(pubRaw);
@@ -1596,8 +1849,14 @@ function BuildPage() {
       /* ignore */
     }
 
-    if (currentProjectId === h.id || (built && built.name === h.name)) {
+    // 4. Reset active build and session if this project was open
+    if (
+      currentProjectId === h.id ||
+      (built && (built.name === h.name || built.id === h.id))
+    ) {
       localStorage.removeItem(getActiveBuildStorageKey());
+      localStorage.removeItem("myaibro_active_build_v2");
+      sessionStorage.removeItem("myaibro_open_project");
       reset();
     }
 
@@ -1679,17 +1938,23 @@ function BuildPage() {
       return updated;
     });
 
-    // Save to Firestore published_apps collection in background (with 2s timeout) so internet links work across devices
+    // Save to Firestore published_apps collection in background so internet links work across devices
+    const firestorePayload = {
+      id: record.id,
+      slug: cleanSlug,
+      name: targetBuilt.name,
+      description: targetBuilt.description || "",
+      preview_html: ensuredPreviewHtml,
+      published_at: record.published_at,
+    };
     Promise.race([
-      setDoc(doc(db, "published_apps", cleanSlug), {
-        id: record.id,
-        slug: cleanSlug,
-        name: targetBuilt.name,
-        description: targetBuilt.description || "",
-        preview_html: ensuredPreviewHtml,
-        published_at: record.published_at,
-      }),
-      new Promise((resolve) => setTimeout(resolve, 2000)),
+      Promise.all([
+        setDoc(doc(db, "published_apps", cleanSlug), firestorePayload, { merge: true }),
+        record.id && record.id !== cleanSlug
+          ? setDoc(doc(db, "published_apps", record.id), firestorePayload, { merge: true })
+          : Promise.resolve(),
+      ]),
+      new Promise((resolve) => setTimeout(resolve, 3000)),
     ]).catch(() => undefined);
 
     try {
@@ -1816,7 +2081,7 @@ function BuildPage() {
   }
 
   function shareApp(kind: "whatsapp" | "email" | "more", b: Built) {
-    const text = `Check out "${b.name}" I built with My AI Bro — ${b.description}`;
+    const text = `Check out "${b.name}" I built with My AI Pro — ${b.description}`;
     const url = typeof window !== "undefined" ? window.location.href : "";
     if (kind === "whatsapp") {
       window.open(`https://wa.me/?text=${encodeURIComponent(`${text}\n${url}`)}`, "_blank");
@@ -1914,7 +2179,7 @@ function BuildPage() {
 
         {/* Filter Pills */}
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs no-scrollbar">
-          {["All", "Enabled", "Analytics", "Ecommerce", "Communication", "Database", "Storage", "AI"].map((cat) => {
+          {["All", "Featured", "Razorpay", "Google Sheets", "Payments", "Database", "AI", "Communication", "Development", "Storage", "Enabled"].map((cat) => {
             const active = connectorFilterCategory === cat;
             return (
               <button
@@ -1922,32 +2187,32 @@ function BuildPage() {
                 type="button"
                 onClick={() => setConnectorFilterCategory(cat)}
                 className={cn(
-                  "rounded-full px-3.5 py-1.5 font-medium transition whitespace-nowrap shrink-0",
+                  "rounded-full px-3.5 py-1.5 font-medium transition whitespace-nowrap shrink-0 cursor-pointer",
                   active
-                    ? "bg-zinc-900 text-white shadow-2xs"
-                    : "bg-zinc-100 text-zinc-600 hover:bg-zinc-200",
+                    ? "bg-zinc-900 text-white shadow-2xs dark:bg-white dark:text-zinc-900"
+                    : "bg-zinc-100 text-zinc-600 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-300",
                 )}
               >
-                {cat === "All" ? "All 154" : cat === "Enabled" ? `Enabled ${Object.keys(userToolKeys).length + 2}` : cat}
+                {cat === "All" ? "All 150+" : cat === "Featured" ? "★ Featured" : cat === "Enabled" ? `Enabled ${Object.keys(userToolKeys).length + 2}` : cat}
               </button>
             );
           })}
         </div>
 
-        {/* Primary Action Tiles: Upload Images, Folder, GitHub, Connectors */}
-        <div className="grid grid-cols-4 gap-2 pt-1">
+        {/* Primary Action Tiles: Upload Images, Folder, GitHub, Hugging Face, Connectors */}
+        <div className="grid grid-cols-5 gap-1.5 pt-1">
           <button
             type="button"
             onClick={() => {
               setMenuOpen(false);
               imagesInputRef.current?.click();
             }}
-            className="flex flex-col items-center justify-center gap-1.5 rounded-2xl border border-zinc-200 bg-zinc-50/70 p-2.5 text-center hover:bg-zinc-100 transition group cursor-pointer"
+            className="flex flex-col items-center justify-center gap-1 rounded-2xl border border-zinc-200 bg-zinc-50/70 p-2 text-center hover:bg-zinc-100 transition group cursor-pointer"
           >
-            <div className="flex size-9 items-center justify-center rounded-xl bg-zinc-900 text-white shadow-xs group-hover:scale-105 transition">
-              <ImageIcon className="size-4" />
+            <div className="flex size-8 items-center justify-center rounded-xl bg-zinc-900 text-white shadow-xs group-hover:scale-105 transition">
+              <ImageIcon className="size-3.5" />
             </div>
-            <span className="text-[11px] font-semibold text-zinc-900 leading-tight">Images</span>
+            <span className="text-[10px] font-semibold text-zinc-900 leading-tight">Images</span>
           </button>
 
           <button
@@ -1956,26 +2221,42 @@ function BuildPage() {
               setMenuOpen(false);
               handleShareFolder();
             }}
-            className="flex flex-col items-center justify-center gap-1.5 rounded-2xl border border-zinc-200 bg-zinc-50/70 p-2.5 text-center hover:bg-zinc-100 transition group cursor-pointer"
+            className="flex flex-col items-center justify-center gap-1 rounded-2xl border border-zinc-200 bg-zinc-50/70 p-2 text-center hover:bg-zinc-100 transition group cursor-pointer"
           >
-            <div className="flex size-9 items-center justify-center rounded-xl bg-blue-600 text-white shadow-xs group-hover:scale-105 transition">
-              <Folder className="size-4" />
+            <div className="flex size-8 items-center justify-center rounded-xl bg-blue-600 text-white shadow-xs group-hover:scale-105 transition">
+              <Folder className="size-3.5" />
             </div>
-            <span className="text-[11px] font-semibold text-zinc-900 leading-tight">Folder</span>
+            <span className="text-[10px] font-semibold text-zinc-900 leading-tight">Folder</span>
           </button>
 
           <button
             type="button"
             onClick={() => {
+              setActiveCodeImportTab("github");
               setMenuOpen(false);
               setGithubModalOpen(true);
             }}
-            className="flex flex-col items-center justify-center gap-1.5 rounded-2xl border border-zinc-200 bg-zinc-50/70 p-2.5 text-center hover:bg-zinc-100 transition group cursor-pointer"
+            className="flex flex-col items-center justify-center gap-1 rounded-2xl border border-zinc-200 bg-zinc-50/70 p-2 text-center hover:bg-zinc-100 transition group cursor-pointer"
           >
-            <div className="flex size-9 items-center justify-center rounded-xl bg-zinc-800 text-white shadow-xs group-hover:scale-105 transition">
-              <Github className="size-4" />
+            <div className="flex size-8 items-center justify-center rounded-xl bg-zinc-800 text-white shadow-xs group-hover:scale-105 transition">
+              <Github className="size-3.5" />
             </div>
-            <span className="text-[11px] font-semibold text-zinc-900 leading-tight">GitHub</span>
+            <span className="text-[10px] font-semibold text-zinc-900 leading-tight">GitHub</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveCodeImportTab("huggingface");
+              setMenuOpen(false);
+              setGithubModalOpen(true);
+            }}
+            className="flex flex-col items-center justify-center gap-1 rounded-2xl border border-zinc-200 bg-zinc-50/70 p-2 text-center hover:bg-zinc-100 transition group cursor-pointer"
+          >
+            <div className="flex size-8 items-center justify-center rounded-xl bg-[#FFD21E] text-black shadow-xs group-hover:scale-105 transition">
+              <span className="text-base select-none leading-none">🤗</span>
+            </div>
+            <span className="text-[10px] font-semibold text-zinc-900 leading-tight">Hugging Face</span>
           </button>
 
           <button
@@ -1984,36 +2265,257 @@ function BuildPage() {
               setMenuOpen(false);
               setConnectorsModalOpen(true);
             }}
-            className="flex flex-col items-center justify-center gap-1.5 rounded-2xl border border-zinc-200 bg-zinc-50/70 p-2.5 text-center hover:bg-zinc-100 transition group cursor-pointer"
+            className="flex flex-col items-center justify-center gap-1 rounded-2xl border border-zinc-200 bg-zinc-50/70 p-2 text-center hover:bg-zinc-100 transition group cursor-pointer"
           >
-            <div className="flex size-9 items-center justify-center rounded-xl bg-gradient-to-tr from-cyan-500 to-blue-600 text-white shadow-xs group-hover:scale-105 transition">
-              <Plug className="size-4" />
+            <div className="flex size-8 items-center justify-center rounded-xl bg-gradient-to-tr from-cyan-500 to-blue-600 text-white shadow-xs group-hover:scale-105 transition">
+              <Plug className="size-3.5" />
             </div>
-            <span className="text-[11px] font-semibold text-zinc-900 leading-tight">Connect</span>
+            <span className="text-[10px] font-semibold text-zinc-900 leading-tight">Connect</span>
           </button>
         </div>
 
-        {/* Connector Cards List matching Screenshots */}
-        <div className="space-y-2 pt-1">
+        {/* Featured Section for Razorpay, PayU, Google Sheets, Stripe, Supabase & Google Drive */}
+        {(connectorFilterCategory === "All" || connectorFilterCategory === "Featured") && (
+          <div className="space-y-2 pt-2">
+            <div className="flex items-center justify-between px-1">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                ★ Featured: Payments, Sheets & Cloud Databases
+              </span>
+              <span className="text-[10px] text-blue-600 dark:text-blue-400 font-semibold">
+                Official APIs
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {/* Razorpay Highlight Card */}
+              <div className="relative flex items-center gap-3.5 rounded-2xl border border-blue-500/30 bg-gradient-to-br from-blue-500/10 to-cyan-500/5 p-3.5 hover:border-blue-500/60 transition group shadow-xs">
+                <div className="flex size-16 shrink-0 items-center justify-center rounded-2xl overflow-hidden shadow-sm group-hover:scale-105 transition p-1 bg-white border border-slate-200">
+                  <RazorpayLogo className="size-full" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <p className="text-sm font-bold text-zinc-900 dark:text-white">Razorpay</p>
+                    <span className="rounded-full bg-blue-500/15 text-blue-700 dark:text-blue-300 text-[10px] font-semibold px-2 py-0.5">
+                      UPI & Cards
+                    </span>
+                  </div>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
+                    India & Global UPI, Cards, NetBanking
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedToolForApiKey("Razorpay");
+                      setToolApiKeyValue(userToolKeys["Razorpay"] || "");
+                      setMenuOpen(false);
+                    }}
+                    className="mt-1.5 inline-flex items-center gap-1 text-xs font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                  >
+                    <span>{userToolKeys["Razorpay"] ? "✓ Razorpay Connected" : "Connect Razorpay →"}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Google Sheets Highlight Card */}
+              <div className="relative flex items-center gap-3.5 rounded-2xl border border-emerald-500/30 bg-gradient-to-br from-emerald-500/10 to-teal-500/5 p-3.5 hover:border-emerald-500/60 transition group shadow-xs">
+                <div className="flex size-16 shrink-0 items-center justify-center rounded-2xl overflow-hidden shadow-sm group-hover:scale-105 transition p-1 bg-white border border-slate-200">
+                  <GoogleSheetsLogo className="size-full" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <p className="text-sm font-bold text-zinc-900 dark:text-white">Google Sheets</p>
+                    <span className="rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-semibold px-2 py-0.5">
+                      Database
+                    </span>
+                  </div>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
+                    Live headless spreadsheet database
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedToolForApiKey("Google Sheets");
+                      setToolApiKeyValue(userToolKeys["Google Sheets"] || "");
+                      setMenuOpen(false);
+                    }}
+                    className="mt-1.5 inline-flex items-center gap-1 text-xs font-bold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer"
+                  >
+                    <span>{userToolKeys["Google Sheets"] ? "✓ Sheets Connected" : "Connect Sheets →"}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Supabase Highlight Card */}
+              <div className="relative flex items-center gap-3.5 rounded-2xl border border-emerald-500/30 bg-gradient-to-br from-emerald-500/10 to-zinc-900/10 p-3.5 hover:border-emerald-500/60 transition group shadow-xs">
+                <div className="flex size-16 shrink-0 items-center justify-center rounded-2xl overflow-hidden shadow-sm group-hover:scale-105 transition p-1 bg-[#1C1C1C] border border-[#3ECF8E]/30">
+                  <SupabaseLogo className="size-full" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <p className="text-sm font-bold text-zinc-900 dark:text-white">Supabase</p>
+                    <span className="rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-semibold px-2 py-0.5">
+                      Postgres
+                    </span>
+                  </div>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
+                    PostgreSQL database, Auth & realtime
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedToolForApiKey("Supabase");
+                      setToolApiKeyValue(userToolKeys["Supabase"] || "");
+                      setMenuOpen(false);
+                    }}
+                    className="mt-1.5 inline-flex items-center gap-1 text-xs font-bold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer"
+                  >
+                    <span>{userToolKeys["Supabase"] ? "✓ Supabase Connected" : "Connect Supabase →"}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Stripe Highlight Card */}
+              <div className="relative flex items-center gap-3.5 rounded-2xl border border-indigo-500/30 bg-gradient-to-br from-indigo-500/10 to-purple-500/5 p-3.5 hover:border-indigo-500/60 transition group shadow-xs">
+                <div className="flex size-16 shrink-0 items-center justify-center rounded-2xl overflow-hidden shadow-sm group-hover:scale-105 transition p-1 bg-[#635BFF]">
+                  <StripeLogo className="size-full" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <p className="text-sm font-bold text-zinc-900 dark:text-white">Stripe</p>
+                    <span className="rounded-full bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[10px] font-semibold px-2 py-0.5">
+                      Global
+                    </span>
+                  </div>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
+                    Credit cards, Apple Pay & subscriptions
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedToolForApiKey("Stripe");
+                      setToolApiKeyValue(userToolKeys["Stripe"] || "");
+                      setMenuOpen(false);
+                    }}
+                    className="mt-1.5 inline-flex items-center gap-1 text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                  >
+                    <span>{userToolKeys["Stripe"] ? "✓ Stripe Connected" : "Connect Stripe →"}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* PayPal Highlight Card */}
+              <div className="relative flex items-center gap-3.5 rounded-2xl border border-blue-500/30 bg-gradient-to-br from-blue-500/10 to-indigo-500/5 p-3.5 hover:border-blue-500/60 transition group shadow-xs">
+                <div className="flex size-16 shrink-0 items-center justify-center rounded-2xl overflow-hidden shadow-sm group-hover:scale-105 transition p-1 bg-white border border-slate-200">
+                  <PayPalLogo className="size-full" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <p className="text-sm font-bold text-zinc-900 dark:text-white">PayPal</p>
+                    <span className="rounded-full bg-blue-500/15 text-blue-700 dark:text-blue-300 text-[10px] font-semibold px-2 py-0.5">
+                      Global
+                    </span>
+                  </div>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
+                    International checkout & PayPal wallet
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedToolForApiKey("PayPal");
+                      setToolApiKeyValue(userToolKeys["PayPal"] || "");
+                      setMenuOpen(false);
+                    }}
+                    className="mt-1.5 inline-flex items-center gap-1 text-xs font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                  >
+                    <span>{userToolKeys["PayPal"] ? "✓ PayPal Connected" : "Connect PayPal →"}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Twilio Highlight Card */}
+              <div className="relative flex items-center gap-3.5 rounded-2xl border border-red-500/30 bg-gradient-to-br from-red-500/10 to-pink-500/5 p-3.5 hover:border-red-500/60 transition group shadow-xs">
+                <div className="flex size-16 shrink-0 items-center justify-center rounded-2xl overflow-hidden shadow-sm group-hover:scale-105 transition p-1 bg-[#F22F46]">
+                  <TwilioLogo className="size-full" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <p className="text-sm font-bold text-zinc-900 dark:text-white">Twilio</p>
+                    <span className="rounded-full bg-red-500/15 text-red-700 dark:text-red-300 text-[10px] font-semibold px-2 py-0.5">
+                      SMS & Voice
+                    </span>
+                  </div>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
+                    SMS notifications, OTP verification & phone calls
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedToolForApiKey("Twilio");
+                      setToolApiKeyValue(userToolKeys["Twilio"] || "");
+                      setMenuOpen(false);
+                    }}
+                    className="mt-1.5 inline-flex items-center gap-1 text-xs font-bold text-red-600 dark:text-red-400 hover:underline cursor-pointer"
+                  >
+                    <span>{userToolKeys["Twilio"] ? "✓ Twilio Connected" : "Connect Twilio →"}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* All Connectors List with Large Box-Filling Logos */}
+        <div className="space-y-2 pt-2">
+          <div className="px-1 text-[11px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+            All Integrations ({connectorFilterCategory})
+          </div>
+
           {[
+            { name: "Razorpay", desc: "Accept payments via UPI, Cards, NetBanking in India & global", category: "Payments", logo: RazorpayLogo },
+            { name: "RuPay", desc: "Accept RuPay cards & debit payments across India", category: "Payments", logo: RuPayLogo },
+            { name: "PayU", desc: "Accept payments via Cards, UPI & NetBanking with PayU", category: "Payments", logo: PayULogo },
+            { name: "Stripe", desc: "Set up payments, cards, Apple Pay & subscriptions", category: "Payments", logo: StripeLogo },
+            { name: "Google Sheets", desc: "Read, write & update real-time spreadsheet data", category: "Database", logo: GoogleSheetsLogo },
+            { name: "Google Drive", desc: "Upload, download & select files via Google Picker", category: "Storage", logo: GoogleDriveLogo },
+            { name: "Supabase", desc: "Postgres database, Auth & realtime storage", category: "Database", logo: SupabaseLogo },
+            { name: "Firebase", desc: "Firestore NoSQL database & Google Auth", category: "Database", logo: FirebaseLogo },
+            { name: "ChatGPT (OpenAI)", desc: "GPT-4o, reasoning models & vision intelligence", category: "AI", logo: ChatGPTLogo },
+            { name: "Google Gemini", desc: "Multimodal Gemini 2.5 / Flash with live Google Search grounding", category: "AI", logo: GeminiLogo },
+            { name: "ElevenLabs", desc: "Ultra-realistic text-to-speech voice synthesis and cloning", category: "AI", logo: ElevenLabsLogo },
+            { name: "Claude (Anthropic)", desc: "High-precision Claude 3.7 code generation & reasoning", category: "AI", logo: ClaudeLogo },
+            { name: "Perplexity AI", desc: "Real-time web citations, fact checking, and research", category: "AI", logo: PerplexityLogo },
+            { name: "Hugging Face", desc: "Import Gradio spaces, Transformers models & datasets", category: "AI", logo: HuggingFaceLogo },
+            { name: "Spotify", desc: "Music streaming, search tracks, and audio playback", category: "Communication", logo: SpotifyLogo },
+            { name: "Zoom", desc: "Schedule instant video calls, passcodes & cloud meetings", category: "Communication", logo: ZoomLogo },
             { name: "Gmail", desc: "Read, send, and manage your emails via Google Workspace", category: "Communication", logo: GmailLogo },
             { name: "Google Maps Platform", desc: "Maps, geocoding, directions, and places APIs", category: "Maps & Location", logo: GoogleMapsLogo },
             { name: "Google Analytics (GA4)", desc: "Track user traffic, events, pageviews, and retention", category: "Analytics", logo: GoogleAnalyticsLogo },
             { name: "PostHog", desc: "Product analytics, session replays, and feature flags", category: "Analytics", logo: PostHogLogo },
             { name: "Mixpanel", desc: "User behavioral analytics and conversion funnel analysis", category: "Analytics", logo: MixpanelLogo },
-            { name: "Stripe", desc: "Set up payments, cards, Apple Pay & subscriptions", category: "Ecommerce", logo: StripeLogo },
             { name: "Shopify", desc: "Build an eCommerce store and catalog", category: "Ecommerce", logo: ShopifyLogo },
-            { name: "Google Drive", desc: "Upload and download files and folders", category: "Storage", logo: GoogleDriveLogo },
-            { name: "Google Sheets", desc: "Read and update spreadsheet data", category: "Database", logo: GoogleSheetsLogo },
             { name: "Slack", desc: "Send messages and interact with Slack workspace", category: "Communication", logo: SlackLogo },
             { name: "Notion", desc: "Add Notion pages and databases to your app", category: "Productivity", logo: NotionLogo },
             { name: "GitHub", desc: "Access repos, commits, and webhook events", category: "Development", logo: GitHubLogo },
-            { name: "Supabase", desc: "Postgres database, Auth & realtime storage", category: "Database", logo: SupabaseLogo },
-            { name: "Firebase", desc: "Firestore NoSQL database & Google Auth", category: "Database", logo: FirebaseLogo },
             { name: "OpenAI", desc: "Use GPT-4o, embeddings, and generative AI", category: "AI", logo: OpenAILogo },
-            { name: "Twilio", desc: "Cloud communications for SMS and voice", category: "Communication", logo: TwilioLogo },
+            { name: "WhatsApp Business", desc: "24/7 AI messaging, customer auto-replies, and sales negotiations", category: "Communication", logo: WhatsAppLogo },
+            { name: "Twilio", desc: "Cloud communications for SMS, OTPs and voice", category: "Communication", logo: TwilioLogo },
+            { name: "Apple Sign-in", desc: "One-tap Apple authentication with Face ID / Touch ID", category: "Login", logo: AppleLogo },
+            { name: "PayPal", desc: "Accept PayPal payments, cards, and international express checkout", category: "Payments", logo: PayPalLogo },
+            { name: "Superpay", desc: "Next-gen instant checkout, card processing, and smart payment routing", category: "Payments", logo: SuperpayLogo },
+            { name: "Runway AI", desc: "Video generation, cinematic motion, and creative AI transforms", category: "AI", logo: RunwayLogo },
+            { name: "Airtable", desc: "Relational database, CRM tables, and spreadsheet automation", category: "Database", logo: AirtableLogo },
+            { name: "Linear", desc: "Issue tracking, roadmaps, sprint cycles, and dev sync", category: "Development", logo: LinearLogo },
           ]
             .filter((c) => {
+              if (connectorFilterCategory === "Featured") {
+                return ["Razorpay", "Google Sheets", "Supabase", "Stripe", "PayPal", "Twilio", "PayU", "Google Drive", "Hugging Face"].includes(c.name);
+              }
+              if (connectorFilterCategory === "Razorpay") {
+                return ["Razorpay", "RuPay", "PayU", "Stripe", "PayPal", "Superpay"].includes(c.name);
+              }
+              if (connectorFilterCategory === "Google Sheets") {
+                return ["Google Sheets", "Airtable", "Google Drive", "Supabase", "Firebase"].includes(c.name);
+              }
               if (connectorFilterCategory !== "All" && connectorFilterCategory !== "Enabled" && c.category !== connectorFilterCategory) {
                 return false;
               }
@@ -2038,33 +2540,33 @@ function BuildPage() {
                     setToolApiKeyValue(userToolKeys[conn.name] || "");
                     setMenuOpen(false);
                   }}
-                  className="relative flex w-full items-center gap-3.5 rounded-2xl border border-zinc-200/80 bg-zinc-50/50 p-3 text-left hover:bg-zinc-100 hover:border-zinc-300 transition group cursor-pointer"
+                  className="relative flex w-full items-center gap-3.5 rounded-2xl border border-zinc-200/80 bg-zinc-50/50 p-2.5 text-left hover:bg-zinc-100 hover:border-zinc-300 transition group cursor-pointer dark:border-zinc-800 dark:bg-zinc-900/40"
                 >
                   {/* Green active status indicator dot matching screenshots */}
                   <span
                     className={cn(
-                      "absolute top-3.5 right-3.5 size-2.5 rounded-full ring-2 ring-white",
-                      hasKey ? "bg-emerald-500 animate-pulse" : "bg-zinc-300",
+                      "absolute top-3.5 right-3.5 size-2.5 rounded-full ring-2 ring-white dark:ring-zinc-900",
+                      hasKey ? "bg-emerald-500 animate-pulse" : "bg-zinc-300 dark:bg-zinc-700",
                     )}
                     title={hasKey ? "Connected with API key" : "Not connected"}
                   />
 
-                  {/* Brand Logo Box with official logo */}
-                  <div className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-white border border-zinc-200 shadow-2xs transition group-hover:scale-105 p-2">
-                    <LogoComp className="size-6 text-zinc-900" />
+                  {/* Brand Logo Box with large official logo filling the box */}
+                  <div className="flex size-16 shrink-0 items-center justify-center rounded-2xl overflow-hidden shadow-2xs transition group-hover:scale-105 p-1 bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700">
+                    <LogoComp className="size-full" />
                   </div>
 
                   {/* Title & Description */}
                   <div className="min-w-0 flex-1 pr-4">
                     <div className="flex items-center gap-2">
-                      <p className="text-xs font-bold text-zinc-900 truncate">{conn.name}</p>
+                      <p className="text-xs font-bold text-zinc-900 dark:text-white truncate">{conn.name}</p>
                       {hasKey && (
-                        <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[9px] font-bold text-emerald-700">
+                        <span className="rounded-full bg-emerald-100 dark:bg-emerald-950/60 px-2 py-0.5 text-[9px] font-bold text-emerald-700 dark:text-emerald-400">
                           Connected
                         </span>
                       )}
                     </div>
-                    <p className="text-[11px] text-zinc-500 truncate mt-0.5">{conn.desc}</p>
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate mt-0.5">{conn.desc}</p>
                   </div>
                 </button>
               );
@@ -2086,85 +2588,466 @@ function BuildPage() {
     );
   });
 
-  /* ---------- GitHub Import Modal (Public via URL + Private from User's GitHub Account) ---------- */
+  /* ---------- Multi-App Code Import Hub (GitHub, Hugging Face, Other Apps & Snippet Paste) ---------- */
   const githubModalOverlay = githubModalOpen && (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-      <div className="w-full max-w-lg rounded-3xl bg-[#0c1938] border border-blue-500/30 p-6 shadow-2xl shadow-blue-950 space-y-4 text-white">
+      <div className="w-full max-w-xl rounded-3xl bg-[#0c1938] border border-blue-500/30 p-6 shadow-2xl shadow-blue-950 space-y-4 text-white max-h-[90vh] overflow-y-auto">
         <div className="flex items-center justify-between border-b border-blue-500/20 pb-3">
           <div className="flex items-center gap-2.5">
-            <div className="flex size-9 items-center justify-center rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-500/25">
-              <Github className="size-5" />
+            <div className="flex size-9 items-center justify-center rounded-xl bg-gradient-to-tr from-blue-600 via-indigo-600 to-purple-600 text-white shadow-md shadow-blue-500/25">
+              <Code2 className="size-5" />
             </div>
             <div>
-              <h3 className="font-semibold text-white text-sm">Import from GitHub</h3>
+              <div className="flex items-center gap-2">
+                <h3 className="font-semibold text-white text-sm">Import Code from Any App</h3>
+                <span className="rounded-md bg-blue-500/20 border border-blue-400/30 px-1.5 py-0.5 text-[10px] font-mono text-blue-200">
+                  My AI Pro · myaipro
+                </span>
+              </div>
               <p className="text-xs text-blue-300/70">
-                Import a public repository by URL or a private repository from your GitHub account
+                Import from GitHub, Hugging Face Spaces, or paste snippets from Replit, CodePen, v0, etc.
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={() => setGithubModalOpen(false)}
-            className="rounded-full p-1.5 text-blue-300/70 hover:bg-blue-600/20 hover:text-white transition"
+            className="rounded-full p-1.5 text-blue-300/70 hover:bg-blue-600/20 hover:text-white transition cursor-pointer"
           >
             <X className="size-4" />
           </button>
         </div>
 
-        {/* Mode Switcher Tabs: Public Repository (URL) vs Private Repository (My Account) */}
-        <div className="grid grid-cols-2 gap-1.5 rounded-2xl bg-[#070e20] border border-blue-500/25 p-1 text-xs">
+        {/* Top-Level Platform Switcher: GitHub vs Hugging Face vs Other Apps / Paste */}
+        <div className="grid grid-cols-3 gap-1 rounded-2xl bg-[#070e20] border border-blue-500/25 p-1 text-xs">
           <button
             type="button"
-            onClick={() => setGithubImportTab("public")}
+            onClick={() => setActiveCodeImportTab("github")}
             className={cn(
-              "flex items-center justify-center gap-1.5 rounded-xl py-2.5 font-semibold transition cursor-pointer",
-              githubImportTab === "public"
+              "flex items-center justify-center gap-1.5 rounded-xl py-2 font-semibold transition cursor-pointer",
+              activeCodeImportTab === "github"
                 ? "bg-blue-600 text-white shadow-sm"
                 : "text-blue-300/70 hover:text-white",
             )}
           >
-            <Globe className="size-3.5" />
-            <span>Public Repository (URL)</span>
+            <Github className="size-3.5" />
+            <span>GitHub</span>
           </button>
           <button
             type="button"
-            onClick={() => setGithubImportTab("private")}
+            onClick={() => setActiveCodeImportTab("huggingface")}
             className={cn(
-              "flex items-center justify-center gap-1.5 rounded-xl py-2.5 font-semibold transition cursor-pointer",
-              githubImportTab === "private"
-                ? "bg-blue-600 text-white shadow-sm"
+              "flex items-center justify-center gap-1.5 rounded-xl py-2 font-semibold transition cursor-pointer",
+              activeCodeImportTab === "huggingface"
+                ? "bg-[#FFD21E] text-zinc-950 shadow-sm font-bold"
                 : "text-blue-300/70 hover:text-white",
             )}
           >
-            <Lock className="size-3.5" />
-            <span>Private (My GitHub Account)</span>
+            <HuggingFaceLogo className="size-4" />
+            <span>Hugging Face</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveCodeImportTab("paste")}
+            className={cn(
+              "flex items-center justify-center gap-1.5 rounded-xl py-2 font-semibold transition cursor-pointer",
+              activeCodeImportTab === "paste"
+                ? "bg-indigo-600 text-white shadow-sm"
+                : "text-blue-300/70 hover:text-white",
+            )}
+          >
+            <FileCode2 className="size-3.5" />
+            <span>Other Apps / Snippet</span>
           </button>
         </div>
 
-        {githubImportTab === "public" ? (
-          /* ==================== TAB 1: PUBLIC REPOSITORY VIA URL ==================== */
+        {activeCodeImportTab === "github" && (
+          <div className="space-y-4 pt-1">
+            {/* GitHub Sub-tabs: Public URL vs Private (Account) */}
+            <div className="grid grid-cols-2 gap-1.5 rounded-2xl bg-[#070e20]/70 border border-blue-500/20 p-1 text-xs">
+              <button
+                type="button"
+                onClick={() => setGithubImportTab("public")}
+                className={cn(
+                  "flex items-center justify-center gap-1.5 rounded-xl py-1.5 font-medium transition cursor-pointer",
+                  githubImportTab === "public"
+                    ? "bg-blue-500/30 text-blue-200 border border-blue-500/40"
+                    : "text-blue-300/60 hover:text-white",
+                )}
+              >
+                <Globe className="size-3" />
+                <span>Public Repository URL</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setGithubImportTab("private")}
+                className={cn(
+                  "flex items-center justify-center gap-1.5 rounded-xl py-1.5 font-medium transition cursor-pointer",
+                  githubImportTab === "private"
+                    ? "bg-blue-500/30 text-blue-200 border border-blue-500/40"
+                    : "text-blue-300/60 hover:text-white",
+                )}
+              >
+                <Lock className="size-3" />
+                <span>Private (My Account)</span>
+              </button>
+            </div>
+
+            {githubImportTab === "public" ? (
+              <div className="space-y-4">
+                <div className="space-y-2">
+                  <label className="text-xs font-semibold text-white block">
+                    Public GitHub Repository URL
+                  </label>
+                  <div className="flex items-center rounded-2xl border border-blue-500/30 bg-[#070e20] px-3.5 py-2.5 text-xs focus-within:border-blue-400 transition">
+                    <Globe className="size-4 text-blue-400 mr-2 shrink-0" />
+                    <input
+                      value={githubUrlInput}
+                      onChange={(e) => setGithubUrlInput(e.target.value)}
+                      placeholder="https://github.com/owner/repo or owner/repo"
+                      className="bg-transparent flex-1 text-white placeholder:text-blue-300/40 outline-none font-mono text-xs"
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && githubUrlInput.trim()) {
+                          handleImportGithubRepo(githubUrlInput, false);
+                        }
+                      }}
+                    />
+                  </div>
+                  <p className="text-[11px] text-blue-300/70">
+                    Paste any public GitHub repository to clone files directly into your workspace.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-blue-300/60 mr-1">
+                      Quick Presets:
+                    </span>
+                    {[
+                      { label: "OpenJarvis Voice Core", repo: "https://github.com/open-jarvis/OpenJarvis" },
+                      { label: "Presenton Slides", repo: "https://github.com/presenton/presenton" },
+                    ].map((preset) => (
+                      <button
+                        key={preset.repo}
+                        type="button"
+                        onClick={() => setGithubUrlInput(preset.repo)}
+                        className="rounded-xl border border-blue-500/30 bg-[#070e20] px-2.5 py-1 text-[11px] font-medium text-blue-200 hover:bg-blue-600/25 hover:text-white transition cursor-pointer"
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-blue-500/20">
+                  <button
+                    type="button"
+                    onClick={() => setGithubModalOpen(false)}
+                    className="rounded-2xl border border-blue-500/30 bg-[#070e20] px-4 py-2 text-xs font-semibold text-blue-200 hover:text-white hover:bg-blue-600/20 transition cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!githubUrlInput.trim() || isImportingGithub}
+                    onClick={() => handleImportGithubRepo(githubUrlInput, false)}
+                    className="flex items-center gap-1.5 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 px-4 py-2 text-xs font-bold text-white hover:brightness-110 transition disabled:opacity-50 shadow-sm cursor-pointer"
+                  >
+                    {isImportingGithub ? (
+                      <>
+                        <Loader2 className="size-3.5 animate-spin" /> Importing from GitHub…
+                      </>
+                    ) : (
+                      <>
+                        <GitBranch className="size-3.5" /> Import Repository
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-3.5">
+                <div className="rounded-2xl border border-blue-500/30 bg-[#070e20] p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Lock className="size-3.5 text-blue-400 shrink-0" />
+                      <span className="text-xs font-semibold text-white truncate">
+                        {githubAccountLogin
+                          ? `Connected: @${githubAccountLogin}`
+                          : "Connect your GitHub Account"}
+                      </span>
+                    </div>
+                    {githubAccountLogin && (
+                      <button
+                        type="button"
+                        onClick={() => loadMyGitHubAccountRepos()}
+                        disabled={isLoadingAccountRepos}
+                        className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-300 hover:text-white"
+                      >
+                        <RefreshCw className={cn("size-3", isLoadingAccountRepos && "animate-spin")} />
+                        Refresh
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <div className="relative flex-1">
+                      <input
+                        type={showGithubToken ? "text" : "password"}
+                        value={githubToken}
+                        onChange={(e) => setGithubToken(e.target.value)}
+                        placeholder="Personal Access Token (ghp_... with 'repo' scope)"
+                        className="w-full rounded-xl border border-blue-500/30 bg-[#0c1938] px-3 py-2 pr-8 text-xs font-mono text-white placeholder:text-blue-300/40 outline-none focus:border-blue-400"
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && githubToken.trim()) {
+                            loadMyGitHubAccountRepos(githubToken);
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowGithubToken((v) => !v)}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-blue-300/50 hover:text-white"
+                      >
+                        {showGithubToken ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => loadMyGitHubAccountRepos(githubToken)}
+                      disabled={!githubToken.trim() || isLoadingAccountRepos}
+                      className="shrink-0 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50 transition"
+                    >
+                      {isLoadingAccountRepos ? (
+                        <Loader2 className="size-3.5 animate-spin" />
+                      ) : githubAccountLogin ? (
+                        "Reload"
+                      ) : (
+                        "Load My Repos"
+                      )}
+                    </button>
+                  </div>
+
+                  <div className="flex items-center justify-between text-[11px] text-blue-300/70">
+                    <span>Supports Private &amp; Public repositories from your account</span>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          toast.loading("Connecting to GitHub via Firebase Auth…", { id: "gh-auth" });
+                          const { user, token } = await signInWithGithubFirebase();
+                          toast.dismiss("gh-auth");
+                          if (token) {
+                            setGithubToken(token);
+                            localStorage.setItem("myaipro_github_token", token);
+                          }
+                          const ghLogin = (user as any)?.reloadUserInfo?.screenName || user?.displayName || user?.email?.split("@")[0] || "";
+                          if (ghLogin) {
+                            setGithubAccountLogin(ghLogin);
+                            localStorage.setItem("myaipro_github_user", ghLogin);
+                          }
+                          toast.success(`Connected as @${ghLogin || "GitHub User"}! Loading private repos…`);
+                          if (token) {
+                            loadMyGitHubAccountRepos(token);
+                          }
+                        } catch (err: any) {
+                          toast.dismiss("gh-auth");
+                          try {
+                            await supabase.auth.signInWithOAuth({
+                              provider: "github",
+                              options: {
+                                scopes: "repo read:user",
+                                redirectTo: window.location.href,
+                              },
+                            });
+                          } catch {
+                            toast.info("Tip: You can also paste your GitHub Personal Access Token above to load private repos immediately.");
+                          }
+                        }
+                      }}
+                      className="font-semibold text-blue-400 underline hover:text-blue-300 cursor-pointer"
+                    >
+                      Sign in with GitHub
+                    </button>
+                  </div>
+                </div>
+
+                {githubAccountRepos.length > 0 ? (
+                  <div className="space-y-2.5">
+                    <div className="flex items-center gap-2">
+                      <div className="flex flex-1 items-center rounded-xl border border-blue-500/30 bg-[#070e20] px-3 py-1.5 text-xs">
+                        <Search className="size-3.5 text-blue-400 mr-1.5 shrink-0" />
+                        <input
+                          value={repoSearchQuery}
+                          onChange={(e) => setRepoSearchQuery(e.target.value)}
+                          placeholder="Search your repositories…"
+                          className="bg-transparent flex-1 text-white placeholder:text-blue-300/40 outline-none"
+                        />
+                      </div>
+                      <div className="flex rounded-xl bg-[#070e20] p-0.5 text-[11px] border border-blue-500/20">
+                        {(["all", "private", "public"] as const).map((f) => (
+                          <button
+                            key={f}
+                            type="button"
+                            onClick={() => setRepoVisibilityFilter(f)}
+                            className={cn(
+                              "rounded-lg px-2.5 py-1 font-medium capitalize transition cursor-pointer",
+                              repoVisibilityFilter === f
+                                ? "bg-blue-600 text-white"
+                                : "text-blue-300/70 hover:text-white",
+                            )}
+                          >
+                            {f}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="max-h-56 overflow-y-auto divide-y divide-blue-500/20 rounded-2xl border border-blue-500/30 bg-[#070e20]">
+                      {filteredAccountRepos.length === 0 ? (
+                        <p className="p-4 text-center text-xs text-blue-300/70">
+                          No matching repositories found in your account.
+                        </p>
+                      ) : (
+                        filteredAccountRepos.map((r) => (
+                          <div
+                            key={r.id}
+                            className="flex items-center justify-between gap-3 px-3.5 py-2.5 hover:bg-blue-600/10 transition"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                {r.private ? (
+                                  <Lock className="size-3 text-amber-400 shrink-0" />
+                                ) : (
+                                  <Globe className="size-3 text-blue-400 shrink-0" />
+                                )}
+                                <span className="truncate text-xs font-semibold text-white">
+                                  {r.fullName}
+                                </span>
+                                <span
+                                  className={cn(
+                                    "rounded-full px-2 py-0.5 text-[10px] font-medium",
+                                    r.private
+                                      ? "bg-amber-500/20 text-amber-300 border border-amber-500/30"
+                                      : "bg-blue-500/20 text-blue-300",
+                                  )}
+                                >
+                                  {r.private ? "Private" : "Public"}
+                                </span>
+                              </div>
+                              {r.description && (
+                                <p className="truncate text-[11px] text-blue-300/70 mt-0.5">
+                                  {r.description}
+                                </p>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              disabled={isImportingGithub}
+                              onClick={() => handleImportGithubRepo(r.fullName, true)}
+                              className="shrink-0 rounded-xl bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50 transition cursor-pointer"
+                            >
+                              {isImportingGithub ? "Importing…" : "Import"}
+                            </button>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-white block">
+                      Or enter your Private Repository name directly
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <div className="flex flex-1 items-center rounded-xl border border-blue-500/30 bg-[#070e20] px-3 py-2 text-xs">
+                        <Lock className="size-3.5 text-blue-400 mr-2 shrink-0" />
+                        <input
+                          value={githubUrlInput}
+                          onChange={(e) => setGithubUrlInput(e.target.value)}
+                          placeholder="owner/private-repo"
+                          className="bg-transparent flex-1 text-white placeholder:text-blue-300/40 outline-none font-mono"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!githubUrlInput.trim() || !githubToken.trim() || isImportingGithub}
+                        onClick={() => handleImportGithubRepo(githubUrlInput, true)}
+                        className="shrink-0 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50 transition cursor-pointer"
+                      >
+                        {isImportingGithub ? "Importing…" : "Import Private"}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ==================== TAB 2: HUGGING FACE SPACES & MODELS ==================== */}
+        {activeCodeImportTab === "huggingface" && (
           <div className="space-y-4 pt-1">
             <div className="space-y-2">
-              <label className="text-xs font-semibold text-white block">
-                Public GitHub Repository URL
-              </label>
-              <div className="flex items-center rounded-2xl border border-blue-500/30 bg-[#070e20] px-3.5 py-2.5 text-xs focus-within:border-blue-400 transition">
-                <Globe className="size-4 text-blue-400 mr-2 shrink-0" />
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-semibold text-white block">
+                  Hugging Face Space or Model URL / Identifier
+                </label>
+                <span className="text-[11px] text-[#FFD21E] font-medium">Spaces &amp; Models</span>
+              </div>
+              <div className="flex items-center rounded-2xl border border-blue-500/30 bg-[#070e20] px-3.5 py-2.5 text-xs focus-within:border-[#FFD21E] transition">
+                <HuggingFaceLogo className="size-4 mr-2 shrink-0" />
                 <input
-                  value={githubUrlInput}
-                  onChange={(e) => setGithubUrlInput(e.target.value)}
-                  placeholder="https://github.com/owner/repo or owner/repo"
-                  className="bg-transparent flex-1 text-white placeholder:text-blue-300/40 outline-none font-mono"
+                  value={hfUrlInput}
+                  onChange={(e) => setHfUrlInput(e.target.value)}
+                  placeholder="https://huggingface.co/spaces/owner/space-name or owner/model"
+                  className="bg-transparent flex-1 text-white placeholder:text-blue-300/40 outline-none font-mono text-xs"
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" && githubUrlInput.trim()) {
-                      handleImportGithubRepo(githubUrlInput, false);
+                    if (e.key === "Enter" && hfUrlInput.trim()) {
+                      handleImportHuggingFace(hfUrlInput);
                     }
                   }}
                 />
               </div>
               <p className="text-[11px] text-blue-300/70">
-                Paste any public GitHub URL to import its files and edit the code directly in-place.
+                Imports Gradio/Streamlit/Docker code, Python files (<code className="text-amber-300">app.py</code>), and requirements into the interactive editor.
               </p>
+            </div>
+
+            {/* Popular Hugging Face Space Presets */}
+            <div className="space-y-1.5">
+              <span className="text-[11px] font-semibold text-blue-200">Popular AI Spaces &amp; Models:</span>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  { name: "Stable Diffusion", url: "https://huggingface.co/spaces/stabilityai/stable-diffusion" },
+                  { name: "FLUX.1 Schnell", url: "https://huggingface.co/spaces/black-forest-labs/FLUX.1-schnell" },
+                  { name: "Whisper Audio", url: "https://huggingface.co/spaces/openai/whisper-large-v3" },
+                  { name: "Gradio Hello", url: "https://huggingface.co/spaces/gradio/hello_world" },
+                  { name: "Qwen 2.5 Coder", url: "https://huggingface.co/Qwen/Qwen2.5-Coder-32B-Instruct" },
+                ].map((chip) => (
+                  <button
+                    key={chip.name}
+                    type="button"
+                    onClick={() => {
+                      setHfUrlInput(chip.url);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-full border border-blue-500/30 bg-blue-500/10 px-2.5 py-1 text-[11px] text-blue-200 hover:bg-[#FFD21E]/20 hover:text-[#FFD21E] hover:border-[#FFD21E]/40 transition cursor-pointer"
+                  >
+                    <span>{chip.name}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Optional Hugging Face Token */}
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-medium text-blue-300/70 block">
+                Hugging Face Access Token (Optional, for private/gated spaces)
+              </label>
+              <input
+                type="password"
+                value={hfTokenInput}
+                onChange={(e) => setHfTokenInput(e.target.value)}
+                placeholder="hf_... (optional)"
+                className="w-full rounded-xl border border-blue-500/30 bg-[#070e20] px-3 py-2 text-xs font-mono text-white placeholder:text-blue-300/40 outline-none focus:border-[#FFD21E]"
+              />
             </div>
 
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-blue-500/20">
@@ -2177,249 +3060,73 @@ function BuildPage() {
               </button>
               <button
                 type="button"
-                disabled={!githubUrlInput.trim() || isImportingGithub}
-                onClick={() => handleImportGithubRepo(githubUrlInput, false)}
-                className="flex items-center gap-1.5 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 px-4 py-2 text-xs font-bold text-white hover:brightness-110 transition disabled:opacity-50 shadow-sm cursor-pointer"
+                disabled={!hfUrlInput.trim() || isImportingHf}
+                onClick={() => handleImportHuggingFace(hfUrlInput)}
+                className="flex items-center gap-1.5 rounded-2xl bg-gradient-to-r from-amber-500 via-orange-500 to-yellow-500 px-4 py-2 text-xs font-bold text-zinc-950 hover:brightness-110 transition disabled:opacity-50 shadow-sm cursor-pointer"
               >
-                {isImportingGithub ? (
+                {isImportingHf ? (
                   <>
-                    <Loader2 className="size-3.5 animate-spin" /> Importing from URL…
+                    <Loader2 className="size-3.5 animate-spin" /> Importing Space…
                   </>
                 ) : (
                   <>
-                    <GitBranch className="size-3.5" /> Import Public Repository
+                    <HuggingFaceLogo className="size-4" /> Import Hugging Face Space
                   </>
                 )}
               </button>
             </div>
           </div>
-        ) : (
-          /* ==================== TAB 2: PRIVATE REPOSITORY FROM MY GITHUB ACCOUNT ==================== */
+        )}
+
+        {/* ==================== TAB 3: OTHER APPS & CODE SNIPPET PASTE ==================== */}
+        {activeCodeImportTab === "paste" && (
           <div className="space-y-3.5 pt-1">
-            {/* GitHub Account Connection Bar */}
-            <div className="rounded-2xl border border-zinc-200 bg-zinc-50/80 p-3.5 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <Lock className="size-3.5 text-zinc-700 shrink-0" />
-                  <span className="text-xs font-semibold text-zinc-900 truncate">
-                    {githubAccountLogin
-                      ? `Connected: @${githubAccountLogin}`
-                      : "Connect your GitHub Account"}
-                  </span>
-                </div>
-                {githubAccountLogin && (
-                  <button
-                    type="button"
-                    onClick={() => loadMyGitHubAccountRepos()}
-                    disabled={isLoadingAccountRepos}
-                    className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-600 hover:text-zinc-900"
-                  >
-                    <RefreshCw className={cn("size-3", isLoadingAccountRepos && "animate-spin")} />
-                    Refresh
-                  </button>
-                )}
-              </div>
-
+            <div className="rounded-2xl bg-[#070e20] border border-blue-500/25 p-3 space-y-1">
               <div className="flex items-center gap-2">
-                <div className="relative flex-1">
-                  <input
-                    type={showGithubToken ? "text" : "password"}
-                    value={githubToken}
-                    onChange={(e) => setGithubToken(e.target.value)}
-                    placeholder="GitHub Personal Access Token (ghp_... with 'repo' scope)"
-                    className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 pr-8 text-xs font-mono text-zinc-900 outline-none focus:border-zinc-900"
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && githubToken.trim()) {
-                        loadMyGitHubAccountRepos(githubToken);
-                      }
-                    }}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowGithubToken((v) => !v)}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700"
-                  >
-                    {showGithubToken ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => loadMyGitHubAccountRepos(githubToken)}
-                  disabled={!githubToken.trim() || isLoadingAccountRepos}
-                  className="shrink-0 rounded-xl bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-zinc-800 disabled:opacity-50 transition"
-                >
-                  {isLoadingAccountRepos ? (
-                    <Loader2 className="size-3.5 animate-spin" />
-                  ) : githubAccountLogin ? (
-                    "Reload"
-                  ) : (
-                    "Load My Repos"
-                  )}
-                </button>
+                <FileCode2 className="size-4 text-indigo-400" />
+                <span className="text-xs font-semibold text-white">Direct Import from Other Web Dev Apps</span>
               </div>
-
-              <div className="flex items-center justify-between text-[11px] text-zinc-500">
-                <span>Supports Private &amp; Public repositories from your account</span>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    try {
-                      toast.loading("Connecting to GitHub via Firebase Auth…", { id: "gh-auth" });
-                      const { user, token } = await signInWithGithubFirebase();
-                      toast.dismiss("gh-auth");
-                      if (token) {
-                        setGithubToken(token);
-                        localStorage.setItem("myaipro_github_token", token);
-                      }
-                      const ghLogin = (user as any)?.reloadUserInfo?.screenName || user?.displayName || user?.email?.split("@")[0] || "";
-                      if (ghLogin) {
-                        setGithubAccountLogin(ghLogin);
-                        localStorage.setItem("myaipro_github_user", ghLogin);
-                      }
-                      toast.success(`Connected as @${ghLogin || "GitHub User"}! Loading private repos…`);
-                      if (token) {
-                        loadMyGitHubAccountRepos(token);
-                      }
-                    } catch (err: any) {
-                      toast.dismiss("gh-auth");
-                      try {
-                        await supabase.auth.signInWithOAuth({
-                          provider: "github",
-                          options: {
-                            scopes: "repo read:user",
-                            redirectTo: window.location.href,
-                          },
-                        });
-                      } catch {
-                        toast.info("Tip: You can also paste your GitHub Personal Access Token above to load private repos immediately.");
-                      }
-                    }
-                  }}
-                  className="font-semibold text-zinc-800 underline hover:text-black cursor-pointer"
-                >
-                  Sign in with GitHub (Firebase Auth)
-                </button>
-              </div>
+              <p className="text-[11px] text-blue-300/70">
+                Paste code from <b>Replit</b>, <b>CodePen</b>, <b>StackBlitz</b>, <b>v0</b>, or any file snippet to add directly to your project workspace.
+              </p>
             </div>
 
-            {/* Repository List from User's GitHub Account */}
-            {githubAccountRepos.length > 0 ? (
-              <div className="space-y-2.5">
-                <div className="flex items-center gap-2">
-                  <div className="flex flex-1 items-center rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-xs">
-                    <Search className="size-3.5 text-zinc-400 mr-1.5 shrink-0" />
-                    <input
-                      value={repoSearchQuery}
-                      onChange={(e) => setRepoSearchQuery(e.target.value)}
-                      placeholder="Search your repositories…"
-                      className="bg-transparent flex-1 text-zinc-900 outline-none"
-                    />
-                  </div>
-                  <div className="flex rounded-xl bg-zinc-100 p-0.5 text-[11px]">
-                    {(["all", "private", "public"] as const).map((f) => (
-                      <button
-                        key={f}
-                        type="button"
-                        onClick={() => setRepoVisibilityFilter(f)}
-                        className={cn(
-                          "rounded-lg px-2.5 py-1 font-medium capitalize transition",
-                          repoVisibilityFilter === f
-                            ? "bg-white text-zinc-900 shadow-2xs"
-                            : "text-zinc-500 hover:text-zinc-900",
-                        )}
-                      >
-                        {f}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-white block">Destination File Path</label>
+              <input
+                value={pastedFileName}
+                onChange={(e) => setPastedFileName(e.target.value)}
+                placeholder="e.g. src/App.tsx, index.html, app.py, or styles.css"
+                className="w-full rounded-xl border border-blue-500/30 bg-[#070e20] px-3.5 py-2 text-xs font-mono text-white placeholder:text-blue-300/40 outline-none focus:border-indigo-400"
+              />
+            </div>
 
-                <div className="max-h-56 overflow-y-auto divide-y divide-zinc-100 rounded-2xl border border-zinc-200 bg-white">
-                  {filteredAccountRepos.length === 0 ? (
-                    <p className="p-4 text-center text-xs text-zinc-500">
-                      No matching repositories found in your account.
-                    </p>
-                  ) : (
-                    filteredAccountRepos.map((r) => (
-                      <div
-                        key={r.id}
-                        className="flex items-center justify-between gap-3 px-3.5 py-2.5 hover:bg-zinc-50 transition"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5">
-                            {r.private ? (
-                              <Lock className="size-3 text-amber-600 shrink-0" />
-                            ) : (
-                              <Globe className="size-3 text-zinc-400 shrink-0" />
-                            )}
-                            <span className="truncate text-xs font-semibold text-zinc-900">
-                              {r.fullName}
-                            </span>
-                            <span
-                              className={cn(
-                                "rounded-full px-2 py-0.5 text-[10px] font-medium",
-                                r.private
-                                  ? "bg-amber-50 text-amber-700 border border-amber-200"
-                                  : "bg-zinc-100 text-zinc-600",
-                              )}
-                            >
-                              {r.private ? "Private" : "Public"}
-                            </span>
-                          </div>
-                          {r.description && (
-                            <p className="truncate text-[11px] text-zinc-500 mt-0.5">
-                              {r.description}
-                            </p>
-                          )}
-                        </div>
-                        <button
-                          type="button"
-                          disabled={isImportingGithub}
-                          onClick={() => handleImportGithubRepo(r.fullName, true)}
-                          className="shrink-0 rounded-xl bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-zinc-800 disabled:opacity-50 transition"
-                        >
-                          {isImportingGithub ? "Importing…" : "Import"}
-                        </button>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-            ) : (
-              /* Direct private repo name fallback if they know the owner/repo */
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-zinc-800 block">
-                  Or enter your Private Repository name directly
-                </label>
-                <div className="flex items-center gap-2">
-                  <div className="flex flex-1 items-center rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs">
-                    <Lock className="size-3.5 text-zinc-400 mr-2 shrink-0" />
-                    <input
-                      value={githubUrlInput}
-                      onChange={(e) => setGithubUrlInput(e.target.value)}
-                      placeholder="owner/private-repo"
-                      className="bg-transparent flex-1 text-zinc-900 outline-none font-mono"
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    disabled={!githubUrlInput.trim() || !githubToken.trim() || isImportingGithub}
-                    onClick={() => handleImportGithubRepo(githubUrlInput, true)}
-                    className="shrink-0 rounded-xl bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-zinc-800 disabled:opacity-50 transition"
-                  >
-                    {isImportingGithub ? "Importing…" : "Import Private"}
-                  </button>
-                </div>
-              </div>
-            )}
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-white block">Paste Source Code</label>
+              <textarea
+                value={pastedCodeInput}
+                onChange={(e) => setPastedCodeInput(e.target.value)}
+                rows={7}
+                placeholder="// Paste code exported from Replit, CodePen, StackBlitz, v0, etc.&#10;export default function App() {&#10;  return <div className='p-6'>Hello from imported app!</div>;&#10;}"
+                className="w-full rounded-xl border border-blue-500/30 bg-[#070e20] p-3 text-xs font-mono text-blue-100 placeholder:text-blue-300/30 outline-none focus:border-indigo-400 resize-none leading-relaxed"
+              />
+            </div>
 
-            <div className="flex items-center justify-end pt-1 border-t border-zinc-100">
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-blue-500/20">
               <button
                 type="button"
                 onClick={() => setGithubModalOpen(false)}
-                className="rounded-2xl border border-zinc-200 px-4 py-1.5 text-xs font-semibold text-zinc-600 hover:text-zinc-900"
+                className="rounded-2xl border border-blue-500/30 bg-[#070e20] px-4 py-2 text-xs font-semibold text-blue-200 hover:text-white hover:bg-blue-600/20 transition cursor-pointer"
               >
-                Close
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!pastedCodeInput.trim()}
+                onClick={handleImportPastedCode}
+                className="flex items-center gap-1.5 rounded-2xl bg-gradient-to-r from-indigo-600 to-purple-600 px-4 py-2 text-xs font-bold text-white hover:brightness-110 transition disabled:opacity-50 shadow-sm cursor-pointer"
+              >
+                <Code2 className="size-3.5" /> Import into Workspace
               </button>
             </div>
           </div>
@@ -3253,7 +3960,7 @@ function BuildPage() {
                             setAnswers((prev) => prev.map((v, i) => (i === step ? val : v)));
                           }}
                           placeholder={questions[step]?.apiKeyPlaceholder || "Enter API key or response..."}
-                          className="flex-1 rounded-xl border border-blue-500/30 bg-[#0c1938] px-3.5 py-2.5 text-xs text-white placeholder:text-blue-300/40 outline-none focus:border-blue-400 font-mono"
+                          className="flex-1 rounded-xl border border-blue-500/30 bg-[#0c1938] px-3.5 py-2.5 text-xs text-white placeholder:text-blue-400/80 outline-none focus:border-cyan-400 font-mono"
                         />
                         {questions[step]?.requiresApiKey && (
                           <button
@@ -3380,8 +4087,8 @@ function BuildPage() {
               </div>
             </div>
 
-            {/* Bottom Section: App Suggestions Pills + "Send follow-up..." Composer */}
-            <div className="shrink-0 px-3 pb-4 pt-1 bg-[#f7f7f6]">
+            {/* Bottom Section: App Suggestions Pills + "Queue follow-up..." Composer */}
+            <div className="shrink-0 px-3 pb-4 pt-1 bg-[#070e20] border-t border-blue-500/20">
               <div className="mx-auto max-w-xl space-y-2.5">
                 {/* Horizontal Scrollable App Suggestions */}
                 <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5 px-0.5">
@@ -3391,7 +4098,7 @@ function BuildPage() {
                       type="button"
                       onClick={() => triggerUpgrade(s)}
                       disabled={isBuilding}
-                      className="shrink-0 rounded-full bg-white border border-black/10 px-4 py-2 text-[14px] font-medium text-zinc-900 shadow-2xs hover:bg-zinc-50 active:scale-[0.98] transition disabled:opacity-50 whitespace-nowrap"
+                      className="shrink-0 rounded-full bg-[#0c1938] border border-blue-500/40 px-4 py-2 text-[14px] font-medium text-blue-200 hover:text-white hover:bg-blue-600/30 hover:border-cyan-400/60 shadow-[0_0_12px_rgba(59,130,246,0.15)] active:scale-[0.98] transition disabled:opacity-50 whitespace-nowrap"
                     >
                       {s}
                     </button>
@@ -3402,23 +4109,23 @@ function BuildPage() {
                 {(attachedImages.length > 0 || folderName) && (
                   <div className="flex flex-wrap items-center gap-2 px-2">
                     {folderName && (
-                      <div className="flex items-center gap-1.5 rounded-full bg-white border border-black/10 px-3 py-1 text-xs text-zinc-800 shadow-2xs">
-                        <Folder className="size-3.5 text-blue-600" />
-                        <span className="font-medium">{folderName}</span>
+                      <div className="flex items-center gap-1.5 rounded-full bg-[#0c1938] border border-blue-500/30 px-3 py-1 text-xs text-blue-200 shadow-sm">
+                        <Folder className="size-3.5 text-cyan-400" />
+                        <span className="font-medium text-white">{folderName}</span>
                         <button
                           type="button"
                           onClick={() => {
                             setFolderName(null);
                             setFolderContext(null);
                           }}
-                          className="ml-1 text-zinc-400 hover:text-zinc-900"
+                          className="ml-1 text-blue-400 hover:text-red-400"
                         >
                           <X className="size-3" />
                         </button>
                       </div>
                     )}
                     {attachedImages.map((src, idx) => (
-                      <div key={idx} className="relative size-12 rounded-xl overflow-hidden border border-black/10 bg-white shadow-2xs">
+                      <div key={idx} className="relative size-12 rounded-xl overflow-hidden border border-blue-500/30 bg-[#0c1938] shadow-sm">
                         <img src={src} alt="Upload preview" referrerPolicy="no-referrer" className="size-full object-cover" />
                         <button
                           type="button"
@@ -3432,22 +4139,45 @@ function BuildPage() {
                   </div>
                 )}
 
-                {/* Compact Shorter Composer Box matching classic blue UI ("Queue follow-up...") */}
+                {/* Compact Shorter Composer Box matching classic blue UI */}
                 <div className="rounded-[24px] bg-[#081226]/95 border border-blue-500/30 p-2 shadow-[0_0_30px_rgba(37,99,235,0.25)] backdrop-blur-xl">
+                  {upgrade.includes("// ==========================================") && (
+                    <div className="flex items-center justify-between text-[11px] text-cyan-300 bg-blue-950/80 px-2.5 py-1 mb-1 rounded-xl border border-blue-500/25">
+                      <span className="flex items-center gap-1.5 font-medium">
+                        <span className="size-2 rounded-full bg-cyan-400 animate-pulse" />
+                        Imported Code & Designed AI Prompt in Queue
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setUpgrade("")}
+                        className="text-blue-300 hover:text-white underline cursor-pointer text-[10px]"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  )}
                   <textarea
                     value={upgrade}
                     onChange={(e) => setUpgrade(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter" && !e.shiftKey) {
+                      if (e.key === "Enter" && !e.shiftKey && !upgrade.includes("\n")) {
+                        e.preventDefault();
+                        if (upgrade.trim() && !isBuilding) {
+                          triggerUpgrade(upgrade);
+                        }
+                      } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
                         e.preventDefault();
                         if (upgrade.trim() && !isBuilding) {
                           triggerUpgrade(upgrade);
                         }
                       }
                     }}
-                    rows={1}
-                    placeholder="Queue follow-up..."
-                    className="w-full resize-none bg-transparent px-2 py-0.5 text-[14px] text-white placeholder:text-blue-300/40 outline-none"
+                    rows={upgrade.includes("\n") ? 8 : 1}
+                    placeholder="Queue follow-up idea or prompt..."
+                    className={cn(
+                      "w-full resize-none bg-transparent px-2 py-0.5 text-[14px] text-white placeholder:text-blue-400/80 focus:placeholder:text-blue-300/50 outline-none leading-relaxed transition-all",
+                      upgrade.includes("\n") ? "min-h-[160px] max-h-[300px] font-mono text-xs overflow-y-auto bg-black/40 p-2 rounded-xl border border-blue-500/20" : ""
+                    )}
                   />
 
                   <div className="mt-1 flex items-center justify-between">
@@ -3482,7 +4212,9 @@ function BuildPage() {
                           onClick={() => {
                             stopPolling();
                             setIsBuilding(false);
-                            toast.info("Build paused");
+                            setActiveJobId(null);
+                            localStorage.removeItem(getActiveBuildStorageKey());
+                            toast.info("Build stopped. Prompt input is ready for your next request.");
                           }}
                           aria-label="Stop build"
                           title="Stop active build"
@@ -3493,7 +4225,16 @@ function BuildPage() {
                       ) : (
                         <button
                           type="button"
-                          onClick={() => upgrade.trim() && triggerUpgrade(upgrade)}
+                          onClick={() => {
+                            if (upgrade.trim()) {
+                              if (isBuilding) {
+                                stopPolling();
+                                setIsBuilding(false);
+                                setActiveJobId(null);
+                              }
+                              triggerUpgrade(upgrade);
+                            }
+                          }}
                           disabled={!upgrade.trim()}
                           aria-label="Send follow-up"
                           className="flex size-8 items-center justify-center rounded-full bg-gradient-to-r from-blue-600 to-pink-500 text-white shadow-[0_0_15px_rgba(37,99,235,0.4)] disabled:opacity-40 active:scale-95 transition cursor-pointer"
@@ -3512,14 +4253,63 @@ function BuildPage() {
           <div className="relative flex h-full w-full shrink-0 snap-center flex-col overflow-hidden bg-white">
             {/* Full-Screen Project Canvas */}
             <div className="relative flex-1 w-full h-full bg-white overflow-hidden">
+              {/* Prominent Fix Error with AI Banner if any runtime error is detected in preview code */}
+              {detectedCodeError && (
+                <div className="absolute top-4 inset-x-4 z-40 mx-auto max-w-xl rounded-2xl border-2 border-red-500/80 bg-[#0d0714]/95 p-4 text-white shadow-2xl shadow-red-950/60 backdrop-blur-xl animate-in fade-in slide-in-from-top-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-start gap-3">
+                      <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-red-600/30 border border-red-500/50 text-red-400">
+                        <AlertTriangle className="size-5" />
+                      </div>
+                      <div className="min-w-0">
+                        <h4 className="text-xs font-bold uppercase tracking-wider text-red-400">
+                          Code Runtime Error Detected
+                        </h4>
+                        <p className="mt-0.5 text-xs font-mono font-medium text-red-200 line-clamp-2">
+                          {detectedCodeError.message}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setDetectedCodeError(null)}
+                      className="rounded-lg p-1 text-zinc-400 hover:text-white transition cursor-pointer"
+                      title="Dismiss error"
+                    >
+                      <X className="size-4" />
+                    </button>
+                  </div>
+
+                  <div className="mt-3 flex items-center justify-end gap-2 pt-2 border-t border-red-500/20">
+                    <button
+                      type="button"
+                      onClick={() => setDetectedCodeError(null)}
+                      className="rounded-xl border border-white/10 px-3 py-1.5 text-xs text-zinc-400 hover:text-white transition cursor-pointer"
+                    >
+                      Dismiss
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const errMsg = detectedCodeError.message;
+                        setDetectedCodeError(null);
+                        triggerUpgrade(
+                          `Fix this runtime error in ${built.name}: "${errMsg}". Fix undefined variables, missing imports, or unhandled null checks so the code executes cleanly.`
+                        );
+                      }}
+                      className="flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-red-600 via-orange-600 to-amber-600 hover:brightness-110 px-4 py-1.5 text-xs font-bold text-white shadow-lg shadow-red-900/40 transition active:scale-95 cursor-pointer"
+                    >
+                      <Sparkles className="size-3.5 text-amber-200 animate-pulse" />
+                      <span>Fix Error with AI</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {built.preview_html ? (
                 <iframe
                   title="App preview"
-                  srcDoc={
-                    built.preview_html.includes("<html") || built.preview_html.includes("<!DOCTYPE")
-                      ? built.preview_html
-                      : `<!DOCTYPE html><html><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><script src="https://cdn.tailwindcss.com"></script></head><body class="bg-slate-950 text-white p-6 font-sans">${built.preview_html}</body></html>`
-                  }
+                  srcDoc={preparePreviewSrcDoc(built.preview_html)}
                   sandbox="allow-scripts allow-forms allow-same-origin allow-modals"
                   className="size-full border-0 bg-white"
                 />
@@ -3545,6 +4335,7 @@ function BuildPage() {
 
         {/* Connectors Modal for Chat View */}
         <ConnectorsModal
+          isOpen={connectorsModalOpen}
           open={connectorsModalOpen}
           onClose={() => setConnectorsModalOpen(false)}
           onAddConnector={handleAddConnector}
@@ -3628,6 +4419,14 @@ function BuildPage() {
                       Custom URL
                     </span>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => setCustomDnsModalOpen(true)}
+                    className="flex items-center gap-1.5 rounded-lg border border-cyan-500/30 bg-cyan-500/10 hover:bg-cyan-500/20 px-2 py-0.5 text-[10px] font-semibold text-cyan-300 transition cursor-pointer ml-auto"
+                  >
+                    <Globe className="size-3" />
+                    <span>Custom DNS & Cloud Network</span>
+                  </button>
                 </div>
 
                 <p className="text-[11px] text-blue-200/80 leading-snug">
@@ -3830,7 +4629,7 @@ function BuildPage() {
                         setApiKeyInputs((prev) => ({ ...prev, [step]: val }));
                       }}
                       placeholder={q.apiKeyPlaceholder || "Paste API key (e.g. sk-proj-... or pk_live_...)"}
-                      className="w-full rounded-2xl border border-border bg-canvas px-4 py-3 text-xs font-mono text-ink outline-none placeholder:text-muted-foreground focus:ring-2 focus:ring-brand"
+                      className="w-full rounded-2xl border border-blue-500/30 bg-[#081226] px-4 py-3 text-xs font-mono text-white outline-none placeholder:text-blue-400/80 focus:border-cyan-400 focus:ring-1 focus:ring-cyan-400"
                     />
                     <button
                       type="button"
@@ -3964,20 +4763,19 @@ function BuildPage() {
 
       {/* Top Header matching screenshot */}
       <header className="relative z-25 flex h-16 shrink-0 items-center justify-between px-5 sm:px-8 bg-transparent">
-        <Link to="/build" className="flex items-center gap-2 hover:opacity-90 transition">
+        <Link to="/build" className="flex items-center gap-2.5 hover:opacity-90 transition group">
+          <img
+            src="/logo.png"
+            alt="My AI Pro Logo"
+            className="size-10 object-cover rounded-xl shadow-md shadow-orange-500/30 group-hover:scale-105 transition-transform"
+          />
           <span className="font-serif text-2xl font-bold tracking-tight text-white leading-none">
-            My <span className="text-amber-400">AI</span>
+            My <span className="text-amber-400">AI</span> <span className="text-sm font-sans font-semibold text-blue-400">Pro</span>
           </span>
         </Link>
 
         {/* Top switchers: Research & Move between apps */}
         <div className="hidden sm:flex items-center gap-1.5 rounded-full bg-white/10 border border-white/15 p-1 backdrop-blur-md">
-          <Link
-            to="/voice"
-            className="rounded-full px-3.5 py-1.5 text-xs font-medium text-zinc-300 hover:text-white transition"
-          >
-            Voice
-          </Link>
           <span className="rounded-full bg-amber-500 text-black px-4 py-1.5 text-xs font-bold shadow-xs">
             No-Code
           </span>
@@ -4001,7 +4799,7 @@ function BuildPage() {
           <button
             type="button"
             onClick={() => setProjectMenuOpen(true)}
-            className="flex size-10 items-center justify-center rounded-full border border-white/15 bg-white/10 text-white hover:bg-white/20 transition active:scale-95 shadow-lg backdrop-blur-md"
+            className="flex size-10 items-center justify-center rounded-full border border-white/15 bg-white/10 text-white hover:bg-white/20 transition active:scale-95 shadow-lg backdrop-blur-md cursor-pointer"
             title="Settings & Tools"
           >
             <Settings className="size-4.5" />
@@ -4078,19 +4876,42 @@ function BuildPage() {
         ) : (
           /* ==================== SCREENSHOT 1 LANDING UI ==================== */
           <div className="my-auto flex flex-col items-center justify-center text-center max-w-2xl mx-auto py-6 space-y-6">
-            {/* Hero Heading: What should we build, Lucky? */}
+            {/* Hero Heading: What should we build, {userDisplayName}? */}
             <h1 className="font-serif text-4xl sm:text-6xl md:text-7xl font-normal tracking-tight text-white text-center leading-[1.1]">
-              What should we build, <span className="bg-gradient-to-r from-blue-400 via-indigo-400 to-pink-500 bg-clip-text text-transparent font-bold">Lucky?</span>
+              What should we build, <span className="bg-gradient-to-r from-[#00d2ff] via-[#38bdf8] to-[#3b82f6] bg-clip-text text-transparent font-bold drop-shadow-[0_0_25px_rgba(0,210,255,0.45)]">{userDisplayName}?</span>
             </h1>
 
             {/* Glassy Input Box with Glowing Neon Border matching screenshot 1 */}
             <div className="w-full max-w-xl rounded-3xl border border-transparent bg-gradient-to-r from-blue-500/50 via-purple-500/50 to-pink-500/50 p-0.5 shadow-[0_0_50px_rgba(37,99,235,0.3)]">
               <div className="flex flex-col rounded-[22px] bg-[#081226] p-4 sm:p-5 backdrop-blur-2xl space-y-3 text-left">
+                {idea.includes("// ==========================================") && (
+                  <div className="flex items-center justify-between text-[11px] text-cyan-300 bg-blue-950/60 px-2.5 py-1.5 rounded-xl border border-blue-500/25">
+                    <span className="flex items-center gap-1.5 font-medium">
+                      <span className="size-2 rounded-full bg-cyan-400 animate-pulse" />
+                      Imported Code & Designed AI Prompt Loaded
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setIdea("")}
+                      className="text-blue-300/80 hover:text-white underline cursor-pointer text-[10px]"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                )}
                 <textarea
                   value={idea}
                   onChange={(e) => setIdea(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.shiftKey) {
+                    // Only trigger on Enter if single-line; allow Shift+Enter or multiline newlines for code editing
+                    if (e.key === "Enter" && !e.shiftKey && !idea.includes("\n")) {
+                      e.preventDefault();
+                      if (idea.trim() && !plan.isPending) {
+                        const toBuild = idea.trim();
+                        setIdea("");
+                        plan.mutate(toBuild);
+                      }
+                    } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
                       e.preventDefault();
                       if (idea.trim() && !plan.isPending) {
                         const toBuild = idea.trim();
@@ -4099,9 +4920,14 @@ function BuildPage() {
                       }
                     }
                   }}
-                  rows={2}
-                  placeholder="Describe what you want to create..."
-                  className="w-full resize-none bg-transparent text-sm sm:text-base text-white placeholder-blue-300/40 outline-none font-sans leading-relaxed"
+                  rows={idea.includes("\n") ? 12 : 2}
+                  placeholder="Describe what you want to create (e.g. SaaS dashboard, mobile app, CRM, portfolio)..."
+                  className={cn(
+                    "w-full resize-none bg-transparent text-white placeholder:text-blue-400/80 focus:placeholder:text-blue-300/50 outline-none leading-relaxed transition-all",
+                    idea.includes("\n")
+                      ? "min-h-[200px] max-h-[400px] font-mono text-xs overflow-y-auto bg-black/30 p-2.5 rounded-xl border border-blue-500/20"
+                      : "text-sm sm:text-base font-sans",
+                  )}
                 />
 
                 <div className="flex items-center justify-between pt-2 border-t border-blue-500/20">
@@ -4194,6 +5020,12 @@ function BuildPage() {
         onClose={() => setConnectorsModalOpen(false)}
         addedConnectorIds={addedConnectors}
         onAddConnector={handleAddConnector}
+      />
+
+      <CustomDnsModal
+        isOpen={customDnsModalOpen}
+        onClose={() => setCustomDnsModalOpen(false)}
+        defaultDomain={customDomain || "myai.com.in"}
       />
     </div>
   );
