@@ -1,9 +1,10 @@
 /** Multi-provider chat + image helpers (server only). */
 
-export type ModelId = "myai" | "opus" | "gpt" | "kimi";
+export type ModelId = "myai" | "terra" | "opus" | "gpt" | "kimi";
 
 export const MODEL_LABELS: Record<ModelId, string> = {
   myai: "My AI 1.1",
+  terra: "My AI 2.0 Terra",
   opus: "Opus 4.8",
   gpt: "GPT 5.6",
   kimi: "Kimi K3",
@@ -20,6 +21,12 @@ const PROVIDERS: Record<ModelId, Provider> = {
   myai: {
     url: "https://api.perplexity.ai/chat/completions",
     model: "sonar-pro",
+    keyEnv: "PERPLEXITY_API_KEY",
+    kind: "openai",
+  },
+  terra: {
+    url: "https://api.perplexity.ai/chat/completions",
+    model: "sonar-reasoning-pro",
     keyEnv: "PERPLEXITY_API_KEY",
     kind: "openai",
   },
@@ -52,9 +59,7 @@ const MYAI_POOL: string[] = [
 ];
 
 /**
- * Ask a chat model. "myai" is our own LLM and runs strictly on the Perplexity
- * engine pool — it never falls back to another vendor. Other models keep a
- * cross-provider fallback so the user never hits a dead end.
+ * Ask a chat model. "myai" and "terra" run on the primary My AI Neural Engine.
  */
 export async function askModel(
   model: ModelId,
@@ -83,15 +88,21 @@ export async function askModel(
     /(what|which)\s+(model|ai|architecture|engine)\s+(are\s+you|is\s+this|do\s+you\s+use|is\s+used)/i.test(user) ||
     /are\s+you\s+(gemini|gpt|chatgpt|claude)/i.test(user)
   ) {
+    if (model === "terra") {
+      return "I am powered by **My AI 2.0 Terra** — our flagship next-generation builder intelligence engine delivering 10x higher architectural reasoning, deeper full-stack precision, and comprehensive system engineering.";
+    }
     return "I am powered by the **My AI Neural Engine** — our proprietary next-generation AI architecture built for high-speed reasoning, real-time knowledge, code engineering, and multimodal intelligence.";
   }
 
-
+  const effectiveSystem =
+    model === "terra"
+      ? `${system ? `${system}\n\n` : ""}[My AI 2.0 Terra — Flagship 10x High-Intelligence Mode]: Reason deeply about every architectural dependency, state transition, edge case, validation rule, and clean production design.`
+      : system;
 
   // 1. Primary high-performance neural engine
   if (process.env.GEMINI_API_KEY) {
     try {
-      const { GoogleGenAI } = await import("@google/genai");
+      const { GoogleGenAI, ThinkingLevel } = await import("@google/genai");
       const ai = new GoogleGenAI({
         apiKey: process.env.GEMINI_API_KEY,
         httpOptions: { headers: { "User-Agent": "aistudio-build" } },
@@ -102,12 +113,31 @@ export async function askModel(
         "gemini-3.5-flash",
         "gemini-3.5-flash-lite",
       ];
+      if (model === "terra") {
+        try {
+          const terraRes = await ai.models.generateContent({
+            model: "gemini-4-hydrogen",
+            contents: user,
+            config: {
+              ...(effectiveSystem ? { systemInstruction: effectiveSystem } : {}),
+              thinkingConfig: { thinkingLevel: ThinkingLevel.XHIGH },
+            },
+          });
+          const terraText =
+            typeof terraRes.text === "function" ? (terraRes.text as any)() : terraRes.text;
+          if (terraText && typeof terraText === "string" && terraText.trim().length > 0) {
+            return terraText.trim();
+          }
+        } catch {
+          // Fall back cleanly to standard candidate loop below
+        }
+      }
       for (const m of candidates) {
         try {
           const res = await ai.models.generateContent({
             model: m,
             contents: user,
-            ...(system ? { config: { systemInstruction: system } } : {}),
+            ...(effectiveSystem ? { config: { systemInstruction: effectiveSystem } } : {}),
           });
           const text = typeof res.text === "function" ? (res.text as any)() : res.text;
           if (text && typeof text === "string" && text.trim().length > 0) {
@@ -123,8 +153,8 @@ export async function askModel(
   }
 
   const order: ModelId[] =
-    model === "myai"
-      ? ["myai"]
+    model === "myai" || model === "terra"
+      ? [model, ...(model === "terra" ? (["myai"] as ModelId[]) : [])]
       : ([model, "myai", "gpt", "opus", "kimi"].filter(
           (m, i, a) => a.indexOf(m) === i,
         ) as ModelId[]);
@@ -136,7 +166,7 @@ export async function askModel(
     const variants = id === "myai" ? MYAI_POOL : [p.model];
     for (const variant of variants) {
       try {
-        return await callProvider({ ...p, model: variant }, system, user);
+        return await callProvider({ ...p, model: variant }, effectiveSystem, user);
       } catch (e) {
         lastErr = e;
       }

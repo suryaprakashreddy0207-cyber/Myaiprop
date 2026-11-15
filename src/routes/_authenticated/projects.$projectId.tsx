@@ -35,6 +35,7 @@ import {
   getLocalProjectMessages,
   addProjectChatMessage,
   removeSourceFromProject,
+  deleteProject,
   getCurrentUserEmail,
   getCurrentUserId,
   getProjectAiEnabled,
@@ -82,6 +83,12 @@ function ProjectDetailPage() {
   const [addSourceOpen, setAddSourceOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<
+    | { type: "delete_project" }
+    | { type: "remove_source"; sourceId: string; title: string }
+    | null
+  >(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const recognitionRef = useRef<any>(null);
@@ -420,14 +427,43 @@ function ProjectDetailPage() {
   }
 
   async function handleRemoveSource(sourceId: string) {
-    if (!confirm("Remove this source from the project?")) return;
-    await removeSourceFromProject(projectId, sourceId);
-    setProject((prev) =>
-      prev
-        ? { ...prev, sources: (prev.sources || []).filter((s) => s.id !== sourceId) }
-        : null,
-    );
-    toast.success("Source removed");
+    const target = project?.sources?.find((s) => s.id === sourceId);
+    setConfirmAction({
+      type: "remove_source",
+      sourceId,
+      title: target?.title || "this source",
+    });
+  }
+
+  async function executeConfirmAction() {
+    if (!confirmAction) return;
+    setConfirmBusy(true);
+    try {
+      if (confirmAction.type === "remove_source") {
+        await removeSourceFromProject(projectId, confirmAction.sourceId);
+        setProject((prev) =>
+          prev
+            ? {
+                ...prev,
+                sources: (prev.sources || []).filter(
+                  (s) => s.id !== confirmAction.sourceId,
+                ),
+              }
+            : null,
+        );
+        toast.success("Source removed");
+        setConfirmAction(null);
+      } else if (confirmAction.type === "delete_project") {
+        await deleteProject(projectId);
+        toast.success(`Deleted "${project?.title || "project"}"`);
+        setConfirmAction(null);
+        navigate({ to: "/projects" });
+      }
+    } catch (err: any) {
+      toast.error(err?.message || "Action failed");
+    } finally {
+      setConfirmBusy(false);
+    }
   }
 
   function renderSourceIcon(type: ProjectSource["type"]) {
@@ -461,15 +497,22 @@ function ProjectDetailPage() {
           <ArrowLeft className="size-5" />
         </button>
 
-        <div className="flex flex-col items-center min-w-0 max-w-[240px]">
+        <div className="flex flex-col items-center min-w-0 max-w-[260px]">
           <h1 className="text-base font-semibold text-white truncate w-full text-center">
             {project?.title || "Project"}
           </h1>
-          {project?.address && (
-            <span className="flex items-center gap-1 text-[10px] text-blue-300/70 truncate max-w-full">
-              <MapPin className="size-2.5 text-amber-400 shrink-0" />
-              <span className="truncate">{project.address}</span>
+          {project?.sharedByName &&
+          project.sharedByEmail?.toLowerCase() !== currentUserEmail.toLowerCase() ? (
+            <span className="text-[11px] text-cyan-300 truncate max-w-full">
+              Shared by {project.sharedByName}
             </span>
+          ) : (
+            project?.address && (
+              <span className="flex items-center gap-1 text-[10px] text-blue-300/70 truncate max-w-full">
+                <MapPin className="size-2.5 text-amber-400 shrink-0" />
+                <span className="truncate">{project.address}</span>
+              </span>
+            )
           )}
         </div>
 
@@ -552,6 +595,19 @@ function ProjectDetailPage() {
               >
                 <SettingsIcon className="size-4 text-blue-300" />
                 <span>Project settings</span>
+              </button>
+
+              <div className="my-1 border-t border-blue-500/20" />
+
+              <button
+                onClick={() => {
+                  setMenuOpen(false);
+                  setConfirmAction({ type: "delete_project" });
+                }}
+                className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-red-400 hover:bg-red-500/15 hover:text-red-300 transition text-left cursor-pointer"
+              >
+                <Trash2 className="size-4" />
+                <span>Delete project</span>
               </button>
             </div>
           )}
@@ -948,6 +1004,46 @@ function ProjectDetailPage() {
           onClose={() => setSettingsOpen(false)}
           onUpdated={(up) => setProject(up)}
         />
+      )}
+
+      {confirmAction && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-sm rounded-2xl border border-blue-500/30 bg-[#0c1938] p-5 text-white shadow-2xl space-y-4">
+            <h3 className="text-sm font-semibold text-white">
+              {confirmAction.type === "delete_project" ? "Delete Project" : "Remove Source"}
+            </h3>
+            <p className="text-xs text-blue-200/80 leading-relaxed">
+              {confirmAction.type === "delete_project"
+                ? `Are you sure you want to permanently delete "${project?.title || "this project"}"?`
+                : `Remove "${confirmAction.title}" from this project?`}
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={confirmBusy}
+                onClick={() => setConfirmAction(null)}
+                className="rounded-xl border border-blue-500/30 px-4 py-2 text-xs font-medium text-blue-200 hover:text-white cursor-pointer whitespace-nowrap"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={confirmBusy}
+                onClick={executeConfirmAction}
+                className="flex items-center gap-1.5 rounded-xl bg-red-600 hover:bg-red-500 px-4 py-2 text-xs font-semibold text-white cursor-pointer whitespace-nowrap"
+              >
+                {confirmBusy ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : (
+                  <Trash2 className="size-3.5" />
+                )}
+                <span>
+                  {confirmAction.type === "delete_project" ? "Delete Project" : "Remove"}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

@@ -72,6 +72,11 @@
         "category": { "type": "string" },
         "sharedWith": { "type": "array", "items": { "type": "string" } },
         "isShared": { "type": "boolean" },
+        "ownerName": { "type": "string" },
+        "ownerEmail": { "type": "string", "format": "email" },
+        "sharedByUid": { "type": "string" },
+        "sharedByName": { "type": "string" },
+        "sharedByEmail": { "type": "string", "format": "email" },
         "sources": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }

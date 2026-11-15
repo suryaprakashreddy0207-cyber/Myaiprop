@@ -273,9 +273,16 @@ function AuthPage() {
     [navigate, fullName],
   );
 
-  // Handle incoming Firebase Email Sign-In Link if user clicked link from inbox
+  // Redirect password reset email links hitting /auth to /reset-password, or complete email sign-in link if present
   useEffect(() => {
     if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const mode = params.get("mode");
+    const oobCode = params.get("oobCode");
+    if (mode === "resetPassword" || oobCode) {
+      window.location.replace(`/reset-password${window.location.search}`);
+      return;
+    }
     completeFirebaseEmailLinkIfPresent(window.location.href)
       .then(async (fbUser) => {
         if (fbUser?.email) {
@@ -741,8 +748,34 @@ function AuthPage() {
     }
     setForgotLoading(true);
     try {
-      await sendPasswordResetEmail(auth, clean);
-      toast.success(`Password reset link sent to ${clean}.`);
+      const origin = typeof window !== "undefined" ? window.location.origin : "";
+      const serverRes = await fetch("/api/auth/password-reset", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "request",
+          email: clean,
+          origin,
+        }),
+      });
+      const serverData = await serverRes.json().catch(() => ({}));
+
+      if (serverRes.ok && serverData.sentViaServer) {
+        toast.success(
+          `Password reset link sent to ${clean}. Open it to set your new password.`,
+        );
+        setForgotModalOpen(false);
+        return;
+      }
+
+      // Fallback to Firebase Auth password reset email redirected back to /reset-password
+      await sendPasswordResetEmail(auth, clean, {
+        url: `${origin}/reset-password?email=${encodeURIComponent(clean)}`,
+        handleCodeInApp: true,
+      });
+      toast.success(
+        `Password reset link sent to ${clean}. Open it to set your new password.`,
+      );
       setForgotModalOpen(false);
     } catch (err: any) {
       toast.error(err?.message || "Could not send password reset email.");

@@ -11,7 +11,7 @@ import {
   Code2, MonitorPlay, Lock, Search, RefreshCw, Trash2, Settings, LayoutGrid, Telescope,
   Presentation, Bot, MessageSquare, Blocks, CreditCard, BookOpen, Bell, Maximize2,
   Mail, ShoppingBag, HardDrive, FileText, Flame, PhoneCall, FileCode2, Download, MoreVertical,
-  Smartphone, Monitor, RotateCcw, AlertTriangle,
+  Smartphone, Monitor, RotateCcw, AlertTriangle, Cpu,
 } from "lucide-react";
 import amberWavesBg from "@/assets/images/amber_waves_bg_1791883311977.jpg";
 import amberGlassOrb from "@/assets/images/amber_glass_orb_1791883331076.jpg";
@@ -143,9 +143,20 @@ export const Route = createFileRoute("/_authenticated/build")({
   component: BuildPage,
 });
 
-type ModelId = "myai";
-const MODELS: { id: ModelId; label: string; note: string }[] = [
-  { id: "myai", label: "My AI 1.1", note: "Ultra-fast full-stack engine" },
+type ModelId = "myai" | "terra";
+const MODELS: { id: ModelId; label: string; badge: string; note: string }[] = [
+  {
+    id: "terra",
+    label: "My AI 2.0 Terra",
+    badge: "10x Power · 10x Intelligence",
+    note: "10x more powerful and 10x more intelligent than standard builder models for deep full-stack architecture.",
+  },
+  {
+    id: "myai",
+    label: "My AI 1.1",
+    badge: "Fast Standard",
+    note: "Ultra-fast full-stack engine for quick prototypes and rapid edits.",
+  },
 ];
 
 type ChatTurn = {
@@ -671,7 +682,13 @@ function BuildPage() {
   const slideContainerRef = useRef<HTMLDivElement>(null);
   const chatBottomRef = useRef<HTMLDivElement>(null);
 
-  const [model, setModel] = useState<ModelId>("myai");
+  const [model, setModel] = useState<ModelId>(() => {
+    if (typeof window !== "undefined") {
+      const saved = localStorage.getItem("myaipro_builder_model_v1");
+      if (saved === "terra" || saved === "myai") return saved;
+    }
+    return "myai";
+  });
   const [modelOpen, setModelOpen] = useState(false);
   const [tab, setTab] = useState<"preview" | "code">("preview");
   const [history, setHistory] = useState<HistoryItem[]>([]);
@@ -3156,6 +3173,87 @@ Please build, modernize, and run this imported code:
     />
   );
 
+  const modelSelectorOverlay = modelOpen && (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-md animate-in fade-in"
+      onClick={() => setModelOpen(false)}
+    >
+      <div
+        className="w-full max-w-md rounded-2xl border border-blue-500/35 bg-[#0c1938] p-5 text-white shadow-2xl shadow-blue-950 space-y-4"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between border-b border-blue-500/20 pb-3">
+          <div className="flex items-center gap-2.5">
+            <div className="flex size-9 items-center justify-center rounded-xl bg-blue-600/20 border border-blue-400/30 text-cyan-300">
+              <Cpu className="size-4" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-white">Select Builder Model</h3>
+              <p className="text-[11px] text-blue-300/75">
+                Choose your AI architecture intelligence level
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setModelOpen(false)}
+            className="rounded-lg p-1.5 text-blue-300 hover:bg-blue-600/20 hover:text-white transition cursor-pointer"
+            aria-label="Close model selector"
+          >
+            <X className="size-4" />
+          </button>
+        </div>
+
+        <div className="space-y-2.5">
+          {MODELS.map((m) => {
+            const active = model === m.id;
+            const isTerra = m.id === "terra";
+            return (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => {
+                  setModel(m.id);
+                  if (typeof window !== "undefined") {
+                    localStorage.setItem("myaipro_builder_model_v1", m.id);
+                  }
+                  setModelOpen(false);
+                  toast.success(
+                    isTerra
+                      ? "Selected My AI 2.0 Terra — 10x more powerful & 10x more intelligent."
+                      : "Selected My AI 1.1.",
+                  );
+                }}
+                className={cn(
+                  "w-full rounded-xl border p-4 text-left transition cursor-pointer space-y-1.5",
+                  active
+                    ? "border-cyan-400 bg-blue-600/25 shadow-md"
+                    : "border-blue-500/25 bg-[#070e20] hover:border-blue-400/50 hover:bg-[#09142c]",
+                )}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-bold text-white">{m.label}</span>
+                    <span
+                      className={cn(
+                        "text-[11px] font-semibold",
+                        isTerra ? "text-cyan-300" : "text-blue-300/70",
+                      )}
+                    >
+                      · {m.badge}
+                    </span>
+                  </div>
+                  {active && <Check className="size-4 text-cyan-300 shrink-0" />}
+                </div>
+                <p className="text-xs text-blue-200/80 leading-relaxed">{m.note}</p>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+
   const userProjectFiles: BuiltFile[] = useMemo(() => {
     if (built?.files && built.files.length > 0) {
       return built.files;
@@ -4181,7 +4279,7 @@ Please build, modernize, and run this imported code:
                   />
 
                   <div className="mt-1 flex items-center justify-between">
-                    {/* Left: Plus (+) and Connectors Button */}
+                    {/* Left: Plus (+), Connectors, and Model Button */}
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
@@ -4201,6 +4299,21 @@ Please build, modernize, and run this imported code:
                         className="flex size-8 items-center justify-center rounded-full border border-blue-400/30 bg-blue-500/15 text-cyan-300 hover:text-white hover:bg-blue-500/25 active:scale-95 transition cursor-pointer"
                       >
                         <Plug className="size-4 stroke-[1.75]" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setModelOpen(true)}
+                        aria-label="Model"
+                        title="Select AI Builder Model (My AI 2.0 Terra)"
+                        className="flex h-8 items-center gap-1.5 rounded-full border border-blue-400/30 bg-blue-500/15 px-3 text-xs font-semibold text-white hover:bg-blue-500/25 active:scale-95 transition cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        <Cpu className="size-3.5 text-cyan-300" />
+                        <span>Model:</span>
+                        <span className="text-cyan-300 max-w-[115px] truncate">
+                          {MODELS.find((m) => m.id === model)?.label || "My AI 1.1"}
+                        </span>
+                        <ChevronDown className="size-3 text-blue-300" />
                       </button>
                     </div>
 
@@ -4331,6 +4444,7 @@ Please build, modernize, and run this imported code:
         {plusMenuOverlay}
         {githubModalOverlay}
         {toolApiKeyModalOverlay}
+        {modelSelectorOverlay}
         {codeExplorerModal}
 
         {/* Connectors Modal for Chat View */}
@@ -4753,6 +4867,7 @@ Please build, modernize, and run this imported code:
       {sharedFileInputs}
       {plusMenuOverlay}
       {toolApiKeyModalOverlay}
+      {modelSelectorOverlay}
 
       {/* Cosmic background ambient glowing curves matching screenshot 1 */}
       <div className="absolute inset-0 pointer-events-none overflow-hidden z-0">
@@ -4931,15 +5046,30 @@ Please build, modernize, and run this imported code:
                 />
 
                 <div className="flex items-center justify-between pt-2 border-t border-blue-500/20">
-                  {/* Left Plus Button */}
+                  {/* Left Plus & Model Buttons */}
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
                       onClick={() => setMenuOpen(true)}
-                      className="flex size-10 items-center justify-center rounded-full bg-blue-500/15 hover:bg-blue-500/25 border border-blue-400/30 text-white transition cursor-pointer shadow-md"
+                      className="flex size-10 items-center justify-center rounded-full bg-blue-500/15 hover:bg-blue-500/25 border border-blue-400/30 text-white transition cursor-pointer shadow-md shrink-0"
                       title="Attach images or project folder"
                     >
                       <Plus className="size-5 text-blue-200" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setModelOpen(true)}
+                      className="flex h-10 items-center gap-1.5 rounded-full bg-blue-500/15 hover:bg-blue-500/25 border border-blue-400/30 px-3.5 text-xs font-semibold text-white transition cursor-pointer shadow-md whitespace-nowrap shrink-0"
+                      title="Select AI Builder Model"
+                    >
+                      <Cpu className="size-3.5 text-cyan-300" />
+                      <span>Model</span>
+                      <span className="text-blue-300/60" aria-hidden="true">·</span>
+                      <span className="text-cyan-300">
+                        {MODELS.find((m) => m.id === model)?.label || "My AI 1.1"}
+                      </span>
+                      <ChevronDown className="size-3.5 text-blue-300" />
                     </button>
                   </div>
 

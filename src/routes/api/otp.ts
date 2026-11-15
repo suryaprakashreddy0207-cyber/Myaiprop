@@ -1,15 +1,20 @@
 import { createFileRoute } from "@tanstack/react-router";
 import crypto from "node:crypto";
-import firebaseConfig from "../../../firebase-applet-config.json";
+import fs from "node:fs";
 import {
   ensureFirebaseUserAndMintToken,
   getAdminFirestore,
   isFirebaseAdminConfigured,
 } from "@/lib/firebase-admin.server";
 import { sendOtpEmailToInbox } from "@/lib/email-otp.server";
+import {
+  saveUserCredential,
+  verifyStoredUserCredential,
+} from "@/lib/auth-credentials.server";
 
 type OtpRecord = {
   codeHash: string;
+  salt: string;
   email: string;
   createdAt: number;
   expiresAt: number;
@@ -18,7 +23,7 @@ type OtpRecord = {
   verified: boolean;
 };
 
-// In-memory store for fast primary lookup in single-instance dev/runtime
+const OTP_STORE_FILE = "/tmp/myaipro_otp_store.json";
 const memoryOtpStore = new Map<string, OtpRecord>();
 
 const OTP_SIGNING_SECRET =
@@ -32,6 +37,32 @@ const MAX_VERIFY_ATTEMPTS = 5;
 
 function normalizeKey(email: string): string {
   return email.trim().toLowerCase().replace(/[^a-z0-9]/g, "_");
+}
+
+function readDiskOtpMap(): Record<string, OtpRecord> {
+  try {
+    if (fs.existsSync(OTP_STORE_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(OTP_STORE_FILE, "utf8"));
+      if (parsed && typeof parsed === "object") return parsed as Record<string, OtpRecord>;
+    }
+  } catch {
+    // ignore
+  }
+  return {};
+}
+
+function writeDiskOtpRecord(targetKey: string, record: OtpRecord | null): void {
+  try {
+    const map = readDiskOtpMap();
+    if (record) {
+      map[targetKey] = record;
+    } else {
+      delete map[targetKey];
+    }
+    fs.writeFileSync(OTP_STORE_FILE, JSON.stringify(map), "utf8");
+  } catch {
+    // ignore
+  }
 }
 
 function generateNumericOtp(): string {
@@ -105,53 +136,6 @@ function getEmailTransportStatus() {
   };
 }
 
-/**
- * Optionally verifies password credentials against Firebase Identity Toolkit when
- * Email/Password provider is enabled in Firebase Console during sign-in.
- */
-async function precheckFirebaseSignInPassword(
-  email: string,
-  password: string,
-): Promise<{ ok: boolean; error?: string }> {
-  const apiKey = process.env.FIREBASE_API_KEY || firebaseConfig.apiKey;
-  if (!apiKey) return { ok: true };
-
-  try {
-    const res = await fetch(
-      `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          email,
-          password,
-          returnSecureToken: false,
-        }),
-      },
-    );
-    if (res.ok) return { ok: true };
-
-    const data = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
-    const code = data?.error?.message || "";
-
-    if (code === "INVALID_PASSWORD" || code === "INVALID_LOGIN_CREDENTIALS") {
-      return { ok: false, error: "Incorrect email or password." };
-    }
-    if (code === "USER_DISABLED") {
-      return { ok: false, error: "This account has been disabled." };
-    }
-    if (code === "TOO_MANY_ATTEMPTS_TRY_LATER") {
-      return { ok: false, error: "Too many failed sign-in attempts. Please try again later." };
-    }
-
-    // For OPERATION_NOT_ALLOWED (Email/Password disabled in Console) or EMAIL_NOT_FOUND,
-    // allow custom OTP flow + Firebase Admin SDK to handle account verification/creation.
-    return { ok: true };
-  } catch {
-    return { ok: true };
-  }
-}
-
 export const Route = createFileRoute("/api/otp")({
   server: {
     handlers: {
@@ -192,7 +176,7 @@ export const Route = createFileRoute("/api/otp")({
 
           const targetKey = normalizeKey(rawEmail);
 
-          // ACTION: SEND / RESEND EMAIL OTP
+          // ACTION: SEND / RESEND 6-DIGIT EMAIL OTP
           if (action === "send" || action === "resend") {
             if (action === "send" && (!password || password.length < 6)) {
               return new Response(
@@ -204,13 +188,17 @@ export const Route = createFileRoute("/api/otp")({
               );
             }
 
+            // Only reject on signin if our own verified backend credential store has a conflicting password
             if (action === "send" && mode === "signin" && password) {
-              const check = await precheckFirebaseSignInPassword(rawEmail, password);
-              if (!check.ok) {
+              const credCheck = await verifyStoredUserCredential({
+                email: rawEmail,
+                password,
+              });
+              if (credCheck.hasRecord && !credCheck.valid) {
                 return new Response(
                   JSON.stringify({
                     success: false,
-                    error: check.error || "Invalid email or password.",
+                    error: "Incorrect password for this account. Click 'Forgot password?' to reset it.",
                   }),
                   { status: 401, headers: { "Content-Type": "application/json" } },
                 );
@@ -225,6 +213,7 @@ export const Route = createFileRoute("/api/otp")({
 
             const record: OtpRecord = {
               codeHash,
+              salt,
               email: rawEmail,
               createdAt: now,
               expiresAt,
@@ -233,7 +222,7 @@ export const Route = createFileRoute("/api/otp")({
               verified: false,
             };
 
-            // Dispatch the 6-digit OTP strictly to the user's email inbox
+            // Dispatch strictly a 6-digit OTP to the user's email inbox (never a sign-in link)
             const emailResult = await sendOtpEmailToInbox({ toEmail: rawEmail, code });
 
             if (!emailResult.sent) {
@@ -254,17 +243,15 @@ export const Route = createFileRoute("/api/otp")({
               );
             }
 
-            // Persist hashed OTP in memory & Firebase Admin Firestore (never plaintext OTP)
+            // Persist hashed OTP across memory, disk, and Admin Firestore (never plaintext OTP)
             memoryOtpStore.set(targetKey, record);
+            writeDiskOtpRecord(targetKey, record);
             const adminDb = getAdminFirestore();
             if (adminDb) {
               await adminDb
                 .collection("otp_verifications")
                 .doc(targetKey)
-                .set({
-                  ...record,
-                  salt,
-                })
+                .set(record)
                 .catch(() => {});
             }
 
@@ -277,13 +264,13 @@ export const Route = createFileRoute("/api/otp")({
                 adminConfigured: isFirebaseAdminConfigured(),
                 expiresAt,
                 otpToken,
-                message: `A 6-digit verification code has been sent to ${rawEmail}.`,
+                message: `A 6-digit verification OTP has been sent to ${rawEmail}.`,
               }),
               { status: 200, headers: { "Content-Type": "application/json" } },
             );
           }
 
-          // ACTION: VERIFY EMAIL OTP
+          // ACTION: VERIFY 6-DIGIT EMAIL OTP
           if (action === "verify") {
             const enteredCode = String(body.code || "").trim();
             const otpToken = typeof body.otpToken === "string" ? body.otpToken : undefined;
@@ -299,13 +286,14 @@ export const Route = createFileRoute("/api/otp")({
             }
 
             const adminDb = getAdminFirestore();
-            let storedDoc: (OtpRecord & { salt?: string }) | undefined = memoryOtpStore.get(targetKey);
+            let storedDoc: OtpRecord | undefined =
+              memoryOtpStore.get(targetKey) || readDiskOtpMap()[targetKey];
 
             if (!storedDoc && adminDb) {
               try {
                 const snap = await adminDb.collection("otp_verifications").doc(targetKey).get();
                 if (snap.exists) {
-                  storedDoc = snap.data() as OtpRecord & { salt?: string };
+                  storedDoc = snap.data() as OtpRecord;
                 }
               } catch {
                 // fall back to token check
@@ -324,6 +312,7 @@ export const Route = createFileRoute("/api/otp")({
               }
               if (Date.now() > storedDoc.expiresAt) {
                 memoryOtpStore.delete(targetKey);
+                writeDiskOtpRecord(targetKey, null);
                 if (adminDb) {
                   await adminDb.collection("otp_verifications").doc(targetKey).delete().catch(() => {});
                 }
@@ -371,6 +360,7 @@ export const Route = createFileRoute("/api/otp")({
               if (storedDoc) {
                 storedDoc.attempts = (storedDoc.attempts || 0) + 1;
                 memoryOtpStore.set(targetKey, storedDoc);
+                writeDiskOtpRecord(targetKey, storedDoc);
                 if (adminDb) {
                   await adminDb
                     .collection("otp_verifications")
@@ -390,12 +380,33 @@ export const Route = createFileRoute("/api/otp")({
 
             // Single-use invalidation
             memoryOtpStore.delete(targetKey);
+            writeDiskOtpRecord(targetKey, {
+              ...(storedDoc || {
+                codeHash: "",
+                salt: "",
+                email: rawEmail,
+                createdAt: Date.now(),
+                expiresAt: Date.now(),
+                attempts: 0,
+                maxAttempts: MAX_VERIFY_ATTEMPTS,
+              }),
+              verified: true,
+            });
             if (adminDb) {
               await adminDb
                 .collection("otp_verifications")
                 .doc(targetKey)
                 .set({ verified: true, verifiedAt: Date.now() }, { merge: true })
                 .catch(() => {});
+            }
+
+            // Save verified password credential on the backend so future logins & resets stay synced
+            if (password && password.length >= 6) {
+              await saveUserCredential({
+                email: rawEmail,
+                password,
+                displayName,
+              });
             }
 
             // Mint Firebase Admin Custom Token when Firebase Admin SDK credentials are configured
@@ -411,7 +422,7 @@ export const Route = createFileRoute("/api/otp")({
                 verified: true,
                 uid: adminTokenResult?.uid || null,
                 customToken: adminTokenResult?.customToken || null,
-                message: "Email verified successfully!",
+                message: "Email OTP verified successfully!",
               }),
               { status: 200, headers: { "Content-Type": "application/json" } },
             );

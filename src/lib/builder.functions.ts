@@ -46,7 +46,15 @@ export type GitHubUserRepoItem = {
   htmlUrl: string;
 };
 
-const modelSchema = z.enum(["myai", "opus", "gpt", "kimi"]).default("myai");
+const modelSchema = z.enum(["myai", "terra", "opus", "gpt", "kimi"]).default("myai");
+
+function applyModelIntelligenceBoost(model: string, systemPrompt: string): string {
+  if (model !== "terra") return systemPrompt;
+  return `[ENGINE: My AI 2.0 Terra — 10x More Powerful & 10x More Intelligent Builder Model]
+Apply deep multi-step architectural reasoning, complete edge-case handling, robust state safety, and cohesive design craftsmanship.
+
+${systemPrompt}`;
+}
 
 /** Step 1 — turn a raw idea or edit request into multiple-choice scoping questions, including API Key requirements if needed. */
 export const planQuestions = createServerFn({ method: "POST" })
@@ -166,8 +174,16 @@ CRITICAL RULES:
         .join("\n");
 
       const raw = hasImages && data.attachedImages?.length
-        ? await askVisionCode(prompt, contextDetails, data.attachedImages)
-        : await askModel(data.model as ModelId, prompt, contextDetails);
+        ? await askVisionCode(
+            applyModelIntelligenceBoost(data.model, prompt),
+            contextDetails,
+            data.attachedImages,
+          )
+        : await askModel(
+            data.model as ModelId,
+            applyModelIntelligenceBoost(data.model, prompt),
+            contextDetails,
+          );
       const parsed = extractJson(raw);
       const questions: BuilderQuestion[] = (parsed.questions ?? [])
         .slice(0, 5)
@@ -1947,6 +1963,9 @@ export const startBackgroundBuild = createServerFn({ method: "POST" })
         : `Building custom application for: ${idea.slice(0, 80)}`,
       stack: existingStack || "React, TypeScript, Tailwind CSS",
       progress: [
+        model === "terra"
+          ? "Engine: My AI 2.0 Terra (10x Power & 10x Intelligence)"
+          : "Engine: My AI 1.1",
         hasExistingCode
           ? `Analyzing existing "${resolvedExistingName || "app"}" codebase for in-place code edit…`
           : `Writing source code and modules for ${initialName}…`,

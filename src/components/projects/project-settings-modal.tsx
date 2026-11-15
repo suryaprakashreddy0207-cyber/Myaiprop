@@ -23,6 +23,7 @@ export function ProjectSettingsModal({
   const [instructions, setInstructions] = useState(project.instructions || "");
   const [address, setAddress] = useState(project.address || getUserAddress());
   const [isSaving, setIsSaving] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const navigate = useNavigate();
 
@@ -54,15 +55,11 @@ export function ProjectSettingsModal({
     }
   }
 
-  async function handleDelete() {
-    if (!confirm(`Are you sure you want to delete "${project.title}"? This cannot be undone.`)) {
-      return;
-    }
-
+  async function handleConfirmDelete() {
     setIsDeleting(true);
     try {
       await deleteProject(project.id);
-      toast.success("Project deleted");
+      toast.success(`Deleted "${project.title}"`);
       onClose();
       navigate({ to: "/projects" });
     } catch (err: any) {
@@ -73,10 +70,10 @@ export function ProjectSettingsModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md animate-in fade-in duration-200">
-      <div className="relative flex w-full max-w-lg flex-col rounded-3xl bg-[#0c1938] border border-blue-500/30 text-white shadow-2xl shadow-blue-950 p-6">
+      <div className="relative flex w-full max-w-lg flex-col rounded-2xl bg-[#0c1938] border border-blue-500/30 text-white shadow-2xl shadow-blue-950 p-6">
         <div className="flex items-center justify-between pb-4 border-b border-blue-500/20">
           <div className="flex items-center gap-2.5">
-            <div className="flex size-9 items-center justify-center rounded-2xl bg-blue-600/20 border border-blue-500/30 text-blue-300">
+            <div className="flex size-9 items-center justify-center rounded-xl bg-blue-600/20 border border-blue-500/30 text-blue-300">
               <Settings className="size-4" />
             </div>
             <div>
@@ -85,8 +82,9 @@ export function ProjectSettingsModal({
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="rounded-full p-1.5 text-blue-300 hover:bg-blue-600/20 hover:text-white transition cursor-pointer"
+            className="rounded-lg p-1.5 text-blue-300 hover:bg-blue-600/20 hover:text-white transition cursor-pointer"
           >
             <X className="size-4" />
           </button>
@@ -102,7 +100,7 @@ export function ProjectSettingsModal({
               required
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              className="w-full rounded-2xl bg-[#070e20] border border-blue-500/30 p-2.5 text-xs text-white placeholder:text-blue-300/40 focus:border-blue-400 focus:outline-none"
+              className="w-full rounded-xl bg-[#070e20] border border-blue-500/30 p-2.5 text-xs text-white placeholder:text-blue-300/40 focus:border-blue-400 focus:outline-none"
             />
           </div>
 
@@ -115,7 +113,7 @@ export function ProjectSettingsModal({
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="What is this project about?"
-              className="w-full rounded-2xl bg-[#070e20] border border-blue-500/30 p-2.5 text-xs text-white placeholder:text-blue-300/40 focus:border-blue-400 focus:outline-none"
+              className="w-full rounded-xl bg-[#070e20] border border-blue-500/30 p-2.5 text-xs text-white placeholder:text-blue-300/40 focus:border-blue-400 focus:outline-none"
             />
           </div>
 
@@ -141,7 +139,7 @@ export function ProjectSettingsModal({
               value={address}
               onChange={(e) => setAddress(e.target.value)}
               placeholder="e.g. Indiranagar, Bengaluru, Karnataka 560038, India"
-              className="w-full rounded-2xl bg-[#070e20] border border-blue-500/30 p-2.5 text-xs text-white placeholder:text-blue-300/40 focus:border-blue-400 focus:outline-none"
+              className="w-full rounded-xl bg-[#070e20] border border-blue-500/30 p-2.5 text-xs text-white placeholder:text-blue-300/40 focus:border-blue-400 focus:outline-none"
             />
           </div>
 
@@ -154,42 +152,68 @@ export function ProjectSettingsModal({
               value={instructions}
               onChange={(e) => setInstructions(e.target.value)}
               placeholder="Provide specific guidelines, rules, tone, or context for My AI when chatting inside this project..."
-              className="w-full rounded-2xl bg-[#070e20] border border-blue-500/30 p-3 text-xs text-white placeholder:text-blue-300/40 focus:border-blue-400 focus:outline-none"
+              className="w-full rounded-xl bg-[#070e20] border border-blue-500/30 p-3 text-xs text-white placeholder:text-blue-300/40 focus:border-blue-400 focus:outline-none"
             />
             <p className="text-[10px] text-blue-300/60 mt-1">
               My AI will follow these instructions during every conversation in this project.
             </p>
           </div>
 
-          <div className="pt-2 flex items-center justify-between border-t border-blue-500/20">
-            <button
-              type="button"
-              onClick={handleDelete}
-              disabled={isDeleting}
-              className="flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium text-red-400 hover:bg-red-500/10 hover:text-red-300 transition cursor-pointer"
-            >
-              <Trash2 className="size-3.5" />
-              <span>{isDeleting ? "Deleting..." : "Delete Project"}</span>
-            </button>
-
-            <div className="flex items-center gap-2">
+          {confirmingDelete ? (
+            <div className="rounded-xl border border-red-500/40 bg-red-500/10 p-3.5 space-y-2.5">
+              <p className="text-xs text-red-200">
+                Delete <strong className="text-white">{project.title}</strong> permanently? This cannot be undone.
+              </p>
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmingDelete(false)}
+                  disabled={isDeleting}
+                  className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-white cursor-pointer whitespace-nowrap"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmDelete}
+                  disabled={isDeleting}
+                  className="flex items-center gap-1.5 rounded-lg bg-red-600 hover:bg-red-500 px-3 py-1.5 text-xs font-semibold text-white cursor-pointer whitespace-nowrap"
+                >
+                  {isDeleting ? <Loader2 className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />}
+                  <span>Confirm Delete</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="pt-2 flex items-center justify-between border-t border-blue-500/20">
               <button
                 type="button"
-                onClick={onClose}
-                className="rounded-full px-4 py-1.5 text-xs font-medium text-blue-300/70 hover:text-white hover:bg-blue-600/20 transition cursor-pointer"
+                onClick={() => setConfirmingDelete(true)}
+                className="flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium text-red-400 hover:bg-red-500/10 hover:text-red-300 transition cursor-pointer whitespace-nowrap shrink-0"
               >
-                Cancel
+                <Trash2 className="size-3.5" />
+                <span>Delete Project</span>
               </button>
-              <button
-                type="submit"
-                disabled={isSaving || !title.trim()}
-                className="flex items-center gap-1.5 rounded-full bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 px-5 py-2 text-xs font-semibold text-white transition active:scale-95 disabled:opacity-40 shadow-md shadow-blue-500/25 cursor-pointer"
-              >
-                {isSaving ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
-                <span>Save</span>
-              </button>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="rounded-xl px-4 py-1.5 text-xs font-medium text-blue-300/70 hover:text-white hover:bg-blue-600/20 transition cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSaving || !title.trim()}
+                  className="flex items-center gap-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 px-5 py-2 text-xs font-semibold text-white transition active:scale-95 disabled:opacity-40 cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  {isSaving ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
+                  <span>Save</span>
+                </button>
+              </div>
             </div>
-          </div>
+          )}
         </form>
       </div>
     </div>
