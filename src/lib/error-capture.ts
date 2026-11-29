@@ -4,24 +4,56 @@
 let lastCapturedError: { error: unknown; at: number } | undefined;
 const TTL_MS = 5_000;
 
-function record(error: unknown) {
+export function isAbortError(error: unknown): boolean {
+  if (error == null || typeof error !== "object") {
+    return typeof error === "string" && error.toLowerCase().includes("aborted");
+  }
+  const e = error as {
+    name?: unknown;
+    code?: unknown;
+    message?: unknown;
+    cause?: unknown;
+  };
+  const msg = typeof e.message === "string" ? e.message.toLowerCase() : "";
   if (
-    error != null &&
-    typeof error === "object" &&
-    ((error as any).name === "AbortError" ||
-      (error as any).code === 20 ||
-      String((error as any).message).includes("aborted"))
+    e.name === "AbortError" ||
+    e.code === 20 ||
+    e.code === "ECONNRESET" ||
+    e.code === "ECONNABORTED" ||
+    e.code === "ERR_STREAM_PREMATURE_CLOSE" ||
+    e.code === "ERR_CANCELED" ||
+    msg === "aborted" ||
+    msg.includes("request aborted") ||
+    msg.includes("socket hang up") ||
+    msg.includes("operation was aborted") ||
+    msg.includes("premature close")
   ) {
+    return true;
+  }
+  return e.cause != null && e.cause !== error && isAbortError(e.cause);
+}
+
+function record(error: unknown) {
+  if (isAbortError(error)) {
     return;
   }
   lastCapturedError = { error, at: Date.now() };
 }
 
-if (typeof globalThis.addEventListener === "function") {
-  globalThis.addEventListener("error", (event) => record((event as ErrorEvent).error ?? event));
-  globalThis.addEventListener("unhandledrejection", (event) =>
-    record((event as PromiseRejectionEvent).reason),
-  );
+const CAPTURE_GUARD_KEY = "__myaipro_error_capture_registered__";
+const g = globalThis as Record<string, unknown>;
+
+if (!g[CAPTURE_GUARD_KEY]) {
+  g[CAPTURE_GUARD_KEY] = true;
+  if (typeof globalThis.addEventListener === "function") {
+    globalThis.addEventListener("error", (event) => record((event as ErrorEvent).error ?? event));
+    globalThis.addEventListener("unhandledrejection", (event) =>
+      record((event as PromiseRejectionEvent).reason),
+    );
+  }
+  if (typeof process !== "undefined" && typeof process.on === "function") {
+    process.on("unhandledRejection", (reason) => record(reason));
+  }
 }
 
 export function consumeLastCapturedError(): unknown {

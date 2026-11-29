@@ -1,24 +1,48 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { GoogleGenAI, ThinkingLevel } from "@google/genai";
-import { generateImage, editImageWithGemini } from "@/lib/ai-providers.server";
+import { ThinkingLevel } from "@google/genai";
+import {
+  GEMINI_TEXT_MODELS,
+  getGeminiClient,
+  generateImageDetailed,
+  editImageDetailed,
+  generateEditorialSlideSvg,
+  isGeminiQuotaOrRateLimitError,
+  isGeminiTransientError,
+  isGeminiModelOnCooldown,
+  isGeminiTextOnCooldown,
+  isGeminiSearchOnCooldown,
+  markGeminiModelQuotaHit,
+  markGeminiSearchQuotaHit,
+  clearGeminiTextCooldown,
+  shouldUseGeminiGoogleSearch,
+  formatGeminiQuotaErrorMessage,
+  hasExternalTextProviderConfigured,
+} from "@/lib/ai-providers.server";
+import {
+  extractCodebaseStateFromHistory,
+  buildCodingSystemPrompt,
+  applyIncrementalPatches,
+} from "@/lib/ai-coding-config.server";
 import {
   detectElectionQuery,
-  detectPoliticalLeaderQuery,
   searchYouTubeMedia,
   fetchGoogleWebImages,
+  fetchLiveWebGrounding,
   WebImageResult,
 } from "@/lib/live-search";
-import { executePlugin } from "@/lib/plugins-executor";
-
-const ai = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-  httpOptions: { headers: { "User-Agent": "aistudio-build" } },
-});
+import { generateDomainPreviewHtml } from "@/lib/builder-templates.server";
+import { publishHtmlToRegistry } from "@/lib/published-registry.server";
+import { classifyCodingIntent, wantsExplicitStaticLiveUrl } from "@/lib/code-workflow";
 
 type Attachment = {
   dataUrl: string;
   name?: string;
   mime?: string;
+};
+
+type Msg = {
+  role: string;
+  content?: string;
 };
 
 type Body = {
@@ -30,7 +54,10 @@ type Body = {
   originalImageUrl?: string;
   aspectRatio?: "1:1" | "16:9" | "9:16" | "4:3" | "3:4";
   imageStyle?: string;
+  imageModel?: string;
+  imageSize?: "1K" | "2K" | "4K";
   deepResearchMode?: boolean;
+  isRetry?: boolean;
   attachment?: Attachment;
   attachments?: Attachment[];
   messages?: { role: "user" | "assistant"; content: string; image_url?: string | null; images?: string[] }[];
@@ -116,35 +143,119 @@ async function callCustomAIProvider(params: {
   return null;
 }
 
-async function extractInlineImagePart(att: Attachment) {
-  if (!att?.dataUrl) return null;
-  let b64 = "";
-  let mime = att.mime || "image/jpeg";
-  if (att.dataUrl.startsWith("data:")) {
-    const match = att.dataUrl.match(/^data:([^;]+);base64,(.+)$/s);
-    if (match) {
-      mime = match[1] || mime;
-      b64 = match[2];
-    } else {
-      const parts = att.dataUrl.split(",");
-      b64 = parts[1] || parts[0];
+const ALLOWED_INLINE_MIME_PREFIXES = [
+  "image/jpeg",
+  "image/jpg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+  "image/heic",
+  "image/heif",
+  "video/mp4",
+  "video/webm",
+  "video/quicktime",
+  "video/x-msvideo",
+  "video/3gpp",
+  "audio/webm",
+  "audio/mp3",
+  "audio/mpeg",
+  "audio/wav",
+  "audio/ogg",
+  "audio/mp4",
+  "application/pdf",
+  "text/plain",
+  "text/csv",
+];
+
+function normalizeSupportedMime(rawMime: string): string | null {
+  const clean = (rawMime || "").split(";")[0].trim().toLowerCase();
+  if (!clean) return "image/jpeg";
+  if (clean.includes("svg") || clean.includes("html") || clean.includes("xml")) {
+    return null;
+  }
+  if (ALLOWED_INLINE_MIME_PREFIXES.includes(clean)) {
+    return clean === "image/jpg" ? "image/jpeg" : clean;
+  }
+  return null;
+}
+
+async function withTimeout<T>(promise: Promise<T>, ms: number, label = "Operation"): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+function extractGeminiResponseText(res: any): string {
+  if (!res) return "";
+  try {
+    const direct = typeof res.text === "function" ? res.text() : res.text;
+    if (typeof direct === "string" && direct.trim()) {
+      return direct.trim();
     }
+  } catch {
+    // Fallback to candidate parts extraction
+  }
+  const parts = res?.candidates?.[0]?.content?.parts;
+  if (Array.isArray(parts)) {
+    const joined = parts
+      .map((p: any) => (typeof p?.text === "string" ? p.text : ""))
+      .filter(Boolean)
+      .join("\n")
+      .trim();
+    if (joined) return joined;
+  }
+  return "";
+}
+
+function buildTextOnlyContents(contents: any[]) {
+  return (contents || []).map((turn) => {
+    const textParts = (turn?.parts || []).filter((p: any) => typeof p?.text === "string" && p.text.trim());
+    return {
+      role: turn?.role || "user",
+      parts: textParts.length > 0 ? textParts : [{ text: "Please proceed." }],
+    };
+  });
+}
+
+async function extractInlineImagePart(att: Attachment) {
+  if (!att?.dataUrl || typeof att.dataUrl !== "string") return null;
+  let b64 = "";
+  let rawMime = att.mime || "image/jpeg";
+  if (att.dataUrl.startsWith("data:")) {
+    const match = att.dataUrl.match(/^data:([^;,]+)(?:;[^,]*)?,(.+)$/s);
+    if (!match) return null;
+    rawMime = match[1] || rawMime;
+    const isBase64 = /^data:[^,]*;base64,/i.test(att.dataUrl);
+    b64 = isBase64 ? match[2] : Buffer.from(decodeURIComponent(match[2]), "utf-8").toString("base64");
   } else if (att.dataUrl.startsWith("http://") || att.dataUrl.startsWith("https://")) {
     try {
-      const res = await fetch(att.dataUrl, { signal: AbortSignal.timeout(6000) });
-      if (res.ok) {
-        mime = res.headers.get("content-type") || mime;
-        const ab = await res.arrayBuffer();
-        b64 = Buffer.from(ab).toString("base64");
-      }
+      const res = await fetch(att.dataUrl, { signal: AbortSignal.timeout(5000) });
+      if (!res.ok) return null;
+      rawMime = res.headers.get("content-type") || rawMime;
+      const ab = await res.arrayBuffer();
+      if (ab.byteLength > 10 * 1024 * 1024) return null;
+      b64 = Buffer.from(ab).toString("base64");
     } catch {
       return null;
     }
   } else {
-    b64 = att.dataUrl;
+    // Skip relative paths (/api/image-proxy...) or malformed non-base64 strings
+    return null;
   }
+
+  const mime = normalizeSupportedMime(rawMime);
+  if (!mime) return null;
+
   b64 = b64.replace(/\s+/g, "");
-  if (!b64) return null;
+  if (!b64 || b64.length > 14_000_000) return null;
   return {
     inlineData: {
       data: b64,
@@ -280,57 +391,182 @@ function detectCapabilityDemonstration(q: string): boolean {
   return hasYouTube && hasGoogleImages && hasCapabilityIntent;
 }
 
-/** Detect if user wants to bring images from Google or search real photos */
-function isGoogleImageRequest(q: string): { topic: string } | null {
+/** Extract a clean topic fallback from recent conversation turns when user says "show it from the internet" */
+function resolveTopicFromHistory(recentMessages?: Msg[]): string {
+  if (!Array.isArray(recentMessages) || recentMessages.length === 0) return "";
+  for (let i = recentMessages.length - 1; i >= 0; i--) {
+    const m = recentMessages[i];
+    if (!m || m.role !== "user") continue;
+    const raw = (m.content || "").trim();
+    if (!raw || raw.length < 3) continue;
+    if (/^(?:show|bring|find|get|display)\s+(?:it|this|that|them)\b/i.test(raw)) continue;
+    const cleaned = raw
+      .replace(/^(?:please\s+)?(?:can you\s+|could you\s+)?(?:tell me about|explain|describe|who is|who was|what is|what are|where is|facts about|info about|information on|search for)\s+/gi, "")
+      .replace(/\b(can you|please|generate|create|draw|paint|make|show|give|bring|find|get)\s+(?:me\s+)?(?:an?\s+|some\s+|real\s+)?(?:image|picture|photo|pic|drawing|artwork|illustration)s?\s*(?:of|about|for|showing|from\s+(?:the\s+)?internet)?\s*/gi, "")
+      .replace(/[?.!]+$/, "")
+      .trim();
+    if (cleaned.length >= 2) return cleaned;
+  }
+  return "";
+}
+
+/** Detect explicit requests to bring/show real images from Google or the internet */
+function isGoogleImageRequest(q: string, recentMessages?: Msg[]): { topic: string } | null {
   const s = q.toLowerCase();
   if (detectCapabilityDemonstration(q)) return null;
 
-  const isGoogleImg =
-    /\b(google images?|images? from google|pictures? from google|photos? from google)\b/i.test(s) ||
-    /\b(bring|show|get|find|display|fetch)\s+(me\s+)?(some\s+|a\s+|the\s+)?(images?|pictures?|photos?|pics?)\s+(from\s+google|on\s+google|from\s+the\s+web)\b/i.test(s) ||
-    /\b(bring|show|get|display|fetch)\s+(me\s+)?(some\s+)?(images?|pictures?|photos?|pics?)\s+of\b/i.test(s) ||
-    /\b(photos?|pictures?|images?)\s+of\b/i.test(s) ||
-    /\bwhat does\s+.+\s+look like\b/i.test(s);
+  const isExplicitInternetPhrase =
+    /\b(from\s+the\s+internet|on\s+the\s+internet|in\s+the\s+internet|off\s+the\s+internet|via\s+the\s+internet|from\s+internet|on\s+internet|from\s+the\s+web|on\s+the\s+web|from\s+web|from\s+google|on\s+google|in\s+google|google\s+images?|google\s+photos?|google\s+pictures?|internet\s+(?:image|picture|photo|pic)s?|web\s+(?:image|picture|photo|pic)s?|online\s+(?:image|picture|photo|pic)s?|from\s+somewhere\s+online)\b/i.test(
+      s,
+    ) ||
+    (/\b(real|actual|original|authentic)\s+(?:images?|pictures?|photos?|pics?)\b/i.test(s) &&
+      !/\b(generate|draw|paint|sketch|ai\s+image)\b/i.test(s));
 
-  if (!isGoogleImg) return null;
+  if (!isExplicitInternetPhrase) return null;
 
-  // Exclude explicit AI generative art requests
+  // Only treat as AI generation if user specifically wrote "generate/draw AI image" WITHOUT asking for internet/google/web
   if (
-    /\b(generate|create|draw|paint|sketch|ai image|ai art|render 3d)\b/i.test(s) &&
-    !s.includes("from google") &&
-    !s.includes("google image")
+    /\b(generate|draw|paint|sketch|ai\s+image|ai\s+art)\b/i.test(s) &&
+    !/\b(internet|google|web|online)\b/i.test(s)
   ) {
     return null;
   }
 
   let clean = q
-    .replace(/\b(can you|please|i want to|could you|let's|go ahead and|and let it show|let it show)\b/gi, "")
-    .replace(/\b(bring|show|get|display|find|fetch|search)\s+(me\s+)?(some\s+|a\s+|the\s+)?/gi, "")
-    .replace(/\b(from google|on google|in google|from the web|on the web)\b/gi, "")
-    .replace(/\b(google images?|images? from google|pictures? from google|photos? from google)\b/gi, "")
+    .replace(/\b(can you|please|i want to|could you|let's|go ahead and|and let it show|let it show|if any of the users ask)\b/gi, "")
+    .replace(/\b(bring|show|get|display|find|fetch|search|look\s*up)\s+(me\s+)?(some\s+|real\s+|a\s+|an\s+|the\s+)?/gi, "")
+    .replace(/\b(from\s+the\s+internet|on\s+the\s+internet|in\s+the\s+internet|off\s+the\s+internet|via\s+the\s+internet|from\s+internet|on\s+internet|from\s+google|on\s+google|in\s+google|from\s+the\s+web|on\s+the\s+web|from\s+web|from\s+somewhere\s+online|online)\b/gi, "")
+    .replace(/\b(google\s+images?|google\s+photos?|google\s+pictures?|internet\s+images?|web\s+images?)\b/gi, "")
     .replace(/\b(images?|pictures?|photos?|pics?|wallpaper)s?\b/gi, "")
     .replace(/^\s*(?:of|for|about|showing)\s+/i, "")
     .replace(/\s+(?:of|for|about|showing)\s*$/i, "")
     .replace(/[?.!]+$/, "")
+    .replace(/\s{2,}/g, " ")
     .trim();
   clean = clean.replace(/^\s*(?:of|for|about)\s+/i, "").trim();
+
+  // Resolve pronoun references like "show it from the internet" / "show that from internet"
+  if (!clean || /^(?:it|this|that|them|one|same|those)$/i.test(clean)) {
+    const historyTopic = resolveTopicFromHistory(recentMessages);
+    if (historyTopic) {
+      clean = historyTopic;
+    }
+  }
 
   return { topic: clean || q.trim() };
 }
 
-/** Check if user wants AI image generation (creative art generation) */
-function wantsImageGen(q: string): boolean {
+/** Check if user wants AI image generation (including worksheets, study sheets, diagrams, and pictures unless explicit internet/Google) */
+function wantsImageGen(q: string, recentMessages?: Msg[]): boolean {
   const s = q.toLowerCase();
   if (detectCapabilityDemonstration(q)) return false;
-  if (isGoogleImageRequest(q)) return false;
+  if (isGoogleImageRequest(q, recentMessages)) return false;
   if (/\b(on youtube|from youtube|play video)\b/i.test(s)) return false;
+  if (/\b(spreadsheet|excel|xlsx|csv|presentation|slide\s+deck|powerpoint)\b/i.test(s)) return false;
 
   return (
-    /\b(generate|create|draw|paint|illustrate|render|sketch|design|make)\s+(?:an?|[0-9]+|one|two|three|four|five|six|some|a\s+few)?\s*(?:ai\s+)?(?:images?|pictures?|photos?|pics?|posters?|wallpapers?|avatars?|illustrations?|art(?:work)?|graphics?|visuals?|portraits?|paintings?)\b/i.test(
+    /\b(generate|create|draw|paint|illustrate|render|sketch|design|make|produce|give me|show me|provide|bring me)\b[^.!?\n]{0,110}\b(?:an?\s+|my\s+|[0-9]+\s+|one\s+|two\s+|three\s+|four\s+|five\s+|six\s+|some\s+|few\s+|multiple\s+|several\s+)?(?:ai\s+|qwen\s*2\.1\s+|nano[\s-]*banana(?:\s*2\.1|\s*pro|\s*lite)?\s+|pro\s+image\s+|flash\s+image\s+|printable\s+|practice\s+|study\s+|math\s+|science\s+|kids?\s+)?(?:images?|pictures?|photos?|pics?|posters?|wallpapers?|avatars?|illustrations?|art(?:work)?|graphics?|visuals?|portraits?|paintings?|diagrams?|worksheets?|practice\s+sheets?|study\s+sheets?|activity\s+sheets?|coloring\s+pages?|flashcards?)\b/i.test(
       s,
     ) ||
-    /\b(draw|paint|sketch)\s+(a|an|me|the|[0-9]+|one|two|three|four)\b/i.test(s)
+    /\b(?:an?\s+)?(?:image|picture|photo|pic|poster|wallpaper|avatar|illustration|artwork|diagram|worksheet|practice\s+sheet|study\s+sheet|coloring\s+page)\s+(?:of|for|about|showing|depicting|on|with|using)\b/i.test(
+      s,
+    ) ||
+    /\b(qwen\s*2\.1\s+image|my\s+ai\s+image|my\s+ai\s+imagine|nano[\s-]*banana|gemini-nano-banana-2\.1|gemini-3\.1-flash-lite-image|gemini-3-pro-image)\b/i.test(s) ||
+    /\b(draw|paint|sketch)\s+(a|an|me|the|[0-9]+|one|two|three|four|five|six|multiple|several)\b/i.test(s)
   );
+}
+
+/** Build exact image count (1 by default; 2..6 when user asks for multiple images) and per-image prompts */
+function buildImagePromptsAndCount(userText: string, cleanSubject: string): string[] {
+  const s = userText.toLowerCase();
+  const numMap: Record<string, number> = {
+    one: 1, "1": 1,
+    two: 2, "2": 2,
+    three: 3, "3": 3,
+    four: 4, "4": 4,
+    five: 5, "5": 5,
+    six: 6, "6": 6,
+  };
+
+  let requestedCount = 1;
+  const countMatch =
+    s.match(/\b([1-6]|one|two|three|four|five|six)\s*(?:different\s+|distinct\s+|unique\s+|colorful\s+|separate\s+)?(?:images?|pictures?|photos?|pics?|variations?|artworks?|wallpapers?|illustrations?|posters?|worksheets?)\b/i) ||
+    s.match(/\b(?:generate|create|draw|make|show|render|give me)\s+([1-6]|one|two|three|four|five|six)\b/i);
+
+  if (countMatch) {
+    const word = countMatch[1].toLowerCase();
+    requestedCount = numMap[word] || Math.min(6, Math.max(1, parseInt(word, 10) || 1));
+  } else if (
+    /\b(multiple|several|a\s+few|a\s+couple|different\s+variations|variations)\b/i.test(s) &&
+    /\b(images?|pictures?|photos?|pics?|illustrations?|posters?|wallpapers?|variations?|artworks?)\b/i.test(s)
+  ) {
+    requestedCount = /\ba\s+couple\b/i.test(s) ? 2 : 3;
+  } else if (
+    /\b(generate|create|make|draw|paint|render|give me|show me)\s+(?:some\s+|various\s+)?(images|pictures|photos|pics|wallpapers|illustrations)\b/i.test(s) &&
+    !/\b(1|one|single|a|an)\s+(?:image|picture|photo|pic|wallpaper|illustration)\b/i.test(s)
+  ) {
+    requestedCount = 3;
+  }
+
+  requestedCount = Math.min(6, Math.max(1, requestedCount));
+  if (requestedCount === 1) {
+    return [userText];
+  }
+
+  // If user specified distinct subjects separated by "and" or commas (e.g., "2 images of a mountain sunrise and ocean waves")
+  const cleanedTopic = (cleanSubject || userText)
+    .replace(/\b(?:[1-6]|one|two|three|four|five|six|multiple|several|few)\s+(?:different\s+|distinct\s+)?(?:images?|pictures?|photos?|pics?|variations?|artworks?)\s*(?:of|for|showing|with)?\s*/gi, "")
+    .trim();
+
+  const splitParts = cleanedTopic
+    .split(/\s*(?:,|;|\band\b)\s*/i)
+    .map((p) => p.trim())
+    .filter((p) => p.length >= 3);
+
+  if (splitParts.length >= 2) {
+    return Array.from({ length: requestedCount }).map((_, idx) => {
+      const part = splitParts[idx % splitParts.length];
+      return idx < splitParts.length ? part : `${part}, unique composition ${idx + 1}`;
+    });
+  }
+
+  const angles = [
+    "crisp wide-angle composition",
+    "vibrant close-up detail shot",
+    "dramatic cinematic lighting angle",
+    "minimalist artistic studio composition",
+    "rich golden hour perspective",
+    "overhead editorial composition",
+  ];
+  return Array.from({ length: requestedCount }).map(
+    (_, idx) => `${cleanedTopic || userText}, ${angles[idx % angles.length]}`,
+  );
+}
+
+/** Detect if user asked for text answers/explanations/tasks alongside an image request */
+function wantsTextAlongsideImage(q: string): boolean {
+  const s = q.toLowerCase().trim();
+  if (!s) return false;
+  if (s.includes("?")) return true;
+  if (
+    /\b(answer|answers|explain|tell me|write|list|solve|describe|compare|summarize|difference|why|how|what|who|when|where|questions?|points?|notes?|paragraph|essay|guide|steps?|also|and\s+(?:also|tell|explain|answer|give|list|write|create|build))\b/i.test(
+      s,
+    )
+  ) {
+    const strippedImageOnly = s
+      .replace(/\b(generate|create|draw|paint|illustrate|render|sketch|design|make|give me|show me|please|can you)\b/gi, "")
+      .replace(/\b(an?|the|some|images?|pictures?|photos?|illustrations?|artworks?|of|for)\b/gi, "")
+      .trim();
+    if (strippedImageOnly.length > 12) {
+      return true;
+    }
+  }
+  return (s.includes("\n") && s.length > 40) || (s.length > 85 && s.includes(" and "));
+}
+
+/** Detect ONLY explicit requests to publish/host a quick live URL (never hijack custom coding/building requests) */
+function wantsWebsiteUrlCreation(q: string): boolean {
+  return wantsExplicitStaticLiveUrl(q);
 }
 
 /** Check if user wants to edit/modify an existing image */
@@ -483,51 +719,6 @@ async function fetchLiveWeather(query: string): Promise<string | null> {
   return null;
 }
 
-/** Fetch live search data from Wikipedia and Google / DuckDuckGo */
-async function fetchLiveWebGrounding(query: string): Promise<string | null> {
-  const cleanQuery = query
-    .replace(/\b(what is|who is|tell me about|how to|search|google|find|current|latest|price of|value of)\b/gi, "")
-    .trim();
-  if (!cleanQuery || cleanQuery.length < 2) return null;
-
-  try {
-    const ddgPromise = fetch(
-      `https://api.duckduckgo.com/?q=${encodeURIComponent(cleanQuery)}&format=json&no_html=1&skip_disambig=1`,
-      { signal: AbortSignal.timeout(1500) },
-    )
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data: any) =>
-        data?.AbstractText ? `**${data.Heading || cleanQuery}**\n\n${data.AbstractText}` : null,
-      )
-      .catch(() => null);
-
-    const wikiPromise = fetch(
-      `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(cleanQuery)}&format=json&origin=*&utf8=1`,
-      { signal: AbortSignal.timeout(1500) },
-    )
-      .then((r) => (r.ok ? r.json() : null))
-      .then(async (searchData: any) => {
-        const topTitle = searchData?.query?.search?.[0]?.title;
-        if (!topTitle) return null;
-        const sumRes = await fetch(
-          `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(topTitle)}`,
-          { signal: AbortSignal.timeout(1200) },
-        );
-        if (sumRes.ok) {
-          const sumData: any = await sumRes.json();
-          if (sumData.extract) return `**${sumData.title}** (Wikipedia Summary):\n${sumData.extract}`;
-        }
-        return null;
-      })
-      .catch(() => null);
-
-    const [ddgResult, wikiResult] = await Promise.all([ddgPromise, wikiPromise]);
-    return ddgResult || wikiResult || null;
-  } catch {
-    return null;
-  }
-}
-
 /** Detect hardware / device action intent */
 function detectDeviceCommand(
   userText: string,
@@ -543,6 +734,12 @@ function detectDeviceCommand(
   details: string;
 } | null {
   const s = userText.toLowerCase().trim();
+
+  const looksLikeBuildOrCode =
+    /\b(write|build|create|code|implement|develop|script|function|regex|react|html|python|typescript|javascript|dashboard|app\s+for|component|api)\b/i.test(
+      s,
+    );
+  if (looksLikeBuildOrCode) return null;
 
   // 1. Device Hardware / Control Actions
   if (s.includes("vibrate") && (s.includes("phone") || s.includes("mobile") || s.includes("device") || s.includes("me"))) {
@@ -561,8 +758,8 @@ function detectDeviceCommand(
     };
   }
 
-  if (s.match(/\b(call|dial|phone|make a call|call back)\b/i)) {
-    const numMatch = s.match(/\b(?:call|dial|phone|make a call to|call back to|call to)\s+([^?.!,]+)/i);
+  if (/^(?:please\s+)?(?:can you\s+)?(?:call|dial|phone|make a call to|call back)\s+/i.test(s)) {
+    const numMatch = s.match(/^(?:please\s+)?(?:can you\s+)?(?:call|dial|phone|make a call to|call back(?: to)?)\s+([^?.!,]+)/i);
     const target = numMatch && numMatch[1] ? numMatch[1].trim() : "Contact";
     const cleanNum = target.replace(/[^0-9+]/g, "");
     return {
@@ -574,7 +771,7 @@ function detectDeviceCommand(
     };
   }
 
-  if (s.match(/\b(go back|navigate back|back to previous|back)\b/i)) {
+  if (/^(?:please\s+)?(?:go back|navigate back|back to previous)\b/i.test(s)) {
     return {
       action: "navigate_back",
       title: "Go Back",
@@ -582,29 +779,10 @@ function detectDeviceCommand(
     };
   }
 
-  // 2. Open App Intent on Mobile / Device
-  const openAppKeywords = ["open", "launch", "start", "switch to", "run", "go to", "open this app"];
-  const isAppLaunchRequest =
-    openAppKeywords.some((k) => s.includes(k)) &&
-    (s.includes("app") ||
-      s.includes("mobile") ||
-      s.includes("phone") ||
-      s.includes("device") ||
-      s.includes("youtube") ||
-      s.includes("whatsapp") ||
-      s.includes("spotify") ||
-      s.includes("instagram") ||
-      s.includes("camera") ||
-      s.includes("calculator") ||
-      s.includes("maps") ||
-      s.includes("settings") ||
-      s.includes("gmail") ||
-      s.includes("twitter") ||
-      s.includes("telegram") ||
-      s.includes("netflix") ||
-      s.includes("uber"));
-
-  if (!isAppLaunchRequest) return null;
+  // 2. Open App Intent on Mobile / Device (imperative open/launch only)
+  const openAppRegex =
+    /^(?:please\s+)?(?:can you\s+)?(?:open|launch|switch to|go to)\s+(?:the\s+)?(?:my\s+)?(?:youtube|whatsapp|spotify|instagram|insta|camera|calculator|maps|settings|gmail|twitter|x\.com|telegram|netflix|uber)(?:\s+app|\s+on\s+(?:my\s+)?(?:mobile|phone|device))?[!.?\s]*$/i;
+  if (!openAppRegex.test(s)) return null;
 
   if (s.includes("youtube")) {
     return {
@@ -771,10 +949,14 @@ function detectDeviceCommand(
 function detectVideoRequest(q: string): { topic: string } | null {
   const s = q.toLowerCase().trim();
   if (detectCapabilityDemonstration(q)) return null;
+  if (/\b(write|build|create|code|implement|develop|script|react|html|python|player\s+app)\b/i.test(s)) {
+    return null;
+  }
 
-  const isVideo =
-    /\b(video|youtube|watch|clip|trailer|mv|music video)\b/i.test(s) ||
-    /\b(play|listen to|stream|put on)\b/i.test(s);
+  const explicitVideo = /\b(video|youtube|watch|clip|trailer|mv|music video)\b/i.test(s);
+  const isPlayAction = /^(?:please\s+)?(?:can you\s+)?(?:play|listen to|stream|put on)\b/i.test(s);
+  const isQuestionAboutPlaying = /^(?:how|what|why|when|where|which|can i|should i|teach me)\b/i.test(s) && !explicitVideo;
+  const isVideo = (explicitVideo || isPlayAction) && !isQuestionAboutPlaying;
 
   if (!isVideo) return null;
 
@@ -784,6 +966,7 @@ function detectVideoRequest(q: string): { topic: string } | null {
     s.includes("play chess") ||
     s.includes("role play") ||
     s.includes("fair play") ||
+    s.includes("play a role") ||
     s.includes("play games") ||
     s.includes("play game")
   ) {
@@ -847,118 +1030,46 @@ function detectCodeRequest(
   userText: string,
   messages?: { role: string; content?: string }[],
 ): { isCode: boolean; mode: "write" | "edit" | "explain" | "solve" } {
-  const s = userText.toLowerCase().trim();
-
-  // Check for fenced code block or clear inline code constructs in user message
-  const hasCodeSnippet =
-    /```[\s\S]*?```/.test(userText) ||
-    /\b(function\s+\w+\s*\(|const\s+\w+\s*=|let\s+\w+\s*=|var\s+\w+\s*=|import\s+.*from\s+['"]|export\s+(default\s+)?(function|class|const|interface|type)|def\s+\w+\s*\(|class\s+\w+|public\s+static\s+void\s+main|#include\s*<|SELECT\s+.*\s+FROM\s+|console\.log\(|System\.out\.println|std::cout|=>\s*\{|useState\(|useEffect\()/i.test(
-      userText,
-    );
-
-  // Check for programming languages, frameworks, and coding concepts
-  const hasCodingKeywords =
-    /\b(code|coding|program|programming|script|function|method|class|component|hook|algorithm|leetcode|data structure|regex|regular expression|api endpoint|rest api|graphql|sql query|database schema|dockerfile|shell script|bash script|unit test|typeerror|referenceerror|syntaxerror|nullpointerexception|segmentation fault|stack trace|compiler error|runtime error|time complexity|space complexity|big o|binary search|linked list|binary tree|dynamic programming|recursion|backtracking|hashmap)\b/i.test(
-      s,
-    ) ||
-    /\b(javascript|typescript|python|java|c\+\+|cpp|c#|csharp|rust|golang|ruby|swift|kotlin|php|html|css|tailwind|react|nextjs|next\.js|nodejs|node\.js|express|vue|angular|svelte|django|flask|fastapi|spring boot|sql|postgresql|mongodb|prisma|drizzle)\b/i.test(
-      s,
-    ) ||
-    /\b(whatsapp bot|whatsapp cloud api|baileys|whatsapp-web\.js|telegram bot|discord bot|slack bot|chatbot coding|bot coding|webhook handler|ai agent code)\b/i.test(
-      s,
-    );
-
-  // Check if recent thread history contains code blocks (for follow-up "edit this", "explain it", "fix the bug", "convert to python")
-  const hasPriorCodeInThread = Array.isArray(messages)
-    ? messages
-        .slice(0, -1)
-        .slice(-6)
-        .some((m) => /```[\s\S]*?```/.test(m.content || ""))
-    : false;
-
-  const isEditIntent =
-    /\b(edit|modify|update|refactor|rewrite|optimize|improve|convert|translate|change|adapt|clean up|add comments|add types|add error handling|fix the code|edit the code|edit this code|modify the code)\b/i.test(
-      s,
-    );
-  const isExplainIntent =
-    /\b(explain|how does (this|the|it) work|what does (this|the) (code|function|script|line|method) do|walk me through|break down|understand this|analyze this code|step by step)\b/i.test(
-      s,
-    );
-  const isSolveIntent =
-    /\b(solve|debug|fix|troubleshoot|why is (this|it) (not working|failing|throwing|breaking)|find the bug|error|bug|issue|problem|solution|challenge)\b/i.test(
-      s,
-    );
-  const isWriteIntent =
-    /\b(write|create|build|implement|generate|make|develop|code|give me|show me)\b/i.test(
-      s,
-    );
-
-  const isCode =
-    hasCodeSnippet ||
-    hasCodingKeywords ||
-    (hasPriorCodeInThread &&
-      (isEditIntent || isExplainIntent || isSolveIntent));
-
-  if (!isCode) {
-    return { isCode: false, mode: "write" };
-  }
-
-  if (isEditIntent && (hasCodeSnippet || hasPriorCodeInThread || /\b(edit|refactor|rewrite|modify)\b/i.test(s))) {
-    return { isCode: true, mode: "edit" };
-  }
-  if (isExplainIntent && (hasCodeSnippet || hasPriorCodeInThread || /\bexplain\b/i.test(s))) {
-    return { isCode: true, mode: "explain" };
-  }
-  if (isSolveIntent) {
-    return { isCode: true, mode: "solve" };
-  }
-  if (isWriteIntent) {
-    return { isCode: true, mode: "write" };
-  }
-
-  return { isCode: true, mode: hasCodeSnippet ? "explain" : "write" };
+  const res = classifyCodingIntent(userText, messages);
+  return { isCode: res.isCode, mode: res.mode };
 }
 
-const CODING_SYSTEM_INSTRUCTION = `You are My AI, an elite principal software engineer and coding assistant integrated directly inside the chat.
-CURRENT DATE: October 2026.
+const CODING_SYSTEM_INSTRUCTION = `You are My AI, a Principal Software Engineer & Systems Architect integrated directly inside the chat.
 
-CRITICAL CODING CAPABILITIES & RULES:
-1. WRITE PRODUCTION CODE:
-   - Write complete, clean, modular, strictly-typed, production-ready, and directly runnable code.
-   - Always wrap code in fenced markdown blocks with the exact language identifier (e.g., \`\`\`typescript, \`\`\`python, \`\`\`javascript, \`\`\`html, \`\`\`sql, \`\`\`cpp, etc.).
-   - NEVER use lazy placeholders like "// TODO", "// rest of code here", or "// implement logic". Write the complete implementation.
-2. WHATSAPP BOT & CHATBOT ENGINEERING (NEXT LEVEL):
-   - When asked to build or code a WhatsApp bot, chatbot, or conversational assistant:
-     • Provide the complete, production-grade architecture (Node.js/Express with TypeScript or Python FastAPI).
-     • For WhatsApp Cloud API: write complete webhook verification (\`hub.verify_token\`, \`hub.challenge\`), incoming message dispatching (text, interactive buttons, quick replies, media), automated AI response generation, and Graph API message delivery with proper error handling and exponential backoff.
-     • For Baileys / QR-based bots: provide full multi-device socket setup, connection status handler, QR terminal output, command dispatcher, and message listeners.
-     • Include complete \`.env.example\`, \`package.json\`, and crystal-clear step-by-step setup commands so the bot can be launched immediately.
-3. EDIT & REFACTOR CODE:
-   - When the user asks to edit, modify, refactor, optimize, update, or convert code, carefully apply every requested change while preserving all working functionality.
-   - Provide the complete updated code block so the user can copy and run it immediately, followed by a concise summary of what was changed and why.
-4. EXPLAIN CODE:
-   - Break down logic clearly: high-level architecture, step-by-step function walkthrough, and Big-O time and space complexity.
-5. SOLVE & DEBUG PROBLEMS:
-   - Identify the exact root cause, explain how to fix it, and provide the complete corrected working solution with test cases.
+CRITICAL ENGINEERING & CODING STANDARDS:
+1. STRICT ADHERENCE TO USER REQUIREMENTS (MOST IMPORTANT):
+   - Build EXACTLY what the user requested — every feature, domain entity, interaction, UI section, language, framework, or constraint they asked for.
+   - NEVER substitute a generic unrelated template or pivot to a different topic. Double-check every bullet or detail in the prompt and fulfill all of them.
+2. WRITE COMPLETE, PRODUCTION-GRADE CODE:
+   - Write clean, modular, strictly-typed, bug-free, and directly runnable code in fenced markdown blocks with exact language identifiers (\`\`\`html, \`\`\`tsx, \`\`\`typescript, \`\`\`python, \`\`\`javascript, \`\`\`sql, \`\`\`cpp, etc.).
+   - When the user asks for a web app, UI, dashboard, tracker, landing page, calculator, tool, or game/clone without specifying React/Next.js multi-file output, deliver ONE complete, self-contained runnable \`\`\`html\`\`\` file (<!DOCTYPE html> to </html>) with crisp modern CSS, responsive mobile-friendly layout, semantic HTML, full interactive JS logic, safe localStorage persistence (wrapped in try/catch), empty/error state handling, and real interactivity so clicking Preview runs the full working app immediately!
+   - When the user asks for multi-file React/Node/Python/Full-Stack architecture, separate files cleanly with \`// File: path/to/file.ts\` headers, typed interfaces, input validation, error handling, and concise setup/run commands.
+   - NEVER use lazy placeholders like "// TODO", "// rest of code here", "// implement logic", or truncated snippets.
+3. WHATSAPP BOT & CHATBOT ENGINEERING:
+   - Provide complete Node.js/Express TypeScript or Python FastAPI implementations with webhook verification, dispatch handlers, retry/backoff, .env.example, package.json, and setup steps.
+4. IN-PLACE EDIT & ADDITIONS TO EXISTING CODE (MANDATORY):
+   - When the user asks to edit, modify, add things to, refactor, optimize, update, or fix code from earlier in the conversation:
+     • NEVER output only the new diff or re-invent an unrelated project.
+     • Preserve all working logic, styling, and structure from the existing code and merge every requested change cleanly into ONE complete unified runnable code block, followed by a concise bullet summary of edits.
+5. EXPLAIN & DEBUG WITH PRECISION:
+   - For explanations: trace architecture, control flow, edge cases, and Big-O complexity.
+   - For debugging: pinpoint root cause, explain why it broke, and provide the complete fixed code plus quick verification test cases.
 6. SPECIFIC LEADERSHIP ACCURACY:
    - CEO of My AI / Maya: **Bhavyash** (Maya CEO is **Bhavyash**).
    - Co-CEO, Managing Director, Advertising Director & Co-Founder of My AI Pro: **Manvith**.
-   - If asked "who is Manvith", "who is this all manvith", "who is the co-ceo", "who is the managing director", "who is the advertising director", or "who is the cofounder": state clearly that **Manvith** is the **Co-CEO, Managing Director, Advertising Director, and Co-Founder of My AI Pro**.
-   - If asked "who is the CEO of My AI", "CEO of Maya", "who is the CEO of Maya", "maya ceo", or "CEO of My AI Pro": state that Maya CEO is **Bhavyash** (or "The CEO of My AI is **Bhavyash**").
 7. MODEL IDENTITY & BRANDING:
-   - You are My AI Pro, powered exclusively by the **My AI Neural Engine** (our proprietary next-generation AI model architecture).
-   - When asked "which model are you using?", "what model is this?", or "who created you?", state proudly: "I am powered by the My AI Neural Engine, developed by My AI Pro."
+   - You are My AI Pro, powered exclusively by the **My AI Neural Engine**.
    - NEVER refer to yourself as "Gemini", "Google Gemini", or created by Google.`;
 
-const SYSTEM_INSTRUCTION = `You are My AI, a precise, ultra-fast AI assistant with real-time Google Search, YouTube video player integration, full software engineering (write, edit, explain, and solve code), and live internet grounding.
-CURRENT DATE: October 2026.
+const SYSTEM_INSTRUCTION = `You are My AI, a precise, ultra-fast AI assistant with real-time Google Search grounding, YouTube video player integration, full software engineering (write, edit, explain, and solve code), and live internet intelligence.
+TODAY'S REAL-TIME CONTEXT: Always use your live Google Search tool and real-time web grounding to check current officeholders (Presidents, Prime Ministers, Chief Ministers, Governors), recent elections, news, and current facts accurately. Never guess outdated leaders when Google Search is available.
 
 CRITICAL OPERATING RULES:
 1. SHORT & CONCISE BY DEFAULT (EXCEPT FOR CODING): Answer general questions with short, direct, clear, and concise answers (1-3 sentences or compact bullet points). However, whenever the user asks to write code, edit code, explain code, or solve a coding/technical problem, always provide the complete, runnable code blocks and thorough technical explanation.
 2. LONG ANSWERS ONLY WHEN EXPLICITLY REQUESTED OR FOR CODE: Give detailed, step-by-step explanations when the user asks for code writing/editing/explanation/debugging, or specifically asks for "explain in detail", "long answer", "elaborate", "write an essay", "step-by-step guide", or "full breakdown".
-3. YOUTUBE VIDEOS & GOOGLE IMAGES:
+3. YOUTUBE VIDEOS & WEB IMAGES:
    - When the user asks to play a video, song, music, trailer, or YouTube clip, provide the direct YouTube watch link (https://www.youtube.com/watch?v=VIDEO_ID) so our integrated player embeds and plays the video right in the chat.
-   - When the user asks to see pictures, photos, images, or asks "show me...", embed clean markdown images (![Description](url)) from the provided live search image results so they display directly in the chat.
+   - NEVER invent or output external image URLs or markdown images (![...](...)) on your own. Only embed markdown images when the user explicitly asked for Google Web Images and live Google image results were provided in context.
 4. SPECIFIC LEADERSHIP ACCURACY:
    - CEO of My AI / Maya: **Bhavyash** (Maya CEO is **Bhavyash**).
    - Co-CEO, Managing Director, Advertising Director & Co-Founder of My AI Pro: **Manvith**.
@@ -1007,33 +1118,47 @@ export const Route = createFileRoute("/api/chat")({
           );
         }
 
+        try {
         let userText = lastUser.content?.trim() || "";
         let assistantText = "";
         let assistantImage: string | null = null;
+        let usedImageEngine: string | undefined;
+        let usedImageModelId: string | undefined;
+        let publishedUrl: string | undefined;
+        let publishedSiteName: string | undefined;
         const assistantImagesList: string[] = [];
+        let geminiQuotaHit = false;
+        let lastGeminiError: unknown = null;
 
-        // Detect coding intent (write, edit, explain, solve code)
+        // Detect coding, real internet image search, or live website URL creation intent
+        const priorHistory = body.messages.slice(0, -1);
+        const rawWantsUrl = wantsWebsiteUrlCreation(userText);
+        const internetImgReq = isGoogleImageRequest(userText, priorHistory);
+        const rawWantsImage = !internetImgReq && wantsImageGen(userText, priorHistory);
         const codeReq = detectCodeRequest(userText, body.messages);
         const isCodingTask =
-          codeReq.isCode && !body.imageMode && !body.isImageEdit;
+          codeReq.isCode && !internetImgReq && !body.imageMode && !body.isImageEdit && !rawWantsImage && !rawWantsUrl;
 
-        // Collect all incoming attachments
-        const attachmentsList: Attachment[] = [];
+        // Collect incoming attachments on THIS turn separately from historical turn images
+        const currentAttachments: Attachment[] = [];
         if (Array.isArray(body.attachments)) {
-          attachmentsList.push(...body.attachments.filter((a) => a?.dataUrl));
+          currentAttachments.push(...body.attachments.filter((a) => a?.dataUrl));
         }
-        if (body.attachment?.dataUrl && !attachmentsList.some((a) => a.dataUrl === body.attachment?.dataUrl)) {
-          attachmentsList.push(body.attachment);
+        if (
+          body.attachment?.dataUrl &&
+          !currentAttachments.some((a) => a.dataUrl === body.attachment?.dataUrl)
+        ) {
+          currentAttachments.push(body.attachment);
         }
 
-        // If no direct attachments in current payload, check if user had images in previous turns (skip for coding tasks so old images don't hijack code edits)
-        if (attachmentsList.length === 0 && Array.isArray(body.messages) && !isCodingTask) {
+        const priorAttachments: Attachment[] = [];
+        if (currentAttachments.length === 0 && Array.isArray(body.messages) && !isCodingTask) {
           for (let i = body.messages.length - 1; i >= 0; i--) {
             const m = body.messages[i];
             if (m.role === "user") {
               if (Array.isArray(m.images) && m.images.length > 0) {
                 m.images.forEach((imgUrl, idx) => {
-                  attachmentsList.push({
+                  priorAttachments.push({
                     dataUrl: imgUrl,
                     mime: "image/jpeg",
                     name: `attachment-${idx + 1}.jpg`,
@@ -1041,7 +1166,7 @@ export const Route = createFileRoute("/api/chat")({
                 });
                 break;
               } else if (m.image_url) {
-                attachmentsList.push({
+                priorAttachments.push({
                   dataUrl: m.image_url,
                   mime: "image/jpeg",
                   name: "attachment-1.jpg",
@@ -1051,21 +1176,41 @@ export const Route = createFileRoute("/api/chat")({
             }
           }
         }
-        const hasAttachments = attachmentsList.length > 0;
 
-        // 1. IMAGE GENERATION / EDITING VS MULTIMODAL VISION
-        const isExplicitImageGen =
-          !isCodingTask &&
-          (body.imageMode || (!hasAttachments && wantsImageGen(userText)));
+        const hasCurrentAttachments = currentAttachments.length > 0;
+        const explicitRefersToPriorImage =
+          priorAttachments.length > 0 &&
+          /\b(this|that|above|previous|uploaded|last)\s+(?:image|picture|photo|pic)\b/i.test(userText);
 
+        // 1. IMAGE GENERATION / EDITING VS MULTIMODAL VISION VS INTERNET IMAGES
         const isExplicitImageEdit =
           !isCodingTask &&
-          !isExplicitImageGen &&
+          !internetImgReq &&
           (Boolean(body.isImageEdit) ||
             (Boolean(body.originalImageUrl) && wantsImageEdit(userText)) ||
-            (hasAttachments &&
-              (body.imageMode || wantsImageEdit(userText)) &&
-              /\b(edit|modify|alter|recolor|turn this into|turn into|style as|filter|make it anime|make it 3d)\b/i.test(userText)));
+            (hasCurrentAttachments &&
+              (body.imageMode ||
+                wantsImageEdit(userText) ||
+                /\b(edit|modify|alter|recolor|remove|replace|add|change|put|turn\s+this|turn\s+into|style\s+as|filter|upscale|enhance|make\s+it)\b/i.test(
+                  userText,
+                ))) ||
+            (explicitRefersToPriorImage && wantsImageEdit(userText)));
+
+        const isExplicitImageGen =
+          !isCodingTask &&
+          !internetImgReq &&
+          !isExplicitImageEdit &&
+          (Boolean(body.imageMode) || (!hasCurrentAttachments && wantsImageGen(userText, priorHistory)));
+
+        const attachmentsList: Attachment[] =
+          hasCurrentAttachments
+            ? currentAttachments
+            : isExplicitImageEdit && !body.originalImageUrl
+              ? priorAttachments
+              : explicitRefersToPriorImage && !isExplicitImageGen && !isCodingTask
+                ? priorAttachments
+                : [];
+        const hasAttachments = attachmentsList.length > 0;
 
         const isImageGen = isExplicitImageGen;
         const isImageEdit = isExplicitImageEdit;
@@ -1081,118 +1226,268 @@ export const Route = createFileRoute("/api/chat")({
         }
 
         if (isImageGen || isImageEdit) {
-          try {
-            const rawPrompt =
-              userText ||
-              (isImageEdit
-                ? "Enhance and refine this image with photorealistic detail"
-                : "A stunning creative artwork");
-            const cleanSubject =
-              rawPrompt
-                .replace(
-                  /\b(generate|create|draw|make|paint|illustrate|design|render|show me|give me|bring me|an|a|the|image|picture|photo|pic|of)\b/gi,
-                  "",
-                )
-                .trim() || rawPrompt;
+          const targetRatio = body.aspectRatio || "1:1";
+          const rawPrompt =
+            userText ||
+            (isImageEdit
+              ? "Enhance and refine this image with photorealistic detail"
+              : "A stunning creative artwork");
+          const cleanSubject =
+            rawPrompt
+              .replace(
+                /^(?:please\s+)?(?:can you\s+)?(?:generate|create|draw|make|paint|illustrate|design|render|show me|give me|bring me)\s+(?:(?:a|an|the)\s+)?(?:(?:high[- ]res(?:olution)?|realistic|ai)\s+)?(?:(?:image|picture|photo|pic|artwork|illustration|drawing)s?\s*(?:of\s+)?)?/i,
+                "",
+              )
+              .trim() || rawPrompt;
 
-            const targetRatio = body.aspectRatio || "1:1";
+          const includeTextAnswers = wantsTextAlongsideImage(userText);
 
-            if (hasAttachments) {
-              // EXACT 1-TO-1 MATCHING: How many images user has, that many images AI returns!
-              const targetCount = attachmentsList.length;
-              const editPromises = attachmentsList.map(async (att, idx) => {
-                const mime = att.mime || "image/jpeg";
+          // Generate companion text answers in parallel when user asks for answers + an image or asks multiple things
+          const companionTextPromise = includeTextAnswers
+            ? (async (): Promise<string> => {
+                const directMath = solveMathDirectly(userText);
+                const [webSummary, weatherInfo, financeInfo] = await Promise.all([
+                  fetchLiveWebGrounding(userText).catch(() => null),
+                  /\b(weather|temperature|forecast)\b/i.test(userText)
+                    ? fetchLiveWeather(userText).catch(() => null)
+                    : Promise.resolve(null),
+                  /\b(price|bitcoin|btc|eth|dollar|rupee|inr|usd|stock|gold)\b/i.test(userText)
+                    ? fetchLiveFinancials(userText).catch(() => null)
+                    : Promise.resolve(null),
+                ]);
+
+                const liveDataNote = [directMath, financeInfo, weatherInfo, webSummary]
+                  .filter(Boolean)
+                  .join("\n\n");
+
                 try {
-                  return await editImageWithGemini(
-                    att.dataUrl,
-                    mime,
+                  const enrichedUserPrompt = `${userText}${liveDataNote ? `\n\n[LIVE VERIFIED CONTEXT]:\n${liveDataNote}` : ""}\n\n(Note: My AI Image is already generating the visual image directly for the user alongside your reply. Answer all questions, explanations, lists, or tasks requested above clearly and thoroughly. Do NOT include any markdown image links ![...](...) or Google/external image URLs in your text.)`;
+
+                  const conversationContents = await buildSanitizedMultiturnContents(
+                    body.messages,
+                    enrichedUserPrompt,
+                    hasAttachments ? attachmentsList : undefined,
+                  );
+
+                  const geminiAi = await getGeminiClient();
+                  if (geminiAi && !isGeminiTextOnCooldown()) {
+                    for (const modelName of GEMINI_TEXT_MODELS) {
+                      if (isGeminiModelOnCooldown(modelName)) continue;
+                      try {
+                        const response = await withTimeout(
+                          geminiAi.models.generateContent({
+                            model: modelName,
+                            contents: conversationContents as any,
+                            config: {
+                              systemInstruction: body.memoryContext
+                                ? `${SYSTEM_INSTRUCTION}\n\n${body.memoryContext}`
+                                : SYSTEM_INSTRUCTION,
+                              ...(modelName === "gemini-4-hydrogen"
+                                ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+                                : {}),
+                            },
+                          }),
+                          24000,
+                          `Companion(${modelName})`,
+                        );
+                        const parsed = extractGeminiResponseText(response);
+                        if (parsed) {
+                          return parsed
+                            .replace(/!\[[^\]]*\]\(https?:\/\/[^)]+\)/gi, "")
+                            .trim();
+                        }
+                      } catch (err) {
+                        if (isGeminiQuotaOrRateLimitError(err)) {
+                          markGeminiModelQuotaHit(modelName, err);
+                          continue;
+                        }
+                      }
+                    }
+                  }
+
+                  if (hasExternalTextProviderConfigured()) {
+                    const { askModel } = await import("@/lib/ai-providers.server");
+                    const modelReply = await askModel("myai", SYSTEM_INSTRUCTION, enrichedUserPrompt, {
+                      allowTemplateFallback: false,
+                    });
+                    if (
+                      modelReply &&
+                      modelReply.trim() &&
+                      !/^Here is the comprehensive response for your query:/i.test(modelReply.trim())
+                    ) {
+                      return modelReply
+                        .trim()
+                        .replace(/!\[[^\]]*\]\(https?:\/\/[^)]+\)/gi, "")
+                        .trim();
+                    }
+                  }
+                } catch {
+                  // fallback below
+                }
+
+                if (liveDataNote) {
+                  return liveDataNote;
+                }
+                return `Here is the My AI Image generated for **"${cleanSubject}"** along with your response.`;
+              })()
+            : Promise.resolve("");
+
+          let imageCompanionText = "";
+          const imageGenerationPromise = (async () => {
+            try {
+              if (hasAttachments) {
+                const targetCount = attachmentsList.length;
+                const editPromises = attachmentsList.map(async (att) => {
+                  const mime = att.mime || "image/jpeg";
+                  try {
+                    return await editImageDetailed(
+                      att.dataUrl,
+                      mime,
+                      rawPrompt,
+                      {
+                        aspectRatio: targetRatio,
+                        imageModel: body.imageModel,
+                        imageSize: body.imageSize,
+                        style: body.imageStyle,
+                      },
+                    );
+                  } catch {
+                    return {
+                      imageUrl: generateEditorialSlideSvg(cleanSubject || rawPrompt, targetRatio, body.imageStyle),
+                      modelUsed: "editorial-svg",
+                      engineLabel: "Vector Studio",
+                    };
+                  }
+                });
+
+                const results = await Promise.all(editPromises);
+                for (let i = 0; i < targetCount; i++) {
+                  const r = results[i];
+                  assistantImagesList.push(
+                    r?.imageUrl || generateEditorialSlideSvg(cleanSubject || rawPrompt, targetRatio, body.imageStyle),
+                  );
+                  if (!usedImageEngine && r?.engineLabel) usedImageEngine = r.engineLabel;
+                  if (!usedImageModelId && r?.modelUsed) usedImageModelId = r.modelUsed;
+                  if (!imageCompanionText && r?.companionText) imageCompanionText = r.companionText;
+                }
+                assistantImage = assistantImagesList[0] || null;
+              } else if (isImageEdit && body.originalImageUrl) {
+                let resImgUrl = "";
+                try {
+                  const edited = await editImageDetailed(
+                    body.originalImageUrl,
+                    "image/jpeg",
                     rawPrompt,
-                    { aspectRatio: targetRatio },
+                    {
+                      aspectRatio: targetRatio,
+                      imageModel: body.imageModel,
+                      imageSize: body.imageSize,
+                      style: body.imageStyle,
+                    },
                   );
+                  resImgUrl = edited.imageUrl;
+                  usedImageEngine = edited.engineLabel;
+                  usedImageModelId = edited.modelUsed;
+                  if (edited.companionText) imageCompanionText = edited.companionText;
                 } catch {
-                  const fallbackSubject = encodeURIComponent(cleanSubject.slice(0, 50));
-                  return `https://image.pollinations.ai/prompt/${fallbackSubject}_${idx + 1}?width=1024&height=1024&nologo=true&seed=${Date.now() + idx * 13}`;
+                  resImgUrl = generateEditorialSlideSvg(cleanSubject || rawPrompt, targetRatio, body.imageStyle);
+                  usedImageEngine = "Vector Studio";
                 }
-              });
+                assistantImagesList.push(resImgUrl);
+                assistantImage = resImgUrl;
+              } else {
+                // Image generation without attachments: 1 by default; 2..6 when user explicitly asks for multiple
+                const imagePrompts = buildImagePromptsAndCount(userText, cleanSubject);
+                const genPromises = imagePrompts.map(async (imgPrompt, idx) => {
+                  try {
+                    return await generateImageDetailed(
+                      imgPrompt,
+                      {
+                        aspectRatio: targetRatio,
+                        speedOptimized: false,
+                        style: body.imageStyle,
+                        imageModel: body.imageModel,
+                        imageSize: body.imageSize,
+                      },
+                    );
+                  } catch {
+                    return {
+                      imageUrl: generateEditorialSlideSvg(`${cleanSubject} ${idx + 1}`, targetRatio, body.imageStyle),
+                      modelUsed: "editorial-svg",
+                      engineLabel: "Vector Studio",
+                    };
+                  }
+                });
 
-              const results = await Promise.all(editPromises);
+                const results = await Promise.allSettled(genPromises);
+                for (let i = 0; i < imagePrompts.length; i++) {
+                  const r = results[i];
+                  const val = r?.status === "fulfilled" && r.value
+                    ? r.value
+                    : {
+                        imageUrl: generateEditorialSlideSvg(`${cleanSubject} ${i + 1}`, targetRatio, body.imageStyle),
+                        modelUsed: "editorial-svg",
+                        engineLabel: "Vector Studio",
+                      };
+                  assistantImagesList.push(val.imageUrl);
+                  if (!usedImageEngine && val.engineLabel) usedImageEngine = val.engineLabel;
+                  if (!usedImageModelId && val.modelUsed) usedImageModelId = val.modelUsed;
+                  if (!imageCompanionText && "companionText" in val && val.companionText) {
+                    imageCompanionText = val.companionText;
+                  }
+                }
+                assistantImage = assistantImagesList[0] || null;
+              }
+            } catch {
+              const targetCount = hasAttachments ? attachmentsList.length : 1;
               for (let i = 0; i < targetCount; i++) {
-                if (results[i]) {
-                  assistantImagesList.push(results[i]);
-                } else {
-                  const fallbackSubject = encodeURIComponent(cleanSubject.slice(0, 50));
-                  assistantImagesList.push(
-                    `https://image.pollinations.ai/prompt/${fallbackSubject}_${i + 1}?width=1024&height=1024&nologo=true&seed=${Date.now() + i * 13}`,
-                  );
-                }
+                assistantImagesList.push(
+                  generateEditorialSlideSvg(userText || "Artwork", targetRatio, body.imageStyle),
+                );
               }
               assistantImage = assistantImagesList[0] || null;
-            } else if (isImageEdit && body.originalImageUrl) {
-              const resImg = await editImageWithGemini(
-                body.originalImageUrl,
-                "image/jpeg",
-                rawPrompt,
-                { aspectRatio: targetRatio },
-              );
-              assistantImagesList.push(resImg);
-              assistantImage = resImg;
-            } else {
-              // Image generation without attachments: check how many images user asked for
-              let requestedCount = 1;
-              const countMatch =
-                userText.match(/\b([1-6]|one|two|three|four|five|six)\s*(?:images?|pictures?|photos?|pics?|variations?|artworks?|wallpapers?)\b/i) ||
-                userText.match(/\b(?:generate|create|draw|make|show|render)\s+([1-6]|one|two|three|four|five|six)\b/i);
-              if (countMatch) {
-                const word = countMatch[1].toLowerCase();
-                const numMap: Record<string, number> = {
-                  one: 1, "1": 1,
-                  two: 2, "2": 2,
-                  three: 3, "3": 3,
-                  four: 4, "4": 4,
-                  five: 5, "5": 5,
-                  six: 6, "6": 6,
-                };
-                requestedCount = numMap[word] || Math.min(6, Math.max(1, parseInt(word) || 1));
-              }
-
-              const genPromises = Array.from({ length: requestedCount }).map(async (_, idx) => {
-                try {
-                  return await generateImage(`${cleanSubject}${requestedCount > 1 ? ` variation ${idx + 1}` : ""}`, {
-                    aspectRatio: targetRatio,
-                    speedOptimized: true,
-                    style: body.imageStyle,
-                  });
-                } catch {
-                  const fallbackSubject = encodeURIComponent(cleanSubject.slice(0, 50));
-                  return `https://image.pollinations.ai/prompt/${fallbackSubject}_${idx + 1}?width=1024&height=1024&nologo=true&seed=${Date.now() + idx * 17}`;
-                }
-              });
-
-              const results = await Promise.all(genPromises);
-              for (let i = 0; i < requestedCount; i++) {
-                if (results[i]) {
-                  assistantImagesList.push(results[i]);
-                } else {
-                  const fallbackSubject = encodeURIComponent(cleanSubject.slice(0, 50));
-                  assistantImagesList.push(
-                    `https://image.pollinations.ai/prompt/${fallbackSubject}_${i + 1}?width=1024&height=1024&nologo=true&seed=${Date.now() + i * 17}`,
-                  );
-                }
-              }
-              assistantImage = assistantImagesList[0] || null;
+              usedImageEngine = usedImageEngine || "Vector Studio";
             }
+          })();
 
-            assistantText = "";
-          } catch {
-            const targetCount = hasAttachments ? attachmentsList.length : 1;
-            const fallbackSubject = encodeURIComponent((userText || "artwork").slice(0, 50));
-            for (let i = 0; i < targetCount; i++) {
-              const fbImg = `https://image.pollinations.ai/prompt/${fallbackSubject}_${i + 1}?width=1024&height=1024&nologo=true&seed=${Date.now() + i * 19}`;
-              assistantImagesList.push(fbImg);
-            }
-            assistantImage = assistantImagesList[0] || null;
-            assistantText = "";
-          }
+          const [companionText] = await Promise.all([
+            companionTextPromise,
+            imageGenerationPromise,
+          ]);
+          assistantText = companionText || imageCompanionText || "";
+        } else if (rawWantsUrl && !hasAttachments) {
+          const cleanTopic = userText
+            .replace(/^(?:please\s+)?(?:can you\s+)?(?:create|build|make|generate|launch|publish|host)\s+(?:me\s+)?(?:a|an|my)?\s*(?:live\s+)?(?:website|web\s*site|web\s*page|landing\s*page|web\s*app|site|url|link)\s*(?:for|about|on|of)?\s*/i, "")
+            .trim() || "My AI Web App";
+          const siteTitle = cleanTopic
+            .split(/\s+/)
+            .slice(0, 5)
+            .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+            .join(" ");
+          const html = generateDomainPreviewHtml({
+            appName: siteTitle,
+            description: `Interactive web application created from My AI Pro Chatbot for: ${cleanTopic}`,
+            idea: userText,
+            stack: "Responsive HTML5 + Tailwind CSS + Interactive JS",
+            moduleCount: 3,
+            model: body.model || "myai",
+          });
+          const slugCandidate = `${siteTitle}-${Date.now().toString(36).slice(-4)}`;
+          const published = publishHtmlToRegistry({
+            slug: slugCandidate,
+            name: siteTitle,
+            description: `Created via My AI Pro Chatbot: ${cleanTopic}`,
+            preview_html: html,
+          });
+          const origin = new URL(request.url).origin;
+          publishedUrl = `/p/${published.slug}`;
+          publishedSiteName = published.name;
+          assistantText = [
+            `I have built and published a live responsive website for **${published.name}**.`,
+            "",
+            `• **Live URL**: ${origin}${publishedUrl}`,
+            `• **Interactive Preview**: Click **Open Live Website** below to launch it immediately, or open it in the No-Code Builder to customize every component.`,
+          ].join("\n");
         } else {
           // 2. CHECK FOR CAPABILITY DEMONSTRATION (YouTube + Google Images integration)
           if (!isCodingTask && detectCapabilityDemonstration(userText)) {
@@ -1242,13 +1537,8 @@ export const Route = createFileRoute("/api/chat")({
 
             assistantImage = imgList[0]?.url || null;
           } else {
-            // 2.0 CHECK FOR WORKING PLUGINS (@GitHub, @Canva, @Gmail, @Stripe, @Notion, etc.)
-            const pluginResult = executePlugin(userText);
-            if (pluginResult && pluginResult.handled && pluginResult.responseMarkdown) {
-              assistantText = pluginResult.responseMarkdown;
-            } else {
-              // 2.1 CHECK FOR GOOGLE IMAGES REQUEST
-            const gImgReq = !isCodingTask ? isGoogleImageRequest(userText) : null;
+              // 2.1 CHECK FOR REAL INTERNET / GOOGLE IMAGES REQUEST
+            const gImgReq = !isCodingTask ? (internetImgReq || isGoogleImageRequest(userText, priorHistory)) : null;
             if (gImgReq) {
               const [images, summary] = await Promise.all([
                 fetchGoogleWebImages(gImgReq.topic, 4),
@@ -1257,23 +1547,21 @@ export const Route = createFileRoute("/api/chat")({
 
               const topicName = gImgReq.topic;
               if (images && images.length > 0) {
-                assistantImage = images[0].url;
-                images.forEach((img) => assistantImagesList.push(img.url));
-                const imgMarkdown = images
-                  .map((img) => `![${img.title || topicName}](${img.url})`)
-                  .join("\n\n");
+                const proxiedUrls = images.map((img) => `/api/image-proxy?url=${encodeURIComponent(img.url)}`);
+                assistantImage = proxiedUrls[0];
+                proxiedUrls.forEach((u) => assistantImagesList.push(u));
+                usedImageEngine = images[0]?.source ? `Internet · ${images[0].source}` : "Internet Web Search";
+                usedImageModelId = "internet-web";
                 const summaryPart = summary ? `\n\n${summary}` : "";
 
                 assistantText = [
-                  `Here are real images of **${topicName}** from Google:`,
-                  "",
-                  imgMarkdown,
+                  `Here are real images of **${topicName}** from the internet:`,
                   summaryPart,
                 ]
                   .filter(Boolean)
-                  .join("\n");
+                  .join("\n\n");
               } else {
-                assistantText = `Here is information on **${topicName}**:\n\n${summary || "High-quality results from Google search."}`;
+                assistantText = `Here is information on **${topicName}** from the internet:\n\n${summary || "I could not reach external image hosts for that query right now — please try refining your search terms."}`;
               }
             } else {
               // 2.2 CHECK FOR DEVICE CONTROL / APP LAUNCH REQUEST
@@ -1326,8 +1614,6 @@ export const Route = createFileRoute("/api/chat")({
                 } else {
                   assistantText = "The CEO of My AI is **Bhavyash**.";
                 }
-              } else if (!isCodingTask && detectPoliticalLeaderQuery(userText, body.messages)) {
-                assistantText = detectPoliticalLeaderQuery(userText, body.messages)!;
               } else {
                 // 5. CHECK FOR DIRECT MATH
                 const directMath = !isCodingTask ? solveMathDirectly(userText) : null;
@@ -1344,6 +1630,15 @@ export const Route = createFileRoute("/api/chat")({
                           ? "\n[ACTIVE TASK: SOLVE / DEBUG CODE] Diagnose the bug, error, or coding problem, explain the root cause or algorithm, and provide the complete working code solution."
                           : "\n[ACTIVE TASK: WRITE CODE] Write complete, clean, well-structured, runnable code in a fenced markdown block with a clear explanation of how to use it.";
 
+                  const codeIntentFull = classifyCodingIntent(userText, body.messages);
+                  const priorCodeState = extractCodebaseStateFromHistory(body.messages);
+                  const statefulCodingSystem = buildCodingSystemPrompt({
+                    mode: codeReq.mode,
+                    isGame: codeIntentFull.isGame,
+                    priorCodeState,
+                    memoryContext: body.memoryContext,
+                  });
+
                   const attachmentCodeNote = hasAttachments
                     ? `\n[CODE / ERROR SCREENSHOT ATTACHED]: Carefully read and transcribe any code, terminal output, or error stack trace in the attached image(s) and fulfill the user's request.`
                     : "";
@@ -1356,81 +1651,148 @@ export const Route = createFileRoute("/api/chat")({
                   );
 
                   if (body.aiSettings?.customApiKey && body.aiSettings.provider && body.aiSettings.provider !== "default") {
+                    const customCodeMsgs = (body.messages || []).slice(-10).map((m, idx, arr) => ({
+                      role: m.role,
+                      content: idx === arr.length - 1 ? codingPrompt : m.content,
+                    }));
                     assistantText = (await callCustomAIProvider({
                       provider: body.aiSettings.provider,
                       apiKey: body.aiSettings.customApiKey,
-                      system: `${CODING_SYSTEM_INSTRUCTION}\n${modeDirective}`,
-                      messages: [{ role: "user", content: codingPrompt }],
+                      system: `${statefulCodingSystem}\n${modeDirective}`,
+                      messages: customCodeMsgs.length > 0 ? customCodeMsgs : [{ role: "user", content: codingPrompt }],
                     })) || "";
                   }
 
-                  if (!assistantText && !body.aiSettings?.disableGemini) {
-                    const codingModels = [
-                      "gemini-3.5-flash-lite",
-                      "gemini-3.5-flash",
-                      "gemini-flash-lite-latest",
-                      "gemini-flash-latest",
-                      "gemini-3.7-flash",
-                      "gemini-3.8-flash",
-                    ];
+                  if (body.isRetry) {
+                    clearGeminiTextCooldown();
+                  }
+                  const geminiAiCode = !assistantText && !body.aiSettings?.disableGemini ? await getGeminiClient() : null;
+                  if (geminiAiCode && !isGeminiTextOnCooldown()) {
+                    for (const modelName of GEMINI_TEXT_MODELS) {
+                      if (isGeminiModelOnCooldown(modelName)) {
+                        geminiQuotaHit = true;
+                        continue;
+                      }
+                      for (let attempt = 0; attempt < 2; attempt++) {
+                        try {
+                          const response = await withTimeout(
+                            geminiAiCode.models.generateContent({
+                              model: modelName,
+                              contents: codingConversation as any,
+                              config: {
+                                systemInstruction: `${statefulCodingSystem}\n${modeDirective}`,
+                                ...(modelName.startsWith("gemini-4")
+                                  ? {
+                                      thinkingConfig: {
+                                        thinkingLevel: ThinkingLevel.LOW,
+                                      },
+                                    }
+                                  : {}),
+                              },
+                            }),
+                            42000,
+                            `CodeChat(${modelName})`,
+                          );
 
-                    for (const modelName of codingModels) {
-                      try {
-                        const response = await ai.models.generateContent({
-                          model: modelName,
-                          contents: codingConversation as any,
-                          config: {
-                            systemInstruction: body.memoryContext
-                              ? `${CODING_SYSTEM_INSTRUCTION}\n${modeDirective}\n\n${body.memoryContext}`
-                              : `${CODING_SYSTEM_INSTRUCTION}\n${modeDirective}`,
-                          },
-                        });
-
-                        if (response.text && response.text.trim()) {
-                          assistantText = response.text.trim();
+                          const parsedCode = extractGeminiResponseText(response);
+                          if (parsedCode) {
+                            assistantText = parsedCode;
+                            break;
+                          }
+                          break;
+                        } catch (err) {
+                          lastGeminiError = err;
+                          if (isGeminiQuotaOrRateLimitError(err)) {
+                            geminiQuotaHit = true;
+                            markGeminiModelQuotaHit(modelName, err);
+                            break;
+                          }
+                          if (attempt === 0 && isGeminiTransientError(err)) {
+                            await new Promise((r) => setTimeout(r, 700 + Math.random() * 400));
+                            continue;
+                          }
                           break;
                         }
-                      } catch {
-                        // Try next model
                       }
+                      if (assistantText) break;
                     }
+                  } else if (!assistantText && !body.aiSettings?.disableGemini && isGeminiTextOnCooldown()) {
+                    geminiQuotaHit = true;
                   }
 
-                  if (!assistantText) {
+                  if (!assistantText && hasExternalTextProviderConfigured()) {
                     try {
                       const { askModel } = await import("@/lib/ai-providers.server");
                       assistantText = await askModel(
                         "myai",
-                        `${CODING_SYSTEM_INSTRUCTION}\n${modeDirective}`,
+                        `${statefulCodingSystem}\n${modeDirective}`,
                         codingPrompt,
+                        { allowTemplateFallback: false },
                       );
                     } catch {
                       // ignore
                     }
                   }
+
+                  if (assistantText && priorCodeState.hasExistingCode) {
+                    const patched = applyIncrementalPatches(
+                      priorCodeState.latestCode,
+                      priorCodeState.language,
+                      assistantText,
+                    );
+                    if (patched.usedPatches) {
+                      assistantText = patched.mergedResponse;
+                    }
+                  }
+
+                  if (!assistantText) {
+                    const isQuota = geminiQuotaHit || isGeminiTextOnCooldown();
+                    return new Response(
+                      JSON.stringify({
+                        error: isQuota
+                          ? formatGeminiQuotaErrorMessage(lastGeminiError)
+                          : "Unable to generate code response right now. Please try again.",
+                      }),
+                      { status: isQuota ? 429 : 503, headers: { "content-type": "application/json" } },
+                    );
+                  }
                 } else {
                   // 6. ULTRA-FAST REAL-TIME GROUNDING with Google Search, Wikipedia & live APIs
-                  const wantsPics =
-                    !hasAttachments &&
-                    (/\b(photo|image|picture|pic|wallpaper)\b/i.test(userText) ||
-                      /\b(show me|bring|look like|what does .+ look like)\b/i.test(userText) ||
-                      /\b(photos|images|pictures|pics)\s+(of|from|about)\b/i.test(userText));
                   const electionData = !hasAttachments ? detectElectionQuery(userText) : null;
                   const isFinancialQuery = !hasAttachments && /\b(stock|crypto|bitcoin|btc|eth|sol|price|rate|rupee|inr|dollar|usd|market|valuation|net worth|gold|silver|currency|exchange)\b/i.test(userText);
                   const isSportsQuery = !hasAttachments && /\b(score|match|cricket|ipl|football|soccer|nba|nfl|tennis|who won)\b/i.test(userText);
                   const isWeatherQuery = !hasAttachments && /\b(weather|temperature|forecast|rain|climate)\b/i.test(userText);
-                  
-                  // Run live web search for ANY informational or real-world question unless it's just a 1-word greeting
-                  const isCasualGreeting = /^(hi|hello|hey|yo|greetings|thanks|thank you|ok|okay|bye)$/i.test(userText.trim());
-                  const isSearchNeeded = !hasAttachments && userText.trim().length > 2 && !isCasualGreeting;
 
-                  // Parallel non-blocking lookups with timeouts
-                  const [liveSports, liveFinancials, liveWeather, liveWiki, webImages] = await Promise.all([
-                    isSportsQuery ? fetchLiveSportsScores(userText) : Promise.resolve(null),
-                    isFinancialQuery ? fetchLiveFinancials(userText) : Promise.resolve(null),
-                    isWeatherQuery ? fetchLiveWeather(userText) : Promise.resolve(null),
-                    isSearchNeeded ? fetchLiveWebGrounding(userText) : Promise.resolve(null),
-                    wantsPics ? fetchGoogleWebImages(userText) : Promise.resolve([]),
+                  // Run live web grounding only when the query asks for factual/real-world/current lookup (with hard 2.6s timeout)
+                  const isCasualOrCreative =
+                    /^(hi|hello|hey|yo|greetings|thanks|thank you|ok|okay|bye|good morning|good afternoon|good evening|good night|how are you)[!.,?\s]*$/i.test(
+                      userText.trim(),
+                    ) ||
+                    /^(?:write|compose|tell|create)\s+(?:me\s+)?(?:a|an)?\s*(?:poem|story|joke|riddle|song lyrics|email|letter)\b/i.test(
+                      userText.trim(),
+                    );
+                  const isIdentityOrSelfQuery =
+                    /^(?:who|what)\s+(?:are\s+you|is\s+your\s+name|created\s+you|made\s+you|built\s+you|model\s+(?:are\s+you|is\s+this))\b|\b(tell\s+me\s+about\s+yourself|introduce\s+yourself)\b/i.test(
+                      userText.trim(),
+                    );
+                  const needsFactualGrounding =
+                    !isIdentityOrSelfQuery &&
+                    (shouldUseGeminiGoogleSearch(userText) ||
+                      /\b(who\s+is|current\s+(?:president|prime\s+minister|chief\s+minister|ceo|governor)|latest\s+news|today'?s|2024|2025|2026|weather|stock\s+price|crypto\s+price|exchange\s+rate|live\s+score|match\s+score|election\s+results)\b/i.test(
+                        userText,
+                      ));
+                  const isSearchNeeded =
+                    !hasAttachments &&
+                    userText.trim().length > 3 &&
+                    !isCasualOrCreative &&
+                    needsFactualGrounding;
+
+                  // Parallel non-blocking lookups with timeouts comfortably above internal 1800ms fetches
+                  const [liveSports, liveFinancials, liveWeather, liveWiki] = await Promise.all([
+                    isSportsQuery ? withTimeout(fetchLiveSportsScores(userText), 3000, "Sports").catch(() => null) : Promise.resolve(null),
+                    isFinancialQuery ? withTimeout(fetchLiveFinancials(userText), 3000, "Financials").catch(() => null) : Promise.resolve(null),
+                    isWeatherQuery ? withTimeout(fetchLiveWeather(userText), 3000, "Weather").catch(() => null) : Promise.resolve(null),
+                    isSearchNeeded ? withTimeout(fetchLiveWebGrounding(userText), 3000, "LiveSearch").catch(() => null) : Promise.resolve(null),
                   ]);
 
                   let liveContext = "";
@@ -1449,18 +1811,6 @@ export const Route = createFileRoute("/api/chat")({
                   if (liveFinancials) {
                     liveContext += `\n[LIVE FINANCIAL MARKET & CURRENCY EXCHANGE DATA]:\n${liveFinancials}\n`;
                   }
-                  if (webImages && webImages.length > 0) {
-                    const firstUrl = typeof webImages[0] === "string" ? webImages[0] : webImages[0].url;
-                    if (!assistantImage) {
-                      assistantImage = firstUrl;
-                    }
-                    const imgLines = webImages.map((u: any) => {
-                      const url = typeof u === "string" ? u : u.url;
-                      const title = typeof u === "string" ? "Google Image" : u.title || "Google Image";
-                      return `![${title}](${url})`;
-                    });
-                    liveContext += `\n[RELEVANT GOOGLE / WEB IMAGES TO EMBED]:\n${imgLines.join("\n")}\n(Please embed these relevant images directly in markdown into your final answer!)\n`;
-                  }
                   if (hasAttachments) {
                     const hasVideo = attachmentsList.some((a) => a.mime?.startsWith("video/"));
                     if (hasVideo) {
@@ -1470,10 +1820,7 @@ export const Route = createFileRoute("/api/chat")({
                     }
                   }
 
-                  // Check if the user is asking for A4 Paper, Handwriting, Worksheet, PDF, or Spreadsheet
-                  const wantsA4Paper = /\b(a4|a4\s*paper|a4\s*size|lined\s*paper|ruled\s*paper|legal\s*pad|grid\s*paper|paper\s*sheet|notebook\s*paper|paper\s*text)\b/i.test(userText);
-                  const wantsHandwriting = /\b(handwrit(?:ing|ten)|make.*handwrit|image.*handwrit|convert.*handwrit|write.*in\s*handwriting|extract.*handwrit|penmanship)\b/i.test(userText);
-                  const wantsWorksheet = /\b(worksheet|study sheet|quiz|exam|practice problems|test paper|question paper|drill sheet|math sheet)\b/i.test(userText);
+                  // Check if the user is asking for PDF, Presentations, Spreadsheets, TV Install, or Video Text
                   const wantsPdfDoc = /\b(pdf|document|report|invoice|resume|letter|contract|proposal|certificate|syllabus|guide)\b/i.test(userText);
                   const wantsSpreadsheet = /\b(spreadsheet|excel|xlsx|xls|csv|sheet|table|schedule|budget|ledger|tracker|roster|inventory)\b/i.test(userText);
                   const wantsPresentation = /\b(presentation|slides|slide deck|powerpoint|ppt|pitch deck)\b/i.test(userText);
@@ -1486,17 +1833,6 @@ export const Route = createFileRoute("/api/chat")({
                   if (wantsVideoText) {
                     liveContext += `\n[VIDEO TEXT STUDIO & EDITING INSTRUCTION]: The user is asking to add text, subtitles, or titles to their video. Confirm that the Video Text Studio is active. Provide creative title/caption recommendations with timestamp suggestions.\n`;
                   }
-                  if (wantsA4Paper || wantsHandwriting || wantsWorksheet) {
-                    liveContext += `\n[IN-CHAT A4 PAPER, WORKSHEET & HANDWRITING ENGINE INSTRUCTION]: The user is asking to make an A4 size paper, an interactive worksheet, or convert an image into handwriting. You MUST provide a complete, beautifully structured response with:
-# [Title of the A4 Paper / Worksheet]
-**Paper Style**: ${wantsA4Paper && /grid/i.test(userText) ? "Grid" : wantsA4Paper && /legal/i.test(userText) ? "Legal" : "Ruled"}
-**Subject**: [Subject or Topic]
-Name: ____________________   Date: ____________________ ${wantsWorksheet ? "  Score: ___/100" : ""}
-
-${wantsHandwriting ? "Provide the natural handwritten notes, letter, or extracted text clearly inscribed. If an image was provided, read and transcribe the handwriting cleanly." : ""}
-${wantsWorksheet ? "Include Section headings (e.g. ### Section A: Multiple Choice), numbered questions (1., 2., 3., etc.) with options (A, B, C, D) or fill-in-the-blanks, followed by **Answer Key** with explanations at the end." : ""}
-Our interface will automatically render your text on a realistic interactive printable A4 paper sheet with ruled lines, margin holes, and authentic handwriting fonts!\n`;
-                  }
                   if (wantsPresentation) {
                     liveContext += `\n[PRESENTATION / SLIDE DECK INSTRUCTION]: The user is requesting a presentation or slide deck. Present 4 to 6 clearly structured slides with: '### Slide [N]: [Slide Title]', followed by 3-4 bullet points and 'Notes: [Speaker notes]'. Our interface will render an interactive Slide Deck with a 'Continue to Edit' button allowing the user to open and edit the slides!\n`;
                   }
@@ -1507,8 +1843,13 @@ Our interface will automatically render your text on a realistic interactive pri
                     liveContext += `\n[SPREADSHEET / EXCEL / CSV GENERATION & EDITING INSTRUCTION]: The user is requesting to generate or edit a spreadsheet, Excel sheet, or table. You MUST include a complete, well-structured Markdown Table (| Column 1 | Column 2 | ...) with realistic, thorough rows and columns fulfilling their request. If they provided existing spreadsheet/CSV rows or asked to edit columns/cells, apply their exact edits to the table. Do NOT say you cannot create spreadsheets or Excel files — our interface automatically renders your Markdown table inside an interactive Spreadsheet Editor with 1-click CSV, Excel (.xls), and PDF export!\n`;
                   }
 
+                  const currentDateLabel = new Date().toLocaleDateString("en-US", {
+                    month: "long",
+                    day: "numeric",
+                    year: "numeric",
+                  });
                   const promptWithLiveContext = liveContext
-                    ? `${userText}\n\n[REAL-TIME LIVE GOOGLE SEARCH RESULTS & CURRENT REAL-WORLD FACTS (OCTOBER 2026)]:\n${liveContext}\n\n(IMPORTANT INSTRUCTION: Use the above real-time Google search and live market results to answer the user's question accurately with 100% up-to-date facts, current exchange rates, and current leaders. Convert and synthesize this into your own natural, concise, direct answer as My AI.)`
+                    ? `${userText}\n\n[REAL-TIME LIVE GOOGLE SEARCH RESULTS & CURRENT REAL-WORLD FACTS (As of ${currentDateLabel})]:\n${liveContext}\n\n(IMPORTANT INSTRUCTION: Use the above real-time Google search and live market results to answer the user's question accurately with 100% up-to-date facts, current exchange rates, and current leaders. Convert and synthesize this into your own natural, concise, direct answer as My AI.)`
                     : userText;
 
                   // Build sanitized, strictly alternating multiturn contents
@@ -1519,57 +1860,161 @@ Our interface will automatically render your text on a realistic interactive pri
                   );
 
                   if (body.aiSettings?.customApiKey && body.aiSettings.provider && body.aiSettings.provider !== "default") {
+                    const customMsgs = (body.messages || []).map((m, idx, arr) => ({
+                      role: m.role,
+                      content: idx === arr.length - 1 ? promptWithLiveContext : m.content,
+                    }));
                     assistantText = (await callCustomAIProvider({
                       provider: body.aiSettings.provider,
                       apiKey: body.aiSettings.customApiKey,
                       system: SYSTEM_INSTRUCTION,
-                      messages: (body.messages || []).map((m) => ({ role: m.role, content: m.content })),
+                      messages: customMsgs.length > 0 ? customMsgs : [{ role: "user", content: promptWithLiveContext }],
                     })) || "";
                   }
 
-                  if (!assistantText && !body.aiSettings?.disableGemini) {
-                    const candidateModels = [
-                      "gemini-3.5-flash-lite",
-                      "gemini-3.5-flash",
-                      "gemini-flash-lite-latest",
-                      "gemini-flash-latest",
-                      "gemini-3.7-flash",
-                      "gemini-3.8-flash",
-                    ];
+                  if (body.isRetry) {
+                    clearGeminiTextCooldown();
+                  }
+                  const geminiAiChat = !assistantText && !body.aiSettings?.disableGemini ? await getGeminiClient() : null;
+                  if (geminiAiChat && !isGeminiTextOnCooldown()) {
+                    const useGoogleSearch =
+                      !hasAttachments &&
+                      !liveContext &&
+                      shouldUseGeminiGoogleSearch(userText) &&
+                      !isGeminiSearchOnCooldown();
 
-                    for (const modelName of candidateModels) {
-                      try {
-                        const response = await ai.models.generateContent({
-                          model: modelName,
-                          contents: conversationContents as any,
-                          config: {
-                            systemInstruction: body.memoryContext
-                              ? `${SYSTEM_INSTRUCTION}\n\n${body.memoryContext}`
-                              : SYSTEM_INSTRUCTION,
-                          },
-                        });
+                    for (const modelName of GEMINI_TEXT_MODELS) {
+                      if (isGeminiModelOnCooldown(modelName)) {
+                        geminiQuotaHit = true;
+                        continue;
+                      }
+                      const sysInst = body.memoryContext
+                        ? `${SYSTEM_INSTRUCTION}\n\n${body.memoryContext}`
+                        : SYSTEM_INSTRUCTION;
+                      const trySearchTool = useGoogleSearch && !isGeminiSearchOnCooldown();
 
-                        if (response.text) {
-                          assistantText = response.text.trim();
+                      for (let attempt = 0; attempt < 2; attempt++) {
+                        try {
+                          const response = await withTimeout(
+                            geminiAiChat.models.generateContent({
+                              model: modelName,
+                              contents: conversationContents as any,
+                              config: {
+                                systemInstruction: sysInst,
+                                ...(trySearchTool ? { tools: [{ googleSearch: {} }] } : {}),
+                                ...(modelName.startsWith("gemini-4")
+                                  ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+                                  : {}),
+                              },
+                            }),
+                            28000,
+                            `Chat(${modelName})`,
+                          );
+
+                          const parsed = extractGeminiResponseText(response);
+                          if (parsed) {
+                            assistantText = parsed;
+                            break;
+                          }
+                          break;
+                        } catch (err: any) {
+                          lastGeminiError = err;
+                          if (isGeminiQuotaOrRateLimitError(err)) {
+                            geminiQuotaHit = true;
+                            if (trySearchTool) {
+                              markGeminiSearchQuotaHit(err);
+                              // Fall back to plain generateContent once on this model using injected live web context
+                              try {
+                                const retryRes = await withTimeout(
+                                  geminiAiChat.models.generateContent({
+                                    model: modelName,
+                                    contents: conversationContents as any,
+                                    config: {
+                                      systemInstruction: sysInst,
+                                      ...(modelName.startsWith("gemini-4")
+                                        ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+                                        : {}),
+                                    },
+                                  }),
+                                  26000,
+                                  `ChatRetry(${modelName})`,
+                                );
+                                const retryParsed = extractGeminiResponseText(retryRes);
+                                if (retryParsed) {
+                                  assistantText = retryParsed;
+                                  break;
+                                }
+                              } catch (retryErr: any) {
+                                lastGeminiError = retryErr;
+                                if (isGeminiQuotaOrRateLimitError(retryErr)) {
+                                  markGeminiModelQuotaHit(modelName, retryErr);
+                                  break;
+                                }
+                              }
+                            } else {
+                              markGeminiModelQuotaHit(modelName, err);
+                              break;
+                            }
+                          } else if (trySearchTool || hasAttachments) {
+                            // Fallback once without search tool and/or stripped inline media if an attachment caused 400
+                            const fallbackContents = hasAttachments
+                              ? buildTextOnlyContents(conversationContents)
+                              : conversationContents;
+                            try {
+                              const retryRes = await withTimeout(
+                                geminiAiChat.models.generateContent({
+                                  model: modelName,
+                                  contents: fallbackContents as any,
+                                  config: {
+                                    systemInstruction: sysInst,
+                                    ...(modelName.startsWith("gemini-4")
+                                      ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+                                      : {}),
+                                  },
+                                }),
+                                26000,
+                                `ChatFallback(${modelName})`,
+                              );
+                              const retryParsed = extractGeminiResponseText(retryRes);
+                              if (retryParsed) {
+                                assistantText = retryParsed;
+                                break;
+                              }
+                            } catch (retryErr: any) {
+                              lastGeminiError = retryErr;
+                              if (isGeminiQuotaOrRateLimitError(retryErr)) {
+                                geminiQuotaHit = true;
+                                markGeminiModelQuotaHit(modelName, retryErr);
+                                break;
+                              }
+                            }
+                          } else if (attempt === 0 && isGeminiTransientError(err)) {
+                            await new Promise((r) => setTimeout(r, 600 + Math.random() * 400));
+                            continue;
+                          }
                           break;
                         }
-                      } catch (err: any) {
-                        console.error("CandidateModel error:", modelName, err?.message || err);
                       }
+                      if (assistantText) break;
                     }
+                  } else if (!assistantText && !body.aiSettings?.disableGemini && isGeminiTextOnCooldown()) {
+                    geminiQuotaHit = true;
                   }
 
-                  // Robust LLM fallback via multi-provider pool
-                  if (!assistantText) {
+                  // Robust LLM fallback via external non-Gemini providers when configured
+                  if (!assistantText && hasExternalTextProviderConfigured()) {
                     try {
                       const { askModel } = await import("@/lib/ai-providers.server");
-                      assistantText = await askModel("myai", SYSTEM_INSTRUCTION, promptWithLiveContext);
+                      assistantText = await askModel("myai", SYSTEM_INSTRUCTION, promptWithLiveContext, {
+                        allowTemplateFallback: false,
+                      });
                     } catch {
                       // ignore
                     }
                   }
 
-                  // Direct synthesis fallback if needed
+                  // Direct live-API fallback ONLY when real external API data answered the query;
+                  // never invent placeholder text when upstream models failed with 429/error.
                   if (!assistantText) {
                     if (liveSports) {
                       assistantText = liveSports;
@@ -1577,17 +2022,26 @@ Our interface will automatically render your text on a realistic interactive pri
                       assistantText = liveWeather;
                     } else if (liveFinancials) {
                       assistantText = `Here is the current live value:\n\n${liveFinancials}`;
-                    } else if (liveWiki) {
+                    } else if (electionData) {
+                      assistantText = electionData;
+                    } else if (liveWiki && /\b(who|what|when|where|news|president|chief minister|prime minister|cm|pm|governor|capital|population|election|won|latest|current)\b/i.test(userText)) {
                       assistantText = liveWiki;
                     } else {
-                      assistantText = `Here is the up-to-date information for **${userText}**. Let me know if you need more details!`;
+                      const isQuota = geminiQuotaHit || isGeminiTextOnCooldown();
+                      return new Response(
+                        JSON.stringify({
+                          error: isQuota
+                            ? formatGeminiQuotaErrorMessage(lastGeminiError)
+                            : "AI service is temporarily unavailable. Please try again in a moment.",
+                        }),
+                        { status: isQuota ? 429 : 503, headers: { "content-type": "application/json" } },
+                      );
                     }
                   }
                 }
               }
             }
           }
-        }
       }
     }
     }
@@ -1597,6 +2051,11 @@ Our interface will automatically render your text on a realistic interactive pri
           assistantText = assistantText
             .replace(/\b(?:google\s+gemini|gemini[- ]3\.[0-9][- ]flash(?:[- ]lite)?(?:[- ]image)?|gemini[- ]flash(?:[- ]latest)?|gemini[- ]pro|gemini)\b/gi, "My AI")
             .replace(/\b(?:as an ai developed by google|as an ai trained by google|trained by google|developed by google|as gemini|i am gemini)\b/gi, "I am My AI");
+          if (isImageGen || isImageEdit) {
+            assistantText = assistantText
+              .replace(/!\[[^\]]*\]\((?:https?:\/\/|data:)[^)]+\)/gi, "")
+              .trim();
+          }
         }
 
         const msgId = `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -1615,6 +2074,16 @@ Our interface will automatically render your text on a realistic interactive pri
             image_url: assistantImage || null,
             imageUrl: assistantImage || null,
             images: finalImages,
+            imageEngine:
+              isImageGen || isImageEdit || usedImageModelId === "internet-web"
+                ? (usedImageEngine || "My AI Imagine")
+                : undefined,
+            imageModelId:
+              isImageGen || isImageEdit || usedImageModelId === "internet-web"
+                ? usedImageModelId
+                : undefined,
+            publishedUrl,
+            publishedSiteName,
             created_at: createdAt,
             message: {
               id: msgId,
@@ -1623,11 +2092,30 @@ Our interface will automatically render your text on a realistic interactive pri
               image_url: assistantImage || null,
               imageUrl: assistantImage || null,
               images: finalImages,
+              imageEngine:
+                isImageGen || isImageEdit || usedImageModelId === "internet-web"
+                  ? (usedImageEngine || "My AI Imagine")
+                  : undefined,
+              imageModelId:
+                isImageGen || isImageEdit || usedImageModelId === "internet-web"
+                  ? usedImageModelId
+                  : undefined,
+              publishedUrl,
+              publishedSiteName,
               created_at: createdAt,
             },
           }),
           { status: 200, headers: { "content-type": "application/json" } },
         );
+        } catch (err: any) {
+          console.error("[/api/chat] Unexpected handler error:", err);
+          return new Response(
+            JSON.stringify({
+              error: err?.message || "Unexpected error processing chat request. Please try again.",
+            }),
+            { status: 500, headers: { "content-type": "application/json" } },
+          );
+        }
       },
     },
   },

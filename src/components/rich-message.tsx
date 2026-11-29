@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from "react";
+import { createPortal } from "react-dom";
 import ReactMarkdown from "react-markdown";
 import {
   Check,
@@ -8,6 +9,8 @@ import {
   ShoppingBag,
   ExternalLink,
   Smartphone,
+  Tablet,
+  Monitor,
   PhoneCall,
   MessageSquare,
   MapPin,
@@ -28,7 +31,9 @@ import {
   Trash2,
   Eye,
   X,
+  ArrowLeft,
   ArrowUpRight,
+  Code2,
   Globe,
   Link2,
 } from "lucide-react";
@@ -233,16 +238,26 @@ export function DeviceActionCard({ raw }: { raw: string }) {
         return;
       }
 
+      const openUrlViaAnchor = (url: string) => {
+        const a = document.createElement("a");
+        a.href = url;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+      };
+
       if (action === "maps") {
         const query = encodeURIComponent(d.query || d.destination || appName);
         const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
         if (isMobile) {
           window.location.href = `geo:0,0?q=${query}`;
           setTimeout(() => {
-            window.open(`https://maps.google.com/?q=${query}`, "_blank");
+            openUrlViaAnchor(`https://maps.google.com/?q=${query}`);
           }, 800);
         } else {
-          window.open(`https://maps.google.com/?q=${query}`, "_blank");
+          openUrlViaAnchor(`https://maps.google.com/?q=${query}`);
         }
         setExecuted(true);
         return;
@@ -265,7 +280,7 @@ export function DeviceActionCard({ raw }: { raw: string }) {
         } else if (intent) {
           window.location.href = intent;
         } else if (webFallback) {
-          window.open(webFallback, "_blank");
+          openUrlViaAnchor(webFallback);
         }
 
         // Fallback to web after 1.2s if app wasn't installed
@@ -276,12 +291,14 @@ export function DeviceActionCard({ raw }: { raw: string }) {
         }
       } else {
         // On desktop, open web app or universal link
-        window.open(webFallback || scheme, "_blank");
+        if (webFallback || scheme) {
+          openUrlViaAnchor(webFallback || scheme);
+        }
       }
 
       toast.success(`Opening ${appName} on your device...`);
       setExecuted(true);
-    } catch (e) {
+    } catch {
       toast.error(`Could not launch ${appName}`);
     }
   }, [action, appName, scheme, intent, webFallback, d.number, d.body, d.query, d.destination]);
@@ -473,6 +490,147 @@ function tokenizeLine(line: string): React.ReactNode {
   return parts.length > 0 ? parts : line;
 }
 
+function isCodePreviewable(lang: string, code: string): boolean {
+  if (lang === "html" || lang === "htm" || lang === "svg" || lang === "xml" || lang === "css") {
+    return true;
+  }
+  if (lang === "jsx" || lang === "tsx" || lang === "react") {
+    return true;
+  }
+  if (lang === "javascript" || lang === "js" || lang === "typescript" || lang === "ts") {
+    return (
+      /return\s*\(?\s*<[a-zA-Z]/.test(code) ||
+      /document\.(createElement|getElementById|querySelector|body)/.test(code) ||
+      /<!doctype\s+html|<html|<div|<button|<canvas/i.test(code)
+    );
+  }
+  return false;
+}
+
+function buildPreviewSrcDoc(lang: string, code: string): string {
+  const trimmed = code.trim();
+
+  if (lang === "svg" || (lang === "xml" && trimmed.startsWith("<svg"))) {
+    return `<!DOCTYPE html><html><head><meta charset="utf-8"/><style>html,body{margin:0;height:100%;display:flex;align-items:center;justify-content:center;background:#0b1120;padding:24px;box-sizing:border-box;}svg{max-width:100%;max-height:100%;height:auto;}</style></head><body>${trimmed}</body></html>`;
+  }
+
+  if (lang === "html" || lang === "htm") {
+    if (/<html[\s>]|<!doctype/i.test(trimmed)) {
+      return trimmed;
+    }
+    return `<!DOCTYPE html><html><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><script src="https://cdn.tailwindcss.com"></script></head><body class="min-h-screen bg-slate-950 text-white p-6 antialiased">${trimmed}</body></html>`;
+  }
+
+  if (lang === "css") {
+    return `<!DOCTYPE html><html><head><meta charset="utf-8"/><style>${trimmed}</style></head><body style="padding:32px;font-family:system-ui,sans-serif;"><div class="card container box preview-demo"><h1>CSS Live Preview</h1><p>Interactive stylesheet preview with sample card &amp; button elements.</p><button class="btn button primary">Primary Action</button></div></body></html>`;
+  }
+
+  // Collect named component/icon imports from packages like 'lucide-react' before stripping imports
+  const lucideNames: string[] = [];
+  const lucideImportRegex = /^\s*import\s*\{([^}]+)\}\s*from\s*['"]lucide-react['"];?\s*$/gm;
+  let mLucide: RegExpExecArray | null;
+  while ((mLucide = lucideImportRegex.exec(trimmed)) !== null) {
+    const names = mLucide[1]
+      .split(",")
+      .map((part) => part.trim().split(/\s+as\s+/).pop()?.trim() || "")
+      .filter((n) => /^[A-Z][A-Za-z0-9_]*$/.test(n));
+    lucideNames.push(...names);
+  }
+
+  // JSX / TSX / React / DOM JS live sandbox
+  const cleanedModule = trimmed
+    .replace(/^\s*import\s+[\s\S]*?from\s+['"][^'"]+['"];?\s*$/gm, "")
+    .replace(/^\s*import\s+['"][^'"]+['"];?\s*$/gm, "")
+    .replace(/\bexport\s+default\s+/g, "const __DefaultExport__ = ")
+    .replace(/\bexport\s+(?=(?:const|let|var|function|class)\b)/g, "");
+
+  const isReactLike =
+    lang === "jsx" ||
+    lang === "tsx" ||
+    lang === "react" ||
+    /return\s*\(?\s*<[a-zA-Z]/.test(cleanedModule) ||
+    /\buseState\b|\buseEffect\b/.test(cleanedModule);
+
+  const errorReporterScript = `<script>
+    window.addEventListener('error', function(e) {
+      var el = document.getElementById('__preview_err__') || document.createElement('div');
+      el.id = '__preview_err__';
+      el.style.cssText = 'position:fixed;bottom:12px;left:12px;right:12px;z-index:99999;background:rgba(127,29,29,0.95);color:#fecaca;border:1px solid #ef4444;border-radius:12px;padding:12px 16px;font-family:monospace;font-size:12px;white-space:pre-wrap;';
+      el.textContent = 'Runtime Error: ' + (e.message || e.error || 'Unknown script error');
+      document.body.appendChild(el);
+    });
+  </script>`;
+
+  if (isReactLike) {
+    const safeScript = cleanedModule.replace(/<\/script>/gi, "<\\/script>");
+    const uniqueIcons = Array.from(new Set(lucideNames));
+    const iconStubs = uniqueIcons
+      .map(
+        (name) =>
+          `const ${name} = typeof window.${name} !== "undefined" ? window.${name} : ((props) => React.createElement("svg", { width: props?.size || 18, height: props?.size || 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round", className: props?.className || "" }, React.createElement("circle", { cx: 12, cy: 12, r: 9 })));`,
+      )
+      .join("\n      ");
+
+    return `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>html,body,#root{margin:0;min-height:100vh;background:#090d16;color:#f8fafc;font-family:system-ui,-apple-system,sans-serif;}</style>
+</head>
+<body>
+  <div id="root"></div>
+  ${errorReporterScript}
+  <script type="text/babel" data-presets="react,typescript">
+    const { useState, useEffect, useRef, useMemo, useCallback, Fragment } = React;
+    ${iconStubs}
+    try {
+      ${safeScript}
+      const Candidate =
+        typeof __DefaultExport__ !== "undefined" ? __DefaultExport__ :
+        typeof App !== "undefined" ? App :
+        typeof Component !== "undefined" ? Component :
+        typeof Main !== "undefined" ? Main : null;
+      if (Candidate) {
+        ReactDOM.createRoot(document.getElementById("root")).render(React.createElement(Candidate));
+      } else {
+        document.getElementById("root").innerHTML = '<div style="padding:24px;color:#94a3b8;font-size:14px;">Preview ready. Export or name your root component <code>App</code> to render React components.</div>';
+      }
+    } catch (err) {
+      document.getElementById("root").innerHTML = '<div style="padding:24px;color:#fca5a5;font-family:monospace;white-space:pre-wrap;">Preview Error: ' + String(err && err.message || err) + '</div>';
+    }
+  </script>
+</body>
+</html>`;
+  }
+
+  // Plain JS DOM script
+  const safeJs = cleanedModule.replace(/<\/script>/gi, "<\\/script>");
+  return `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>html,body{margin:0;min-height:100vh;background:#090d16;color:#f8fafc;padding:24px;font-family:system-ui,sans-serif;}</style>
+</head>
+<body>
+  <div id="app"></div>
+  <script>
+    try {
+      ${safeJs}
+    } catch (err) {
+      document.body.innerHTML = '<pre style="color:#fca5a5;padding:16px;">' + String(err) + '</pre>';
+    }
+  </script>
+</body>
+</html>`;
+}
+
 function CodeBlock({
   className,
   children,
@@ -483,9 +641,22 @@ function CodeBlock({
   const [copied, setCopied] = useState(false);
   const [showLineNumbers, setShowLineNumbers] = useState(true);
   const [showPreview, setShowPreview] = useState(false);
+  const [showSideCode, setShowSideCode] = useState(false);
+  const [viewportMode, setViewportMode] = useState<"desktop" | "tablet" | "mobile">("desktop");
   const rawLang = className?.replace("language-", "").toLowerCase() || "code";
   const lang = rawLang.split(":")[0];
   const text = String(children ?? "").replace(/\n$/, "");
+
+  useEffect(() => {
+    if (!showPreview) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setShowPreview(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [showPreview]);
 
   if (lang === "youtube") {
     const d = parseKeyValue(text);
@@ -518,7 +689,7 @@ function CodeBlock({
   }
 
   const lines = text.split("\n");
-  const isHtmlOrSvg = lang === "html" || lang === "svg" || lang === "xml";
+  const canPreview = isCodePreviewable(lang, text);
 
   // Derive smart filename
   let filename = "";
@@ -531,10 +702,16 @@ function CodeBlock({
     filename = "main.py";
   } else if (lang === "typescript" || lang === "ts") {
     filename = "app.ts";
+  } else if (lang === "tsx") {
+    filename = "App.tsx";
+  } else if (lang === "jsx") {
+    filename = "App.jsx";
   } else if (lang === "javascript" || lang === "js") {
     filename = "index.js";
-  } else if (lang === "html") {
+  } else if (lang === "html" || lang === "htm") {
     filename = "index.html";
+  } else if (lang === "css") {
+    filename = "styles.css";
   } else if (lang === "json") {
     filename = "package.json";
   }
@@ -544,7 +721,8 @@ function CodeBlock({
       python: ".py", py: ".py",
       typescript: ".ts", ts: ".ts", tsx: ".tsx",
       javascript: ".js", js: ".js", jsx: ".jsx",
-      html: ".html", css: ".css", json: ".json",
+      html: ".html", htm: ".html", svg: ".svg",
+      css: ".css", json: ".json",
       sql: ".sql", sh: ".sh", bash: ".sh",
     };
     const targetName = filename || `code_${Date.now()}${extMap[lang] || ".txt"}`;
@@ -558,11 +736,205 @@ function CodeBlock({
     toast.success(`Downloaded ${targetName}`);
   }
 
+  async function handleCopyCode() {
+    await navigator.clipboard.writeText(text);
+    setCopied(true);
+    toast.success("Code copied to clipboard!");
+    setTimeout(() => setCopied(false), 1600);
+  }
+
+  const fullScreenPreviewModal =
+    showPreview && canPreview && typeof document !== "undefined"
+      ? createPortal(
+          <div
+            className="fixed inset-0 z-[120] flex flex-col bg-[#060c1d] text-white font-sans"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Full-Screen Code Preview"
+          >
+            {/* Full-screen top bar */}
+            <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-blue-500/25 bg-[#081226] px-3 sm:px-5 shadow-lg">
+              {/* Left: Back to Chat arrow + file label */}
+              <div className="flex items-center gap-2.5 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setShowPreview(false)}
+                  className="flex items-center gap-1.5 rounded-full border border-blue-500/35 bg-blue-600/20 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-600/35 active:scale-95 transition cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <ArrowLeft className="size-4 text-cyan-300" />
+                  <span>Back to Chat</span>
+                </button>
+                <div className="hidden sm:flex items-center gap-2 min-w-0">
+                  <span className="rounded-md bg-blue-500/20 border border-blue-400/30 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-cyan-200">
+                    {lang}
+                  </span>
+                  {filename && (
+                    <span className="truncate text-xs font-medium text-blue-200/80">
+                      {filename}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* Center: Viewport switcher */}
+              <div className="hidden md:flex items-center gap-1 rounded-xl border border-blue-500/25 bg-[#0c1938] p-1">
+                <button
+                  type="button"
+                  onClick={() => setViewportMode("desktop")}
+                  className={cn(
+                    "flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium transition cursor-pointer whitespace-nowrap",
+                    viewportMode === "desktop"
+                      ? "bg-blue-600 text-white"
+                      : "text-blue-200/70 hover:text-white",
+                  )}
+                  title="Desktop View"
+                >
+                  <Monitor className="size-3.5" />
+                  <span>Desktop</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewportMode("tablet")}
+                  className={cn(
+                    "flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium transition cursor-pointer whitespace-nowrap",
+                    viewportMode === "tablet"
+                      ? "bg-blue-600 text-white"
+                      : "text-blue-200/70 hover:text-white",
+                  )}
+                  title="Tablet View"
+                >
+                  <Tablet className="size-3.5" />
+                  <span>Tablet</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewportMode("mobile")}
+                  className={cn(
+                    "flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium transition cursor-pointer whitespace-nowrap",
+                    viewportMode === "mobile"
+                      ? "bg-blue-600 text-white"
+                      : "text-blue-200/70 hover:text-white",
+                  )}
+                  title="Mobile View"
+                >
+                  <Smartphone className="size-3.5" />
+                  <span>Mobile</span>
+                </button>
+              </div>
+
+              {/* Right: Side Code Option + Copy + Download */}
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowSideCode((v) => !v)}
+                  className={cn(
+                    "flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0",
+                    showSideCode
+                      ? "border-cyan-400/50 bg-blue-600 text-white shadow-md shadow-blue-600/30"
+                      : "border-blue-500/30 bg-[#0c1938] text-blue-100 hover:bg-blue-600/25 hover:text-white",
+                  )}
+                  title={showSideCode ? "Hide Side Code Panel" : "Show Code Side-by-Side"}
+                >
+                  <Code2 className="size-3.5 text-cyan-300" />
+                  <span>{showSideCode ? "Hide Code" : "Code"}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleCopyCode}
+                  className="flex items-center gap-1 rounded-full border border-blue-500/30 bg-[#0c1938] px-2.5 py-1.5 text-xs font-medium text-blue-100 hover:bg-blue-600/25 hover:text-white transition cursor-pointer whitespace-nowrap"
+                  title="Copy Code"
+                >
+                  {copied ? <Check className="size-3.5 text-emerald-400" /> : <Copy className="size-3.5" />}
+                  <span className="hidden sm:inline">{copied ? "Copied" : "Copy"}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleDownload}
+                  className="flex items-center gap-1 rounded-full border border-blue-500/30 bg-[#0c1938] px-2.5 py-1.5 text-xs font-medium text-blue-100 hover:bg-blue-600/25 hover:text-white transition cursor-pointer whitespace-nowrap"
+                  title="Download Code"
+                >
+                  <Download className="size-3.5" />
+                  <span className="hidden sm:inline">Download</span>
+                </button>
+              </div>
+            </header>
+
+            {/* Split Full-Screen Preview + Optional Side Code */}
+            <div className="flex flex-1 flex-col md:flex-row min-h-0 overflow-hidden bg-[#060c1d]">
+              {/* Live Full-Screen Render Surface */}
+              <div className="flex-1 flex items-center justify-center overflow-auto bg-[#0b1120] p-0 sm:p-2 md:p-3 min-h-0">
+                <div
+                  className={cn(
+                    "h-full bg-white shadow-2xl overflow-hidden transition-all duration-200 border border-blue-500/20",
+                    viewportMode === "desktop"
+                      ? "w-full rounded-none sm:rounded-xl"
+                      : viewportMode === "tablet"
+                        ? "w-full max-w-[768px] rounded-xl"
+                        : "w-full max-w-[390px] rounded-2xl",
+                  )}
+                >
+                  <iframe
+                    srcDoc={buildPreviewSrcDoc(lang, text)}
+                    title="Full-Screen Live Preview"
+                    sandbox="allow-scripts allow-forms allow-modals allow-pointer-lock allow-same-origin"
+                    className="h-full w-full border-0 bg-white"
+                  />
+                </div>
+              </div>
+
+              {/* Side Code Panel */}
+              {showSideCode && (
+                <aside className="h-[42vh] md:h-full w-full md:w-[44%] lg:w-[40%] shrink-0 flex flex-col border-t md:border-t-0 md:border-l border-blue-500/25 bg-[#081226]">
+                  <div className="flex items-center justify-between border-b border-blue-500/20 px-4 py-2.5 bg-[#0a1530]">
+                    <div className="flex items-center gap-2">
+                      <Code2 className="size-4 text-cyan-400" />
+                      <span className="text-xs font-semibold text-white">
+                        {filename || `Source (${lang.toUpperCase()})`}
+                      </span>
+                      <span className="text-[11px] text-blue-300/70 tabular-nums">
+                        {lines.length} lines
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowSideCode(false)}
+                      className="rounded-lg p-1 text-blue-300 hover:bg-blue-600/20 hover:text-white transition cursor-pointer"
+                      title="Close Side Code Panel"
+                    >
+                      <X className="size-4" />
+                    </button>
+                  </div>
+                  <div className="flex-1 overflow-auto p-4 font-mono text-[12px] leading-relaxed text-zinc-100">
+                    <div className="table w-full border-collapse">
+                      {lines.map((l, idx) => (
+                        <div key={idx} className="table-row hover:bg-white/5 transition-colors">
+                          <span className="table-cell select-none pr-4 text-right text-zinc-500 font-mono text-[11px] w-8 tabular-nums">
+                            {idx + 1}
+                          </span>
+                          <span className="table-cell whitespace-pre font-mono">
+                            {tokenizeLine(l)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </aside>
+              )}
+            </div>
+          </div>,
+          document.body,
+        )
+      : null;
+
   return (
     <div className="group relative my-3 overflow-hidden rounded-2xl bg-[#0f1117] ring-1 ring-white/10 shadow-xl font-mono">
+      {fullScreenPreviewModal}
+
       {/* IDE Header Bar */}
-      <div className="flex items-center justify-between border-b border-white/10 bg-[#161822] px-3.5 py-2">
-        <div className="flex items-center gap-2">
+      <div className="flex items-center justify-between gap-2 border-b border-white/10 bg-[#161822] px-3.5 py-2 flex-wrap">
+        <div className="flex items-center gap-2 min-w-0">
           {/* Mac window dots */}
           <div className="flex items-center gap-1.5 mr-1">
             <span className="size-2.5 rounded-full bg-[#ff5f56]" />
@@ -575,36 +947,36 @@ function CodeBlock({
             {lang}
           </span>
           {filename && (
-            <span className="text-[11px] font-medium text-zinc-400">
+            <span className="truncate text-[11px] font-medium text-zinc-400">
               {filename}
             </span>
           )}
-          <span className="text-[10px] text-zinc-500 font-sans">
+          <span className="text-[10px] text-zinc-500 font-sans tabular-nums">
             {lines.length} lines
           </span>
         </div>
 
         {/* Action Buttons */}
         <div className="flex items-center gap-1.5">
-          {isHtmlOrSvg && (
+          {canPreview && (
             <button
               type="button"
-              onClick={() => setShowPreview((v) => !v)}
-              className={cn(
-                "flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-sans transition",
-                showPreview ? "bg-brand text-brand-foreground" : "text-white/70 hover:bg-white/10"
-              )}
-              title="Toggle Live Preview"
+              onClick={() => {
+                setShowSideCode(false);
+                setShowPreview(true);
+              }}
+              className="flex items-center gap-1 rounded-md bg-blue-600/80 hover:bg-blue-500 px-2.5 py-1 text-[11px] font-sans font-semibold text-white transition cursor-pointer whitespace-nowrap shadow-sm"
+              title="Open Full-Screen Preview with Side Code"
             >
               <Eye className="size-3" />
-              <span>{showPreview ? "Code" : "Preview"}</span>
+              <span>Preview</span>
             </button>
           )}
 
           <button
             type="button"
             onClick={() => setShowLineNumbers((v) => !v)}
-            className="rounded-md p-1 text-white/60 hover:bg-white/10 hover:text-white transition"
+            className="rounded-md p-1 text-white/60 hover:bg-white/10 hover:text-white transition cursor-pointer"
             title={showLineNumbers ? "Hide line numbers" : "Show line numbers"}
           >
             <span className="text-[10px] font-bold">#</span>
@@ -613,7 +985,7 @@ function CodeBlock({
           <button
             type="button"
             onClick={handleDownload}
-            className="rounded-md p-1 text-white/60 hover:bg-white/10 hover:text-white transition"
+            className="rounded-md p-1 text-white/60 hover:bg-white/10 hover:text-white transition cursor-pointer"
             title="Download file"
           >
             <Download className="size-3.5" />
@@ -633,7 +1005,7 @@ function CodeBlock({
                 }),
               );
             }}
-            className="flex items-center gap-1 rounded-md bg-blue-600/20 border border-blue-400/30 px-2 py-1 text-[11px] font-sans font-medium text-blue-200 hover:text-white hover:bg-blue-600/30 transition cursor-pointer"
+            className="flex items-center gap-1 rounded-md bg-blue-600/20 border border-blue-400/30 px-2 py-1 text-[11px] font-sans font-medium text-blue-200 hover:text-white hover:bg-blue-600/30 transition cursor-pointer whitespace-nowrap"
             title="Open in Blank Workspace"
           >
             <FileText className="size-3" />
@@ -642,13 +1014,8 @@ function CodeBlock({
 
           <button
             type="button"
-            onClick={async () => {
-              await navigator.clipboard.writeText(text);
-              setCopied(true);
-              toast.success("Code copied to clipboard!");
-              setTimeout(() => setCopied(false), 1600);
-            }}
-            className="flex items-center gap-1 rounded-md bg-white/10 px-2.5 py-1 text-[11px] font-sans font-medium text-white hover:bg-white/20 transition cursor-pointer active:scale-95"
+            onClick={handleCopyCode}
+            className="flex items-center gap-1 rounded-md bg-white/10 px-2.5 py-1 text-[11px] font-sans font-medium text-white hover:bg-white/20 transition cursor-pointer active:scale-95 whitespace-nowrap"
             title="Copy all code"
           >
             {copied ? <Check className="size-3 text-emerald-400" /> : <Copy className="size-3" />}
@@ -657,34 +1024,23 @@ function CodeBlock({
         </div>
       </div>
 
-      {/* Code Body / Preview */}
-      {showPreview && isHtmlOrSvg ? (
-        <div className="p-3 bg-white rounded-b-2xl">
-          <iframe
-            srcDoc={text}
-            title="Code Preview"
-            sandbox="allow-scripts"
-            className="w-full h-64 border-0 rounded-lg"
-          />
-        </div>
-      ) : (
-        <div className="overflow-x-auto p-4 text-[12.5px] leading-relaxed text-zinc-100 selection:bg-purple-500/30">
-          <div className="table w-full border-collapse">
-            {lines.map((l, idx) => (
-              <div key={idx} className="table-row hover:bg-white/5 transition-colors">
-                {showLineNumbers && (
-                  <span className="table-cell select-none pr-4 text-right text-zinc-600 font-mono text-[11px] w-8">
-                    {idx + 1}
-                  </span>
-                )}
-                <span className="table-cell whitespace-pre font-mono">
-                  {tokenizeLine(l)}
+      {/* Code Body */}
+      <div className="overflow-x-auto p-4 text-[12.5px] leading-relaxed text-zinc-100 selection:bg-purple-500/30">
+        <div className="table w-full border-collapse">
+          {lines.map((l, idx) => (
+            <div key={idx} className="table-row hover:bg-white/5 transition-colors">
+              {showLineNumbers && (
+                <span className="table-cell select-none pr-4 text-right text-zinc-600 font-mono text-[11px] w-8 tabular-nums">
+                  {idx + 1}
                 </span>
-              </div>
-            ))}
-          </div>
+              )}
+              <span className="table-cell whitespace-pre font-mono">
+                {tokenizeLine(l)}
+              </span>
+            </div>
+          ))}
         </div>
-      )}
+      </div>
     </div>
   );
 }
@@ -727,10 +1083,10 @@ export function RichMessage({
     }
   }
 
-  // Clean out standalone YouTube URLs from markdown to avoid clutter (only when YouTube URLs were found)
-  let cleaned = ytCards.length > 0 ? safeContent.replace(rawYtRe, "") : safeContent;
+  // Clean out standalone & markdown YouTube URLs cleanly without leaving dangling [Title]()
+  let cleaned = safeContent;
   if (ytCards.length > 0) {
-    cleaned = cleaned.replace(/\[\s*\]\(\s*\)/g, "");
+    cleaned = cleaned.replace(mdYtRe, "").replace(rawYtRe, "").replace(/\[\s*\]\(\s*\)/g, "");
   }
 
   return (
@@ -843,24 +1199,16 @@ export function RichMessage({
 
               if (isUrlOnly) {
                 return (
-                  <div className="my-2.5 rounded-xl border border-blue-500/30 border-l-4 border-l-blue-500 bg-[#081228]/95 p-3 shadow-md not-prose">
-                    <div className="flex items-center gap-2 text-xs font-semibold text-blue-300">
-                      <Globe className="size-4 text-cyan-400 shrink-0" />
-                      <span className="truncate">{children}</span>
-                    </div>
-                    <div className="mt-2.5 flex items-center justify-between border-t border-blue-500/20 pt-2">
-                      <span className="text-[11px] text-blue-300/60 font-mono">External URL</span>
-                      <a
-                        href={href}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-bold text-white shadow hover:bg-blue-500 transition cursor-pointer"
-                      >
-                        <span>Go there</span>
-                        <ArrowUpRight className="size-3.5" />
-                      </a>
-                    </div>
-                  </div>
+                  <a
+                    href={href}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-blue-500/35 bg-[#081228]/90 px-2.5 py-0.5 text-xs font-semibold text-cyan-300 hover:bg-blue-600/25 hover:text-white transition align-middle mx-0.5 max-w-full"
+                  >
+                    <Globe className="size-3.5 text-cyan-400 shrink-0" />
+                    <span className="truncate max-w-[260px]">{children}</span>
+                    <ArrowUpRight className="size-3 shrink-0" />
+                  </a>
                 );
               }
 
@@ -1293,6 +1641,12 @@ export function SafeMarkdownImage({ src, alt }: { src: string; alt?: string }) {
   const [loaded, setLoaded] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
 
+  useEffect(() => {
+    setImgSrc(src);
+    setFailed(false);
+    setLoaded(false);
+  }, [src]);
+
   function handleError() {
     if (!failed) {
       const cleanKeyword = encodeURIComponent((alt || "image").slice(0, 40));
@@ -1312,7 +1666,7 @@ export function SafeMarkdownImage({ src, alt }: { src: string; alt?: string }) {
       document.body.removeChild(a);
       toast.success("Image download started");
     } catch {
-      window.open(imgSrc, "_blank");
+      toast.info("Right-click image and choose Save Image As to download.");
     }
   }
 

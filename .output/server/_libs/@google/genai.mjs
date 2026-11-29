@@ -4,7 +4,7 @@ import { Readable } from "node:stream";
 import { finished as finished$1 } from "node:stream/promises";
 import { createWriteStream } from "fs";
 import * as path from "path";
-import * as fs from "fs/promises";
+import * as fs$1 from "fs/promises";
 import { writeFile } from "fs/promises";
 // node_modules/retry/lib/retry_operation.js
 var require_retry_operation = /* @__PURE__ */ __commonJSMin(((exports, module) => {
@@ -7944,7 +7944,7 @@ var __vite_optional_peer_dep_bufferutil_ws_exports = /* @__PURE__ */ __exportAll
 var __vite_optional_peer_dep_bufferutil_ws_default;
 var init___vite_optional_peer_dep_bufferutil_ws = __esmMin((() => {
 	__vite_optional_peer_dep_bufferutil_ws_default = {};
-	throw new Error(`Could not resolve "bufferutil" imported by "ws".`);
+	throw new Error(`Could not resolve "bufferutil" imported by "ws". Is it installed?`);
 }));
 // node_modules/ws/lib/buffer-util.js
 var require_buffer_util = /* @__PURE__ */ __commonJSMin(((exports, module) => {
@@ -8441,7 +8441,7 @@ var __vite_optional_peer_dep_utf_8_validate_ws_exports = /* @__PURE__ */ __expor
 var __vite_optional_peer_dep_utf_8_validate_ws_default;
 var init___vite_optional_peer_dep_utf_8_validate_ws = __esmMin((() => {
 	__vite_optional_peer_dep_utf_8_validate_ws_default = {};
-	throw new Error(`Could not resolve "utf-8-validate" imported by "ws".`);
+	throw new Error(`Could not resolve "utf-8-validate" imported by "ws". Is it installed?`);
 }));
 // node_modules/ws/lib/validation.js
 var require_validation = /* @__PURE__ */ __commonJSMin(((exports, module) => {
@@ -11527,7 +11527,10 @@ require_subprotocol();
 var import_websocket = /* @__PURE__ */ __toESM(require_websocket(), 1);
 require_websocket_server();
 // node_modules/@google/genai/dist/node/index.mjs
-var node_exports = /* @__PURE__ */ __exportAll({ GoogleGenAI: () => GoogleGenAI });
+var node_exports = /* @__PURE__ */ __exportAll({
+	GoogleGenAI: () => GoogleGenAI,
+	ThinkingLevel: () => ThinkingLevel
+});
 /**
 * @license
 * Copyright 2025 Google LLC
@@ -33260,7 +33263,7 @@ var NodeUploader = class {
 			type: void 0
 		};
 		if (typeof file === "string") {
-			fileStat.size = (await fs.stat(file)).size;
+			fileStat.size = (await fs$1.stat(file)).size;
 			fileStat.type = this.inferMimeType(file);
 			return fileStat;
 		} else return await getBlobStat(file);
@@ -33392,7 +33395,7 @@ var NodeUploader = class {
 		let fileHandle;
 		const fileName = path.basename(file);
 		try {
-			fileHandle = await fs.open(file, "r");
+			fileHandle = await fs$1.open(file, "r");
 			if (!fileHandle) throw new Error(`Failed to open file`);
 			fileSize = (await fileHandle.stat()).size;
 			while (offset < fileSize) {
@@ -33653,4 +33656,4 @@ function getApiKeyFromEnv() {
 	if (envGoogleApiKey && envGeminiApiKey) console.warn("Both GOOGLE_API_KEY and GEMINI_API_KEY are set. Using GOOGLE_API_KEY.");
 	return envGoogleApiKey || envGeminiApiKey || void 0;
 }
-export { node_exports as n, GoogleGenAI as t };
+export { ThinkingLevel as n, node_exports as r, GoogleGenAI as t };

@@ -2594,6 +2594,9 @@ async function signInWithPassword(auth, request) {
 async function sendOobCode(auth, request) {
 	return _performApiRequest(auth, "POST", "/v1/accounts:sendOobCode", _addTidIfNecessary(auth, request));
 }
+async function sendEmailVerification$1(auth, request) {
+	return sendOobCode(auth, request);
+}
 async function sendPasswordResetEmail$1(auth, request) {
 	return sendOobCode(auth, request);
 }
@@ -4217,21 +4220,45 @@ async function signInWithEmailLink(auth, email, emailLink) {
 * limitations under the License.
 */
 /**
-* @license
-* Copyright 2020 Google LLC
+* Sends a verification email to a user.
 *
-* Licensed under the Apache License, Version 2.0 (the "License");
-* you may not use this file except in compliance with the License.
-* You may obtain a copy of the License at
+* @remarks
+* The verification process is completed by calling {@link applyActionCode}.
 *
-*   http://www.apache.org/licenses/LICENSE-2.0
+* @example
+* ```javascript
+* const actionCodeSettings = {
+*   url: 'https://www.example.com/?email=user@example.com',
+*   iOS: {
+*      bundleId: 'com.example.ios'
+*   },
+*   android: {
+*     packageName: 'com.example.android',
+*     installApp: true,
+*     minimumVersion: '12'
+*   },
+*   handleCodeInApp: true
+* };
+* await sendEmailVerification(user, actionCodeSettings);
+* // Obtain code from the user.
+* await applyActionCode(auth, code);
+* ```
 *
-* Unless required by applicable law or agreed to in writing, software
-* distributed under the License is distributed on an "AS IS" BASIS,
-* WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-* See the License for the specific language governing permissions and
-* limitations under the License.
+* @param user - The user.
+* @param actionCodeSettings - The {@link ActionCodeSettings}.
+*
+* @public
 */
+async function sendEmailVerification(user, actionCodeSettings) {
+	const userInternal = getModularInstance(user);
+	const request = {
+		requestType: "VERIFY_EMAIL",
+		idToken: await user.getIdToken()
+	};
+	if (actionCodeSettings) _setActionCodeSettingsOnRequest(userInternal.auth, request, actionCodeSettings);
+	const { email } = await sendEmailVerification$1(userInternal.auth, request);
+	if (email !== user.email) await user.reload();
+}
 /**
 * @license
 * Copyright 2020 Google LLC
@@ -4248,6 +4275,53 @@ async function signInWithEmailLink(auth, email, emailLink) {
 * See the License for the specific language governing permissions and
 * limitations under the License.
 */
+async function updateProfile$1(auth, request) {
+	return _performApiRequest(auth, "POST", "/v1/accounts:update", request);
+}
+/**
+* @license
+* Copyright 2020 Google LLC
+*
+* Licensed under the Apache License, Version 2.0 (the "License");
+* you may not use this file except in compliance with the License.
+* You may obtain a copy of the License at
+*
+*   http://www.apache.org/licenses/LICENSE-2.0
+*
+* Unless required by applicable law or agreed to in writing, software
+* distributed under the License is distributed on an "AS IS" BASIS,
+* WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+* See the License for the specific language governing permissions and
+* limitations under the License.
+*/
+/**
+* Updates a user's profile data.
+*
+* @param user - The user.
+* @param profile - The profile's `displayName` and `photoURL` to update.
+*
+* @public
+*/
+async function updateProfile(user, profile) {
+	const { displayName, photoURL: photoUrl } = profile;
+	if (displayName === void 0 && photoUrl === void 0) return;
+	const userInternal = getModularInstance(user);
+	const profileRequest = {
+		idToken: await userInternal.getIdToken(),
+		displayName,
+		photoUrl,
+		returnSecureToken: true
+	};
+	const response = await _logoutIfInvalidated(userInternal, updateProfile$1(userInternal.auth, profileRequest));
+	userInternal.displayName = response.displayName || null;
+	userInternal.photoURL = response.photoUrl || null;
+	const passwordProvider = userInternal.providerData.find(({ providerId }) => providerId === "password");
+	if (passwordProvider) {
+		passwordProvider.displayName = userInternal.displayName;
+		passwordProvider.photoURL = userInternal.photoURL;
+	}
+	await userInternal._updateTokensIfNecessary(response);
+}
 /**
 * @license
 * Copyright 2019 Google LLC
@@ -4280,6 +4354,33 @@ async function signInWithEmailLink(auth, email, emailLink) {
 * See the License for the specific language governing permissions and
 * limitations under the License.
 */
+/**
+* Changes the type of persistence on the {@link Auth} instance for the currently saved
+* `Auth` session and applies this type of persistence for future sign-in requests, including
+* sign-in with redirect requests.
+*
+* @remarks
+* This makes it easy for a user signing in to specify whether their session should be
+* remembered or not. It also makes it easier to never persist the `Auth` state for applications
+* that are shared by other users or have sensitive data.
+*
+* This method does not work in a Node.js environment or with {@link Auth} instances created with a
+* {@link @firebase/app#FirebaseServerApp}.
+*
+* @example
+* ```javascript
+* setPersistence(auth, browserSessionPersistence);
+* ```
+*
+* @param auth - The {@link Auth} instance.
+* @param persistence - The {@link Persistence} to use.
+* @returns A `Promise` that resolves once the persistence change has completed
+*
+* @public
+*/
+function setPersistence(auth, persistence) {
+	return getModularInstance(auth).setPersistence(persistence);
+}
 /**
 * Adds an observer for changes to the user's sign-in state.
 *
@@ -4510,7 +4611,10 @@ var NOT_AVAILABLE_ERROR = _createError("operation-not-supported-in-this-environm
 async function fail() {
 	throw NOT_AVAILABLE_ERROR;
 }
+var browserLocalPersistence = inMemoryPersistence;
 var signInWithPopup = fail;
+var signInWithRedirect = fail;
+var getRedirectResult = fail;
 AuthImpl.prototype.setPersistence = async () => {};
 /**
 * @license
@@ -4684,4 +4788,4 @@ var TotpSecret = class TotpSecret {
 function _isEmptyString(input) {
 	return typeof input === "undefined" || input?.length === 0;
 }
-export { isSignInWithEmailLink as a, signInWithCustomToken as c, signInWithPopup as d, signOut as f, getAuth as i, signInWithEmailAndPassword as l, GoogleAuthProvider as n, onAuthStateChanged as o, createUserWithEmailAndPassword as r, sendPasswordResetEmail as s, GithubAuthProvider as t, signInWithEmailLink as u };
+export { signOut as _, getAuth as a, onAuthStateChanged as c, setPersistence as d, signInWithCustomToken as f, signInWithRedirect as g, signInWithPopup as h, createUserWithEmailAndPassword as i, sendEmailVerification as l, signInWithEmailLink as m, GoogleAuthProvider as n, getRedirectResult as o, signInWithEmailAndPassword as p, browserLocalPersistence as r, isSignInWithEmailLink as s, GithubAuthProvider as t, sendPasswordResetEmail as u, updateProfile as v };

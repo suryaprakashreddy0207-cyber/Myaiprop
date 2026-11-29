@@ -73,9 +73,6 @@ export const DEFAULT_TABS: CustomTabItem[] = [
   { id: "projects", label: "Projects", path: "/projects", iconName: "Folder", enabled: true, category: "developer" },
   { id: "build", label: "No-code", path: "/build", iconName: "Blocks", enabled: true, category: "developer" },
   { id: "research", label: "Research", path: "/research", iconName: "Telescope", enabled: true, category: "productivity" },
-  { id: "cowork", label: "Co-worker", path: "/cowork", iconName: "Bot", enabled: true, category: "developer" },
-  { id: "paper", label: "Paper Text", path: "/paper-text", iconName: "FileText", enabled: false, category: "productivity" },
-  { id: "plugins", label: "Plugins", path: "/plugins", iconName: "Plug", enabled: false, category: "productivity" },
 ];
 
 export interface CustomAIConfig {
@@ -113,15 +110,18 @@ export function loadCustomAIConfig(): CustomAIConfig {
     const parsed = JSON.parse(raw);
     const rawTabs: CustomTabItem[] =
       Array.isArray(parsed.tabs) && parsed.tabs.length > 0 ? parsed.tabs : DEFAULT_TABS;
-    const sanitizedTabs = rawTabs
-      .filter((t) => t.id !== "voice" && t.path !== "/voice" && t.id !== "video")
-      .map((t) => {
-        // Disallow plugins and standalone paper from navigation bar
-        if (t.id === "plugins" || t.id === "paper") {
-          return { ...t, enabled: false };
-        }
-        return t;
-      });
+    const sanitizedTabs = rawTabs.filter(
+      (t) =>
+        t.id !== "voice" &&
+        t.path !== "/voice" &&
+        t.id !== "video" &&
+        t.id !== "cowork" &&
+        t.path !== "/cowork" &&
+        t.id !== "paper" &&
+        t.path !== "/paper-text" &&
+        t.id !== "plugins" &&
+        t.path !== "/plugins",
+    );
 
     return {
       aiName: parsed.aiName || "My AI Pro",
@@ -241,20 +241,19 @@ export function interpretCustomAIPrompt(text: string): {
 } {
   const s = text.toLowerCase().trim();
 
-  // 1. Detect Reversion / Undo commands:
-  // "make it before how it was", "make it like before", "revert to how it was", "put it back like before", "reset my ai", "restore before"
+  // 1. Detect Reversion / Undo commands (explicitly targeting My AI / Maya / theme / layout):
   const isRevert =
     s.includes("before how it was") ||
     s.includes("how it was before") ||
-    s.includes("make it before") ||
-    s.includes("like before") ||
-    s.includes("put it back") ||
     s.includes("revert my ai") ||
     s.includes("revert theme") ||
-    s.includes("restore previous") ||
+    s.includes("revert customization") ||
+    s.includes("reset my ai") ||
     s.includes("reset maya") ||
+    s.includes("reset theme") ||
     s.includes("undo customization") ||
-    s.includes("undo changes");
+    ((s.includes("make it before") || s.includes("put it back") || s.includes("like before")) &&
+      /\b(maya|my ai|myai|theme|tab|tabs|color|layout|interface|appearance)\b/i.test(s));
 
   if (isRevert) {
     const res = revertToPreviousConfig();
@@ -265,20 +264,32 @@ export function interpretCustomAIPrompt(text: string): {
     };
   }
 
-  // 2. Detect direct theme change prompts:
-  // "change theme to purple", "set theme to emerald", "cyberpunk theme", "gold color"
+  // 2. Detect direct theme change prompts (must explicitly ask to change/set theme, not ask a CSS/code/general question):
   let targetThemeId: string | null = null;
-  if (s.includes("purple") || s.includes("cyberpunk") || s.includes("neon")) targetThemeId = "cyber-purple";
-  else if (s.includes("emerald") || s.includes("green") || s.includes("matrix")) targetThemeId = "emerald-matrix";
-  else if (s.includes("gold") || s.includes("amber") || s.includes("sunset") || s.includes("yellow") || s.includes("solar")) targetThemeId = "sunset-gold";
-  else if (s.includes("ruby") || s.includes("red") || s.includes("crimson") || s.includes("rose")) targetThemeId = "crimson-ruby";
+  if (s.includes("purple") || s.includes("cyberpunk")) targetThemeId = "cyber-purple";
+  else if (s.includes("emerald") || s.includes("matrix")) targetThemeId = "emerald-matrix";
+  else if (s.includes("sunset") || s.includes("solar")) targetThemeId = "sunset-gold";
+  else if (s.includes("crimson") || s.includes("ruby")) targetThemeId = "crimson-ruby";
   else if (s.includes("stealth") || s.includes("titanium") || s.includes("black theme") || s.includes("dark theme")) targetThemeId = "stealth-dark";
-  else if (s.includes("blue") || s.includes("cosmic") || s.includes("default theme")) targetThemeId = "cosmic-blue";
+  else if (s.includes("cosmic") || s.includes("default theme")) targetThemeId = "cosmic-blue";
+  else if (/\b(theme|appearance|palette)\b/i.test(s)) {
+    if (s.includes("green")) targetThemeId = "emerald-matrix";
+    else if (s.includes("gold") || s.includes("amber") || s.includes("yellow")) targetThemeId = "sunset-gold";
+    else if (s.includes("red") || s.includes("rose")) targetThemeId = "crimson-ruby";
+    else if (s.includes("blue")) targetThemeId = "cosmic-blue";
+    else if (s.includes("neon")) targetThemeId = "cyber-purple";
+  }
+
+  const isQuestionOrCode =
+    /^(?:what|why|how|write|create|build|generate|explain|code|css|html|react)\b/i.test(s) ||
+    /\b(css|tailwind|html|button|background|shirt|car|image|picture|photo|logo|slide|presentation)\b/i.test(s);
 
   const isThemeCommand =
-    targetThemeId &&
-    (/\b(theme|color|look|palette|style)\b/i.test(s) ||
-      /\b(change|switch|set|make|turn)\b/i.test(s) && (s.includes("maya") || s.includes("my ai") || s.includes("app")));
+    Boolean(targetThemeId) &&
+    !isQuestionOrCode &&
+    (/\b(change|switch|set|update|apply|make)\b[\s\w]{0,20}\b(theme|palette|appearance)\b/i.test(s) ||
+      (/^(?:change|switch|set|use|apply)\b/i.test(s) && /\b(theme|color)\b/i.test(s)) ||
+      (/\b(change|switch|set|make|turn)\b/i.test(s) && (s.includes("maya") || s.includes("my ai") || s.includes("app theme"))));
 
   if (isThemeCommand && targetThemeId) {
     const current = loadCustomAIConfig();

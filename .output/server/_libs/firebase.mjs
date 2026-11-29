@@ -1,7 +1,7 @@
 import { r as __exportAll } from "../_runtime.mjs";
 import { c as registerVersion } from "./@firebase/app+[...].mjs";
 import "./firebase__auth.mjs";
-import { p as doc, u as setDoc } from "./@firebase/firestore+[...].mjs";
+import { f as doc, u as setDoc } from "./@firebase/firestore+[...].mjs";
 // node_modules/firebase/app/dist/index.mjs
 /**
 * @license

@@ -193,7 +193,7 @@ export function ToolConnectionModal({
         : toolName === "RuPay"
         ? "rupay_merchant_verified"
         : "connected");
-    onSave(toolName, finalKey, {
+    onSave(toolName || "Custom Tool", finalKey, {
       key: finalKey,
       secretKey: secretKey.trim() || (toolName === "Razorpay" ? "sec_test_rzp_managed" : undefined),
       email: senderEmail,

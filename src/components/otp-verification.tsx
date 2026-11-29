@@ -16,6 +16,7 @@ export interface OtpVerificationProps {
   resendLoading?: boolean;
   countdown: number;
   notice?: string | null;
+  issuedPinPreview?: string | null;
   serverError?: string | null;
   onClearServerError?: () => void;
   onVerify: (code: string) => Promise<void> | void;
@@ -29,6 +30,7 @@ export function OtpVerification({
   resendLoading = false,
   countdown,
   notice,
+  issuedPinPreview,
   serverError,
   onClearServerError,
   onVerify,
@@ -219,12 +221,38 @@ export function OtpVerification({
       </div>
 
       {/* Email Sent Confirmation Banner */}
-      <div className="mb-4 flex items-start gap-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs leading-relaxed text-emerald-200">
-        <CheckCircle2 className="size-4 text-emerald-400 shrink-0 mt-0.5" />
-        <p>
-          {notice ||
-            `We sent a 6-digit verification code to ${target}. Enter the code from your email below (check spam/promotions if needed).`}
-        </p>
+      <div className="mb-4 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs leading-relaxed text-emerald-200">
+        <div className="flex items-start gap-2.5">
+          <CheckCircle2 className="size-4 text-emerald-400 shrink-0 mt-0.5" />
+          <p className="flex-1">
+            {notice ||
+              `We sent a 6-digit verification code to ${target}. Enter the code from your email below (check spam/promotions if needed).`}
+          </p>
+        </div>
+        {issuedPinPreview && /^[0-9]{6}$/.test(issuedPinPreview) && (
+          <div className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-blue-500/30 bg-[#060c1d]/80 px-3 py-2">
+            <div className="flex items-center gap-2 text-[11px] text-slate-300">
+              <span>Issued 6-Digit PIN:</span>
+              <span className="font-mono text-sm font-bold tracking-[0.2em] text-blue-300">
+                {issuedPinPreview}
+              </span>
+            </div>
+            <button
+              type="button"
+              disabled={verifying}
+              onClick={() => {
+                const full = issuedPinPreview.split("");
+                setDigits(full);
+                setValidationError(null);
+                onClearServerError?.();
+                validateAndSubmit(issuedPinPreview);
+              }}
+              className="rounded-md bg-blue-600 hover:bg-blue-500 px-2.5 py-1 text-[11px] font-semibold text-white transition disabled:opacity-50 cursor-pointer"
+            >
+              Fill &amp; Verify
+            </button>
+          </div>
+        )}
       </div>
 
       {/* 6-Digit Auto-Focus OTP Inputs */}
@@ -240,6 +268,7 @@ export function OtpVerification({
               inputMode="numeric"
               autoComplete={idx === 0 ? "one-time-code" : "off"}
               aria-label={`OTP digit ${idx + 1}`}
+              disabled={verifying}
               maxLength={6}
               value={digit}
               onChange={(e) => handleChange(idx, e.target.value)}
@@ -247,7 +276,7 @@ export function OtpVerification({
               onPaste={(e) => handlePaste(idx, e)}
               onFocus={(e) => e.target.select()}
               className={cn(
-                "h-12 w-full rounded-xl text-center text-lg font-bold font-mono tabular-nums outline-none transition",
+                "h-12 w-full rounded-xl text-center text-lg font-bold font-mono tabular-nums outline-none transition disabled:opacity-60",
                 activeError
                   ? "border-2 border-red-500/70 bg-red-950/20 text-white focus:border-red-400"
                   : digit

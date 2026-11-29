@@ -15,23 +15,17 @@ import {
   Presentation,
   Loader2,
   X,
-  Image as ImageIcon,
-  Pencil,
   Search,
   MessageSquare,
   Cpu,
   Telescope,
   Play,
   Share2,
-  ArrowRight,
   Users,
   Folder,
   Layers,
   ChevronRight,
   ChevronDown,
-  Film,
-  Download,
-  ExternalLink,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -77,6 +71,7 @@ function PresentationsIndexPage() {
   const [activeTab, setActiveTab] = useState<TabType>("created");
   const [topic, setTopic] = useState("");
   const [count, setCount] = useState<number>(5);
+  const [selectedModel, setSelectedModel] = useState<"myai" | "terra">("myai");
   const [selectedStyle, setSelectedStyle] = useState<string>("photorealistic");
   const [autoGenerateImages, setAutoGenerateImages] = useState<boolean>(true);
   const [generating, setGenerating] = useState(false);
@@ -85,8 +80,9 @@ function PresentationsIndexPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [decks, setDecks] = useState<PresentationDeckItem[]>(() => loadAllPresentations());
   const [activeShareDeck, setActiveShareDeck] = useState<PresentationDeckItem | null>(null);
+  const [deleteConfirmDeck, setDeleteConfirmDeck] = useState<{ id: string; title: string } | null>(null);
 
-  // Executive Outline Confirmation Flow matching user screenshot
+  // Executive Outline Confirmation Flow
   const [outline, setOutline] = useState<{
     userPrompt: string;
     title: string;
@@ -152,6 +148,7 @@ function PresentationsIndexPage() {
         data: {
           topic: topic.trim(),
           slideCount: count,
+          model: selectedModel,
         },
       });
       if (res && res.slides) {
@@ -208,18 +205,16 @@ function PresentationsIndexPage() {
       try {
         const isGhibli = selectedStyle === "ghibli" || /ghibli|anime|watercolor/i.test(activeTopic);
         const slidesToUse = customOutlineSlides || outline?.slides;
-        const [res] = await Promise.all([
-          genFn({
-            data: {
-              topic: activeTopic.trim(),
-              slideCount: slidesToUse?.length || 5,
-              style: isGhibli ? "ghibli" : selectedStyle,
-              includeImages: autoGenerateImages,
-              outlineSlides: slidesToUse,
-            },
-          }),
-          new Promise((r) => setTimeout(r, 4500)),
-        ]);
+        const res = await genFn({
+          data: {
+            topic: activeTopic.trim(),
+            slideCount: slidesToUse?.length || count,
+            style: isGhibli ? "ghibli" : selectedStyle,
+            includeImages: autoGenerateImages,
+            model: selectedModel,
+            outlineSlides: slidesToUse,
+          },
+        });
         clearInterval(timer);
         setGenProgress(100);
         setGenStage("Ready!");
@@ -256,6 +251,9 @@ function PresentationsIndexPage() {
       navigate({ to: `/presentations/${d.id}` });
     },
     onError: (err: any) => {
+      setGenerating(false);
+      setGenProgress(0);
+      setGenStage("");
       toast.error(err?.message || "Failed to generate presentation");
     },
   });
@@ -382,8 +380,9 @@ function PresentationsIndexPage() {
           </p>
         </div>
 
-        {/* Dedicated Prompt Input Place Card matching Cosmic Midnight Blue Theme */}
-        <div className="rounded-3xl border border-blue-500/30 bg-gradient-to-b from-[#0c1938] to-[#081226] p-4 sm:p-6 shadow-2xl shadow-blue-950/50 space-y-4">
+        {/* Dedicated Prompt Input Place Card with Running Myaipro Light Border */}
+        <div className="myai-running-border rounded-3xl p-[1.5px] shadow-2xl shadow-blue-950/50">
+          <div className="rounded-[23px] border border-blue-500/20 bg-gradient-to-b from-[#0c1938] to-[#081226] p-4 sm:p-6 space-y-4">
           <div className="flex flex-col space-y-2">
             <label className="text-xs font-semibold uppercase tracking-wider text-blue-300">
               What would you like to present?
@@ -394,11 +393,13 @@ function PresentationsIndexPage() {
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
-                  if (topic.trim() && !generating) genMut.mutate();
+                  if (topic.trim() && !isGeneratingOutline && !generating) {
+                    handleRequestOutline();
+                  }
                 }
               }}
               rows={3}
-              placeholder="E.g. AI Strategy & Enterprise Roadmap 2026, Series A Pitch Deck for FinTech, Climate Tech Innovations..."
+              placeholder="E.g. AI Strategy & Enterprise Roadmap, Series A Pitch Deck for FinTech, Climate Tech Innovations..."
               className="w-full resize-none rounded-2xl border border-blue-500/30 bg-[#070e20] p-4 text-sm text-white placeholder:text-blue-300/40 outline-none focus:border-blue-400 focus:ring-1 focus:ring-blue-400 transition"
             />
           </div>
@@ -425,19 +426,46 @@ function PresentationsIndexPage() {
               ))}
             </div>
 
+            {/* AI Model Selector */}
+            <div className="flex flex-wrap items-center gap-2 text-xs text-blue-200">
+              <span className="font-medium text-blue-300/70">Model:</span>
+              <div className="inline-flex items-center rounded-xl border border-blue-500/25 bg-[#070e20] p-0.5">
+                {[
+                  { id: "myai" as const, label: "My AI 1.1" },
+                  { id: "terra" as const, label: "My AI 2.0 Terra" },
+                ].map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setSelectedModel(m.id)}
+                    className={cn(
+                      "rounded-lg px-2.5 py-1 text-xs font-semibold transition cursor-pointer whitespace-nowrap",
+                      selectedModel === m.id
+                        ? "bg-blue-600 text-white shadow-xs"
+                        : "text-blue-300/70 hover:text-white",
+                    )}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             {/* Visual Style */}
             <div className="flex items-center gap-1.5 text-xs text-blue-200 overflow-x-auto">
               <span className="font-medium text-blue-300/70 mr-1">Style:</span>
               {[
-                { id: "standard", label: "Executive Modern" },
-                { id: "tech", label: "Midnight Tech" },
-                { id: "minimal", label: "Clean Minimal" },
-                { id: "ghibli", label: "Studio Ghibli Art" },
+                { id: "photorealistic", label: "Editorial Photo" },
+                { id: "cinematic", label: "Cinematic" },
+                { id: "minimalist", label: "Clean Minimal" },
+                { id: "3d_render", label: "3D Glass" },
+                { id: "vector", label: "Flat Vector" },
+                { id: "ghibli", label: "Studio Ghibli" },
               ].map((st) => (
                 <button
                   key={st.id}
                   type="button"
-                  onClick={() => setSelectedStyle(st.id as any)}
+                  onClick={() => setSelectedStyle(st.id)}
                   className={cn(
                     "rounded-xl px-3 py-1 text-xs font-semibold transition cursor-pointer whitespace-nowrap",
                     selectedStyle === st.id
@@ -491,16 +519,17 @@ function PresentationsIndexPage() {
                   <Sparkles className="size-3.5 text-cyan-400 animate-spin" />
                   {genStage}
                 </span>
-                <span className="font-mono text-cyan-300">{genProgress}%</span>
+                <span className="font-mono text-cyan-300 tabular-nums">{genProgress}%</span>
               </div>
               <div className="h-1.5 w-full overflow-hidden rounded-full bg-blue-950">
                 <div
-                  className="h-full bg-gradient-to-r from-blue-500 to-cyan-400 transition-all duration-300"
+                  className="h-full bg-gradient-to-r from-sky-400 via-blue-500 to-pink-500 transition-all duration-300"
                   style={{ width: `${genProgress}%` }}
                 />
               </div>
             </div>
           )}
+          </div>
         </div>
 
         {/* ==================================================================================== */}
@@ -508,70 +537,69 @@ function PresentationsIndexPage() {
         {/* ==================================================================================== */}
         {outline && (
           <div className="space-y-4 animate-in fade-in slide-in-from-bottom-3 duration-300">
-            {/* User prompt chat bubble on top right matching Canva UI */}
+            {/* User prompt bubble styled in Myaipro dark navy & cyan-pink gradient */}
             <div className="flex justify-end">
-              <div className="max-w-md rounded-3xl bg-gradient-to-br from-cyan-900/60 via-blue-900/60 to-purple-900/60 border border-cyan-400/30 p-4 text-xs sm:text-sm text-white shadow-xl leading-relaxed">
+              <div className="max-w-md rounded-3xl bg-gradient-to-br from-[#0c1938] via-blue-950/90 to-indigo-950/90 border border-sky-400/35 p-4 text-xs sm:text-sm text-white shadow-xl leading-relaxed">
                 <p className="font-medium">{outline.userPrompt}</p>
               </div>
             </div>
 
-            {/* Presentation Outline Card Container matching user's Canva screenshot */}
-            <div className="rounded-[32px] border border-blue-400/30 bg-white/95 dark:bg-[#0c1938] text-zinc-900 dark:text-white p-5 sm:p-7 shadow-2xl space-y-4">
+            {/* Presentation Outline & Questions Card styled strictly in Myaipro Dark Midnight Navy Palette */}
+            <div className="rounded-[28px] border border-blue-500/35 bg-gradient-to-b from-[#0c1938] to-[#081226] text-white p-5 sm:p-7 shadow-2xl shadow-blue-950/60 space-y-4">
               <div className="flex items-center justify-between">
                 <div>
-                  <h3 className="font-bold text-base sm:text-lg tracking-tight text-zinc-900 dark:text-white">
+                  <h3 className="font-bold text-base sm:text-lg tracking-tight text-white">
                     Presentation outline
                   </h3>
-                  <p className="text-xs text-zinc-500 dark:text-blue-300/70 mt-0.5">
-                    Topic: <span className="font-semibold">{outline.title}</span> ({outline.slides.length} slides)
+                  <p className="text-xs text-blue-300/80 mt-0.5">
+                    Topic: <span className="font-semibold text-cyan-300">{outline.title}</span>{" "}
+                    <span className="tabular-nums">({outline.slides.length} slides)</span>
                   </p>
                 </div>
 
                 <button
                   type="button"
                   onClick={() => setOutline(null)}
-                  className="size-7 flex items-center justify-center rounded-full bg-zinc-100 dark:bg-blue-950/70 text-zinc-400 hover:text-zinc-700 dark:hover:text-white"
+                  className="size-8 flex items-center justify-center rounded-full border border-blue-500/30 bg-[#070e20] text-blue-300 hover:text-white hover:bg-blue-600/20 transition cursor-pointer"
                 >
                   <X className="size-3.5" />
                 </button>
               </div>
 
-              {/* Accordion Slide List matching Canva layout in screenshot */}
+              {/* Accordion Slide List */}
               <div className="space-y-2.5">
                 {outline.slides.map((s, idx) => {
                   const isExpanded = expandedOutlineIdx === idx;
                   return (
                     <div
                       key={idx}
-                      className="rounded-2xl border border-zinc-200 dark:border-blue-500/25 bg-zinc-50 dark:bg-[#081226] overflow-hidden transition"
+                      className="rounded-2xl border border-blue-500/25 bg-[#070e20]/90 overflow-hidden transition"
                     >
-                      {/* Accordion Header Capsule */}
                       <button
                         type="button"
                         onClick={() => setExpandedOutlineIdx(isExpanded ? null : idx)}
-                        className="w-full flex items-center justify-between p-3.5 sm:p-4 text-left hover:bg-zinc-100 dark:hover:bg-blue-900/20 transition cursor-pointer"
+                        className="w-full flex items-center justify-between p-3.5 sm:p-4 text-left hover:bg-blue-600/15 transition cursor-pointer"
                       >
-                        <span className="text-sm font-semibold text-zinc-900 dark:text-white truncate pr-2">
+                        <span className="text-sm font-semibold text-white truncate pr-2">
                           {s.title}
                         </span>
                         <div className="flex items-center gap-2 shrink-0">
-                          <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-zinc-200 dark:bg-blue-950 text-zinc-600 dark:text-blue-300">
+                          <span className="text-[10px] font-mono px-2.5 py-0.5 rounded-full border border-blue-500/30 bg-[#0c1938] text-cyan-300 tabular-nums whitespace-nowrap">
                             Slide {idx + 1}
                           </span>
                           <ChevronDown
                             className={cn(
-                              "size-4 text-zinc-400 transition-transform duration-200",
+                              "size-4 text-blue-300 transition-transform duration-200",
                               isExpanded && "rotate-180",
                             )}
                           />
                         </div>
                       </button>
 
-                      {/* Expanded Accordion Body */}
                       {isExpanded && (
-                        <div className="px-4 pb-4 pt-1 space-y-3 border-t border-zinc-200/80 dark:border-blue-500/20 bg-white dark:bg-[#070e20]/60">
+                        <div className="px-4 pb-4 pt-2 space-y-3 border-t border-blue-500/20 bg-[#081226]/90">
                           <div>
-                            <label className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 dark:text-blue-300/70 block mb-1">
+                            <label className="text-[11px] font-bold uppercase tracking-wider text-blue-300/80 block mb-1">
                               Slide Title:
                             </label>
                             <input
@@ -582,18 +610,18 @@ function PresentationsIndexPage() {
                                 next[idx] = { ...next[idx], title: e.target.value };
                                 setOutline({ ...outline, slides: next });
                               }}
-                              className="w-full rounded-xl border border-zinc-300 dark:border-blue-500/30 bg-zinc-50 dark:bg-[#0c1938] px-3 py-1.5 text-xs text-zinc-900 dark:text-white outline-none focus:border-blue-500"
+                              className="w-full rounded-xl border border-blue-500/30 bg-[#070e20] px-3 py-1.5 text-xs text-white outline-none focus:border-sky-400"
                             />
                           </div>
 
                           <div>
-                            <label className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 dark:text-blue-300/70 block mb-1">
+                            <label className="text-[11px] font-bold uppercase tracking-wider text-blue-300/80 block mb-1">
                               Bullet Points / Core Insights:
                             </label>
                             <div className="space-y-1.5">
                               {s.bullets.map((b, bIdx) => (
                                 <div key={bIdx} className="flex items-center gap-1.5">
-                                  <span className="text-zinc-400 dark:text-blue-400 text-xs">•</span>
+                                  <span className="text-cyan-400 text-xs">•</span>
                                   <input
                                     type="text"
                                     value={b}
@@ -604,7 +632,7 @@ function PresentationsIndexPage() {
                                       next[idx] = { ...next[idx], bullets: newBullets };
                                       setOutline({ ...outline, slides: next });
                                     }}
-                                    className="flex-1 rounded-lg border border-zinc-200 dark:border-blue-500/20 bg-transparent px-2.5 py-1 text-xs text-zinc-800 dark:text-blue-100 outline-none focus:border-blue-400"
+                                    className="flex-1 rounded-lg border border-blue-500/25 bg-[#070e20] px-2.5 py-1.5 text-xs text-blue-100 outline-none focus:border-sky-400"
                                   />
                                   <button
                                     type="button"
@@ -616,7 +644,7 @@ function PresentationsIndexPage() {
                                       };
                                       setOutline({ ...outline, slides: next });
                                     }}
-                                    className="text-zinc-400 hover:text-red-500 p-1"
+                                    className="text-blue-300/60 hover:text-red-400 p-1 cursor-pointer"
                                   >
                                     <X className="size-3" />
                                   </button>
@@ -629,11 +657,11 @@ function PresentationsIndexPage() {
                                   const next = [...outline.slides];
                                   next[idx] = {
                                     ...next[idx],
-                                    bullets: [...next[idx].bullets, "Key milestone or strategic point"],
+                                    bullets: [...next[idx].bullets, "Key milestone or insight"],
                                   };
                                   setOutline({ ...outline, slides: next });
                                 }}
-                                className="flex items-center gap-1 text-[11px] font-semibold text-blue-600 dark:text-cyan-400 pt-1 hover:underline cursor-pointer"
+                                className="flex items-center gap-1 text-[11px] font-semibold text-cyan-300 hover:text-white pt-1 transition cursor-pointer"
                               >
                                 <Plus className="size-3" /> Add bullet point
                               </button>
@@ -651,7 +679,7 @@ function PresentationsIndexPage() {
                                 const next = outline.slides.filter((_, i) => i !== idx);
                                 setOutline({ ...outline, slides: next });
                               }}
-                              className="flex items-center gap-1 text-[11px] text-red-500 hover:text-red-600 font-semibold cursor-pointer"
+                              className="flex items-center gap-1 text-[11px] text-red-400 hover:text-red-300 font-semibold cursor-pointer"
                             >
                               <Trash2 className="size-3" /> Delete slide
                             </button>
@@ -677,55 +705,55 @@ function PresentationsIndexPage() {
                   setOutline({ ...outline, slides: next });
                   setExpandedOutlineIdx(next.length - 1);
                 }}
-                className="w-full flex items-center justify-center gap-1.5 rounded-2xl border border-dashed border-zinc-300 dark:border-blue-500/30 py-2.5 text-xs font-semibold text-zinc-600 dark:text-blue-300 hover:bg-zinc-50 dark:hover:bg-blue-950/40 transition cursor-pointer"
+                className="w-full flex items-center justify-center gap-1.5 rounded-2xl border border-dashed border-blue-500/35 bg-[#070e20]/60 py-2.5 text-xs font-semibold text-blue-200 hover:text-white hover:bg-blue-600/15 transition cursor-pointer"
               >
                 <Plus className="size-3.5" />
                 <span>Add another slide to outline</span>
               </button>
 
-              {/* Open-Generative-AI Image Generation Options */}
-              <div className="rounded-2xl border border-zinc-200 dark:border-blue-500/25 bg-zinc-50/80 dark:bg-[#070e20]/80 p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between">
+              {/* Slide Visuals Option */}
+              <div className="rounded-2xl border border-blue-500/25 bg-[#070e20]/90 p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <Sparkles className="size-4 text-cyan-400" />
-                    <span className="text-xs font-bold text-zinc-900 dark:text-white">
-                      Open-Generative-AI Image Synthesis
+                    <span className="text-xs font-bold text-white">
+                      Slide Visuals &amp; Design Styling
                     </span>
                   </div>
-                  <label className="flex items-center gap-2 text-xs font-semibold text-blue-600 dark:text-cyan-300 cursor-pointer">
+                  <label className="flex items-center gap-2 text-xs font-semibold text-cyan-300 cursor-pointer whitespace-nowrap">
                     <input
                       type="checkbox"
                       checked={autoGenerateImages}
                       onChange={(e) => setAutoGenerateImages(e.target.checked)}
-                      className="size-3.5 accent-blue-600 rounded cursor-pointer"
+                      className="size-3.5 accent-sky-400 rounded cursor-pointer"
                     />
-                    <span>Generate AI slide visuals</span>
+                    <span>Include slide visuals</span>
                   </label>
                 </div>
 
                 {autoGenerateImages && (
                   <div>
-                    <label className="text-[10px] font-bold uppercase tracking-wider text-zinc-500 dark:text-blue-300/70 block mb-1.5">
+                    <label className="text-[10px] font-bold uppercase tracking-wider text-blue-300/75 block mb-1.5">
                       Visual Style Preset:
                     </label>
                     <div className="flex flex-wrap gap-1.5">
                       {[
-                        { id: "photorealistic", label: "📸 Photorealistic" },
-                        { id: "cinematic", label: "🎬 Cinematic 35mm" },
-                        { id: "ghibli", label: "🎨 Studio Ghibli" },
-                        { id: "3d_render", label: "🧊 3D Render" },
-                        { id: "vector", label: "📐 Vector Flat Art" },
-                        { id: "minimalist", label: "💼 Minimalist Keynote" },
+                        { id: "photorealistic", label: "Photorealistic" },
+                        { id: "cinematic", label: "Cinematic 35mm" },
+                        { id: "ghibli", label: "Studio Ghibli" },
+                        { id: "3d_render", label: "3D Render" },
+                        { id: "vector", label: "Vector Flat Art" },
+                        { id: "minimalist", label: "Minimalist Keynote" },
                       ].map((st) => (
                         <button
                           key={st.id}
                           type="button"
                           onClick={() => setSelectedStyle(st.id)}
                           className={cn(
-                            "rounded-xl px-2.5 py-1 text-xs font-semibold transition cursor-pointer",
+                            "rounded-xl px-2.5 py-1 text-xs font-semibold transition cursor-pointer whitespace-nowrap",
                             selectedStyle === st.id
-                              ? "bg-blue-600 text-white shadow-xs"
-                              : "bg-white dark:bg-[#0c1938] text-zinc-700 dark:text-blue-200 border border-zinc-200 dark:border-blue-500/20 hover:bg-zinc-100 dark:hover:bg-blue-900/30",
+                              ? "bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-xs"
+                              : "bg-[#0c1938] text-blue-200 border border-blue-500/25 hover:bg-blue-600/25 hover:text-white",
                           )}
                         >
                           {st.label}
@@ -736,12 +764,12 @@ function PresentationsIndexPage() {
                 )}
               </div>
 
-              {/* ✨ Generate Presentation Confirmation Button matching user screenshot */}
+              {/* Generate Presentation Confirmation Button */}
               <button
                 type="button"
                 disabled={generating}
                 onClick={() => genMut.mutate(outline.slides)}
-                className="w-full flex items-center justify-center gap-2 rounded-2xl border border-cyan-400/40 bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 hover:brightness-110 active:scale-[0.99] p-3.5 text-sm sm:text-base font-bold text-white shadow-xl shadow-blue-500/30 transition cursor-pointer"
+                className="w-full flex items-center justify-center gap-2 rounded-2xl border border-sky-400/40 bg-gradient-to-r from-sky-500 via-blue-600 to-pink-500 hover:brightness-110 active:scale-[0.99] p-3.5 text-sm sm:text-base font-bold text-white shadow-xl shadow-blue-500/30 transition cursor-pointer"
               >
                 {generating ? (
                   <>
@@ -750,8 +778,8 @@ function PresentationsIndexPage() {
                   </>
                 ) : (
                   <>
-                    <Sparkles className="size-5 text-cyan-300" />
-                    <span>✨ Generate presentation</span>
+                    <Sparkles className="size-5 text-cyan-200" />
+                    <span>Generate presentation</span>
                   </>
                 )}
               </button>
@@ -932,11 +960,9 @@ function PresentationsIndexPage() {
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                if (confirm(`Delete "${deck.title}"?`)) {
-                                  delMut.mutate(deck.id);
-                                }
+                                setDeleteConfirmDeck({ id: deck.id, title: deck.title });
                               }}
-                              className="flex size-7 items-center justify-center rounded-lg bg-red-500/10 border border-red-500/30 text-red-300 hover:bg-red-500/30 transition"
+                              className="flex size-7 items-center justify-center rounded-lg bg-red-500/10 border border-red-500/30 text-red-300 hover:bg-red-500/30 transition cursor-pointer"
                               title="Delete presentation"
                             >
                               <Trash2 className="size-3.5" />
@@ -947,7 +973,7 @@ function PresentationsIndexPage() {
                           <button
                             type="button"
                             onClick={() => navigate({ to: `/presentations/${deck.id}` })}
-                            className="flex items-center gap-1 rounded-xl bg-blue-600 hover:bg-blue-500 px-3 py-1 text-xs font-semibold text-white transition"
+                            className="flex items-center gap-1 rounded-xl bg-blue-600 hover:bg-blue-500 px-3 py-1 text-xs font-semibold text-white transition cursor-pointer"
                           >
                             <span>Open</span>
                             <ChevronRight className="size-3" />
@@ -962,6 +988,38 @@ function PresentationsIndexPage() {
           )}
         </div>
       </main>
+
+      {/* Delete Confirmation Modal */}
+      {deleteConfirmDeck && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm animate-in fade-in">
+          <div className="w-full max-w-sm rounded-2xl border border-blue-500/30 bg-[#0c1938] p-5 shadow-2xl text-white space-y-4">
+            <h3 className="text-sm font-bold text-white">Delete Presentation</h3>
+            <p className="text-xs text-blue-200/80 leading-relaxed">
+              Delete &ldquo;<span className="text-white font-semibold">{deleteConfirmDeck.title}</span>&rdquo;? This action cannot be undone.
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setDeleteConfirmDeck(null)}
+                className="rounded-xl border border-blue-500/30 px-4 py-2 text-xs font-medium text-blue-200 hover:text-white cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const targetId = deleteConfirmDeck.id;
+                  setDeleteConfirmDeck(null);
+                  delMut.mutate(targetId);
+                }}
+                className="rounded-xl bg-red-600 hover:bg-red-500 px-4 py-2 text-xs font-semibold text-white cursor-pointer"
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Share Presentation Modal */}
       <SharePresentationModal

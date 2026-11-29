@@ -36,7 +36,11 @@ export interface PluginItem {
     | "googlemaps"
     | "posthog"
     | "mixpanel"
-    | "zoom";
+    | "zoom"
+    | "myaivideo"
+    | "runway"
+    | "luma"
+    | "kling";
   isInstalledByDefault?: boolean;
   samplePrompts: {
     prompt: string;
@@ -210,31 +214,6 @@ export const ALL_PLUGINS: PluginItem[] = [
       {
         prompt:
           "@HubSpot Log a completed discovery call with Vertex Corp and move stage to Proposal Sent",
-      },
-    ],
-  },
-  {
-    id: "stripe",
-    name: "Stripe",
-    developer: "By Stripe, Inc.",
-    shortDescription: "Accept payments, grow revenue.",
-    fullDescription:
-      "Monitor gross volume, MRR, churn rate, recent customer charges, dispute alerts, and generate instant Stripe Checkout payment links directly in chat.",
-    category: "Popular",
-    iconBg: "#635bff",
-    iconType: "stripe",
-    samplePrompts: [
-      {
-        prompt:
-          "@Stripe Show MRR growth, gross volume, and new subscriptions for this month",
-      },
-      {
-        prompt:
-          "@Stripe Create a payment link for $150.00 USD titled 'Web Development Consultation'",
-      },
-      {
-        prompt:
-          "@Stripe Check recent failed charges and provide customer emails for outreach",
       },
     ],
   },
@@ -841,6 +820,99 @@ export const ALL_PLUGINS: PluginItem[] = [
       {
         prompt:
           "@Mixpanel Break down active sessions by country, device, and operating system",
+      },
+    ],
+  },
+  {
+    id: "myai-video",
+    name: "My AI Video Studio",
+    developer: "By My AI Pro",
+    shortDescription: "AI video storyboards & scene generation",
+    fullDescription:
+      "Generate multi-shot cinematic video storyboards, coherent visual scenes, text overlays, and promotional product reels directly inside your project.",
+    category: "New & Noteworthy",
+    iconBg: "#0f172a",
+    iconType: "myaivideo",
+    isInstalledByDefault: true,
+    samplePrompts: [
+      {
+        prompt:
+          "@VideoStudio Generate a 5-scene 16:9 product launch trailer with cinematic lighting and motion captions",
+      },
+      {
+        prompt:
+          "@VideoStudio Create an explainer storyboard for our mobile app onboarding walkthrough",
+      },
+      {
+        prompt:
+          "@VideoStudio Draft scene prompts and voiceover script for a 30-second social ad",
+      },
+    ],
+  },
+  {
+    id: "runway",
+    name: "Runway Gen-3",
+    developer: "By Runway AI, Inc.",
+    shortDescription: "Text-to-video & cinematic AI synthesis",
+    fullDescription:
+      "Transform project briefs and reference stills into dynamic AI video shots, camera motion choreography, and VFX-ready B-roll clips.",
+    category: "New & Noteworthy",
+    iconBg: "#111827",
+    iconType: "runway",
+    samplePrompts: [
+      {
+        prompt:
+          "@Runway Generate a slow aerial dolly shot transitioning into our sleek product showcase",
+      },
+      {
+        prompt:
+          "@Runway Turn our hero product concept into a 10-second loopable motion banner",
+      },
+      {
+        prompt:
+          "@Runway Suggest camera keyframes and lighting prompts for a tech commercial",
+      },
+    ],
+  },
+  {
+    id: "luma-video",
+    name: "Luma Dream Machine",
+    developer: "By Luma Labs",
+    shortDescription: "High-speed realistic AI video clips",
+    fullDescription:
+      "Synthesize smooth, physically coherent 1080p video clips from text prompts or start/end keyframes for marketing and creative workflows.",
+    category: "New & Noteworthy",
+    iconBg: "#020617",
+    iconType: "luma",
+    samplePrompts: [
+      {
+        prompt:
+          "@Luma Create a smooth 5-second camera orbit video clip around a futuristic EV concept",
+      },
+      {
+        prompt:
+          "@Luma Plan start and end keyframe prompts for our brand hero reel",
+      },
+    ],
+  },
+  {
+    id: "kling-video",
+    name: "Kling AI Video",
+    developer: "By Kuaishou Technology",
+    shortDescription: "Long-form physics-accurate AI video",
+    fullDescription:
+      "Produce detailed character motion, complex natural physics, and dramatic 16:9 or 9:16 AI video sequences ready for reels and ads.",
+    category: "New & Noteworthy",
+    iconBg: "#064e3b",
+    iconType: "kling",
+    samplePrompts: [
+      {
+        prompt:
+          "@Kling Storyboard a vertical 9:16 social reel highlighting our new product features",
+      },
+      {
+        prompt:
+          "@Kling Generate cinematic slow-motion product reveal direction and audio cues",
       },
     ],
   },

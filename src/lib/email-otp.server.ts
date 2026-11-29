@@ -191,21 +191,21 @@ export async function sendOtpEmailToInbox(params: {
   return dispatchTransactionalEmail({ toEmail: params.toEmail, subject, text, html });
 }
 
-export async function sendPasswordResetEmailToInbox(params: {
+export async function sendPasswordResetOtpEmailToInbox(params: {
   toEmail: string;
-  resetUrl: string;
+  code: string;
 }): Promise<EmailDispatchResult> {
-  const { toEmail, resetUrl } = params;
-  const subject = "Reset your My AI Pro password";
+  const { toEmail, code } = params;
+  const subject = `Your My AI Pro password reset OTP: ${code}`;
   const text = [
-    "My AI Pro Password Reset",
+    "My AI Pro Password Reset Verification",
     "",
-    `We received a request to reset the password for ${toEmail}.`,
+    `Your 6-digit password reset OTP code is: ${code}`,
     "",
-    "Open the link below inside My AI Pro to choose a new password (valid for 30 minutes):",
-    resetUrl,
+    "Enter this 6-digit OTP on the Reset Password screen to choose a new password.",
+    `Requested for: ${toEmail}`,
     "",
-    "If you did not request a password reset, you can safely ignore this email.",
+    "This code expires in 10 minutes and can only be used once. If you did not request this, ignore this email.",
   ].join("\n");
 
   const html = `
@@ -213,20 +213,17 @@ export async function sendPasswordResetEmailToInbox(params: {
       <div style="margin-bottom: 20px;">
         <span style="display: inline-block; font-size: 18px; font-weight: 700; color: #ffffff; letter-spacing: -0.02em;">My AI Pro</span>
       </div>
-      <h1 style="margin: 0 0 10px; font-size: 20px; font-weight: 700; color: #ffffff;">Reset your password</h1>
+      <h1 style="margin: 0 0 10px; font-size: 20px; font-weight: 700; color: #ffffff;">Password Reset OTP</h1>
       <p style="margin: 0 0 24px; font-size: 14px; line-height: 1.6; color: #cbd5e1;">
-        Click the button below to open the My AI Pro password reset screen and set a new password for <strong>${escapeHtml(toEmail)}</strong>.
+        Enter the 6-digit OTP code below inside My AI Pro to verify your identity and set a new password for <strong>${escapeHtml(toEmail)}</strong>.
       </p>
-      <div style="margin-bottom: 24px;">
-        <a href="${escapeHtml(resetUrl)}" style="display: inline-block; background: #2563eb; color: #ffffff; font-weight: 600; font-size: 14px; text-decoration: none; padding: 12px 24px; border-radius: 10px;">
-          Reset Password
-        </a>
+      <div style="background: #0a1530; border: 1px solid #2563eb; border-radius: 12px; padding: 20px; text-align: center; margin-bottom: 24px;">
+        <div style="font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 32px; font-weight: 800; letter-spacing: 8px; color: #60a5fa;">
+          ${escapeHtml(code)}
+        </div>
       </div>
-      <p style="margin: 0 0 12px; font-size: 12px; color: #94a3b8; word-break: break-all;">
-        Or copy and open this link: <a href="${escapeHtml(resetUrl)}" style="color: #60a5fa;">${escapeHtml(resetUrl)}</a>
-      </p>
       <p style="margin: 0; font-size: 12px; line-height: 1.5; color: #94a3b8;">
-        This link expires in <strong>30 minutes</strong> and can only be used once.
+        This code expires in <strong>10 minutes</strong> and can only be used once. Do not share this code with anyone.
       </p>
     </div>
   `.trim();

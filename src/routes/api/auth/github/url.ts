@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import crypto from "node:crypto";
+import { withBasePath } from "@/lib/base-path";
 
 const DEFAULT_GITHUB_CLIENT_ID = "Ov23liXolqNCQRgbswLm";
 const DEV_APP_URL = "https://ais-dev-qfjvvvetxpyi334wr3ggft-525095333392.asia-east1.run.app";
@@ -37,7 +38,8 @@ export const Route = createFileRoute("/api/auth/github/url")({
 
         const clientId = process.env.GITHUB_CLIENT_ID || DEFAULT_GITHUB_CLIENT_ID;
         const hasClientSecret = Boolean(process.env.GITHUB_CLIENT_SECRET);
-        const redirectUri = `${baseOrigin}/api/auth/github/callback`;
+        const callbackPath = withBasePath("/api/auth/github/callback");
+        const redirectUri = `${baseOrigin}${callbackPath}`;
         const state = crypto.randomBytes(12).toString("hex");
 
         const params = new URLSearchParams({
@@ -55,8 +57,8 @@ export const Route = createFileRoute("/api/auth/github/url")({
             clientId,
             hasClientSecret,
             redirectUri,
-            devCallbackUrl: `${DEV_APP_URL}/api/auth/github/callback`,
-            sharedCallbackUrl: `${SHARED_APP_URL}/api/auth/github/callback`,
+            devCallbackUrl: `${DEV_APP_URL}${callbackPath}`,
+            sharedCallbackUrl: `${SHARED_APP_URL}${callbackPath}`,
           }),
           {
             status: 200,

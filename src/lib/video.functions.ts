@@ -21,6 +21,7 @@ export const storyboardVideo = createServerFn({ method: "POST" })
       "myai",
       'You write cinematic video storyboards. Output ONLY JSON: {"style":"one sentence describing the shared look, lighting and lens","scenes":[{"caption":"...","image_prompt":"vivid, photoreal, cinematic description of one still frame"}]}. No prose.',
       `Storyboard a ${data.frames}-shot video about: "${data.prompt}". Keep one cohesive style, lighting, subject and colour palette across all shots, and move the action forward shot by shot.`,
+      { jsonMode: true },
     );
     const plan = extractJson(raw);
     const scenes: Scene[] = (plan.scenes ?? []).slice(0, data.frames).map((s: any) => ({

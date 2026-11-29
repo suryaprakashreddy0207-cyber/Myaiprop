@@ -106,237 +106,270 @@ export async function fetchLiveFinancials(query: string): Promise<string | null>
 
   const parts: string[] = [];
 
-  try {
-    const cryptoRes = await fetch(
+  const [cryptoPart, fxPart, ddgPart] = await Promise.all([
+    fetch(
       "https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,solana,binancecoin,ripple,dogecoin,cardano,avalanche-2,polkadot,tron,shiba-inu,chainlink,uniswap&vs_currencies=usd,inr,eur&include_24hr_change=true",
-      { signal: AbortSignal.timeout(3500) },
-    );
-    if (cryptoRes.ok) {
-      const data: any = await cryptoRes.json();
-      if (data.bitcoin && (q.includes("bitcoin") || q.includes("btc") || q.includes("crypto") || q.includes("value") || q.includes("price"))) {
-        parts.push(`• Bitcoin (BTC): $${data.bitcoin.usd.toLocaleString()} USD (₹${data.bitcoin.inr?.toLocaleString()} INR, 24h: ${data.bitcoin.usd_24h_change?.toFixed(2)}%)`);
-      }
-      if (data.ethereum && (q.includes("ethereum") || q.includes("eth") || q.includes("crypto") || q.includes("value") || q.includes("price"))) {
-        parts.push(`• Ethereum (ETH): $${data.ethereum.usd.toLocaleString()} USD (₹${data.ethereum.inr?.toLocaleString()} INR, 24h: ${data.ethereum.usd_24h_change?.toFixed(2)}%)`);
-      }
-      if (data.solana && (q.includes("solana") || q.includes("sol"))) {
-        parts.push(`• Solana (SOL): $${data.solana.usd.toLocaleString()} USD (₹${data.solana.inr?.toLocaleString()} INR)`);
-      }
-      if (data.ripple && (q.includes("ripple") || q.includes("xrp"))) {
-        parts.push(`• Ripple (XRP): $${data.ripple.usd.toFixed(4)} USD (₹${data.ripple.inr?.toFixed(2)} INR)`);
-      }
-      if (data.dogecoin && (q.includes("dogecoin") || q.includes("doge"))) {
-        parts.push(`• Dogecoin (DOGE): $${data.dogecoin.usd.toFixed(4)} USD (₹${data.dogecoin.inr?.toFixed(2)} INR)`);
-      }
-    }
+      { signal: AbortSignal.timeout(1800) },
+    )
+      .then(async (cryptoRes) => {
+        if (!cryptoRes.ok) return [] as string[];
+        const data: any = await cryptoRes.json();
+        const out: string[] = [];
+        if (data.bitcoin && (q.includes("bitcoin") || q.includes("btc") || q.includes("crypto") || q.includes("value") || q.includes("price"))) {
+          out.push(`• Bitcoin (BTC): $${data.bitcoin.usd.toLocaleString()} USD (₹${data.bitcoin.inr?.toLocaleString()} INR, 24h: ${data.bitcoin.usd_24h_change?.toFixed(2)}%)`);
+        }
+        if (data.ethereum && (q.includes("ethereum") || q.includes("eth") || q.includes("crypto") || q.includes("value") || q.includes("price"))) {
+          out.push(`• Ethereum (ETH): $${data.ethereum.usd.toLocaleString()} USD (₹${data.ethereum.inr?.toLocaleString()} INR, 24h: ${data.ethereum.usd_24h_change?.toFixed(2)}%)`);
+        }
+        if (data.solana && (q.includes("solana") || q.includes("sol"))) {
+          out.push(`• Solana (SOL): $${data.solana.usd.toLocaleString()} USD (₹${data.solana.inr?.toLocaleString()} INR)`);
+        }
+        if (data.ripple && (q.includes("ripple") || q.includes("xrp"))) {
+          out.push(`• Ripple (XRP): $${data.ripple.usd.toFixed(4)} USD (₹${data.ripple.inr?.toFixed(2)} INR)`);
+        }
+        if (data.dogecoin && (q.includes("dogecoin") || q.includes("doge"))) {
+          out.push(`• Dogecoin (DOGE): $${data.dogecoin.usd.toFixed(4)} USD (₹${data.dogecoin.inr?.toFixed(2)} INR)`);
+        }
+        return out;
+      })
+      .catch(() => [] as string[]),
 
-    const currRes = await fetch("https://open.er-api.com/v6/latest/USD", {
-      signal: AbortSignal.timeout(3500),
-    });
-    if (currRes.ok) {
-      const currData: any = await currRes.json();
-      if (currData.rates) {
+    fetch("https://open.er-api.com/v6/latest/USD", {
+      signal: AbortSignal.timeout(1800),
+    })
+      .then(async (currRes) => {
+        if (!currRes.ok) return null;
+        const currData: any = await currRes.json();
+        if (!currData?.rates) return null;
         const inr = currData.rates.INR?.toFixed(2);
-        const eur = currData.rates.EUR?.toFixed(4);
-        const gbp = currData.rates.GBP?.toFixed(4);
-        const aed = currData.rates.AED?.toFixed(2);
-        parts.push(`• Live Currency Rates (Today 2026): 1 USD = ₹${inr} INR | 1 EUR = ₹${(currData.rates.INR / currData.rates.EUR).toFixed(2)} INR | 1 GBP = ₹${(currData.rates.INR / currData.rates.GBP).toFixed(2)} INR | 1 AED = ₹${(currData.rates.INR / currData.rates.AED).toFixed(2)} INR`);
-      }
-    }
+        return `• Live Currency Rates (Today 2026): 1 USD = ₹${inr} INR | 1 EUR = ₹${(currData.rates.INR / currData.rates.EUR).toFixed(2)} INR | 1 GBP = ₹${(currData.rates.INR / currData.rates.GBP).toFixed(2)} INR | 1 AED = ₹${(currData.rates.INR / currData.rates.AED).toFixed(2)} INR`;
+      })
+      .catch(() => null),
 
-    const searchUrl = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query + " current price value today 2026")}`;
-    const sRes = await fetch(searchUrl, {
+    fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(query + " current price value today 2026")}`, {
       headers: {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
       },
-      signal: AbortSignal.timeout(3500),
-    });
-    if (sRes.ok) {
-      const html = await sRes.text();
-      const snippets: string[] = [];
-      const regex = /<a class="result__snippet[^>]*>([\s\S]*?)<\/a>/gi;
-      let m;
-      while ((m = regex.exec(html)) !== null && snippets.length < 3) {
-        const clean = m[1].replace(/<[^>]+>/g, "").trim();
-        if (clean.length > 20) snippets.push(`• ${clean}`);
-      }
-      if (snippets.length > 0) {
-        parts.push(`• Live Market Context:\n${snippets.join("\n")}`);
-      }
-    }
-  } catch {
-    // ignore
-  }
+      signal: AbortSignal.timeout(1800),
+    })
+      .then(async (sRes) => {
+        if (!sRes.ok) return null;
+        const html = await sRes.text();
+        const snippets: string[] = [];
+        const regex = /<a class="result__snippet[^>]*>([\s\S]*?)<\/a>/gi;
+        let m: RegExpExecArray | null;
+        while ((m = regex.exec(html)) !== null && snippets.length < 3) {
+          const clean = m[1].replace(/<[^>]+>/g, "").trim();
+          if (clean.length > 20) snippets.push(`• ${clean}`);
+        }
+        return snippets.length > 0 ? `• Live Market Context:\n${snippets.join("\n")}` : null;
+      })
+      .catch(() => null),
+  ]);
+
+  parts.push(...cryptoPart);
+  if (fxPart) parts.push(fxPart);
+  if (ddgPart) parts.push(ddgPart);
 
   return parts.length > 0 ? parts.join("\n") : null;
 }
 
-/** Authoritative 2026 database of current Chief Ministers of Indian States & Global Leaders */
+/** Fallback political leadership lookup (used ONLY alongside live Google/Web search grounding) */
 export function detectPoliticalLeaderQuery(
   query: string,
   messages?: { role: string; content?: string }[],
 ): string | null {
   const s = query.toLowerCase().trim();
   const isLeaderQuery =
-    /\b(chief minister|cm of|prime minister|pm of|president of|governor|who is the cm|who('?s| is) the chief minister|who is cm|current cm)\b/i.test(s) ||
-    /\b(andhra|tamil nadu|karnataka|telangana|kerala|maharashtra|uttar pradesh|up cm|west bengal|delhi|rajasthan|madhya pradesh|mp cm|gujarat|odisha|bihar|punjab|haryana|assam|jharkhand|uttarakhand|himachal|chhattisgarh|goa|jammu|kashmir)\b/i.test(s);
+    /\b(chief minister|cm of|prime minister|pm of|president of|governor|who is the cm|who('?s| is) the chief minister|who is cm|current cm)\b/i.test(s);
 
   if (!isLeaderQuery) return null;
 
   const CM_DATABASE: Record<string, string> = {
-    "andhra pradesh": "The Chief Minister of **Andhra Pradesh** is **N. Chandrababu Naidu** (TDP / NDA, in office since June 12, 2024). The Deputy Chief Minister is **K. Pawan Kalyan**.",
-    "andhra": "The Chief Minister of **Andhra Pradesh** is **N. Chandrababu Naidu** (TDP / NDA, in office since June 12, 2024). The Deputy Chief Minister is **K. Pawan Kalyan**.",
-    "ap": "The Chief Minister of **Andhra Pradesh** is **N. Chandrababu Naidu** (TDP / NDA, in office since June 12, 2024). The Deputy Chief Minister is **K. Pawan Kalyan**.",
-    "tamil nadu": "The Chief Minister of **Tamil Nadu** is **M. K. Stalin** (DMK, in office since May 2021). The Deputy Chief Minister is **Udhayanidhi Stalin**.",
-    "tamilnadu": "The Chief Minister of **Tamil Nadu** is **M. K. Stalin** (DMK, in office since May 2021). The Deputy Chief Minister is **Udhayanidhi Stalin**.",
-    "karnataka": "The Chief Minister of **Karnataka** is **Siddaramaiah** (INC, in office since May 2023). The Deputy Chief Minister is **D. K. Shivakumar**.",
-    "telangana": "The Chief Minister of **Telangana** is **A. Revanth Reddy** (INC, in office since December 2023). The Deputy Chief Minister is **Mallu Bhatti Vikramarka**.",
-    "kerala": "The Chief Minister of **Kerala** is **Pinarayi Vijayan** (CPI(M) / LDF, in office since May 2016).",
-    "maharashtra": "The Chief Minister of **Maharashtra** is **Devendra Fadnavis** (BJP / Mahayuti alliance, took oath December 2024). Deputy Chief Ministers: **Eknath Shinde** and **Ajit Pawar**.",
-    "uttar pradesh": "The Chief Minister of **Uttar Pradesh** is **Yogi Adityanath** (BJP, in office since March 2017). Deputy Chief Ministers: **Keshav Prasad Maurya** and **Brajesh Pathak**.",
-    "west bengal": "The Chief Minister of **West Bengal** is **Mamata Banerjee** (AITC, in office since May 2011).",
-    "delhi": "The Chief Minister of **Delhi** is **Atishi Marlena** (AAP, took oath September 2024 succeeding Arvind Kejriwal).",
-    "rajasthan": "The Chief Minister of **Rajasthan** is **Bhajan Lal Sharma** (BJP, in office since December 2023). Deputy CMs: **Diya Kumari** and **Prem Chand Bairwa**.",
-    "madhya pradesh": "The Chief Minister of **Madhya Pradesh** is **Mohan Yadav** (BJP, in office since December 2023). Deputy CMs: **Jagdish Devda** and **Rajendra Shukla**.",
-    "gujarat": "The Chief Minister of **Gujarat** is **Bhupendra Patel** (BJP, in office since September 2021).",
-    "odisha": "The Chief Minister of **Odisha** is **Mohan Charan Majhi** (BJP, sworn in June 2024).",
-    "bihar": "The Chief Minister of **Bihar** is **Nitish Kumar** (JD(U) / NDA). Deputy Chief Ministers: **Samrat Choudhary** and **Vijay Kumar Sinha**.",
-    "punjab": "The Chief Minister of **Punjab** is **Bhagwant Mann** (AAP, in office since March 2022).",
-    "haryana": "The Chief Minister of **Haryana** is **Nayab Singh Saini** (BJP, won October 2024 Assembly election).",
-    "assam": "The Chief Minister of **Assam** is **Himanta Biswa Sarma** (BJP, in office since May 2021).",
-    "jharkhand": "The Chief Minister of **Jharkhand** is **Hemant Soren** (JMM / INDIA bloc, won November 2024 Assembly election).",
-    "uttarakhand": "The Chief Minister of **Uttarakhand** is **Pushkar Singh Dhami** (BJP, in office since March 2022).",
-    "himachal pradesh": "The Chief Minister of **Himachal Pradesh** is **Sukhvinder Singh Sukhu** (INC, in office since December 2022).",
-    "chhattisgarh": "The Chief Minister of **Chhattisgarh** is **Vishnu Deo Sai** (BJP, in office since December 2023).",
-    "goa": "The Chief Minister of **Goa** is **Pramod Sawant** (BJP, in office since March 2019).",
-    "jammu and kashmir": "The Chief Minister of **Jammu & Kashmir** is **Omar Abdullah** (JKNC / INDIA, took oath October 2024 following historic assembly elections).",
-    "jammu": "The Chief Minister of **Jammu & Kashmir** is **Omar Abdullah** (JKNC / INDIA, took oath October 2024 following historic assembly elections).",
+    "andhra pradesh": "The Chief Minister of Andhra Pradesh is N. Chandrababu Naidu (Deputy CM: K. Pawan Kalyan).",
+    "andhra": "The Chief Minister of Andhra Pradesh is N. Chandrababu Naidu (Deputy CM: K. Pawan Kalyan).",
+    "tamil nadu": "The Chief Minister of Tamil Nadu is M. K. Stalin (Deputy CM: Udhayanidhi Stalin).",
+    "tamilnadu": "The Chief Minister of Tamil Nadu is M. K. Stalin (Deputy CM: Udhayanidhi Stalin).",
+    "karnataka": "The Chief Minister of Karnataka is Siddaramaiah (Deputy CM: D. K. Shivakumar).",
+    "telangana": "The Chief Minister of Telangana is A. Revanth Reddy (Deputy CM: Mallu Bhatti Vikramarka).",
+    "kerala": "The Chief Minister of Kerala is Pinarayi Vijayan.",
+    "maharashtra": "The Chief Minister of Maharashtra is Devendra Fadnavis.",
+    "uttar pradesh": "The Chief Minister of Uttar Pradesh is Yogi Adityanath.",
+    "west bengal": "The Chief Minister of West Bengal is Mamata Banerjee.",
+    "delhi": "The Chief Minister of Delhi is Rekha Gupta (BJP, took oath in February 2025).",
+    "rajasthan": "The Chief Minister of Rajasthan is Bhajan Lal Sharma.",
+    "madhya pradesh": "The Chief Minister of Madhya Pradesh is Mohan Yadav.",
+    "gujarat": "The Chief Minister of Gujarat is Bhupendra Patel.",
+    "odisha": "The Chief Minister of Odisha is Mohan Charan Majhi.",
+    "bihar": "The Chief Minister of Bihar is Nitish Kumar.",
+    "punjab": "The Chief Minister of Punjab is Bhagwant Mann.",
+    "haryana": "The Chief Minister of Haryana is Nayab Singh Saini.",
+    "assam": "The Chief Minister of Assam is Himanta Biswa Sarma.",
+    "jharkhand": "The Chief Minister of Jharkhand is Hemant Soren.",
+    "uttarakhand": "The Chief Minister of Uttarakhand is Pushkar Singh Dhami.",
+    "himachal pradesh": "The Chief Minister of Himachal Pradesh is Sukhvinder Singh Sukhu.",
+    "chhattisgarh": "The Chief Minister of Chhattisgarh is Vishnu Deo Sai.",
+    "goa": "The Chief Minister of Goa is Pramod Sawant.",
+    "jammu and kashmir": "The Chief Minister of Jammu & Kashmir is Omar Abdullah.",
+    "jammu": "The Chief Minister of Jammu & Kashmir is Omar Abdullah.",
   };
 
-  // Direct check in current prompt
+  const hasWholeWord = (haystack: string, key: string) => {
+    const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`\\b${escaped}\\b`, "i").test(haystack);
+  };
+
   for (const [key, val] of Object.entries(CM_DATABASE)) {
-    if (s.includes(key)) {
+    if (hasWholeWord(s, key)) {
       return val;
     }
   }
 
-  // Check recent conversation messages for a state context
-  if (Array.isArray(messages) && messages.length > 0) {
+  if (Array.isArray(messages) && messages.length > 0 && /\b(this state|our state|the state|that state|there)\b/i.test(s)) {
     const priorText = messages
       .slice(-4)
       .map((m) => m.content || "")
       .join(" ")
       .toLowerCase();
     for (const [key, val] of Object.entries(CM_DATABASE)) {
-      if (priorText.includes(key)) {
+      if (hasWholeWord(priorText, key)) {
         return val;
       }
     }
   }
 
-  // Handle generic "who is the chief minister of this state / our state / the state"
-  if (/\b(chief minister|cm)\b/i.test(s) && /\b(this state|our state|the state|my state|state)\b/i.test(s)) {
-    return [
-      "To tell you the Chief Minister, **which state are you asking about?**",
-      "",
-      "Here are the current Chief Ministers for major Indian states:",
-      "- **Andhra Pradesh**: **N. Chandrababu Naidu** (Deputy CM: **K. Pawan Kalyan**)",
-      "- **Telangana**: **A. Revanth Reddy** (Deputy CM: **Mallu Bhatti Vikramarka**)",
-      "- **Karnataka**: **Siddaramaiah** (Deputy CM: **D. K. Shivakumar**)",
-      "- **Tamil Nadu**: **M. K. Stalin** (Deputy CM: **Udhayanidhi Stalin**)",
-      "- **Maharashtra**: **Devendra Fadnavis**",
-      "- **Uttar Pradesh**: **Yogi Adityanath**",
-      "- **Delhi**: **Atishi Marlena**",
-      "- **West Bengal**: **Mamata Banerjee**",
-      "- **Kerala**: **Pinarayi Vijayan**",
-      "- **Bihar**: **Nitish Kumar**",
-      "- **Rajasthan**: **Bhajan Lal Sharma**",
-      "- **Gujarat**: **Bhupendra Patel**",
-      "- **Odisha**: **Mohan Charan Majhi**",
-      "",
-      "Please tell me your state and I will give you the exact details!",
-    ].join("\n");
+  if (/\bprime minister of india\b|\bpm of india\b/i.test(s)) {
+    return "The Prime Minister of India is Narendra Modi, and the President of India is Droupadi Murmu.";
   }
 
-  if (s.includes("prime minister of india") || s.includes("pm of india")) {
-    return "The Prime Minister of India is **Narendra Modi** (NDA / BJP, serving his 3rd consecutive term following the June 2024 Lok Sabha election victory). The President of India is **Droupadi Murmu**.";
+  if (/\b(president of the united states|president of usa|us president|president of us|president of america)\b/i.test(s)) {
+    return "The President of the United States is Donald Trump, and the Vice President is JD Vance.";
   }
 
-  if (s.includes("president of the united states") || s.includes("president of usa") || s.includes("us president") || s.includes("president of us")) {
-    return "The President of the United States is **Donald Trump** (47th President, won the November 5, 2024 presidential election against Kamala Harris). The Vice President is **JD Vance**.";
-  }
-
-  if (s.includes("prime minister of the uk") || s.includes("uk prime minister") || s.includes("prime minister of britain")) {
-    return "The Prime Minister of the United Kingdom is **Sir Keir Starmer** (Labour Party, won a landslide majority in the July 2024 UK general election).";
+  if (/\b(prime minister of the uk|uk prime minister|prime minister of britain|prime minister of united kingdom)\b/i.test(s)) {
+    return "The Prime Minister of the United Kingdom is Sir Keir Starmer.";
   }
 
   return null;
 }
 
-/** Fetch live search data from Wikipedia and DuckDuckGo (Prime Ministers, Chief Ministers, Current Events) */
+function decodeHtmlEntities(str: string): string {
+  return str
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&#x27;/g, "'")
+    .replace(/&nbsp;/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Fetch live search data from Google News RSS, DuckDuckGo, and Wikipedia */
 export async function fetchLiveWebGrounding(query: string): Promise<string | null> {
   const cleanQuery = query
-    .replace(/\b(what is|who is|tell me about|how to|search|google|find|current|latest|price of|value of)\b/gi, "")
+    .replace(/\b(what is|who is|tell me about|how to|search|google|find)\b/gi, "")
     .trim();
-  if (!cleanQuery || cleanQuery.length < 2) return null;
+  const effectiveSearch = cleanQuery.length >= 2 ? cleanQuery : query.trim();
+  if (!effectiveSearch || effectiveSearch.length < 2) return null;
 
   const results: string[] = [];
 
-  // 1. Check verified political leadership database first for instant 100% accuracy
-  const leaderInfo = detectPoliticalLeaderQuery(query);
-  if (leaderInfo) {
-    results.push(leaderInfo);
-  }
+  const uaHeader = {
+    "User-Agent":
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+  };
 
-  try {
-    const ddgUrl = `https://api.duckduckgo.com/?q=${encodeURIComponent(query)}&format=json&no_html=1&skip_disambig=1`;
-    const ddgRes = await fetch(ddgUrl, { signal: AbortSignal.timeout(3000) });
-    if (ddgRes.ok) {
-      const ddgData: any = await ddgRes.json();
-      if (ddgData.AbstractText) {
-        results.push(`**${ddgData.Heading || cleanQuery}**\n${ddgData.AbstractText}`);
-      }
-    }
+  const [ddgInstant, ddgSnippets, googleNews, wikiSummary] = await Promise.all([
+    fetch(
+      `https://api.duckduckgo.com/?q=${encodeURIComponent(effectiveSearch)}&format=json&no_html=1&skip_disambig=1`,
+      { signal: AbortSignal.timeout(1700) },
+    )
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: any) =>
+        data?.AbstractText ? `**${data.Heading || effectiveSearch}**\n${data.AbstractText}` : null,
+      )
+      .catch(() => null),
 
-    const searchUrl = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query + " 2026 latest current")}`;
-    const sRes = await fetch(searchUrl, {
-      headers: {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-      },
-      signal: AbortSignal.timeout(3000),
-    });
-    if (sRes.ok) {
-      const html = await sRes.text();
-      const snippets: string[] = [];
-      const regex = /<a class="result__snippet[^>]*>([\s\S]*?)<\/a>/gi;
-      let m;
-      while ((m = regex.exec(html)) !== null && snippets.length < 4) {
-        const clean = m[1].replace(/<[^>]+>/g, "").trim();
-        if (clean.length > 25) snippets.push(`• ${clean}`);
-      }
-      if (snippets.length > 0) {
-        results.push(`• Live Web Search Results (Current 2026):\n${snippets.join("\n")}`);
-      }
-    }
+    fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`, {
+      headers: uaHeader,
+      signal: AbortSignal.timeout(1700),
+    })
+      .then((r) => (r.ok ? r.text() : ""))
+      .then((html) => {
+        if (!html) return null;
+        const snippets: string[] = [];
+        const regex = /<a class="result__snippet[^>]*>([\s\S]*?)<\/a>/gi;
+        let m: RegExpExecArray | null;
+        while ((m = regex.exec(html)) !== null && snippets.length < 4) {
+          const clean = decodeHtmlEntities(m[1].replace(/<[^>]+>/g, ""));
+          if (clean.length > 20) snippets.push(`• ${clean}`);
+        }
+        return snippets.length > 0 ? `• Live Web Search Snippets:\n${snippets.join("\n")}` : null;
+      })
+      .catch(() => null),
 
-    const wikiUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(cleanQuery)}&format=json&origin=*&utf8=1`;
-    const searchRes = await fetch(wikiUrl, { signal: AbortSignal.timeout(3000) });
-    if (searchRes.ok) {
-      const searchData: any = await searchRes.json();
-      const topTitle = searchData?.query?.search?.[0]?.title;
-      if (topTitle) {
-        const sumUrl = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(topTitle)}`;
-        const sumRes = await fetch(sumUrl, { signal: AbortSignal.timeout(3000) });
-        if (sumRes.ok) {
-          const sumData: any = await sumRes.json();
-          if (sumData.extract) {
-            results.push(`**${sumData.title}** (Wikipedia Summary):\n${sumData.extract}`);
+    fetch(
+      `https://news.google.com/rss/search?q=${encodeURIComponent(effectiveSearch)}&hl=en-US&gl=US&ceid=US:en`,
+      { headers: uaHeader, signal: AbortSignal.timeout(1700) },
+    )
+      .then((r) => (r.ok ? r.text() : ""))
+      .then((xml) => {
+        if (!xml) return null;
+        const items: string[] = [];
+        const itemRe = /<item>[\s\S]*?<title><!\[CDATA\[([\s\S]*?)\]\]><\/title>|<item>[\s\S]*?<title>([\s\S]*?)<\/title>/gi;
+        const dateRe = /<pubDate>([\s\S]*?)<\/pubDate>/gi;
+        const titles: string[] = [];
+        let tm: RegExpExecArray | null;
+        while ((tm = itemRe.exec(xml)) !== null && titles.length < 4) {
+          const rawTitle = decodeHtmlEntities(tm[1] || tm[2] || "");
+          if (rawTitle && !rawTitle.startsWith("Google News")) {
+            titles.push(rawTitle);
           }
         }
-      }
+        for (const t of titles) {
+          const dm = dateRe.exec(xml);
+          const dateStr = dm?.[1] ? ` (${dm[1].slice(0, 16)})` : "";
+          items.push(`• ${t}${dateStr}`);
+        }
+        return items.length > 0 ? `• Recent Google News Headlines:\n${items.join("\n")}` : null;
+      })
+      .catch(() => null),
+
+    fetch(
+      `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(effectiveSearch)}&format=json&origin=*&utf8=1`,
+      { signal: AbortSignal.timeout(1200) },
+    )
+      .then((r) => (r.ok ? r.json() : null))
+      .then(async (searchData: any) => {
+        const topTitle = searchData?.query?.search?.[0]?.title;
+        if (!topTitle) return null;
+        const sumRes = await fetch(
+          `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(topTitle)}`,
+          { signal: AbortSignal.timeout(900) },
+        );
+        if (sumRes.ok) {
+          const sumData: any = await sumRes.json();
+          if (sumData?.extract) {
+            return `**${sumData.title}** (Wikipedia):\n${sumData.extract}`;
+          }
+        }
+        return null;
+      })
+      .catch(() => null),
+  ]);
+
+  if (ddgInstant) results.push(ddgInstant);
+  if (ddgSnippets) results.push(ddgSnippets);
+  if (googleNews) results.push(googleNews);
+  if (wikiSummary) results.push(wikiSummary);
+
+  if (results.length === 0) {
+    const leaderHint = detectPoliticalLeaderQuery(query);
+    if (leaderHint) {
+      results.push(leaderHint);
     }
-  } catch {
-    // ignore
   }
 
   return results.length > 0 ? results.join("\n\n") : null;
@@ -662,47 +695,72 @@ export interface WebImageResult {
   source?: string;
 }
 
-/** Fetch real Google and open web images for any landmark, person, animal, product, or topic */
-export async function fetchGoogleWebImages(query: string, limit = 4): Promise<WebImageResult[]> {
-  const clean = query
-    .replace(/\b(can you|please|i want to|could you|let's|go ahead and|and let it show|let it show)\b/gi, "")
-    .replace(/\b(bring|show|get|display|find|fetch|search)\s+(me\s+)?(some\s+|a\s+|the\s+)?/gi, "")
-    .replace(/\b(google images?|images? from google|pictures? from google|photos? from google)\b/gi, "")
-    .replace(/\b(from google|on google|in google|from the web|on the web)\b/gi, "")
-    .replace(/\b(images?|pictures?|photos?|pics?|wallpaper)\s+(of|showing|about|for)?\b/gi, "")
-    .replace(/^of\s+/i, "")
+/** Clean internet image query by stripping "from the internet" / "from google" phrasing */
+export function cleanInternetImageQuery(rawQuery: string): string {
+  const cleaned = (rawQuery || "")
+    .replace(/\b(can you|please|i want to|could you|let's|go ahead and|and let it show|let it show|if any of the users ask)\b/gi, "")
+    .replace(/\b(bring|show|get|display|find|fetch|search|look\s*up)\s+(me\s+)?(some\s+|real\s+|a\s+|an\s+|the\s+)?/gi, "")
+    .replace(/\b(google\s+images?|google\s+photos?|google\s+pictures?|internet\s+images?|web\s+images?|online\s+images?|real\s+photos?|real\s+pictures?|real\s+images?)\b/gi, "")
+    .replace(/\b(from\s+the\s+internet|on\s+the\s+internet|in\s+the\s+internet|off\s+the\s+internet|via\s+the\s+internet|from\s+internet|on\s+internet|from\s+google|on\s+google|in\s+google|from\s+the\s+web|on\s+the\s+web|from\s+web|from\s+online|online)\b/gi, "")
+    .replace(/\b(images?|pictures?|photos?|pics?|wallpaper)s?\s+(?:of|showing|about|for|from)?\b/gi, "")
+    .replace(/\b(images?|pictures?|photos?|pics?|wallpaper)s?\b/gi, "")
+    .replace(/^\s*(?:of|for|about|showing|the)\s+/i, "")
+    .replace(/\s+(?:of|for|about|showing)\s*$/i, "")
     .replace(/[?.!]+$/, "")
+    .replace(/\s{2,}/g, " ")
     .trim();
 
-  const searchTerm = clean || query.trim();
+  return cleaned || (rawQuery || "").trim();
+}
+
+/** Fetch real Google and open web images for any landmark, person, animal, product, or topic */
+export async function fetchGoogleWebImages(query: string, limit = 4): Promise<WebImageResult[]> {
+  const searchTerm = cleanInternetImageQuery(query);
   if (!searchTerm || searchTerm.length < 2) return [];
 
   const images: WebImageResult[] = [];
+  const seenUrls = new Set<string>();
 
-  // 1. Live Web / Google indexed image search
+  const addCandidate = (url: string | undefined, title: string, source: string) => {
+    if (!url || typeof url !== "string" || !url.startsWith("http")) return;
+    const lower = url.toLowerCase();
+    if (
+      lower.includes(".svg") ||
+      lower.includes("pixel.") ||
+      lower.includes("1x1") ||
+      lower.includes("doubleclick") ||
+      seenUrls.has(url)
+    ) {
+      return;
+    }
+    seenUrls.add(url);
+    images.push({
+      url,
+      title: title || searchTerm,
+      source,
+    });
+  };
+
+  // 1. DuckDuckGo Web Image Search
   try {
     const q = encodeURIComponent(searchTerm);
     const tokenRes = await fetch("https://duckduckgo.com/?q=" + q, {
       signal: AbortSignal.timeout(3500),
       headers: {
         "User-Agent":
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
       },
     });
     const tokenHtml = await tokenRes.text();
     const vqdMatch = tokenHtml.match(/vqd=([0-9-]+)/) || tokenHtml.match(/vqd="([0-9-]+)"/);
     if (vqdMatch) {
       const imgRes = await fetch(
-        "https://duckduckgo.com/i.js?l=us-en&o=json&q=" +
-          q +
-          "&vqd=" +
-          vqdMatch[1] +
-          "&f=,,,",
+        `https://duckduckgo.com/i.js?l=us-en&o=json&q=${q}&vqd=${vqdMatch[1]}&f=,,,`,
         {
           signal: AbortSignal.timeout(3500),
           headers: {
             "User-Agent":
-              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
             Referer: "https://duckduckgo.com/",
           },
         },
@@ -711,47 +769,85 @@ export async function fetchGoogleWebImages(query: string, limit = 4): Promise<We
         const data: any = await imgRes.json();
         if (Array.isArray(data?.results)) {
           for (const item of data.results) {
-            if (
-              item?.image &&
-              typeof item.image === "string" &&
-              item.image.startsWith("http") &&
-              !item.image.includes(".svg") &&
-              !images.some((img) => img.url === item.image)
-            ) {
-              images.push({
-                url: item.image,
-                title: item.title || searchTerm,
-                source: "Google / Web Image",
-              });
-              if (images.length >= limit) break;
-            }
+            addCandidate(item?.image, item?.title || searchTerm, "DuckDuckGo Web");
+            if (images.length >= limit) break;
           }
         }
       }
     }
   } catch {
-    // Fallback to Wikipedia Commons
+    // Fallback to Bing / Wikimedia
   }
 
-  // 2. Wikipedia Commons high-res photos
-  if (images.length < 2) {
+  // 2. Bing Image Search public results (high coverage for real photos across the internet)
+  if (images.length < limit) {
     try {
-      const wikiUrl = `https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(searchTerm)}&gsrlimit=4&prop=pageimages&pithumbsize=1000&format=json&origin=*`;
-      const res = await fetch(wikiUrl, { signal: AbortSignal.timeout(3000) });
+      const bingUrl = `https://www.bing.com/images/search?q=${encodeURIComponent(searchTerm)}&first=1&count=8&qft=+filterui:imagesize-large`;
+      const bingRes = await fetch(bingUrl, {
+        signal: AbortSignal.timeout(3500),
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+          "Accept-Language": "en-US,en;q=0.9",
+        },
+      });
+      if (bingRes.ok) {
+        const html = await bingRes.text();
+        const mRegex = /murl&quot;:&quot;(https?:\/\/[^&"]+)&quot;/gi;
+        let match;
+        while ((match = mRegex.exec(html)) !== null && images.length < limit) {
+          const decodedUrl = match[1].replace(/\\u002f/gi, "/").replace(/&amp;/g, "&");
+          addCandidate(decodedUrl, searchTerm, "Web Search");
+        }
+      }
+    } catch {
+      // Fallback to Wikimedia / Wikipedia
+    }
+  }
+
+  // 3. Wikimedia Commons API (real high-res open-web photography)
+  if (images.length < limit) {
+    try {
+      const commonsUrl = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(searchTerm)}&gsrlimit=6&prop=imageinfo&iiprop=url|mime&iiurlwidth=1200&format=json&origin=*`;
+      const res = await fetch(commonsUrl, {
+        signal: AbortSignal.timeout(3500),
+        headers: { "User-Agent": "MyAIPro/1.0" },
+      });
+      if (res.ok) {
+        const data: any = await res.json();
+        const pages = data?.query?.pages || {};
+        for (const k in pages) {
+          const info = pages[k]?.imageinfo?.[0];
+          const mime = String(info?.mime || "").toLowerCase();
+          if (mime.startsWith("image/") && !mime.includes("svg") && !mime.includes("tiff")) {
+            const bestUrl = info?.thumburl || info?.url;
+            const title = String(pages[k]?.title || "").replace(/^File:/i, "").replace(/\.[^.]+$/, "");
+            addCandidate(bestUrl, title || searchTerm, "Wikimedia Commons");
+            if (images.length >= limit) break;
+          }
+        }
+      }
+    } catch {
+      // Fallback to Wikipedia
+    }
+  }
+
+  // 4. Wikipedia PageImages high-res photos
+  if (images.length < limit) {
+    try {
+      const wikiUrl = `https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(searchTerm)}&gsrlimit=5&prop=pageimages&pithumbsize=1200&format=json&origin=*`;
+      const res = await fetch(wikiUrl, {
+        signal: AbortSignal.timeout(3000),
+        headers: { "User-Agent": "MyAIPro/1.0" },
+      });
       if (res.ok) {
         const data: any = await res.json();
         const pages = data?.query?.pages || {};
         for (const k in pages) {
           const src = pages[k]?.thumbnail?.source;
           const title = pages[k]?.title;
-          if (src && !images.some((img) => img.url === src)) {
-            images.push({
-              url: src,
-              title: title || searchTerm,
-              source: "Wikipedia Commons",
-            });
-            if (images.length >= limit) break;
-          }
+          addCandidate(src, title || searchTerm, "Wikipedia Commons");
+          if (images.length >= limit) break;
         }
       }
     } catch {
@@ -759,17 +855,10 @@ export async function fetchGoogleWebImages(query: string, limit = 4): Promise<We
     }
   }
 
-  // 3. Fallback high-res image
-  if (images.length === 0) {
-    const enc = encodeURIComponent(searchTerm.slice(0, 50));
-    images.push({
-      url: `https://image.pollinations.ai/prompt/${enc}?width=1024&height=768&nologo=true`,
-      title: searchTerm,
-      source: "Google Image",
-    });
-  }
-
   return images.slice(0, limit);
 }
+
+export const fetchInternetWebImages = fetchGoogleWebImages;
+
 
 

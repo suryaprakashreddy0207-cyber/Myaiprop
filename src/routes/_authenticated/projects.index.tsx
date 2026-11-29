@@ -16,6 +16,7 @@ import {
   getLocalProjects,
   saveLocalProjects,
   deleteProject,
+  getDeletedProjectIdsSet,
   getCurrentUserId,
   getCurrentUserEmail,
   type ProjectItem,
@@ -43,8 +44,9 @@ function ProjectsIndexPage() {
     fetchProjects().then((res) => {
       const alreadyInitialized =
         typeof window !== "undefined" && localStorage.getItem(initKey) === "true";
+      const hasDeletedBefore = getDeletedProjectIdsSet().size > 0;
 
-      if (res.length === 0 && !alreadyInitialized) {
+      if (res.length === 0 && !alreadyInitialized && !hasDeletedBefore) {
         if (typeof window !== "undefined") {
           localStorage.setItem(initKey, "true");
         }
@@ -88,13 +90,25 @@ function ProjectsIndexPage() {
     const onFocus = () => {
       fetchProjects().then(setProjects).catch(() => {});
     };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        fetchProjects().then(setProjects).catch(() => {});
+      }
+    };
 
     window.addEventListener("myaipro_projects_updated", onUpdated);
     window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+
+    const refreshInterval = setInterval(() => {
+      fetchProjects().then(setProjects).catch(() => {});
+    }, 6000);
 
     return () => {
       window.removeEventListener("myaipro_projects_updated", onUpdated);
       window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+      clearInterval(refreshInterval);
     };
   }, [currentUserId, currentUserEmail]);
 
@@ -138,11 +152,15 @@ function ProjectsIndexPage() {
 
   async function confirmDeleteProject() {
     if (!deleteTarget) return;
+    const target = deleteTarget;
     setDeleting(true);
     try {
-      await deleteProject(deleteTarget.id);
-      setProjects((prev) => prev.filter((p) => p.id !== deleteTarget.id));
-      toast.success(`Deleted project "${deleteTarget.title}"`);
+      if (typeof window !== "undefined") {
+        localStorage.setItem(`myaipro_projects_initialized_${currentUserId}`, "true");
+      }
+      await deleteProject(target.id);
+      setProjects((prev) => prev.filter((p) => p.id !== target.id));
+      toast.success(`Deleted project "${target.title}"`);
       setDeleteTarget(null);
     } catch (err: any) {
       toast.error(err?.message || "Failed to delete project");
@@ -173,18 +191,20 @@ function ProjectsIndexPage() {
           Projects <span className="text-xs font-normal text-blue-300/80 tabular-nums">({projects.length})</span>
         </h1>
 
-        <button
-          type="button"
-          onClick={() => navigate({ to: "/projects/new" })}
-          className="flex size-10 items-center justify-center rounded-full bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-500/25 hover:from-blue-500 hover:to-indigo-500 transition active:scale-95 cursor-pointer"
-          aria-label="New Project"
-        >
-          <Plus className="size-5" />
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => navigate({ to: "/projects/new" })}
+            className="flex size-10 items-center justify-center rounded-full bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-500/25 hover:from-blue-500 hover:to-indigo-500 transition active:scale-95 cursor-pointer"
+            aria-label="New Project"
+          >
+            <Plus className="size-5" />
+          </button>
+        </div>
       </header>
 
       {/* Filter Tabs */}
-      <div className="relative z-10 flex items-center gap-2 px-4 pt-3 pb-2 overflow-x-auto scrollbar-none">
+      <div className="relative z-10 flex items-center justify-between gap-2 px-4 pt-3 pb-2 overflow-x-auto scrollbar-none">
         <div className="flex items-center gap-1 rounded-xl bg-[#0c1938] border border-blue-500/25 p-1 shadow-sm">
           <button
             type="button"
@@ -402,6 +422,7 @@ function ProjectsIndexPage() {
           </div>
         </div>
       )}
+
     </div>
   );
 }

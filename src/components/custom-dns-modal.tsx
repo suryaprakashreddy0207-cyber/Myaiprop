@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   Globe,
   Server,
@@ -20,17 +20,24 @@ interface CustomDnsModalProps {
   isOpen: boolean;
   onClose: () => void;
   defaultDomain?: string;
+  onSaveDomain?: (domain: string) => void | Promise<void>;
 }
 
 export function CustomDnsModal({
   isOpen,
   onClose,
   defaultDomain = "myai.com.in",
+  onSaveDomain,
 }: CustomDnsModalProps) {
   const [activeTab, setActiveTab] = useState<"guide" | "test" | "gcloud" | "database">("guide");
   const [domainInput, setDomainInput] = useState(defaultDomain);
+  const [savingDomain, setSavingDomain] = useState(false);
   const [recordType, setRecordType] = useState<"A" | "CNAME" | "NS" | "TXT">("CNAME");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (defaultDomain) setDomainInput(defaultDomain);
+  }, [defaultDomain]);
 
   // Live DNS resolution state
   const [testingDns, setTestingDns] = useState(false);
@@ -41,6 +48,32 @@ export function CustomDnsModal({
   } | null>(null);
 
   if (!isOpen) return null;
+
+  async function handleSaveCustomDomain(): Promise<boolean> {
+    const cleanDomain = domainInput
+      .trim()
+      .toLowerCase()
+      .replace(/^https?:\/\//i, "")
+      .replace(/\/.*$/, "");
+    if (!cleanDomain || !cleanDomain.includes(".") || cleanDomain.length < 4 || /\s/.test(cleanDomain)) {
+      toast.error("Please enter a valid custom domain (e.g. app.yourdomain.com)");
+      return false;
+    }
+    setDomainInput(cleanDomain);
+    if (!onSaveDomain) {
+      return true;
+    }
+    setSavingDomain(true);
+    try {
+      await onSaveDomain(cleanDomain);
+      return true;
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to bind custom domain");
+      return false;
+    } finally {
+      setSavingDomain(false);
+    }
+  }
 
   function copyText(text: string, key: string) {
     navigator.clipboard.writeText(text);
@@ -183,6 +216,39 @@ export function CustomDnsModal({
 
         {/* Content Body */}
         <div className="flex-1 overflow-y-auto p-6 space-y-6">
+          {/* Quick Custom Domain Bind Bar */}
+          <div className="rounded-xl border border-cyan-500/35 bg-[#0c1836] p-4 space-y-2.5">
+            <label className="text-xs font-bold text-white flex items-center justify-between">
+              <span>Your Custom Domain Name</span>
+              <span className="text-[10px] font-mono text-cyan-300">Auto-binds & publishes app</span>
+            </label>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                value={domainInput}
+                onChange={(e) => setDomainInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    void handleSaveCustomDomain();
+                  }
+                }}
+                placeholder="e.g. app.yourdomain.com or myai.com.in"
+                className="flex-1 rounded-xl border border-blue-500/35 bg-[#060b18] px-3.5 py-2 text-xs font-mono text-white placeholder:text-blue-300/40 outline-none focus:border-cyan-400"
+              />
+              {onSaveDomain && (
+                <button
+                  type="button"
+                  disabled={savingDomain || !domainInput.trim()}
+                  onClick={() => void handleSaveCustomDomain()}
+                  className="flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-blue-600 px-4 py-2 text-xs font-bold text-white hover:brightness-110 disabled:opacity-45 transition cursor-pointer shrink-0"
+                >
+                  {savingDomain ? <RefreshCw className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
+                  <span>{savingDomain ? "Binding…" : "Save & Publish Domain"}</span>
+                </button>
+              )}
+            </div>
+          </div>
+
           {/* TAB 1: STEP-BY-STEP SETUP GUIDE */}
           {activeTab === "guide" && (
             <div className="space-y-6">
@@ -521,13 +587,28 @@ gcloud dns managed-zones describe myai-zone --format="value(nameServers)"`}</pre
             <Shield className="size-3.5 text-cyan-400" />
             <span>DNSSEC & TLS 1.3 encryption enabled</span>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-xl bg-blue-600 hover:bg-blue-500 px-4 py-2 font-bold text-white transition cursor-pointer"
-          >
-            Done
-          </button>
+          <div className="flex items-center gap-2">
+            {onSaveDomain && (
+              <button
+                type="button"
+                disabled={savingDomain}
+                onClick={async () => {
+                  const ok = await handleSaveCustomDomain();
+                  if (ok) onClose();
+                }}
+                className="rounded-xl bg-emerald-600 hover:bg-emerald-500 px-4 py-2 font-bold text-white transition cursor-pointer disabled:opacity-50"
+              >
+                {savingDomain ? "Saving…" : "Save & Done"}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-xl bg-blue-600 hover:bg-blue-500 px-4 py-2 font-bold text-white transition cursor-pointer"
+            >
+              {onSaveDomain ? "Close" : "Done"}
+            </button>
+          </div>
         </div>
       </div>
     </div>

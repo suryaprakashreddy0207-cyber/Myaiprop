@@ -12,10 +12,14 @@ import { useEffect, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
 import { reportLovableError } from "@/lib/lovable-error-reporting";
-import { auth } from "@/lib/firebase";
+import { auth, ensureAuthReady } from "@/lib/firebase";
+import { AuthProvider } from "@/lib/auth-context";
+import { withBasePath } from "@/lib/base-path";
 import { onAuthStateChanged } from "firebase/auth";
 import { supabase } from "@/integrations/supabase/client";
 import { Toaster } from "@/components/ui/sonner";
+import { OfflineIndicator } from "@/components/offline-indicator";
+import { initPWAInstallListener } from "@/hooks/use-pwa-install";
 
 function NotFoundComponent() {
   return (
@@ -74,26 +78,31 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       meta: [
         { charSet: "utf-8" },
         { name: "viewport", content: "width=device-width, initial-scale=1" },
-        { title: "Myaipro11" },
+        { title: "Myaipro" },
         {
           name: "description",
           content:
-            "Chat, generate and edit images, and speak with My AI — a single unified assistant.",
+            "All-in-one AI platform with code builder, chat, presentations, voice assistant, and project workspace.",
         },
-        { property: "og:title", content: "Myaipro11" },
+        { property: "og:title", content: "Myaipro" },
         {
           property: "og:description",
           content:
-            "Chat, generate and edit images, and speak with My AI — a single unified assistant.",
+            "All-in-one AI platform with code builder, chat, presentations, voice assistant, and project workspace.",
         },
         { property: "og:type", content: "website" },
         { name: "twitter:card", content: "summary_large_image" },
-        { name: "twitter:title", content: "Myaipro11" },
+        { name: "twitter:title", content: "Myaipro" },
         {
           name: "twitter:description",
           content:
-            "Chat, generate and edit images, and speak with My AI — a single unified assistant.",
+            "All-in-one AI platform with code builder, chat, presentations, voice assistant, and project workspace.",
         },
+        { name: "theme-color", content: "#070e20" },
+        { name: "mobile-web-app-capable", content: "yes" },
+        { name: "apple-mobile-web-app-capable", content: "yes" },
+        { name: "apple-mobile-web-app-status-bar-style", content: "black-translucent" },
+        { name: "apple-mobile-web-app-title", content: "My AI Pro" },
         {
           property: "og:image",
           content:
@@ -117,7 +126,9 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
           rel: "stylesheet",
           href: "https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap",
         },
-        { rel: "icon", type: "image/png", href: "/logo.png" },
+        { rel: "icon", type: "image/png", href: withBasePath("/logo.png") },
+        { rel: "apple-touch-icon", href: withBasePath("/apple-touch-icon.png") },
+        { rel: "manifest", href: withBasePath("/manifest.webmanifest") },
       ],
     }),
     shellComponent: RootShell,
@@ -146,13 +157,20 @@ function RootComponent() {
   const router = useRouter();
 
   useEffect(() => {
-    let prevFirebaseUid = auth.currentUser?.uid;
-    const unsubFirebase = onAuthStateChanged(auth, (user) => {
-      if (user?.uid !== prevFirebaseUid) {
-        prevFirebaseUid = user?.uid;
-        router.invalidate();
-        if (user) queryClient.invalidateQueries();
-      }
+    let active = true;
+    let prevFirebaseUid: string | undefined;
+    let unsubFirebase: (() => void) | undefined;
+
+    void ensureAuthReady().then((readyUser) => {
+      if (!active) return;
+      prevFirebaseUid = readyUser?.uid;
+      unsubFirebase = onAuthStateChanged(auth, (user) => {
+        if (user?.uid !== prevFirebaseUid) {
+          prevFirebaseUid = user?.uid;
+          router.invalidate();
+          if (user) queryClient.invalidateQueries();
+        }
+      });
     });
 
     const { data } = supabase.auth.onAuthStateChange((event) => {
@@ -167,7 +185,8 @@ function RootComponent() {
     });
 
     return () => {
-      unsubFirebase();
+      active = false;
+      unsubFirebase?.();
       data.subscription.unsubscribe();
     };
   }, [router, queryClient]);
@@ -200,10 +219,24 @@ function RootComponent() {
     }
   }, []);
 
+  useEffect(() => {
+    initPWAInstallListener();
+    void import("virtual:pwa-register")
+      .then(({ registerSW }) => {
+        registerSW({ immediate: true });
+      })
+      .catch(() => {
+        // ignore in SSR or environments without SW support
+      });
+  }, []);
+
   return (
     <QueryClientProvider client={queryClient}>
-      <Outlet />
-      <Toaster position="top-center" />
+      <AuthProvider>
+        <Outlet />
+        <Toaster position="top-center" />
+        <OfflineIndicator />
+      </AuthProvider>
     </QueryClientProvider>
   );
 }

@@ -9,9 +9,28 @@
         "email": { "type": "string", "format": "email" },
         "displayName": { "type": "string" },
         "photoURL": { "type": "string" },
+        "otpVerified": { "type": "boolean" },
+        "lastLoginAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "email"]
+    },
+    "otp_verifications": {
+      "title": "OTP Verification Record",
+      "description": "Server-managed hashed 6-digit email OTP verification state",
+      "type": "object",
+      "properties": {
+        "codeHash": { "type": "string" },
+        "salt": { "type": "string" },
+        "email": { "type": "string", "format": "email" },
+        "createdAt": { "type": "number" },
+        "expiresAt": { "type": "number" },
+        "attempts": { "type": "number" },
+        "maxAttempts": { "type": "number" },
+        "verified": { "type": "boolean" },
+        "verifiedAt": { "type": "number" }
+      },
+      "required": ["codeHash", "salt", "email", "expiresAt", "verified"]
     },
     "threads": {
       "title": "Chat Thread",
@@ -104,6 +123,10 @@
     "/projects/{projectId}": {
       "schema": "projects",
       "description": "Projects collection for chats and sources"
+    },
+    "/otp_verifications/{emailKey}": {
+      "schema": "otp_verifications",
+      "description": "Server-only 6-digit email OTP verification records"
     }
   }
 }

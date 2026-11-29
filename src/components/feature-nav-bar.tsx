@@ -53,12 +53,12 @@ export function FeatureNavBar({
 }: FeatureNavBarProps) {
   const navigate = useNavigate();
   const [tabs, setTabs] = useState<CustomTabItem[]>(() => {
-    return loadCustomAIConfig().tabs.filter((t) => t.enabled && t.id !== "plugins" && t.id !== "paper" && t.id !== "voice");
+    return loadCustomAIConfig().tabs.filter((t) => t.enabled && t.id !== "plugins" && t.id !== "paper" && t.id !== "voice" && t.id !== "cowork" && t.path !== "/cowork");
   });
 
   useEffect(() => {
     const handleUpdate = () => {
-      setTabs(loadCustomAIConfig().tabs.filter((t) => t.enabled && t.id !== "plugins" && t.id !== "paper" && t.id !== "voice"));
+      setTabs(loadCustomAIConfig().tabs.filter((t) => t.enabled && t.id !== "plugins" && t.id !== "paper" && t.id !== "voice" && t.id !== "cowork" && t.path !== "/cowork"));
     };
     window.addEventListener("myaipro_custom_config_updated", handleUpdate);
     return () => window.removeEventListener("myaipro_custom_config_updated", handleUpdate);

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useServerFn } from "@tanstack/react-start";
 import {
   X,
   Share2,
@@ -6,13 +7,15 @@ import {
   Check,
   Copy,
   Trash2,
-  Lock,
   Edit3,
   Eye,
-  ShieldCheck,
   UserPlus,
+  Globe,
+  ExternalLink,
+  Loader2,
 } from "lucide-react";
 import { toast } from "sonner";
+import { publishPresentationUrl } from "@/lib/presentations.functions";
 import {
   sharePresentationWithEmail,
   removeCollaboratorFromPresentation,
@@ -20,6 +23,7 @@ import {
   type PresentationCollaborator,
 } from "@/lib/presentations-store";
 import { cn } from "@/lib/utils";
+import { getStandaloneAppOrigin } from "@/hooks/use-pwa-install";
 
 interface SharePresentationModalProps {
   isOpen: boolean;
@@ -37,10 +41,14 @@ export function SharePresentationModal({
   const [emailInput, setEmailInput] = useState("");
   const [selectedRole, setSelectedRole] = useState<"edit" | "view">("edit");
   const [copiedLink, setCopiedLink] = useState(false);
+  const [publishingLive, setPublishingLive] = useState(false);
+  const [liveUrl, setLiveUrl] = useState<string | null>(null);
+  const publishDeckFn = useServerFn(publishPresentationUrl);
 
   if (!isOpen || !deck) return null;
 
-  const collaborators: PresentationCollaborator[] = deck.sharedWith || [];
+  const targetDeck = deck;
+  const collaborators: PresentationCollaborator[] = targetDeck.sharedWith || [];
 
   function handleAddCollaborator(e: React.FormEvent) {
     e.preventDefault();
@@ -50,7 +58,7 @@ export function SharePresentationModal({
       return;
     }
 
-    const updated = sharePresentationWithEmail(deck.id, cleanEmail, selectedRole);
+    const updated = sharePresentationWithEmail(targetDeck.id, cleanEmail, selectedRole);
     if (updated) {
       onDeckUpdated?.(updated);
       setEmailInput("");
@@ -61,7 +69,7 @@ export function SharePresentationModal({
   }
 
   function handleRemove(colEmail: string) {
-    const updated = removeCollaboratorFromPresentation(deck.id, colEmail);
+    const updated = removeCollaboratorFromPresentation(targetDeck.id, colEmail);
     if (updated) {
       onDeckUpdated?.(updated);
       toast.info(`Removed ${colEmail} from collaborators.`);
@@ -69,7 +77,7 @@ export function SharePresentationModal({
   }
 
   async function handleCopyLink() {
-    const shareUrl = `${window.location.origin}/presentations/${deck.id}?share=${selectedRole}`;
+    const shareUrl = `${getStandaloneAppOrigin()}/presentations/${targetDeck.id}?share=${selectedRole}`;
     try {
       await navigator.clipboard.writeText(shareUrl);
       setCopiedLink(true);
@@ -179,7 +187,7 @@ export function SharePresentationModal({
             >
               <span className="truncate text-blue-300/80 font-mono text-[11px]">
                 {typeof window !== "undefined"
-                  ? `${window.location.origin}/presentations/${deck.id}?share=${selectedRole}`
+                  ? `${getStandaloneAppOrigin()}/presentations/${deck.id}?share=${selectedRole}`
                   : `/presentations/${deck.id}`}
               </span>
               <div className="flex items-center gap-1 shrink-0 font-semibold text-blue-400">
@@ -187,6 +195,47 @@ export function SharePresentationModal({
                 <span>{copiedLink ? "Copied" : "Copy"}</span>
               </div>
             </button>
+
+            <div className="pt-1 flex items-center justify-between gap-2">
+              {liveUrl ? (
+                <a
+                  href={liveUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex-1 flex items-center justify-center gap-1.5 rounded-xl border border-emerald-400/40 bg-emerald-500/15 py-2 px-3 text-xs font-bold text-emerald-200 hover:bg-emerald-500/25 transition whitespace-nowrap"
+                >
+                  <ExternalLink className="size-3.5" />
+                  <span>Open Live Presentation ({liveUrl})</span>
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  disabled={publishingLive}
+                  onClick={async () => {
+                    setPublishingLive(true);
+                    try {
+                      const res = await publishDeckFn({
+                        data: {
+                          id: targetDeck.id,
+                          title: targetDeck.title,
+                          slides: targetDeck.slides?.length ? targetDeck.slides : [{ title: targetDeck.title, bullets: ["Presentation overview"] }],
+                        },
+                      });
+                      setLiveUrl(res.url);
+                      toast.success(`Live URL created: ${res.url}`);
+                    } catch (err: any) {
+                      toast.error(err?.message || "Failed to publish presentation URL");
+                    } finally {
+                      setPublishingLive(false);
+                    }
+                  }}
+                  className="flex-1 flex items-center justify-center gap-1.5 rounded-xl border border-sky-400/35 bg-sky-500/15 py-2 px-3 text-xs font-bold text-sky-200 hover:bg-sky-500/25 transition cursor-pointer whitespace-nowrap disabled:opacity-50"
+                >
+                  {publishingLive ? <Loader2 className="size-3.5 animate-spin" /> : <Globe className="size-3.5" />}
+                  <span>Create Public Live Presentation URL</span>
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Collaborator List */}

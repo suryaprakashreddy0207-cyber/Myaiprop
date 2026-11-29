@@ -31,6 +31,7 @@ import {
 } from "@/lib/custom-ai-theme";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { PWAInstallCard } from "@/components/pwa-install-card";
 
 interface EditMyAIModalProps {
   open: boolean;
@@ -168,6 +169,7 @@ export function EditMyAIModal({ open, onClose }: EditMyAIModalProps) {
 
         {/* Body Content */}
         <div className="flex-1 overflow-y-auto p-6 space-y-6">
+          <PWAInstallCard variant="dark" />
           {activeTab === "modules" && (
             <div className="space-y-4">
               <div>
@@ -287,7 +289,7 @@ export function EditMyAIModal({ open, onClose }: EditMyAIModalProps) {
               <div>
                 <h3 className="text-sm font-bold text-white">AI Model & Personality</h3>
                 <p className="text-xs text-blue-300/70">
-                  The underlying engine is powered by ultra-fast Google Gemini multimodal intelligence.
+                  The underlying engine is powered by the ultra-fast My AI multimodal intelligence stack.
                 </p>
               </div>
 
@@ -295,7 +297,7 @@ export function EditMyAIModal({ open, onClose }: EditMyAIModalProps) {
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <Sparkles className="size-4 text-cyan-400" />
-                    <span className="text-xs font-bold text-white">Google Gemini 2.5 Multimodal Engine</span>
+                    <span className="text-xs font-bold text-white">My AI Pro Multimodal Engine</span>
                   </div>
                   <span className="rounded-full bg-emerald-500/20 border border-emerald-400/30 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
                     Active & Preserved

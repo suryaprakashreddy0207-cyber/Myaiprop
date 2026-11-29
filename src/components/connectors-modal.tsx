@@ -37,6 +37,8 @@ import {
   SpotifyLogo,
   ZoomLogo,
   AppleLogo,
+  ApplePayLogo,
+  AppleCarLogo,
   PayPalLogo,
   RunwayLogo,
   AirtableLogo,
@@ -112,6 +114,37 @@ export const AVAILABLE_CONNECTORS: ConnectorItem[] = [
     ],
   },
   {
+    id: "apple-car",
+    name: "Apple Car / CarPlay",
+    category: "Maps & Location",
+    description: "In-vehicle dashboard HUD, CarPlay navigation, audio controls & EV telemetry",
+    iconType: "applecar",
+    iconBg: "bg-blue-950",
+    questions: [
+      {
+        question: "Configure Apple Car / CarPlay integration:",
+        placeholder: "com.example.carplay.app",
+        help: "Adds CarPlay scene routing, turn-by-turn vehicle UI, and media playback cards.",
+        options: ["Navigation & EV Dashboard UI", "Audio & Voice Assistant Mode"],
+      },
+    ],
+  },
+  {
+    id: "apple-pay",
+    name: "Apple Pay",
+    category: "Payments",
+    description: "One-tap Face ID & Touch ID checkout via Apple Wallet on web and mobile",
+    iconType: "applepay",
+    iconBg: "bg-zinc-950",
+    questions: [
+      {
+        question: "Enter your Apple Merchant ID:",
+        placeholder: "merchant.com.yourapp",
+        help: "Enables native Apple Pay sheets and tokenized express checkout.",
+      },
+    ],
+  },
+  {
     id: "gemini-ai",
     name: "Gemini AI Models",
     category: "AI",
@@ -127,8 +160,8 @@ export const AVAILABLE_CONNECTORS: ConnectorItem[] = [
       },
       {
         question: "Select default Gemini model capability tier:",
-        placeholder: "gemini-2.5-flash or gemini-2.5-pro",
-        options: ["Gemini 2.5 Flash (Ultra-fast)", "Gemini 2.5 Pro (Deep reasoning)", "Gemini 2.0 Flash Lite"],
+        placeholder: "gemini-4-hydrogen or gemini-4-neon",
+        options: ["Gemini 4 Hydrogen (Ultra-fast)", "Gemini 4 Neon (Deep reasoning)", "Gemini 3.1 Flash Lite"],
       },
     ],
   },
@@ -855,6 +888,8 @@ export function ConnectorsModal({
                           </svg>
                         )}
                         {item.iconType === "apple" && <AppleLogo className="size-full" />}
+                        {item.iconType === "applecar" && <AppleCarLogo className="size-full" />}
+                        {item.iconType === "applepay" && <ApplePayLogo className="size-full" />}
                         {item.iconType === "bell" && <Bell className="size-6 text-white" />}
                         {item.iconType === "gemini" && <GeminiLogo className="size-full" />}
                         {item.iconType === "elevenlabs" && <ElevenLabsLogo className="size-full" />}

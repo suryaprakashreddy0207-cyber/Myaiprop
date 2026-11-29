@@ -1,4 +1,4 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useMutation } from "@tanstack/react-query";
 import { useState, useRef, useEffect, useCallback } from "react";
@@ -6,8 +6,6 @@ import { toast } from "sonner";
 import {
   Menu,
   Plus,
-  Mic,
-  MicOff,
   ArrowUp,
   X,
   Code,
@@ -48,7 +46,7 @@ import {
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import { executeCoworkTask, type CoworkResponse, type CoworkAction } from "@/lib/cowork.functions";
-import { transcribeAudio } from "@/lib/voice.functions";
+import { ScheduledDeviceAutomationCard } from "@/components/scheduled-device-automation-card";
 import { cn } from "@/lib/utils";
 import { getActiveUserStorageKey } from "@/lib/user-session";
 
@@ -546,11 +544,10 @@ function AgentEditingCard({
 }
 
 export function AgentCoworkPage() {
+  const navigate = useNavigate();
   const coworkFn = useServerFn(executeCoworkTask);
-  const transcribeFn = useServerFn(transcribeAudio);
 
   const [prompt, setPrompt] = useState("");
-  const [listening, setListening] = useState(false);
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [deviceTarget, setDeviceTarget] = useState<"mobile" | "laptop">("mobile");
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -588,10 +585,6 @@ export function AgentCoworkPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
-  const recognitionRef = useRef<any>(null);
-  const audioStreamRef = useRef<MediaStream | null>(null);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const recordedAudioChunksRef = useRef<Blob[]>([]);
 
   useEffect(() => {
     if (tasks.length > 0) {
@@ -643,136 +636,6 @@ export function AgentCoworkPage() {
 
   const handleSendRef = useRef<(text?: string) => void>(() => {});
 
-  // Guaranteed Dual Microphone Audio Recording Pipeline (MediaRecorder + Web Speech API)
-  const stopVoiceListening = useCallback(async () => {
-    setListening(false);
-    if (recognitionRef.current) {
-      try {
-        recognitionRef.current.stop();
-      } catch {
-        // ignore
-      }
-    }
-
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
-      try {
-        mediaRecorderRef.current.stop();
-      } catch {
-        // ignore
-      }
-    }
-
-    if (audioStreamRef.current) {
-      audioStreamRef.current.getTracks().forEach((t) => t.stop());
-      audioStreamRef.current = null;
-    }
-
-    // If live transcript was empty or speech recognition failed, transcribe via server audio model
-    if (!prompt.trim() && recordedAudioChunksRef.current.length > 0) {
-      try {
-        const mime = mediaRecorderRef.current?.mimeType || "audio/webm";
-        const blob = new Blob(recordedAudioChunksRef.current, { type: mime });
-        if (blob.size > 500) {
-          toast.info("Transcribing voice with My AI Neural Engine...");
-          const reader = new FileReader();
-          reader.onload = async () => {
-            const b64 = reader.result as string;
-            try {
-              const res = await transcribeFn({
-                data: { audioDataUrl: b64 },
-              });
-              if (res?.transcript && res.transcript.trim()) {
-                setPrompt(res.transcript.trim());
-                handleSendRef.current(res.transcript.trim());
-              }
-            } catch {
-              // ignore
-            }
-          };
-          reader.readAsDataURL(blob);
-        }
-      } catch {
-        // ignore
-      }
-    }
-  }, [prompt, transcribeFn]);
-
-  const startVoiceListening = useCallback(async () => {
-    try {
-      recordedAudioChunksRef.current = [];
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: { ideal: true },
-          autoGainControl: { ideal: true },
-        },
-      });
-      audioStreamRef.current = stream;
-
-      // Start MediaRecorder buffer for neural audio transcription
-      try {
-        let mime = "";
-        const candidates = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"];
-        for (const c of candidates) {
-          if (MediaRecorder.isTypeSupported(c)) {
-            mime = c;
-            break;
-          }
-        }
-        const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
-        recorder.ondataavailable = (e) => {
-          if (e.data && e.data.size > 0) {
-            recordedAudioChunksRef.current.push(e.data);
-          }
-        };
-        recorder.start(250);
-        mediaRecorderRef.current = recorder;
-      } catch {
-        // optional
-      }
-
-      setListening(true);
-      toast.info("Listening... Speak your instruction to My AI Co-worker");
-
-      // Start Web Speech API for real-time live typing
-      if (typeof window !== "undefined" && ("SpeechRecognition" in window || "webkitSpeechRecognition" in window)) {
-        const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-        try {
-          const r = new SR();
-          r.continuous = true;
-          r.interimResults = true;
-          r.lang = "en-US";
-          r.onresult = (evt: any) => {
-            let fullTranscript = "";
-            for (let i = 0; i < evt.results.length; i++) {
-              fullTranscript += evt.results[i][0]?.transcript || "";
-            }
-            if (fullTranscript.trim()) {
-              setPrompt(fullTranscript.trim());
-            }
-          };
-          r.onerror = () => {
-            // keep listening with MediaRecorder even if Web Speech fails
-          };
-          recognitionRef.current = r;
-          r.start();
-        } catch {
-          // ignore
-        }
-      }
-    } catch {
-      toast.error("Microphone permission required. Please allow microphone access.");
-      setListening(false);
-    }
-  }, []);
-
-  const toggleListening = () => {
-    if (listening) {
-      stopVoiceListening();
-    } else {
-      startVoiceListening();
-    }
-  };
-
   // Start Screen Sharing with AI Co-worker ("share your screen with my AI co-worker")
   const startScreenSharingWithCoworker = useCallback(async () => {
     setShowPlusMenu(false);
@@ -805,37 +668,13 @@ export function AgentCoworkPage() {
         captureScreenSnapshot();
       }, 500);
 
-      // Automatically keep microphone active so AI coworker listens while screen is shared
-      if (!listening) {
-        startVoiceListening();
-      }
-
-      toast.success("Screen Shared! My AI Co-worker is watching your screen and listening.");
+      toast.success("Screen Shared! My AI Co-worker can inspect your screen context.");
     } catch (err: any) {
       if (err.name !== "NotAllowedError") {
         toast.error("Could not activate screen sharing.");
       }
     }
-  }, [stopScreenSharing, captureScreenSnapshot, listening, startVoiceListening]);
-
-  // Text to Speech playback for coworker voice responses
-  const speakResponse = useCallback((text: string) => {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
-    try {
-      window.speechSynthesis.cancel();
-      const clean = text
-        .replace(/```[\s\S]*?```/g, "Code generated.")
-        .replace(/https?:\/\/\S+/g, "")
-        .replace(/[*#_~]/g, "")
-        .slice(0, 160);
-      const utterance = new SpeechSynthesisUtterance(clean);
-      utterance.rate = 1.05;
-      utterance.pitch = 1.0;
-      window.speechSynthesis.speak(utterance);
-    } catch {
-      // speech synthesis unavailable
-    }
-  }, []);
+  }, [stopScreenSharing, captureScreenSnapshot]);
 
   // Ref to track latest generated code for follow-up fixes ("fix this", "debug this")
   const latestCodeRef = useRef<string | null>(null);
@@ -897,7 +736,7 @@ export function AgentCoworkPage() {
 
     toast.success(`Opening "${appName}" in No-Code Platform...`);
     navigate({ to: "/build", search: { openLatest: true, id: projId } });
-  }, []);
+  }, [navigate]);
 
   // Launch device apps, WhatsApp, Email, or Web
   const openAppOnDevice = (act: { app?: string; title?: string; appUrl?: string; appScheme?: string }, showToast = true) => {
@@ -936,14 +775,7 @@ export function AgentCoworkPage() {
     }
 
     if (targetUrl.startsWith("/")) {
-      try {
-        const opened = window.open(targetUrl, "_blank", "noopener,noreferrer");
-        if (!opened) {
-          navigate({ to: targetUrl as any });
-        }
-      } catch {
-        navigate({ to: targetUrl as any });
-      }
+      navigate({ to: targetUrl as any });
       return;
     }
 
@@ -958,7 +790,7 @@ export function AgentCoworkPage() {
       a.click();
       document.body.removeChild(a);
     } catch {
-      window.open(targetUrl, "_blank", "noopener,noreferrer");
+      toast.info(`Ready to open ${appName}: ${targetUrl}`);
     }
   };
 
@@ -995,7 +827,6 @@ export function AgentCoworkPage() {
       };
 
       setTasks((prev) => [...prev, coworkerMsg]);
-      speakResponse(res.summary);
 
       // Track latest code snippet for follow-up fixes
       const codeAction = res.actions.find((a) => a.codeSnippet && a.codeSnippet.code);
@@ -1039,15 +870,6 @@ export function AgentCoworkPage() {
 
     if (!text && !currentScreenUrl && attachedFiles.length === 0 && attachedImages.length === 0) {
       return;
-    }
-
-    if (listening) {
-      try {
-        recognitionRef.current?.stop();
-      } catch {
-        // ignore
-      }
-      setListening(false);
     }
 
     const userMsg: TaskItem = {
@@ -1249,7 +1071,7 @@ export function AgentCoworkPage() {
         </div>
         <div className="flex items-center justify-between text-[10px] text-zinc-400 px-1">
           <span className="flex items-center gap-1 text-emerald-400 font-medium">
-            <Mic className="size-3 animate-pulse" /> Listening to your instructions
+            Screen vision context active
           </span>
           <span className="text-zinc-500">Live AI Vision</span>
         </div>
@@ -1373,6 +1195,19 @@ export function AgentCoworkPage() {
 
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             {task.coworkData.actions.map((act, aIdx) => {
+                              // 0. Scheduled Device Switch-Off / Lock / Auto-On + Password + Task Automation
+                              if (act.type === "device_automation" && act.automationDetails) {
+                                return (
+                                  <ScheduledDeviceAutomationCard
+                                    key={aIdx}
+                                    title={act.title}
+                                    description={act.description}
+                                    details={act.automationDetails}
+                                    onExecuteTask={(taskPrompt) => handleSendRef.current(taskPrompt)}
+                                  />
+                                );
+                              }
+
                               // 1. Digital Painting & Fine Art Studio Card
                               if ((act.type === "painting" || act.paintingDetails) && act.paintingDetails) {
                                 return (
@@ -1701,22 +1536,6 @@ export function AgentCoworkPage() {
               className="flex-1 bg-transparent text-sm text-white placeholder:text-blue-300/40 outline-none font-sans"
             />
 
-            {/* Voice Microphone Icon */}
-            <button
-              type="button"
-              onClick={toggleListening}
-              className={cn(
-                "flex size-8 items-center justify-center rounded-full transition active:scale-95 cursor-pointer shrink-0",
-                listening
-                  ? "bg-red-500/20 text-red-400 border border-red-500/40 animate-pulse"
-                  : "text-zinc-400 hover:text-white",
-              )}
-              title={listening ? "Stop listening" : "Speak to My AI Pro Coworker"}
-              aria-label="Microphone"
-            >
-              {listening ? <MicOff className="size-5" /> : <Mic className="size-5" />}
-            </button>
-
             {/* Vibrant Orange Circular Send Button */}
             <button
               type="button"
@@ -1934,19 +1753,18 @@ export function AgentCoworkPage() {
                 </h3>
               </div>
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (activeLaunchedApp.appUrl) {
-                      window.open(activeLaunchedApp.appUrl, "_blank", "noopener,noreferrer");
-                    }
-                  }}
-                  className="flex items-center gap-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-white/10 px-3 py-1.5 text-xs font-semibold text-zinc-200 transition cursor-pointer"
-                  title="Open in new window"
-                >
-                  <ExternalLink className="size-3.5" />
-                  <span>Open in New Tab</span>
-                </button>
+                {activeLaunchedApp.appUrl && (
+                  <a
+                    href={activeLaunchedApp.appUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center gap-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-white/10 px-3 py-1.5 text-xs font-semibold text-zinc-200 transition cursor-pointer whitespace-nowrap"
+                    title="Open in new tab"
+                  >
+                    <ExternalLink className="size-3.5" />
+                    <span>Open in New Tab</span>
+                  </a>
+                )}
                 <button
                   type="button"
                   onClick={() => setActiveLaunchedApp(null)}
@@ -1977,18 +1795,15 @@ export function AgentCoworkPage() {
             {activeLaunchedApp.app} launched on {deviceTarget}
           </span>
           {activeLaunchedApp.appUrl && (
-            <button
-              type="button"
-              onClick={() => {
-                if (activeLaunchedApp.appUrl) {
-                  window.open(activeLaunchedApp.appUrl, "_blank", "noopener,noreferrer");
-                }
-              }}
-              className="flex items-center gap-1 text-[11px] font-bold bg-emerald-600 hover:bg-emerald-500 text-white px-2.5 py-1 rounded-full transition cursor-pointer"
+            <a
+              href={activeLaunchedApp.appUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center gap-1 text-[11px] font-bold bg-emerald-600 hover:bg-emerald-500 text-white px-2.5 py-1 rounded-full transition cursor-pointer whitespace-nowrap"
             >
               <ExternalLink className="size-3" />
               <span>Switch to App</span>
-            </button>
+            </a>
           )}
           <button
             type="button"
@@ -2057,8 +1872,8 @@ export function AgentCoworkPage() {
                 </p>
                 <div className="grid grid-cols-1 gap-1">
                   {[
-                    { to: "/cowork", label: "My AI Co-worker", icon: Bot },
-                    { to: "/chat", label: "AI Chat", icon: MessageSquare },
+                    { to: "/chat", label: "AI Chat (with My AI Agent)", icon: MessageSquare },
+                    { to: "/projects", label: "Projects", icon: Folder },
                     { to: "/build", label: "No-Code Platform", icon: Code },
                     { to: "/research", label: "Deep Research", icon: Telescope },
                     { to: "/presentations", label: "Slide Presentations", icon: Monitor },

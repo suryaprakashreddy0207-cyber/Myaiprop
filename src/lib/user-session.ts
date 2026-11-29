@@ -1,3 +1,5 @@
+import { stripBasePath } from "@/lib/base-path";
+
 export interface AppUserSession {
   uid: string;
   email: string;
@@ -62,7 +64,10 @@ export function getActiveUserSession(): AppUserSession | null {
       return null;
     }
     // If user is on /auth route, return null so login screen is rendered
-    if (typeof window !== "undefined" && window.location?.pathname?.startsWith("/auth")) {
+    if (
+      typeof window !== "undefined" &&
+      stripBasePath(window.location?.pathname || "").startsWith("/auth")
+    ) {
       return null;
     }
     const raw = localStorage.getItem(ACTIVE_SESSION_KEY);
@@ -227,6 +232,43 @@ export function establishUserSession(params: {
   }
 
   return session;
+}
+
+export function setActiveUserSession(session: AppUserSession): AppUserSession {
+  const emailKey = normalizeEmailKey(session.email);
+  const normalized: AppUserSession = {
+    ...session,
+    email: emailKey || session.email,
+    displayName: session.displayName || emailKey.split("@")[0] || "User",
+    loginAt: session.loginAt || new Date().toISOString(),
+  };
+
+  if (typeof window !== "undefined") {
+    try {
+      const accounts = getRegisteredAccounts();
+      if (emailKey) {
+        const existing = accounts[emailKey];
+        accounts[emailKey] = {
+          uid: normalized.uid,
+          email: emailKey,
+          password: existing?.password,
+          displayName: normalized.displayName,
+          photoURL: normalized.photoURL ?? existing?.photoURL ?? null,
+          createdAt: existing?.createdAt || normalized.loginAt,
+          lastLoginAt: normalized.loginAt,
+        };
+        saveRegisteredAccounts(accounts);
+      }
+      localStorage.removeItem("myaipro_user_logged_out");
+      localStorage.setItem(ACTIVE_SESSION_KEY, JSON.stringify(normalized));
+      localStorage.setItem("myaipro_guest_id", normalized.uid);
+      window.dispatchEvent(new CustomEvent("myaipro_auth_changed", { detail: normalized }));
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  return normalized;
 }
 
 export function updateUserDisplayName(newName: string): void {

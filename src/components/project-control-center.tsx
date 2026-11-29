@@ -31,6 +31,7 @@ import {
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import type { BuiltFile } from "@/lib/builder.functions";
+import { PWAInstallCard } from "@/components/pwa-install-card";
 
 export type ProjectControlView =
   | "menu"
@@ -1016,6 +1017,8 @@ export function ProjectControlCenter({
                   General metadata, visibility, environment secrets, and custom domain settings
                 </p>
               </div>
+
+              <PWAInstallCard variant="light" />
 
               {/* General Info */}
               <div className="rounded-2xl bg-white p-4 border border-black/8 space-y-3">

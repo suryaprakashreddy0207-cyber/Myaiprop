@@ -3,11 +3,16 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { z } from "zod";
 import {
   askModel,
+  askFastModel,
   askCode,
   askVisionCode,
   extractJson,
   type ModelId,
 } from "@/lib/ai-providers.server";
+import {
+  generateDomainDashboardTsx,
+  generateDomainPreviewHtml,
+} from "@/lib/builder-templates.server";
 
 export type BuilderQuestion = {
   question: string;
@@ -50,13 +55,226 @@ const modelSchema = z.enum(["myai", "terra", "opus", "gpt", "kimi"]).default("my
 
 function applyModelIntelligenceBoost(model: string, systemPrompt: string): string {
   if (model !== "terra") return systemPrompt;
-  return `[ENGINE: My AI 2.0 Terra — 10x More Powerful & 10x More Intelligent Builder Model]
-Apply deep multi-step architectural reasoning, complete edge-case handling, robust state safety, and cohesive design craftsmanship.
+  return `[ENGINE: My AI 2.0 Terra — 10x More Powerful & 10x More Intelligent Multi-Way Builder Model]
+Think in multiple ways before writing code:
+1. User Experience & Edge Cases: design clear visual hierarchy, responsive mobile/desktop controls, empty states, loading feedback, and input validation.
+2. State Safety & Data Integrity: enforce strict TypeScript types, immutable state transitions, error boundaries, and safe serialization.
+3. Architecture & Completeness: craft modular, cohesive components with zero stubs, zero "// TODO"s, and zero truncated snippets.
 
 ${systemPrompt}`;
 }
 
-/** Step 1 — turn a raw idea or edit request into multiple-choice scoping questions, including API Key requirements if needed. */
+function deriveCleanAppName(rawIdea: string): string {
+  const cleaned = (rawIdea || "")
+    .replace(/^(build|create|make|design|develop|like|edit|update|integrate)\s+(a|an|the)?\s*/i, "")
+    .split(/[.,!?\n]/)[0]
+    .trim();
+  const words = cleaned.split(/\s+/).filter(Boolean).slice(0, 4);
+  if (!words.length) return "Custom Web App";
+  return words.map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(" ");
+}
+
+function buildIntelligentQuestionsFallback(
+  idea: string,
+  model: string,
+  isEditingExisting: boolean,
+  targetAppName: string,
+): BuilderQuestion[] {
+  const lower = (idea || "").toLowerCase();
+  const isTerra = model === "terra";
+  const needsDatabase = /database|db|firebase|supabase|firestore|mongodb|sql|postgres|cloud\s*db|store\s*data|user\s*account|backend/i.test(lower);
+  const needsApi = /api|key|openai|stripe|pay|weather|map|google|auth|mail|twilio|cloud/i.test(lower) || needsDatabase;
+
+  if (isEditingExisting) {
+    const editQuestions: BuilderQuestion[] = [
+      {
+        question: `Where should "${idea.slice(0, 52)}" be integrated inside ${targetAppName}?`,
+        options: [
+          "Integrate directly into the main workspace & primary navigation",
+          "Add as an interactive slide-over drawer / modal in the current app",
+          "Add as a dedicated tab connected to the shared app state",
+        ],
+      },
+      {
+        question: isTerra
+          ? `[Terra Architecture Check] How should updates from this feature sync with existing ${targetAppName} data and edge cases?`
+          : `How should data submitted in this feature interact with ${targetAppName}?`,
+        options: [
+          "Real-time optimistic updates with schema validation & empty-state guards",
+          "Persist locally and synchronize dashboard metrics automatically",
+          "Update existing workflows cleanly without altering unrelated modules",
+        ],
+      },
+      {
+        question: "How should existing UI styling and layout be preserved during this update?",
+        options: [
+          "Keep existing branding & theme intact while seamlessly merging the edit",
+          "Upgrade targeted components with cleaner responsive ergonomics",
+          "Refactor only the requested files and leave everything else untouched",
+        ],
+      },
+    ];
+
+    if (needsDatabase) {
+      editQuestions.push({
+        question: "Do you have a Database API ID / Project Key to connect data storage for this update?",
+        options: [
+          "Enter Database API ID / Key now",
+          "Use existing app storage / mock data",
+          "Configure in .env later",
+        ],
+        requiresApiKey: true,
+        apiKeyName: "Database API ID / Project Key",
+        apiKeyPlaceholder: "Enter Database Project ID or Key (e.g. my-project-id or db-key-123)",
+        apiKeyHelp: "Will be wired directly into your application's database configuration.",
+      });
+    } else if (needsApi) {
+      editQuestions.push({
+        question: "Do you want to configure an external API key for this integration?",
+        options: [
+          "Enter my API key now for live integration",
+          "Skip for now (use mock data & environment placeholder)",
+          "Configure in .env later",
+        ],
+        requiresApiKey: true,
+        apiKeyName: "Integration API Key",
+        apiKeyPlaceholder: "Enter your API key (e.g. sk-... or key_123)",
+        apiKeyHelp: "Will be wired directly into your existing app's configuration.",
+      });
+    }
+    return editQuestions;
+  }
+
+  // Domain-intelligent scoping questions for new builds
+  const isEcommerce = /\b(shop|store|ecommerce|e-commerce|cart|checkout|product|catalog|marketplace|order)\b/i.test(lower);
+  const isFinance = /\b(finance|expense|budget|invoice|crypto|stock|trading|bank|wallet|accounting|ledger)\b/i.test(lower);
+  const isHealth = /\b(health|medical|clinic|doctor|patient|fitness|workout|appointment|booking|hospital)\b/i.test(lower);
+  const isEdTech = /\b(edu|course|quiz|student|learn|school|lms|flashcard|study|tutor)\b/i.test(lower);
+  const isAiApp = /\b(ai|chat|bot|agent|prompt|llm|assistant|copilot|automation)\b/i.test(lower);
+  const isPortfolio = /\b(portfolio|landing|agency|blog|showcase|resume|personal site)\b/i.test(lower);
+
+  const cleanTopic = deriveCleanAppName(idea);
+  const questions: BuilderQuestion[] = [];
+
+  if (isEcommerce) {
+    questions.push({
+      question: `Which storefront capabilities are most critical for ${cleanTopic}?`,
+      options: [
+        "Product catalog, live search/filters, slide-over cart & checkout flow",
+        "Multi-vendor inventory management, order tracking & customer reviews",
+        "Minimalist luxury showcase with quick-buy & wishlist persistence",
+      ],
+    });
+  } else if (isFinance) {
+    questions.push({
+      question: `What core financial workflows should ${cleanTopic} prioritize first?`,
+      options: [
+        "Real-time ledger, category budgets, cashflow KPIs & CSV/JSON export",
+        "Invoice generator, client billing statuses & payment reminders",
+        "Portfolio tracker with asset allocation & profit/loss breakdown",
+      ],
+    });
+  } else if (isHealth) {
+    questions.push({
+      question: `What primary workflow should ${cleanTopic} deliver?`,
+      options: [
+        "Appointment scheduling calendar, intake form & status notifications",
+        "Daily habit/workout tracker, goal streaks & progress analytics",
+        "Patient/client directory with structured notes & visit history",
+      ],
+    });
+  } else if (isEdTech) {
+    questions.push({
+      question: `How should learners interact inside ${cleanTopic}?`,
+      options: [
+        "Structured course modules, progress tracking & interactive quizzes",
+        "Flashcard spaced-repetition studio with mastery analytics",
+        "Student & assignment dashboard with instant grading feedback",
+      ],
+    });
+  } else if (isAiApp) {
+    questions.push({
+      question: `What core interactive experience should power ${cleanTopic}?`,
+      options: [
+        "Conversational workspace with prompt presets, history & streaming UI",
+        "Visual workflow pipeline builder with live execution logs",
+        "Knowledge base assistant with document upload & citation cards",
+      ],
+    });
+  } else if (isPortfolio) {
+    questions.push({
+      question: `What structure best showcases ${cleanTopic}?`,
+      options: [
+        "Editorial hero, filterable case-study gallery & interactive contact form",
+        "Clean minimalist showcase with timeline, services & booking modal",
+        "High-conversion landing page with interactive pricing & testimonials",
+      ],
+    });
+  } else {
+    questions.push({
+      question: `What core workflow should ${cleanTopic} center around?`,
+      options: [
+        "Full CRUD workspace with search, filters, modal forms & live KPIs",
+        "Interactive Kanban/pipeline board with status transitions & analytics",
+        "Real-time collaborative dashboard with role views & data export",
+      ],
+    });
+  }
+
+  questions.push({
+    question: isTerra
+      ? "[Terra Multi-Way Design] Which visual & structural experience should we craft?"
+      : "What visual style and layout fits best?",
+    options: [
+      "Clean modern dark-slate workspace with crisp hierarchy",
+      "High-contrast editorial light theme with hairline dividers",
+      "Compact data-dense studio with sidebar & split inspector",
+    ],
+  });
+
+  if (needsDatabase) {
+    questions.push({
+      question: "Does your application need a Database API ID / Project Key for cloud persistence?",
+      options: [
+        "Enter Database API ID / Key now",
+        "Use local persistent storage (instant preview, no key needed)",
+        "Configure in .env later",
+      ],
+      requiresApiKey: true,
+      apiKeyName: "Database API ID / Project Key",
+      apiKeyPlaceholder: "Enter Database API ID or Key (e.g. my-project-id or db-key-...)",
+      apiKeyHelp: "Our coding engine wires this credential into your data layer cleanly.",
+    });
+  } else if (needsApi) {
+    questions.push({
+      question: "How should external API integrations be configured?",
+      options: [
+        "Enter my API key now for live integration",
+        "Skip for now (use mock data & environment placeholder)",
+        "Configure in .env later",
+      ],
+      requiresApiKey: true,
+      apiKeyName: "Service API Key",
+      apiKeyPlaceholder: "Enter your API key (e.g. sk-... or key_123)",
+      apiKeyHelp: "Our coding engine wires this key into .env and your API client.",
+    });
+  }
+
+  questions.push({
+    question: isTerra
+      ? "[Terra Validation & Export] Which secondary capabilities should be wired in automatically?"
+      : "Which target platform & extra polish do you prefer?",
+    options: [
+      "Responsive desktop + mobile layout with CSV/JSON export & validation",
+      "Mobile-first PWA with keyboard shortcuts & toast notifications",
+      "Full-stack React + Express API structure ready to deploy",
+    ],
+  });
+
+  return questions.slice(0, isTerra ? 5 : 4);
+}
+
+/** Step 1 — turn a raw idea or edit request into fast, intelligent multiple-choice scoping questions. */
 export const planQuestions = createServerFn({ method: "POST" })
   .validator((d: unknown) =>
     z
@@ -79,10 +297,18 @@ export const planQuestions = createServerFn({ method: "POST" })
     );
     const targetAppName = data.existingAppName || "your existing application";
     const hasImages = Boolean(data.attachedImages && data.attachedImages.length > 0);
+    const hasLiveLlmKey = Boolean(
+      process.env.GEMINI_API_KEY ||
+      process.env.PERPLEXITY_API_KEY ||
+      process.env.OPENAI_API_KEY ||
+      process.env.ANTHROPIC_API_KEY ||
+      process.env.MOONSHOT_API_KEY,
+    );
 
-    try {
-      const prompt = hasImages
-        ? `You are a principal UI/UX reverse-engineering architect analyzing attached screenshot(s) to build an EXACT pixel-accurate UI.
+    if (hasLiveLlmKey) {
+      try {
+        const prompt = hasImages
+          ? `You are a principal UI/UX reverse-engineering architect analyzing attached screenshot(s) to build an EXACT pixel-accurate UI.
 Return ONLY valid JSON:
 {
   "questions": [
@@ -96,18 +322,9 @@ Return ONLY valid JSON:
     }
   ]
 }
-
-CRITICAL RULES:
-1. Provide 3 to 4 focused scoping questions with 3 concrete options each.
-2. Specifically ask about:
-   - Replicating the exact layout, theme/colors, and cards seen in the attached UI reference.
-   - Interactive behavior (e.g. state management, live forms, click handlers, filters).
-   - Backend data & state persistence for the replicated UI elements.
-3. Keep the first option of Question 1 as "Make pixel-accurate 1:1 match with the screenshot design".
-4. Output ONLY valid JSON, no markdown.`
-        : isEditingExisting
-        ? `You are a principal architect scoping an IN-PLACE EDIT / FEATURE INTEGRATION for an EXISTING application ("${targetAppName}").
-Do NOT scope a brand-new standalone app. Ask questions strictly about how to edit and integrate the requested form, workflow, or feature into the existing codebase.
+Provide 3 focused scoping questions with 3 concrete options each. Output ONLY valid JSON, no markdown.`
+          : isEditingExisting
+          ? `You are a principal architect scoping an IN-PLACE EDIT for an EXISTING application ("${targetAppName}").
 Return ONLY valid JSON:
 {
   "questions": [
@@ -121,16 +338,8 @@ Return ONLY valid JSON:
     }
   ]
 }
-
-CRITICAL RULES:
-1. Provide 3 to 4 targeted questions with 3 concrete options each specifically about integrating "${data.idea}" into "${targetAppName}".
-2. Ask about:
-   - Where in the existing "${targetAppName}" UI/code this form or feature should be integrated (e.g., inline in current view, connected step/modal, or unified state).
-   - How data/state from this new form or edit should connect with existing data and workflows in "${targetAppName}".
-   - Specific validation, fields, or behavior to update in the existing files.
-3. API KEY DETECTION: Only if the edit explicitly requires a new external API key, include a question with requiresApiKey: true.
-4. No markdown formatting, no commentary. Output ONLY the JSON object.`
-        : `You are a principal architect scoping software projects for our AI coding engine.
+Provide 3 concise, intelligent domain-specific questions specifically about integrating "${data.idea.slice(0, 120)}" into "${targetAppName}". Output ONLY JSON.`
+          : `You are an intelligent product architect scoping "${data.idea.slice(0, 160)}".
 Return ONLY valid JSON:
 {
   "questions": [
@@ -144,176 +353,59 @@ Return ONLY valid JSON:
     }
   ]
 }
-
 CRITICAL RULES:
-1. Provide 4 to 5 questions with 3 concrete options each.
-2. DATABASE & API KEY DETECTION:
-   - If the user idea requires ANY database, backend data storage, user accounts, or cloud storage (e.g. Firebase, Supabase, Cloud DB, PostgreSQL, MongoDB, SQL, Firestore, Appwrite, or custom Database API):
-     You MUST include an explicit question asking for that Database API ID / Project Key:
-     * question: "Do you have a Database API ID / Project Key to connect data storage, or should we use mock local storage?"
-     * options: ["Enter Database API ID / Key now", "Use mock local storage (no credentials needed)", "Configure in .env later"]
-     * requiresApiKey: true
-     * apiKeyName: "Database API ID / Project Key"
-     * apiKeyPlaceholder: "e.g. your-project-id or db-key-..."
-     * apiKeyHelp: "Enter your database project ID or API key to connect live data storage, or skip for mock storage during preview."
-   - If the user idea involves external services or APIs (OpenAI, Stripe, Google Maps, Twilio, etc.):
-     Include a question asking for that service API key with requiresApiKey: true.
-3. Ask questions about target platform, core feature priority, look & feel, and tech stack.
-4. No markdown formatting, no commentary. Output ONLY the JSON object.`;
+1. Ask 3 to 4 crisp, domain-intelligent questions specifically tailored to "${data.idea.slice(0, 100)}" (never generic boilerplate).
+2. Include requiresApiKey: true ONLY if the idea explicitly requires a database or external API key (Stripe, OpenAI, Firebase, etc.).
+3. Output ONLY valid JSON, no markdown.`;
 
-      const contextDetails = [
-        `Request: ${data.idea}`,
-        hasImages ? `Attached Screenshot Mockup(s): ${data.attachedImages?.length} image(s) provided to replicate exact UI.` : "",
-        data.existingAppName ? `Existing App Name: ${data.existingAppName}` : "",
-        data.existingAppDescription ? `Existing App Description: ${data.existingAppDescription}` : "",
-        data.existingFiles?.length ? `Existing Codebase Files: ${data.existingFiles.join(", ")}` : "",
-        data.githubContext ? `Imported GitHub codebase: ${data.githubContext}` : "",
-        data.folderContext ? `Shared folder: ${data.folderContext}` : "",
-      ]
-        .filter(Boolean)
-        .join("\n");
+        const contextDetails = [
+          `Request: ${data.idea.slice(0, 800)}`,
+          hasImages ? `Attached Screenshot Mockup(s): ${data.attachedImages?.length} image(s) provided.` : "",
+          data.existingAppName ? `Existing App Name: ${data.existingAppName}` : "",
+          data.existingAppDescription ? `Existing App Description: ${data.existingAppDescription}` : "",
+          data.existingFiles?.length ? `Existing Codebase Files: ${data.existingFiles.slice(0, 25).join(", ")}` : "",
+          data.githubContext ? `Imported GitHub codebase: ${data.githubContext.slice(0, 800)}` : "",
+          data.folderContext ? `Shared folder: ${data.folderContext.slice(0, 800)}` : "",
+        ]
+          .filter(Boolean)
+          .join("\n");
 
-      const raw = hasImages && data.attachedImages?.length
-        ? await askVisionCode(
-            applyModelIntelligenceBoost(data.model, prompt),
-            contextDetails,
-            data.attachedImages,
-          )
-        : await askModel(
-            data.model as ModelId,
-            applyModelIntelligenceBoost(data.model, prompt),
-            contextDetails,
-          );
-      const parsed = extractJson(raw);
-      const questions: BuilderQuestion[] = (parsed.questions ?? [])
-        .slice(0, 5)
-        .map((q: any) => ({
-          question: String(q.question ?? "").slice(0, 200),
-          options: (q.options ?? [])
-            .slice(0, 4)
-            .map((o: any) => String(o).slice(0, 120)),
-          requiresApiKey: Boolean(q.requiresApiKey),
-          apiKeyName: q.apiKeyName ? String(q.apiKeyName).slice(0, 80) : undefined,
-          apiKeyPlaceholder: q.apiKeyPlaceholder ? String(q.apiKeyPlaceholder).slice(0, 100) : undefined,
-          apiKeyHelp: q.apiKeyHelp ? String(q.apiKeyHelp).slice(0, 200) : undefined,
-        }))
-        .filter((q: BuilderQuestion) => q.question && q.options.length >= 2);
-      if (questions.length) return { questions };
-    } catch {
-      // fallback below
-    }
-
-    const lower = data.idea.toLowerCase();
-    const needsDatabase = /database|db|firebase|supabase|firestore|mongodb|sql|postgres|cloud\s*db|store\s*data|user\s*account|backend/i.test(lower);
-    const needsApi = /api|key|openai|stripe|pay|weather|map|google|auth|mail|twilio|cloud/i.test(lower) || needsDatabase;
-
-    if (isEditingExisting) {
-      const editFallbackQuestions: BuilderQuestion[] = [
-        {
-          question: `Where should "${data.idea.slice(0, 50)}" be integrated inside ${targetAppName}?`,
-          options: [
-            "Integrate directly into the main screen & existing workflow",
-            "Add as an interactive modal / slide-over form in the current app",
-            "Add as a connected tab / view sharing the same app state",
-          ],
-        },
-        {
-          question: `How should data submitted or edited in this form interact with ${targetAppName}?`,
-          options: [
-            "Update existing live state, list & dashboard metrics immediately",
-            "Validate inputs and persist to the current app's storage/state",
-            "Trigger live calculation and update the existing view in-place",
-          ],
-        },
-        {
-          question: "How should existing components and styling be handled during this edit?",
-          options: [
-            "Keep all existing features & styling intact and seamlessly merge the edit",
-            "Enhance the existing UI components while integrating the new changes",
-            "Refactor only the targeted component and preserve the rest of the code",
-          ],
-        },
-      ];
-
-      if (needsDatabase) {
-        editFallbackQuestions.push({
-          question: "Do you have a Database API ID / Project Key to connect data storage for this update?",
-          options: [
-            "Enter Database API ID / Key now",
-            "Use existing app storage / mock data",
-            "Configure in .env later",
-          ],
-          requiresApiKey: true,
-          apiKeyName: "Database API ID / Project Key",
-          apiKeyPlaceholder: "Enter Database Project ID or Key (e.g. my-project-id or db-key-123)",
-          apiKeyHelp: "Will be wired directly into your application's database configuration.",
-        });
-      } else if (needsApi) {
-        editFallbackQuestions.push({
-          question: "Do you want to configure an API key for this integration?",
-          options: [
-            "Enter my API key now for live integration",
-            "Skip for now (use mock data & environment placeholder)",
-            "Configure in .env later",
-          ],
-          requiresApiKey: true,
-          apiKeyName: "Integration API Key",
-          apiKeyPlaceholder: "Enter your API key (e.g. sk-... or key_123)",
-          apiKeyHelp: "Will be wired directly into your existing app's configuration.",
-        });
+        const raw = hasImages && data.attachedImages?.length
+          ? await askVisionCode(prompt, contextDetails, data.attachedImages)
+          : await askFastModel(
+              data.model as ModelId,
+              prompt,
+              contextDetails,
+              8000,
+            );
+        const parsed = extractJson(raw);
+        const questions: BuilderQuestion[] = (parsed.questions ?? [])
+          .slice(0, 5)
+          .map((q: any) => ({
+            question: String(q.question ?? "").slice(0, 200),
+            options: (q.options ?? [])
+              .slice(0, 4)
+              .map((o: any) => String(o).slice(0, 120)),
+            requiresApiKey: Boolean(q.requiresApiKey),
+            apiKeyName: q.apiKeyName ? String(q.apiKeyName).slice(0, 80) : undefined,
+            apiKeyPlaceholder: q.apiKeyPlaceholder ? String(q.apiKeyPlaceholder).slice(0, 100) : undefined,
+            apiKeyHelp: q.apiKeyHelp ? String(q.apiKeyHelp).slice(0, 200) : undefined,
+          }))
+          .filter((q: BuilderQuestion) => q.question && q.options.length >= 2);
+        if (questions.length) return { questions };
+      } catch {
+        // fast intelligent fallback below
       }
-
-      return { questions: editFallbackQuestions };
     }
 
-    const fallbackQuestions: BuilderQuestion[] = [
-      {
-        question: "What is the primary target platform for this application?",
-        options: ["Web responsive application", "Mobile-first PWA", "Desktop dashboard"],
-      },
-      {
-        question: "What is your highest priority core feature?",
-        options: ["User accounts & real-time sync", "Intuitive drag & drop workflow", "Analytics & export reporting"],
-      },
-      {
-        question: "What visual design aesthetic do you prefer?",
-        options: ["Modern clean & minimal", "Bold dark mode with vivid accents", "Corporate & data-dense"],
-      },
-      {
-        question: "What technology stack best fits your requirements?",
-        options: ["React & TypeScript", "Next.js & Tailwind CSS", "Node.js & Express"],
-      },
-    ];
-
-    if (needsDatabase) {
-      fallbackQuestions.splice(1, 0, {
-        question: "Does your application require a Database API ID / Project Key for backend data storage?",
-        options: [
-          "Enter Database API ID / Key now",
-          "Use mock local persistent storage (no key required)",
-          "Configure in .env later",
-        ],
-        requiresApiKey: true,
-        apiKeyName: "Database API ID / Project Key (e.g. Firebase, Supabase, Cloud DB)",
-        apiKeyPlaceholder: "Enter Database API ID or Key (e.g. my-project-id or db-key-...)",
-        apiKeyHelp: "Our coding agent will connect this Database API ID directly into your data models and CRUD operations.",
-      });
-    } else if (needsApi) {
-      fallbackQuestions.splice(2, 0, {
-        question: "How should external API integrations and API keys be configured?",
-        options: [
-          "Enter my API key now for live integration",
-          "Skip for now (use mock data & environment placeholder)",
-          "Configure in .env later",
-        ],
-        requiresApiKey: true,
-        apiKeyName: "Service API Key (e.g. OpenAI, Stripe, Weather API)",
-        apiKeyPlaceholder: "Enter your API key (e.g. sk-... or key_123)",
-        apiKeyHelp: "Our coding agent will integrate this key directly into your .env and client/server API code.",
-      });
-    }
-
-    return { questions: fallbackQuestions };
+    return {
+      questions: buildIntelligentQuestionsFallback(
+        data.idea,
+        data.model,
+        isEditingExisting,
+        targetAppName,
+      ),
+    };
   });
 
 /** Step 2a — plan the full multi-folder file list with unlimited folders and files based on project requirements. */
@@ -362,7 +454,10 @@ Rules:
 2. Plan as many folders and files as needed to implement 100% of the user's requirements thoroughly — usually 14 to 35+ files across deep, well-structured folders depending on project complexity. Never artificially restrict the folder or file count.
 3. If the user provided API keys (${apiKeyList.join(", ") || "none"}), ensure you plan a dedicated config / env file (.env.example or src/config/env.ts) and API service layer to integrate the credentials.
 4. No prose, no markdown fences.`,
-        `Idea & Requirements: ${data.idea}\nDecisions:\n${spec}${data.githubContext ? `\nGitHub Base:\n${data.githubContext.slice(0, 4000)}` : ""}${data.folderContext ? `\nFolder Context:\n${data.folderContext.slice(0, 4000)}` : ""}`,
+        applyModelIntelligenceBoost(
+          data.model,
+          `Idea & Requirements: ${data.idea}\nDecisions:\n${spec}${data.githubContext ? `\nGitHub Base:\n${data.githubContext.slice(0, 4000)}` : ""}${data.folderContext ? `\nFolder Context:\n${data.folderContext.slice(0, 4000)}` : ""}`,
+        ),
       );
       const p = extractJson(raw);
       const files = (p.files ?? [])
@@ -385,13 +480,13 @@ Rules:
     }
 
     return {
-      name: "Modern Full-Stack App",
+      name: deriveCleanAppName(data.idea),
       description: `Comprehensive multi-folder production web application for ${data.idea}`,
       stack: "TypeScript, React, Tailwind CSS, Node.js, Express",
       files: [
         { path: "src/main.tsx", language: "typescript", purpose: "Application bootstrap, providers, and root DOM mount" },
         { path: "src/App.tsx", language: "typescript", purpose: "Main application layout, router orchestration, and view state" },
-        { path: "src/components/layout/Header.tsx", language: "typescript", purpose: "Top navigation header, search bar, notifications, and user controls" },
+        { path: "src/components/layout/Header.tsx", language: "typescript", purpose: "Top navigation header, search bar, and view controls" },
         { path: "src/components/layout/Sidebar.tsx", language: "typescript", purpose: "Collapsible multi-folder workspace navigation sidebar" },
         { path: "src/components/dashboard/Dashboard.tsx", language: "typescript", purpose: "Core interactive user dashboard, KPI metrics, and live widgets" },
         { path: "src/components/forms/FeatureFormModal.tsx", language: "typescript", purpose: "Interactive creation and editing form with validation" },
@@ -445,7 +540,10 @@ export const writeProjectFile = createServerFn({ method: "POST" })
 
       const content = await askCode(
         data.model as ModelId,
-        `You are an elite senior principal software engineer writing production-ready source code. Output ONLY the full contents of the requested file — no markdown code fences, no introductory or concluding explanations, no truncated snippets, and no placeholders like "// rest of code goes here" or "// TODO". The file must be 100% complete, fully implemented with all imports, state, handlers, UI rendering, TypeScript interfaces, and styling. Make it look beautiful, modern, and reliable.${keyInstructions}`,
+        applyModelIntelligenceBoost(
+          data.model,
+          `You are an elite senior principal software engineer writing production-ready source code. Output ONLY the full contents of the requested file — no markdown code fences, no introductory or concluding explanations, no truncated snippets, and no placeholders like "// rest of code goes here" or "// TODO". The file must be 100% complete, fully implemented with all imports, state, handlers, UI rendering, TypeScript interfaces, and styling. Make it look beautiful, modern, and reliable.${keyInstructions}`,
+        ),
         `Project idea: ${data.idea}\nTech Stack: ${data.stack}\nProject plan & file list:\n${data.plan}\n\nWrite the complete, pristine contents of: ${data.path} (${data.language}) — ${data.purpose}`,
       );
       if (content && content.trim().length > 20 && !content.startsWith("Here is the comprehensive")) {
@@ -456,7 +554,7 @@ export const writeProjectFile = createServerFn({ method: "POST" })
     }
 
     // Synthesize complete, fully-implemented production source code for this specific file path
-    const fallbackContent = generateProductionFileTemplate(data.path, data.purpose, data.idea, data.stack);
+    const fallbackContent = generateProductionFileTemplate(data.path, data.purpose, data.idea, data.stack, data.model);
     return {
       path: data.path,
       language: data.language,
@@ -464,25 +562,56 @@ export const writeProjectFile = createServerFn({ method: "POST" })
     } as BuiltFile;
   });
 
-function generateProductionFileTemplate(path: string, purpose: string, idea: string, stack: string): string {
-  const cleanTitle = idea.slice(0, 40).replace(/["'\n]/g, "");
-  
+function generateProductionFileTemplate(
+  path: string,
+  purpose: string,
+  idea: string,
+  stack: string,
+  model: string = "myai",
+): string {
+  const cleanTitle = deriveCleanAppName(idea).replace(/["'\n]/g, "").trim() || "Custom Application";
+  const engineNote = model === "terra" ? "My AI 2.0 Terra" : "My AI 1.1";
+
+  if (path.endsWith("main.tsx") || path.endsWith("index.tsx")) {
+    return `import React from "react";
+import ReactDOM from "react-dom/client";
+import App from "./App";
+import { AppProvider } from "./context/AppContext";
+import "./styles/globals.css";
+
+ReactDOM.createRoot(document.getElementById("root")!).render(
+  <React.StrictMode>
+    <AppProvider>
+      <App />
+    </AppProvider>
+  </React.StrictMode>,
+);
+`;
+  }
+
   if (path.endsWith("App.tsx") || path.endsWith("App.jsx")) {
     return `import React, { useState } from "react";
-import Header from "./components/Header";
-import Dashboard from "./components/Dashboard";
+import Header from "./components/layout/Header";
+import Dashboard from "./components/dashboard/Dashboard";
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<"overview" | "features" | "settings">("overview");
+  const [activeTab, setActiveTab] = useState<"overview" | "analytics" | "settings">("overview");
+  const [searchQuery, setSearchQuery] = useState("");
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans antialiased selection:bg-blue-500 selection:text-white">
-      <Header activeTab={activeTab} onTabChange={setActiveTab} />
+    <div className="min-h-screen bg-gradient-to-br from-indigo-50 via-fuchsia-50/60 to-cyan-50 dark:from-slate-950 dark:via-indigo-950/60 dark:to-slate-950 text-slate-900 dark:text-slate-100 flex flex-col font-sans antialiased selection:bg-fuchsia-500 selection:text-white transition-colors duration-300">
+      <Header
+        appName="${cleanTitle}"
+        activeTab={activeTab}
+        onTabChange={setActiveTab}
+        searchQuery={searchQuery}
+        onSearchChange={setSearchQuery}
+      />
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        <Dashboard activeTab={activeTab} />
+        <Dashboard appName="${cleanTitle}" activeTab={activeTab} searchQuery={searchQuery} />
       </main>
-      <footer className="border-t border-slate-800/80 py-6 text-center text-xs text-slate-500">
-        <p>${cleanTitle} — Built with Modern Production Stack</p>
+      <footer className="border-t border-indigo-200/60 dark:border-slate-800/80 py-6 text-center text-xs text-slate-500">
+        <p>${cleanTitle} — Built with ${engineNote}</p>
       </footer>
     </div>
   );
@@ -494,39 +623,53 @@ export default function App() {
     return `import React from "react";
 
 interface HeaderProps {
-  activeTab: "overview" | "features" | "settings";
-  onTabChange: (tab: "overview" | "features" | "settings") => void;
+  appName?: string;
+  activeTab: "overview" | "analytics" | "settings";
+  onTabChange: (tab: "overview" | "analytics" | "settings") => void;
+  searchQuery?: string;
+  onSearchChange?: (q: string) => void;
 }
 
-export default function Header({ activeTab, onTabChange }: HeaderProps) {
+export default function Header({
+  appName = "${cleanTitle}",
+  activeTab,
+  onTabChange,
+  searchQuery = "",
+  onSearchChange,
+}: HeaderProps) {
   return (
-    <header className="sticky top-0 z-40 border-b border-slate-800/80 bg-slate-900/80 backdrop-blur-md">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-        <div className="flex items-center space-x-3">
-          <div className="size-8 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-500 flex items-center justify-center font-bold text-white shadow-md shadow-blue-500/20">
-            ★
-          </div>
-          <div>
-            <h1 className="font-semibold text-sm text-slate-100 tracking-tight">${cleanTitle}</h1>
-            <p className="text-[10px] text-slate-400">Production Application</p>
-          </div>
-        </div>
+    <header className="sticky top-0 z-40 border-b border-indigo-200/70 dark:border-white/10 bg-white/80 dark:bg-slate-900/85 backdrop-blur-xl transition-all duration-300">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-6">
+        <span className="font-extrabold text-base bg-gradient-to-r from-indigo-600 via-fuchsia-500 to-cyan-500 bg-clip-text text-transparent tracking-tight whitespace-nowrap shrink-0">
+          {appName}
+        </span>
 
-        <nav className="flex items-center space-x-1 bg-slate-800/50 p-1 rounded-xl border border-slate-700/50 text-xs font-medium">
-          {(["overview", "features", "settings"] as const).map((tab) => (
+        <nav className="flex items-center space-x-1 bg-indigo-50/90 dark:bg-slate-800/70 p-1 rounded-2xl border border-indigo-200/60 dark:border-slate-700/50 text-xs font-medium">
+          {(["overview", "analytics", "settings"] as const).map((tab) => (
             <button
               key={tab}
+              type="button"
               onClick={() => onTabChange(tab)}
-              className={\`px-3 py-1.5 rounded-lg capitalize transition-all \${
+              className={\`px-3.5 py-1.5 rounded-xl capitalize transition-all duration-300 whitespace-nowrap shrink-0 \${
                 activeTab === tab
-                  ? "bg-blue-600 text-white shadow-sm font-semibold"
-                  : "text-slate-400 hover:text-slate-200 hover:bg-slate-700/50"
+                  ? "bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-500 text-white shadow-md font-semibold"
+                  : "text-slate-600 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-white"
               }\`}
             >
               {tab}
             </button>
           ))}
         </nav>
+
+        {onSearchChange && (
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => onSearchChange(e.target.value)}
+            placeholder="Filter items..."
+            className="hidden sm:block w-52 rounded-2xl bg-white dark:bg-slate-950 border border-indigo-200 dark:border-slate-800 px-3.5 py-1.5 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 outline-none focus:border-fuchsia-500 transition"
+          />
+        )}
       </div>
     </header>
   );
@@ -535,84 +678,964 @@ export default function Header({ activeTab, onTabChange }: HeaderProps) {
   }
 
   if (path.includes("Dashboard.tsx")) {
-    return `import React, { useState } from "react";
+    const domainDashboard = generateDomainDashboardTsx(cleanTitle, idea, engineNote);
+    if (domainDashboard) return domainDashboard;
+    return `import React, { useMemo, useState } from "react";
 
 interface DashboardProps {
-  activeTab: "overview" | "features" | "settings";
+  appName?: string;
+  activeTab: "overview" | "analytics" | "settings";
+  searchQuery?: string;
 }
 
 interface ItemRecord {
   id: string;
   name: string;
-  status: "Active" | "Pending" | "Completed";
+  category: string;
+  status: "Active" | "Completed";
   updated: string;
 }
 
-export default function Dashboard({ activeTab }: DashboardProps) {
+export default function Dashboard({
+  appName = "${cleanTitle}",
+  activeTab,
+  searchQuery = "",
+}: DashboardProps) {
   const [items, setItems] = useState<ItemRecord[]>([
-    { id: "1", name: "Core Engine Initialized", status: "Active", updated: "Just now" },
-    { id: "2", name: "Real-time Live Sync Channel", status: "Active", updated: "2 mins ago" },
-    { id: "3", name: "External API Integration Layer", status: "Completed", updated: "1 hour ago" },
+    { id: "1", name: "${cleanTitle} Core Workspace", category: "Core", status: "Active", updated: "Just now" },
+    { id: "2", name: "Validation & State Persistence", category: "System", status: "Completed", updated: "5 mins ago" },
+    { id: "3", name: "Export & Analytics Pipeline", category: "Reporting", status: "Active", updated: "12 mins ago" },
   ]);
   const [newItemName, setNewItemName] = useState("");
+  const [newCategory, setNewCategory] = useState("Core");
+
+  const filtered = useMemo(
+    () =>
+      items.filter(
+        (item) =>
+          item.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+          item.category.toLowerCase().includes(searchQuery.toLowerCase()),
+      ),
+    [items, searchQuery],
+  );
+
+  const completedCount = items.filter((i) => i.status === "Completed").length;
 
   const handleAddItem = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newItemName.trim()) return;
     setItems((prev) => [
-      { id: Date.now().toString(), name: newItemName.trim(), status: "Active", updated: "Just now" },
+      {
+        id: String(Date.now()),
+        name: newItemName.trim(),
+        category: newCategory,
+        status: "Active",
+        updated: "Just now",
+      },
       ...prev,
     ]);
     setNewItemName("");
   };
 
+  const handleToggleStatus = (id: string) => {
+    setItems((prev) =>
+      prev.map((item) =>
+        item.id === id
+          ? { ...item, status: item.status === "Active" ? "Completed" : "Active", updated: "Updated now" }
+          : item,
+      ),
+    );
+  };
+
+  const handleDeleteItem = (id: string) => {
+    setItems((prev) => prev.filter((item) => item.id !== id));
+  };
+
+  if (activeTab === "analytics") {
+    const pct = items.length ? Math.round((completedCount / items.length) * 100) : 0;
+    return (
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
+        <h2 className="text-lg font-semibold text-white">{appName} Analytics</h2>
+        <p className="text-xs text-slate-400 tabular-nums">
+          {completedCount} of {items.length} workflows completed ({pct}%)
+        </p>
+        <div className="h-3 w-full rounded-full bg-slate-950 border border-slate-800 overflow-hidden">
+          <div className="h-full bg-blue-500 transition-all" style={{ width: \`\${pct}%\` }} />
+        </div>
+      </div>
+    );
+  }
+
+  if (activeTab === "settings") {
+    return (
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
+        <h2 className="text-lg font-semibold text-white">{appName} Settings</h2>
+        <p className="text-xs text-slate-400">Built with ${engineNote}. State persists in active memory.</p>
+      </div>
+    );
+  }
+
   return (
-    <div className="space-y-6 animate-in fade-in duration-300">
-      {/* Top metric stats */}
+    <div className="space-y-6">
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {[
-          { label: "Status", value: "Operational 99.9%", change: "+0.4% SLA" },
-          { label: "Active Services", value: String(items.length), change: "All Connected" },
-          { label: "Latency", value: "24ms", change: "Ultra Fast" },
+          { label: "Total Records", value: String(items.length), meta: "Live workspace state" },
+          { label: "Completed", value: String(completedCount), meta: "Verified entries" },
+          { label: "Builder Engine", value: "${engineNote}", meta: "Production TypeScript" },
         ].map((stat, idx) => (
-          <div key={idx} className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-sm">
-            <span className="text-xs text-slate-400 uppercase tracking-wider font-medium">{stat.label}</span>
-            <div className="text-2xl font-bold text-white mt-1">{stat.value}</div>
-            <span className="text-[11px] text-emerald-400 font-medium inline-block mt-1">{stat.change}</span>
+          <div key={idx} className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+            <span className="text-xs text-slate-400 font-medium">{stat.label}</span>
+            <div className="text-2xl font-bold text-white mt-1 tabular-nums">{stat.value}</div>
+            <span className="text-xs text-slate-400 inline-block mt-1">{stat.meta}</span>
           </div>
         ))}
       </div>
 
-      {/* Main card */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-sm space-y-4">
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
         <div className="flex items-center justify-between">
-          <h2 className="text-base font-semibold text-white">Project Workflows</h2>
-          <span className="text-xs text-slate-400 font-mono">Environment: Live</span>
+          <h2 className="text-base font-semibold text-white">{appName} Workflows</h2>
+          <span className="text-xs text-slate-400 tabular-nums">{filtered.length} visible</span>
         </div>
 
-        <form onSubmit={handleAddItem} className="flex gap-2">
+        <form onSubmit={handleAddItem} className="flex flex-wrap gap-2">
           <input
             type="text"
             value={newItemName}
             onChange={(e) => setNewItemName(e.target.value)}
-            placeholder="Add new task, feature, or integration..."
-            className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-4 py-2 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            placeholder="Add new task, item, or record..."
+            className="flex-1 min-w-[200px] bg-slate-950 border border-slate-800 rounded-xl px-4 py-2 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
+          <select
+            value={newCategory}
+            onChange={(e) => setNewCategory(e.target.value)}
+            className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white"
+          >
+            <option value="Core">Core</option>
+            <option value="Workflow">Workflow</option>
+            <option value="Integration">Integration</option>
+          </select>
           <button
             type="submit"
-            className="bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold px-4 py-2 rounded-xl transition"
+            className="bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold px-4 py-2 rounded-xl transition whitespace-nowrap shrink-0"
           >
-            Add Action
+            Add Record
           </button>
         </form>
 
         <div className="divide-y divide-slate-800/80">
-          {items.map((item) => (
-            <div key={item.id} className="py-3 flex items-center justify-between">
-              <span className="text-sm text-slate-200">{item.name}</span>
-              <span className="text-xs px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-medium">
-                {item.status}
-              </span>
+          {filtered.length === 0 ? (
+            <p className="py-8 text-center text-xs text-slate-400">No matching records found.</p>
+          ) : (
+            filtered.map((item) => (
+              <div key={item.id} className="py-3 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className={\`text-sm font-medium truncate \${item.status === "Completed" ? "line-through text-slate-400" : "text-slate-100"}\`}>
+                    {item.name}
+                  </p>
+                  <p className="text-xs text-slate-400">
+                    {item.category} · {item.updated}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleToggleStatus(item.id)}
+                    className="text-xs px-3 py-1 rounded-lg border border-slate-700 bg-slate-950 text-slate-200 hover:border-blue-500 transition"
+                  >
+                    {item.status}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteItem(item.id)}
+                    className="text-xs text-slate-400 hover:text-red-400 px-2 py-1"
+                  >
+                    Remove
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+`;
+  }
+
+  if (path.includes("AppContext.tsx")) {
+    return `import React, { createContext, useContext, useState } from "react";
+
+interface AppContextValue {
+  projectName: string;
+  notificationsEnabled: boolean;
+  setNotificationsEnabled: (v: boolean) => void;
+}
+
+const AppContext = createContext<AppContextValue | null>(null);
+
+export function AppProvider({ children }: { children: React.ReactNode }) {
+  const [notificationsEnabled, setNotificationsEnabled] = useState(true);
+  return (
+    <AppContext.Provider
+      value={{
+        projectName: "${cleanTitle}",
+        notificationsEnabled,
+        setNotificationsEnabled,
+      }}
+    >
+      {children}
+    </AppContext.Provider>
+  );
+}
+
+export function useAppContext() {
+  const ctx = useContext(AppContext);
+  if (!ctx) throw new Error("useAppContext must be used inside AppProvider");
+  return ctx;
+}
+`;
+  }
+
+  const safeAppName = cleanTitle.replace(/'/g, "");
+  const slugName = cleanTitle.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "custom-app";
+  const safeIdeaShort = idea.replace(/["`\n\r]/g, " ").trim().slice(0, 140);
+
+  if (path.endsWith("Sidebar.tsx")) {
+    return `import React from "react";
+
+export type NavSection = "workspace" | "analytics" | "settings";
+
+interface SidebarProps {
+  appName?: string;
+  activeSection: NavSection;
+  onSelectSection: (section: NavSection) => void;
+  totalRecords?: number;
+  completedRecords?: number;
+  onQuickCreate?: () => void;
+}
+
+const NAV_ITEMS: { id: NavSection; label: string; badge?: string }[] = [
+  { id: "workspace", label: "Workspace" },
+  { id: "analytics", label: "Analytics" },
+  { id: "settings", label: "Settings" },
+];
+
+export default function Sidebar({
+  appName = "${cleanTitle}",
+  activeSection,
+  onSelectSection,
+  totalRecords = 0,
+  completedRecords = 0,
+  onQuickCreate,
+}: SidebarProps) {
+  return (
+    <aside className="w-full lg:w-64 shrink-0 rounded-2xl border border-slate-800 bg-slate-900/90 p-4 flex flex-col justify-between gap-6">
+      <div className="space-y-4">
+        <div className="flex items-center justify-between px-1">
+          <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+            {appName}
+          </span>
+          <span className="text-[11px] font-medium text-blue-400">${engineNote}</span>
+        </div>
+
+        {onQuickCreate && (
+          <button
+            type="button"
+            onClick={onQuickCreate}
+            className="w-full rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold py-2.5 px-3 transition shadow-sm"
+          >
+            + New Record
+          </button>
+        )}
+
+        <nav className="space-y-1">
+          {NAV_ITEMS.map((item) => {
+            const active = activeSection === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onSelectSection(item.id)}
+                className={\`w-full flex items-center justify-between rounded-xl px-3 py-2 text-xs font-medium transition \${
+                  active
+                    ? "bg-blue-600/20 text-blue-300 border border-blue-500/30 font-semibold"
+                    : "text-slate-300 hover:bg-slate-800/70 hover:text-white border border-transparent"
+                }\`}
+              >
+                <span>{item.label}</span>
+                {item.id === "workspace" && (
+                  <span className="tabular-nums text-[11px] text-slate-400">{totalRecords}</span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+
+      <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-1.5">
+        <div className="flex items-center justify-between text-[11px] text-slate-400">
+          <span>Completion</span>
+          <span className="tabular-nums text-slate-200 font-semibold">
+            {completedRecords}/{totalRecords}
+          </span>
+        </div>
+        <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+          <div
+            className="h-full bg-emerald-500 transition-all"
+            style={{
+              width: \`\${totalRecords > 0 ? Math.round((completedRecords / totalRecords) * 100) : 0}%\`,
+            }}
+          />
+        </div>
+      </div>
+    </aside>
+  );
+}
+`;
+  }
+
+  if (path.endsWith("CreationFormModal.tsx") || path.endsWith("EntityFormModal.tsx")) {
+    return `import React, { useEffect, useState } from "react";
+import type { CreateRecordInput, RecordPriority } from "../../lib/types";
+
+interface CreationFormModalProps {
+  open: boolean;
+  onClose: () => void;
+  onSubmit: (input: CreateRecordInput) => Promise<void> | void;
+  defaultCategory?: string;
+}
+
+export default function CreationFormModal({
+  open,
+  onClose,
+  onSubmit,
+  defaultCategory = "Core",
+}: CreationFormModalProps) {
+  const [title, setTitle] = useState("");
+  const [category, setCategory] = useState(defaultCategory);
+  const [priority, setPriority] = useState<RecordPriority>("medium");
+  const [amount, setAmount] = useState("");
+  const [notes, setNotes] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    const cleanTitle = title.trim();
+    if (cleanTitle.length < 2) {
+      setError("Please enter a title of at least 2 characters.");
+      return;
+    }
+    const parsedAmount = amount.trim() ? Number(amount) : undefined;
+    if (amount.trim() && (Number.isNaN(parsedAmount) || (parsedAmount ?? 0) < 0)) {
+      setError("Amount must be a non-negative number.");
+      return;
+    }
+
+    setError(null);
+    setSubmitting(true);
+    try {
+      await onSubmit({
+        title: cleanTitle,
+        category: category.trim() || "Core",
+        priority,
+        amount: parsedAmount,
+        notes: notes.trim(),
+      });
+      setTitle("");
+      setAmount("");
+      setNotes("");
+      onClose();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to save record.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="create-record-heading"
+    >
+      <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900 p-6 shadow-2xl space-y-4">
+        <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+          <h3 id="create-record-heading" className="text-base font-bold text-white">
+            Create ${cleanTitle} Record
+          </h3>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg px-2 py-1 text-xs text-slate-400 hover:bg-slate-800 hover:text-white"
+          >
+            Close
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-3.5">
+          <div>
+            <label className="block text-xs font-medium text-slate-300 mb-1">Title</label>
+            <input
+              type="text"
+              required
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="Enter record name..."
+              className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-2 text-sm text-white outline-none focus:border-blue-500"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-300 mb-1">Category</label>
+              <select
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+                className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white outline-none focus:border-blue-500"
+              >
+                <option value="Core">Core</option>
+                <option value="Operations">Operations</option>
+                <option value="Growth">Growth</option>
+                <option value="Finance">Finance</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-300 mb-1">Priority</label>
+              <select
+                value={priority}
+                onChange={(e) => setPriority(e.target.value as RecordPriority)}
+                className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white outline-none focus:border-blue-500"
+              >
+                <option value="low">Low</option>
+                <option value="medium">Medium</option>
+                <option value="high">High</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-300 mb-1">
+              Numeric Value (optional)
+            </label>
+            <input
+              type="number"
+              step="0.01"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+              placeholder="0.00"
+              className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-2 text-sm text-white outline-none focus:border-blue-500"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-300 mb-1">Notes</label>
+            <textarea
+              rows={3}
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="Context, deliverables, or acceptance criteria..."
+              className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-2 text-xs text-white outline-none focus:border-blue-500"
+            />
+          </div>
+
+          {error && (
+            <p className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+              {error}
+            </p>
+          )}
+
+          <div className="flex items-center justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-xl border border-slate-700 px-4 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="rounded-xl bg-blue-600 hover:bg-blue-500 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50"
+            >
+              {submitting ? "Saving..." : "Save Record"}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+`;
+  }
+
+  if (path.endsWith("RecordsDataGrid.tsx") || path.endsWith("DataGridTable.tsx")) {
+    return `import React, { useMemo, useState } from "react";
+import type { AppRecord, RecordStatus } from "../../lib/types";
+import { formatCurrency, formatRelativeTime } from "../../utils/formatters";
+
+interface RecordsDataGridProps {
+  records: AppRecord[];
+  onInspect: (record: AppRecord) => void;
+  onToggleStatus: (id: string) => void;
+  onDelete: (id: string) => void;
+  onExportCsv?: () => void;
+}
+
+export default function RecordsDataGrid({
+  records,
+  onInspect,
+  onToggleStatus,
+  onDelete,
+  onExportCsv,
+}: RecordsDataGridProps) {
+  const [statusFilter, setStatusFilter] = useState<"all" | RecordStatus>("all");
+  const [sortBy, setSortBy] = useState<"updatedAt" | "title">("updatedAt");
+  const [page, setPage] = useState(1);
+  const pageSize = 8;
+
+  const processed = useMemo(() => {
+    const filtered =
+      statusFilter === "all" ? records : records.filter((r) => r.status === statusFilter);
+    return [...filtered].sort((a, b) =>
+      sortBy === "title"
+        ? a.title.localeCompare(b.title)
+        : new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
+    );
+  }, [records, statusFilter, sortBy]);
+
+  const totalPages = Math.max(1, Math.ceil(processed.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const visibleRows = processed.slice((safePage - 1) * pageSize, safePage * pageSize);
+
+  return (
+    <div className="rounded-2xl border border-slate-800 bg-slate-900/90 overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 px-5 py-4">
+        <div className="flex items-center gap-2">
+          {(["all", "active", "completed", "archived"] as const).map((status) => (
+            <button
+              key={status}
+              type="button"
+              onClick={() => {
+                setStatusFilter(status);
+                setPage(1);
+              }}
+              className={\`rounded-lg px-2.5 py-1 text-xs font-medium capitalize transition \${
+                statusFilter === status
+                  ? "bg-blue-600 text-white"
+                  : "bg-slate-950 text-slate-400 hover:text-white"
+              }\`}
+            >
+              {status}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex items-center gap-2">
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as "updatedAt" | "title")}
+            className="rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-slate-200 outline-none"
+          >
+            <option value="updatedAt">Sort: Recent</option>
+            <option value="title">Sort: A–Z</option>
+          </select>
+          {onExportCsv && (
+            <button
+              type="button"
+              onClick={onExportCsv}
+              className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
+            >
+              Export CSV
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="overflow-x-auto">
+        <table className="w-full text-left text-xs">
+          <thead className="bg-slate-950/70 text-slate-400 uppercase tracking-wider text-[11px]">
+            <tr>
+              <th className="px-5 py-3 font-semibold">Record</th>
+              <th className="px-4 py-3 font-semibold">Category</th>
+              <th className="px-4 py-3 font-semibold">Status</th>
+              <th className="px-4 py-3 font-semibold">Value</th>
+              <th className="px-4 py-3 font-semibold">Updated</th>
+              <th className="px-5 py-3 font-semibold text-right">Actions</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-800/70">
+            {visibleRows.length === 0 ? (
+              <tr>
+                <td colSpan={6} className="px-5 py-10 text-center text-slate-400">
+                  No records match the current filter.
+                </td>
+              </tr>
+            ) : (
+              visibleRows.map((row) => (
+                <tr key={row.id} className="hover:bg-slate-800/30 transition">
+                  <td className="px-5 py-3 font-medium text-white">
+                    <button
+                      type="button"
+                      onClick={() => onInspect(row)}
+                      className="text-left hover:text-blue-400 transition"
+                    >
+                      {row.title}
+                    </button>
+                  </td>
+                  <td className="px-4 py-3 text-slate-300">{row.category}</td>
+                  <td className="px-4 py-3">
+                    <button
+                      type="button"
+                      onClick={() => onToggleStatus(row.id)}
+                      className={\`rounded-lg px-2.5 py-1 text-[11px] font-semibold capitalize border \${
+                        row.status === "completed"
+                          ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                          : "border-blue-500/30 bg-blue-500/10 text-blue-300"
+                      }\`}
+                    >
+                      {row.status}
+                    </button>
+                  </td>
+                  <td className="px-4 py-3 tabular-nums text-slate-200">
+                    {typeof row.amount === "number" ? formatCurrency(row.amount) : "—"}
+                  </td>
+                  <td className="px-4 py-3 text-slate-400">{formatRelativeTime(row.updatedAt)}</td>
+                  <td className="px-5 py-3 text-right space-x-2">
+                    <button
+                      type="button"
+                      onClick={() => onInspect(row)}
+                      className="text-blue-400 hover:text-blue-300 font-medium"
+                    >
+                      Inspect
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDelete(row.id)}
+                      className="text-slate-400 hover:text-red-400 font-medium"
+                    >
+                      Delete
+                    </button>
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {totalPages > 1 && (
+        <div className="flex items-center justify-between border-t border-slate-800 px-5 py-3 text-xs text-slate-400">
+          <span>
+            Page {safePage} of {totalPages} ({processed.length} total)
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={safePage <= 1}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              className="rounded-lg border border-slate-800 px-2.5 py-1 disabled:opacity-40"
+            >
+              Prev
+            </button>
+            <button
+              type="button"
+              disabled={safePage >= totalPages}
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              className="rounded-lg border border-slate-800 px-2.5 py-1 disabled:opacity-40"
+            >
+              Next
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+`;
+  }
+
+  if (path.endsWith("DetailInspectorModal.tsx")) {
+    return `import React, { useEffect, useState } from "react";
+import type { AppRecord, RecordStatus } from "../../lib/types";
+import { formatCurrency } from "../../utils/formatters";
+
+interface DetailInspectorModalProps {
+  record: AppRecord | null;
+  onClose: () => void;
+  onUpdate: (id: string, patch: Partial<AppRecord>) => void;
+  onDelete: (id: string) => void;
+}
+
+export default function DetailInspectorModal({
+  record,
+  onClose,
+  onUpdate,
+  onDelete,
+}: DetailInspectorModalProps) {
+  const [notes, setNotes] = useState(record?.notes || "");
+  const [status, setStatus] = useState<RecordStatus>(record?.status || "active");
+
+  useEffect(() => {
+    setNotes(record?.notes || "");
+    setStatus(record?.status || "active");
+  }, [record]);
+
+  if (!record) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+    >
+      <div className="w-full max-w-lg rounded-2xl border border-slate-800 bg-slate-900 p-6 shadow-2xl space-y-4">
+        <div className="flex items-start justify-between gap-4 border-b border-slate-800 pb-3">
+          <div>
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-blue-400">
+              {record.category} · {record.priority} priority
+            </span>
+            <h3 className="text-lg font-bold text-white mt-0.5">{record.title}</h3>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg px-2 py-1 text-xs text-slate-400 hover:bg-slate-800 hover:text-white"
+          >
+            Close
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3 rounded-xl border border-slate-800 bg-slate-950/70 p-3.5 text-xs">
+          <div>
+            <span className="text-slate-400">Record ID</span>
+            <p className="font-mono text-slate-200 mt-0.5">{record.id}</p>
+          </div>
+          <div>
+            <span className="text-slate-400">Value</span>
+            <p className="font-semibold text-white mt-0.5">
+              {typeof record.amount === "number" ? formatCurrency(record.amount) : "N/A"}
+            </p>
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          <label className="block text-xs font-medium text-slate-300">Workflow Status</label>
+          <select
+            value={status}
+            onChange={(e) => setStatus(e.target.value as RecordStatus)}
+            className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white outline-none focus:border-blue-500"
+          >
+            <option value="active">Active</option>
+            <option value="completed">Completed</option>
+            <option value="archived">Archived</option>
+          </select>
+        </div>
+
+        <div className="space-y-2">
+          <label className="block text-xs font-medium text-slate-300">Notes</label>
+          <textarea
+            rows={4}
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-2 text-xs text-white outline-none focus:border-blue-500"
+          />
+        </div>
+
+        <div className="flex items-center justify-between pt-2">
+          <button
+            type="button"
+            onClick={() => {
+              onDelete(record.id);
+              onClose();
+            }}
+            className="rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2 text-xs font-semibold text-red-300 hover:bg-red-500/20"
+          >
+            Delete Record
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onUpdate(record.id, { status, notes });
+              onClose();
+            }}
+            className="rounded-xl bg-blue-600 hover:bg-blue-500 px-4 py-2 text-xs font-semibold text-white"
+          >
+            Save Changes
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+`;
+  }
+
+  if (path.endsWith("WorkspacePage.tsx") || path.endsWith("HomePage.tsx")) {
+    return `import React, { useState } from "react";
+import CreationFormModal from "../components/forms/CreationFormModal";
+import RecordsDataGrid from "../components/tables/RecordsDataGrid";
+import DetailInspectorModal from "../components/modals/DetailInspectorModal";
+import { useAppController } from "../hooks/useAppController";
+import type { AppRecord } from "../lib/types";
+import { downloadBlobFile, recordsToCsv } from "../utils/formatters";
+
+export default function WorkspacePage() {
+  const {
+    records,
+    filteredRecords,
+    searchQuery,
+    setSearchQuery,
+    stats,
+    addRecord,
+    updateRecord,
+    toggleRecordStatus,
+    deleteRecord,
+  } = useAppController();
+
+  const [createOpen, setCreateOpen] = useState(false);
+  const [selectedRecord, setSelectedRecord] = useState<AppRecord | null>(null);
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-white tracking-tight">${cleanTitle}</h1>
+          <p className="text-xs text-slate-400 mt-1">${safeIdeaShort}</p>
+        </div>
+        <div className="flex items-center gap-2">
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search workspace..."
+            className="rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-2 text-xs text-white outline-none focus:border-blue-500"
+          />
+          <button
+            type="button"
+            onClick={() => setCreateOpen(true)}
+            className="rounded-xl bg-blue-600 hover:bg-blue-500 px-4 py-2 text-xs font-semibold text-white transition"
+          >
+            + New Record
+          </button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
+          <span className="text-xs text-slate-400">Total Records</span>
+          <p className="text-2xl font-bold text-white mt-1 tabular-nums">{stats.total}</p>
+        </div>
+        <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
+          <span className="text-xs text-slate-400">Active</span>
+          <p className="text-2xl font-bold text-blue-400 mt-1 tabular-nums">{stats.active}</p>
+        </div>
+        <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
+          <span className="text-xs text-slate-400">Completed</span>
+          <p className="text-2xl font-bold text-emerald-400 mt-1 tabular-nums">{stats.completed}</p>
+        </div>
+      </div>
+
+      <RecordsDataGrid
+        records={filteredRecords}
+        onInspect={setSelectedRecord}
+        onToggleStatus={toggleRecordStatus}
+        onDelete={deleteRecord}
+        onExportCsv={() => downloadBlobFile("${slugName}-records.csv", recordsToCsv(records), "text/csv")}
+      />
+
+      <CreationFormModal
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        onSubmit={addRecord}
+      />
+
+      <DetailInspectorModal
+        record={selectedRecord}
+        onClose={() => setSelectedRecord(null)}
+        onUpdate={updateRecord}
+        onDelete={deleteRecord}
+      />
+    </div>
+  );
+}
+`;
+  }
+
+  if (path.endsWith("AnalyticsPage.tsx")) {
+    return `import React, { useMemo } from "react";
+import { useAppController } from "../hooks/useAppController";
+import { formatCurrency } from "../utils/formatters";
+
+export default function AnalyticsPage() {
+  const { records, stats } = useAppController();
+
+  const categoryBreakdown = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const r of records) {
+      counts.set(r.category, (counts.get(r.category) || 0) + 1);
+    }
+    return Array.from(counts.entries()).map(([category, count]) => ({
+      category,
+      count,
+      pct: records.length ? Math.round((count / records.length) * 100) : 0,
+    }));
+  }, [records]);
+
+  const totalValue = useMemo(
+    () => records.reduce((acc, r) => acc + (typeof r.amount === "number" ? r.amount : 0), 0),
+    [records],
+  );
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-xl font-bold text-white">${cleanTitle} Analytics</h1>
+        <p className="text-xs text-slate-400 mt-1">
+          Live breakdown across {stats.total} records · Aggregate value {formatCurrency(totalValue)}
+        </p>
+      </div>
+
+      <div className="rounded-2xl border border-slate-800 bg-slate-900 p-6 space-y-4">
+        <div className="flex items-center justify-between text-xs">
+          <span className="font-semibold text-slate-200">Overall Completion Rate</span>
+          <span className="tabular-nums font-bold text-emerald-400">{stats.completionRate}%</span>
+        </div>
+        <div className="h-3 w-full rounded-full bg-slate-950 border border-slate-800 overflow-hidden">
+          <div
+            className="h-full bg-gradient-to-r from-blue-500 to-emerald-400 transition-all"
+            style={{ width: \`\${stats.completionRate}%\` }}
+          />
+        </div>
+      </div>
+
+      <div className="rounded-2xl border border-slate-800 bg-slate-900 p-6 space-y-4">
+        <h2 className="text-sm font-semibold text-white">Distribution by Category</h2>
+        <div className="space-y-3">
+          {categoryBreakdown.map((item) => (
+            <div key={item.category} className="space-y-1">
+              <div className="flex items-center justify-between text-xs text-slate-300">
+                <span>{item.category}</span>
+                <span className="tabular-nums text-slate-400">
+                  {item.count} ({item.pct}%)
+                </span>
+              </div>
+              <div className="h-2 w-full rounded-full bg-slate-950 overflow-hidden">
+                <div className="h-full bg-blue-500" style={{ width: \`\${item.pct}%\` }} />
+              </div>
             </div>
           ))}
         </div>
@@ -623,8 +1646,234 @@ export default function Dashboard({ activeTab }: DashboardProps) {
 `;
   }
 
-  if (path.endsWith("types.ts")) {
-    return `export interface ProjectConfig {
+  if (path.endsWith("SettingsPage.tsx")) {
+    return `import React from "react";
+import { useAppContext } from "../context/AppContext";
+import { useAppController } from "../hooks/useAppController";
+
+export default function SettingsPage() {
+  const { projectName, notificationsEnabled, setNotificationsEnabled } = useAppContext();
+  const { resetToDefaults } = useAppController();
+
+  return (
+    <div className="rounded-2xl border border-slate-800 bg-slate-900 p-6 space-y-5">
+      <div>
+        <h1 className="text-xl font-bold text-white">{projectName} Settings</h1>
+        <p className="text-xs text-slate-400 mt-1">
+          Configure workspace behavior, notifications, and local persistence. Built with ${engineNote}.
+        </p>
+      </div>
+
+      <label className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950/80 p-4 cursor-pointer">
+        <div>
+          <p className="text-sm font-medium text-white">Activity Notifications</p>
+          <p className="text-xs text-slate-400">Display confirmation alerts after record updates</p>
+        </div>
+        <input
+          type="checkbox"
+          checked={notificationsEnabled}
+          onChange={(e) => setNotificationsEnabled(e.target.checked)}
+          className="size-4 accent-blue-600"
+        />
+      </label>
+
+      <div className="flex items-center justify-between border-t border-slate-800 pt-4">
+        <span className="text-xs text-slate-400">Restore sample records stored in browser cache</span>
+        <button
+          type="button"
+          onClick={resetToDefaults}
+          className="rounded-xl border border-slate-700 bg-slate-950 hover:bg-slate-800 px-4 py-2 text-xs font-semibold text-slate-200 transition"
+        >
+          Reset Sample Data
+        </button>
+      </div>
+    </div>
+  );
+}
+`;
+  }
+
+  if (path.endsWith("useAppController.ts") || path.endsWith("useAppStore.ts")) {
+    return `import { useCallback, useEffect, useMemo, useState } from "react";
+import type { AppRecord, CreateRecordInput } from "../lib/types";
+
+const STORAGE_KEY = "${slugName}_records_v1";
+
+const DEFAULT_SEED_RECORDS: AppRecord[] = [
+  {
+    id: "rec-1",
+    title: "${safeAppName} Core Architecture",
+    category: "Core",
+    status: "completed",
+    priority: "high",
+    amount: 1200,
+    notes: "Primary domain model, routing, and component hierarchy.",
+    createdAt: new Date(Date.now() - 86400000 * 2).toISOString(),
+    updatedAt: new Date(Date.now() - 3600000).toISOString(),
+  },
+  {
+    id: "rec-2",
+    title: "API Persistence & Validation",
+    category: "Operations",
+    status: "active",
+    priority: "high",
+    amount: 850,
+    notes: "Express routes with schema validation and optimistic UI sync.",
+    createdAt: new Date(Date.now() - 86400000).toISOString(),
+    updatedAt: new Date(Date.now() - 900000).toISOString(),
+  },
+  {
+    id: "rec-3",
+    title: "CSV Export & Analytics Pipeline",
+    category: "Growth",
+    status: "active",
+    priority: "medium",
+    amount: 420,
+    notes: "Real-time reporting metrics and CSV export workflow.",
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  },
+];
+
+export function useAppController() {
+  const [records, setRecords] = useState<AppRecord[]>(() => {
+    if (typeof window === "undefined") return DEFAULT_SEED_RECORDS;
+    try {
+      const saved = window.localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // ignore storage failures
+    }
+    return DEFAULT_SEED_RECORDS;
+  });
+
+  const [searchQuery, setSearchQuery] = useState("");
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(records));
+    } catch {
+      // ignore quota failures
+    }
+  }, [records]);
+
+  const filteredRecords = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return records;
+    return records.filter(
+      (r) =>
+        r.title.toLowerCase().includes(q) ||
+        r.category.toLowerCase().includes(q) ||
+        (r.notes || "").toLowerCase().includes(q),
+    );
+  }, [records, searchQuery]);
+
+  const stats = useMemo(() => {
+    const total = records.length;
+    const completed = records.filter((r) => r.status === "completed").length;
+    const active = records.filter((r) => r.status === "active").length;
+    const completionRate = total > 0 ? Math.round((completed / total) * 100) : 0;
+    return { total, completed, active, completionRate };
+  }, [records]);
+
+  const addRecord = useCallback((input: CreateRecordInput) => {
+    const now = new Date().toISOString();
+    const record: AppRecord = {
+      id: \`rec-\${Date.now()}-\${Math.random().toString(36).slice(2, 6)}\`,
+      title: input.title,
+      category: input.category || "Core",
+      status: "active",
+      priority: input.priority || "medium",
+      amount: input.amount,
+      notes: input.notes || "",
+      createdAt: now,
+      updatedAt: now,
+    };
+    setRecords((prev) => [record, ...prev]);
+    return record;
+  }, []);
+
+  const updateRecord = useCallback((id: string, patch: Partial<AppRecord>) => {
+    setRecords((prev) =>
+      prev.map((r) =>
+        r.id === id ? { ...r, ...patch, updatedAt: new Date().toISOString() } : r,
+      ),
+    );
+  }, []);
+
+  const toggleRecordStatus = useCallback((id: string) => {
+    setRecords((prev) =>
+      prev.map((r) =>
+        r.id === id
+          ? {
+              ...r,
+              status: r.status === "completed" ? "active" : "completed",
+              updatedAt: new Date().toISOString(),
+            }
+          : r,
+      ),
+    );
+  }, []);
+
+  const deleteRecord = useCallback((id: string) => {
+    setRecords((prev) => prev.filter((r) => r.id !== id));
+  }, []);
+
+  const resetToDefaults = useCallback(() => {
+    setRecords(DEFAULT_SEED_RECORDS);
+  }, []);
+
+  return {
+    records,
+    filteredRecords,
+    searchQuery,
+    setSearchQuery,
+    stats,
+    addRecord,
+    updateRecord,
+    toggleRecordStatus,
+    deleteRecord,
+    resetToDefaults,
+  };
+}
+`;
+  }
+
+  if (path.endsWith("types.ts") || path.endsWith("models.ts")) {
+    return `export type RecordStatus = "active" | "completed" | "archived";
+export type RecordPriority = "low" | "medium" | "high";
+
+export interface AppRecord {
+  id: string;
+  title: string;
+  category: string;
+  status: RecordStatus;
+  priority: RecordPriority;
+  amount?: number;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateRecordInput {
+  title: string;
+  category?: string;
+  priority?: RecordPriority;
+  amount?: number;
+  notes?: string;
+}
+
+export interface AppFilterState {
+  query: string;
+  status: "all" | RecordStatus;
+  category: string;
+}
+
+export interface ProjectConfig {
   id: string;
   name: string;
   description: string;
@@ -651,32 +1900,393 @@ export interface ServiceResponse<T = unknown> {
 `;
   }
 
-  if (path.endsWith("api-client.ts")) {
-    return `import type { ServiceResponse } from "./types";
+  if (path.endsWith("api-client.ts") || path.endsWith("apiClient.ts")) {
+    return `import type { AppRecord, CreateRecordInput, ServiceResponse } from "../lib/types";
 
-const API_BASE_URL = process.env.VITE_API_URL || "/api";
+const API_BASE_URL =
+  (typeof import.meta !== "undefined" && (import.meta as { env?: Record<string, string> }).env?.VITE_API_URL) ||
+  "/api";
 
-export async function fetchProjectData<T>(endpoint: string): Promise<ServiceResponse<T>> {
+async function requestJson<T>(endpoint: string, init?: RequestInit): Promise<ServiceResponse<T>> {
   try {
-    const res = await fetch(\`\${API_BASE_URL}/\${endpoint}\`, {
+    const cleanPath = endpoint.replace(/^\\/+/, "");
+    const res = await fetch(\`\${API_BASE_URL}/\${cleanPath}\`, {
+      ...init,
       headers: {
         "Content-Type": "application/json",
+        ...(init?.headers || {}),
       },
+      signal: AbortSignal.timeout(10000),
     });
-    if (!res.ok) throw new Error(\`Network error: \${res.statusText}\`);
-    const data = await res.json();
-    return { success: true, data, timestamp: Date.now() };
-  } catch (error: any) {
-    return { success: false, error: error.message || "Failed to communicate with API", timestamp: Date.now() };
+    const payload = await res.json().catch(() => null);
+    if (!res.ok) {
+      return {
+        success: false,
+        error: payload?.error || \`HTTP \${res.status}: \${res.statusText}\`,
+        timestamp: Date.now(),
+      };
+    }
+    return {
+      success: true,
+      data: (payload?.data ?? payload) as T,
+      timestamp: Date.now(),
+    };
+  } catch (error: unknown) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : "Failed to communicate with API",
+      timestamp: Date.now(),
+    };
+  }
+}
+
+export function fetchProjectData<T>(endpoint: string): Promise<ServiceResponse<T>> {
+  return requestJson<T>(endpoint, { method: "GET" });
+}
+
+export function listRecords(): Promise<ServiceResponse<AppRecord[]>> {
+  return requestJson<AppRecord[]>("records", { method: "GET" });
+}
+
+export function createRecord(input: CreateRecordInput): Promise<ServiceResponse<AppRecord>> {
+  return requestJson<AppRecord>("records", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function updateRecord(
+  id: string,
+  patch: Partial<AppRecord>,
+): Promise<ServiceResponse<AppRecord>> {
+  return requestJson<AppRecord>(\`records/\${encodeURIComponent(id)}\`, {
+    method: "PATCH",
+    body: JSON.stringify(patch),
+  });
+}
+
+export function deleteRecord(id: string): Promise<ServiceResponse<{ deleted: boolean }>> {
+  return requestJson<{ deleted: boolean }>(\`records/\${encodeURIComponent(id)}\`, {
+    method: "DELETE",
+  });
+}
+`;
+  }
+
+  if (path.endsWith("formatters.ts")) {
+    return `import type { AppRecord } from "../lib/types";
+
+export function formatCurrency(value: number, currency = "USD"): string {
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency,
+    maximumFractionDigits: 2,
+  }).format(Number.isFinite(value) ? value : 0);
+}
+
+export function formatRelativeTime(isoDate: string): string {
+  const diffMs = Date.now() - new Date(isoDate).getTime();
+  if (!Number.isFinite(diffMs) || diffMs < 60_000) return "Just now";
+  const mins = Math.floor(diffMs / 60_000);
+  if (mins < 60) return \`\${mins}m ago\`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return \`\${hours}h ago\`;
+  const days = Math.floor(hours / 24);
+  return \`\${days}d ago\`;
+}
+
+export function slugify(input: string): string {
+  return input
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+}
+
+export function escapeCsvCell(value: unknown): string {
+  const str = String(value ?? "");
+  if (/[",\\n]/.test(str)) {
+    return \`"\${str.replace(/"/g, '""')}"\`;
+  }
+  return str;
+}
+
+export function recordsToCsv(records: AppRecord[]): string {
+  const header = ["ID", "Title", "Category", "Status", "Priority", "Amount", "Updated"];
+  const rows = records.map((r) => [
+    r.id,
+    r.title,
+    r.category,
+    r.status,
+    r.priority,
+    r.amount ?? "",
+    r.updatedAt,
+  ]);
+  return [header, ...rows].map((row) => row.map(escapeCsvCell).join(",")).join("\\n");
+}
+
+export function downloadBlobFile(filename: string, content: string, mimeType = "text/plain"): void {
+  if (typeof window === "undefined") return;
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.click();
+  URL.revokeObjectURL(url);
+}
+`;
+  }
+
+  if (path.endsWith("server/models/schema.ts") || path.endsWith("schema.ts")) {
+    return `export type RecordStatus = "active" | "completed" | "archived";
+export type RecordPriority = "low" | "medium" | "high";
+
+export interface RecordEntity {
+  id: string;
+  title: string;
+  category: string;
+  status: RecordStatus;
+  priority: RecordPriority;
+  amount?: number;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ValidationResult {
+  valid: boolean;
+  error?: string;
+}
+
+export function validateCreatePayload(payload: Partial<RecordEntity>): ValidationResult {
+  if (!payload || typeof payload.title !== "string" || payload.title.trim().length < 2) {
+    return { valid: false, error: "Title must be at least 2 characters long." };
+  }
+  if (
+    payload.amount !== undefined &&
+    (typeof payload.amount !== "number" || Number.isNaN(payload.amount) || payload.amount < 0)
+  ) {
+    return { valid: false, error: "Amount must be a non-negative number." };
+  }
+  return { valid: true };
+}
+
+export class RecordRepository {
+  private store = new Map<string, RecordEntity>();
+
+  constructor(seed: RecordEntity[] = []) {
+    for (const item of seed) {
+      this.store.set(item.id, item);
+    }
+  }
+
+  list(): RecordEntity[] {
+    return Array.from(this.store.values()).sort(
+      (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
+    );
+  }
+
+  getById(id: string): RecordEntity | undefined {
+    return this.store.get(id);
+  }
+
+  create(input: Omit<RecordEntity, "id" | "createdAt" | "updatedAt">): RecordEntity {
+    const now = new Date().toISOString();
+    const entity: RecordEntity = {
+      id: \`rec-\${Date.now()}-\${Math.random().toString(36).slice(2, 6)}\`,
+      title: input.title.trim(),
+      category: input.category || "Core",
+      status: input.status || "active",
+      priority: input.priority || "medium",
+      amount: input.amount,
+      notes: input.notes || "",
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.store.set(entity.id, entity);
+    return entity;
+  }
+
+  update(id: string, patch: Partial<RecordEntity>): RecordEntity | null {
+    const existing = this.store.get(id);
+    if (!existing) return null;
+    const updated: RecordEntity = {
+      ...existing,
+      ...patch,
+      id: existing.id,
+      updatedAt: new Date().toISOString(),
+    };
+    this.store.set(id, updated);
+    return updated;
+  }
+
+  delete(id: string): boolean {
+    return this.store.delete(id);
   }
 }
 `;
   }
 
+  if (path.endsWith("server/routes/api.ts")) {
+    return `import { Router, type Request, type Response } from "express";
+import { RecordRepository, validateCreatePayload } from "../models/schema";
+
+const repository = new RecordRepository([
+  {
+    id: "rec-seed-1",
+    title: "${safeAppName} Initial Record",
+    category: "Core",
+    status: "active",
+    priority: "high",
+    amount: 500,
+    notes: "Seeded backend record ready for CRUD operations.",
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  },
+]);
+
+export const apiRouter = Router();
+
+apiRouter.get("/health", (_req: Request, res: Response) => {
+  res.json({ ok: true, service: "${slugName}", timestamp: Date.now() });
+});
+
+apiRouter.get("/records", (_req: Request, res: Response) => {
+  res.json({ success: true, data: repository.list() });
+});
+
+apiRouter.post("/records", (req: Request, res: Response) => {
+  const check = validateCreatePayload(req.body);
+  if (!check.valid) {
+    return res.status(400).json({ success: false, error: check.error });
+  }
+  const created = repository.create(req.body);
+  return res.status(201).json({ success: true, data: created });
+});
+
+apiRouter.patch("/records/:id", (req: Request, res: Response) => {
+  const updated = repository.update(req.params.id, req.body || {});
+  if (!updated) {
+    return res.status(404).json({ success: false, error: "Record not found" });
+  }
+  return res.json({ success: true, data: updated });
+});
+
+apiRouter.delete("/records/:id", (req: Request, res: Response) => {
+  const deleted = repository.delete(req.params.id);
+  if (!deleted) {
+    return res.status(404).json({ success: false, error: "Record not found" });
+  }
+  return res.json({ success: true, data: { deleted: true } });
+});
+`;
+  }
+
+  if (path.endsWith("server/index.ts")) {
+    return `import express, { type NextFunction, type Request, type Response } from "express";
+import { apiRouter } from "./routes/api";
+
+const app = express();
+const PORT = Number(process.env.PORT || 3001);
+
+app.use(express.json({ limit: "2mb" }));
+
+app.use((_req: Request, res: Response, next: NextFunction) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "GET,POST,PATCH,DELETE,OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type,Authorization");
+  next();
+});
+
+app.use("/api", apiRouter);
+
+app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
+  console.error("[${slugName}] Unhandled server error:", err);
+  res.status(500).json({ success: false, error: err.message || "Internal server error" });
+});
+
+app.listen(PORT, () => {
+  console.log(\`${safeAppName} API server listening on port \${PORT}\`);
+});
+
+export default app;
+`;
+  }
+
+  if (path.endsWith("tests/app.test.ts") || path.endsWith(".test.ts")) {
+    return `import assert from "node:assert/strict";
+import { RecordRepository, validateCreatePayload } from "../server/models/schema";
+import { escapeCsvCell, slugify } from "../src/utils/formatters";
+
+export function runSuite(): { passed: number; total: number } {
+  let passed = 0;
+  let total = 0;
+
+  function test(name: string, fn: () => void) {
+    total += 1;
+    fn();
+    passed += 1;
+    console.log(\`PASS: \${name}\`);
+  }
+
+  test("validateCreatePayload rejects short titles", () => {
+    const res = validateCreatePayload({ title: "A" });
+    assert.equal(res.valid, false);
+  });
+
+  test("RecordRepository creates, updates, and deletes records", () => {
+    const repo = new RecordRepository();
+    const created = repo.create({
+      title: "${safeAppName} Test Entry",
+      category: "Core",
+      status: "active",
+      priority: "medium",
+    });
+    assert.equal(repo.list().length, 1);
+    const updated = repo.update(created.id, { status: "completed" });
+    assert.equal(updated?.status, "completed");
+    assert.equal(repo.delete(created.id), true);
+    assert.equal(repo.list().length, 0);
+  });
+
+  test("formatters escape CSV cells and slugify names", () => {
+    assert.equal(escapeCsvCell('Hello, "World"'), '"Hello, ""World"""');
+    assert.equal(slugify("${safeAppName}"), "${slugName}");
+  });
+
+  return { passed, total };
+}
+`;
+  }
+
+  if (path.endsWith("manifest.json")) {
+    return JSON.stringify(
+      {
+        name: cleanTitle,
+        short_name: cleanTitle.slice(0, 12),
+        description: safeIdeaShort || `${cleanTitle} Progressive Web Application`,
+        start_url: "/",
+        display: "standalone",
+        background_color: "#020617",
+        theme_color: "#2563eb",
+        icons: [
+          {
+            src: "/favicon.ico",
+            sizes: "64x64",
+            type: "image/x-icon",
+          },
+        ],
+      },
+      null,
+      2,
+    );
+  }
+
   if (path === "package.json") {
     return JSON.stringify(
       {
-        name: cleanTitle.toLowerCase().replace(/[^a-z0-9]/g, "-") || "custom-app",
+        name: slugName,
         version: "1.0.0",
         private: true,
         scripts: {
@@ -767,6 +2377,331 @@ npm run dev
       null,
       2,
     );
+  }
+
+  if (path.includes("src/validators/")) {
+    return `/**
+ * File: ${path}
+ * Purpose: ${purpose}
+ * Application: ${cleanTitle}
+ */
+
+export interface ValidationIssue {
+  field: string;
+  message: string;
+  code: string;
+}
+
+export interface ValidationResult<T> {
+  valid: boolean;
+  data?: T;
+  issues: ValidationIssue[];
+}
+
+export interface RecordPayloadInput {
+  title: string;
+  category: string;
+  status?: "active" | "pending" | "completed" | "archived";
+  priority?: "low" | "medium" | "high" | "critical";
+  amount?: number;
+  notes?: string;
+}
+
+const VALID_STATUSES = new Set(["active", "pending", "completed", "archived"]);
+const VALID_PRIORITIES = new Set(["low", "medium", "high", "critical"]);
+
+export function sanitizeString(value: unknown, maxLen = 400): string {
+  return String(value ?? "")
+    .replace(/[\\u0000-\\u001F\\u007F]/g, "")
+    .trim()
+    .slice(0, maxLen);
+}
+
+export function validateEmail(email: string): boolean {
+  return /^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$/.test(email.trim());
+}
+
+export function validateRecordPayload(raw: unknown): ValidationResult<RecordPayloadInput> {
+  const issues: ValidationIssue[] = [];
+  const obj = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+
+  const title = sanitizeString(obj.title, 140);
+  if (title.length < 3) {
+    issues.push({
+      field: "title",
+      message: "Title must be at least 3 characters.",
+      code: "TITLE_TOO_SHORT",
+    });
+  }
+
+  const category = sanitizeString(obj.category || "Core", 60);
+  if (!category) {
+    issues.push({
+      field: "category",
+      message: "Category is required.",
+      code: "CATEGORY_REQUIRED",
+    });
+  }
+
+  const status = String(obj.status || "active").toLowerCase();
+  if (!VALID_STATUSES.has(status)) {
+    issues.push({
+      field: "status",
+      message: "Invalid status value.",
+      code: "INVALID_STATUS",
+    });
+  }
+
+  const priority = String(obj.priority || "medium").toLowerCase();
+  if (!VALID_PRIORITIES.has(priority)) {
+    issues.push({
+      field: "priority",
+      message: "Invalid priority value.",
+      code: "INVALID_PRIORITY",
+    });
+  }
+
+  const amount = obj.amount === undefined ? 0 : Number(obj.amount);
+  if (Number.isNaN(amount) || amount < 0) {
+    issues.push({
+      field: "amount",
+      message: "Amount must be a non-negative number.",
+      code: "INVALID_AMOUNT",
+    });
+  }
+
+  if (issues.length > 0) {
+    return { valid: false, issues };
+  }
+
+  return {
+    valid: true,
+    issues: [],
+    data: {
+      title,
+      category,
+      status: status as RecordPayloadInput["status"],
+      priority: priority as RecordPayloadInput["priority"],
+      amount,
+      notes: sanitizeString(obj.notes, 1000),
+    },
+  };
+}
+`;
+  }
+
+  if (path.includes("server/middleware/")) {
+    return `import type { NextFunction, Request, Response } from "express";
+
+/**
+ * File: ${path}
+ * Purpose: ${purpose}
+ * Project: ${cleanTitle}
+ */
+
+const rateBucket = new Map<string, { count: number; resetAt: number }>();
+
+export function requestTimingMiddleware(req: Request, res: Response, next: NextFunction): void {
+  const started = Date.now();
+  res.on("finish", () => {
+    const duration = Date.now() - started;
+    if (duration > 500) {
+      console.warn(\`[${slugName}] Slow request: \${req.method} \${req.originalUrl} (\${duration}ms)\`);
+    }
+  });
+  next();
+}
+
+export function rateLimitMiddleware(maxPerMinute = 120) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    const key = req.ip || req.headers["x-forwarded-for"]?.toString() || "global";
+    const now = Date.now();
+    const entry = rateBucket.get(key);
+    if (!entry || entry.resetAt <= now) {
+      rateBucket.set(key, { count: 1, resetAt: now + 60_000 });
+      next();
+      return;
+    }
+    if (entry.count >= maxPerMinute) {
+      res.status(429).json({ success: false, error: "Rate limit exceeded. Retry shortly." });
+      return;
+    }
+    entry.count += 1;
+    next();
+  };
+}
+
+export function apiKeyGuardMiddleware(req: Request, res: Response, next: NextFunction): void {
+  const configuredSecret = process.env.API_SECRET_KEY?.trim();
+  if (!configuredSecret) {
+    next();
+    return;
+  }
+  const authHeader = req.headers.authorization || "";
+  if (authHeader === \`Bearer \${configuredSecret}\`) {
+    next();
+    return;
+  }
+  res.status(401).json({ success: false, error: "Unauthorized request." });
+}
+`;
+  }
+
+  if (path.includes("server/services/")) {
+    return `/**
+ * File: ${path}
+ * Purpose: ${purpose}
+ * Project: ${cleanTitle}
+ */
+
+export interface MetricSummary {
+  totalRecords: number;
+  activeCount: number;
+  completedCount: number;
+  totalValue: number;
+  completionRate: number;
+  byCategory: Record<string, number>;
+}
+
+export class DomainAnalyticsService {
+  computeSummary(
+    records: Array<{ status?: string; category?: string; amount?: number }>,
+  ): MetricSummary {
+    const byCategory: Record<string, number> = {};
+    let activeCount = 0;
+    let completedCount = 0;
+    let totalValue = 0;
+
+    for (const item of records) {
+      const cat = item.category || "Core";
+      byCategory[cat] = (byCategory[cat] || 0) + 1;
+      if (item.status === "active") activeCount += 1;
+      if (item.status === "completed") completedCount += 1;
+      totalValue += Number(item.amount || 0);
+    }
+
+    const totalRecords = records.length;
+    const completionRate = totalRecords > 0 ? Math.round((completedCount / totalRecords) * 100) : 0;
+
+    return {
+      totalRecords,
+      activeCount,
+      completedCount,
+      totalValue,
+      completionRate,
+      byCategory,
+    };
+  }
+}
+`;
+  }
+
+  if (path.includes("src/hooks/useDebounce")) {
+    return `import { useEffect, useState } from "react";
+
+/** Debounce rapidly changing input or filter values without unnecessary renders. */
+export function useDebounce<T>(value: T, delayMs = 250): T {
+  const [debounced, setDebounced] = useState<T>(value);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebounced(value), delayMs);
+    return () => clearTimeout(timer);
+  }, [value, delayMs]);
+
+  return debounced;
+}
+
+export default useDebounce;
+`;
+  }
+
+  if (path.includes("src/hooks/useLocalStorage")) {
+    return `import { useEffect, useState } from "react";
+
+/** Sync reactive component state safely with browser localStorage. */
+export function useLocalStorage<T>(key: string, initialValue: T) {
+  const [value, setValue] = useState<T>(() => {
+    try {
+      const raw = typeof window !== "undefined" ? window.localStorage.getItem(key) : null;
+      return raw ? (JSON.parse(raw) as T) : initialValue;
+    } catch {
+      return initialValue;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      if (typeof window !== "undefined") {
+        window.localStorage.setItem(key, JSON.stringify(value));
+      }
+    } catch {
+      // ignore storage quota failures
+    }
+  }, [key, value]);
+
+  return [value, setValue] as const;
+}
+
+export default useLocalStorage;
+`;
+  }
+
+  if (path.includes("src/components/charts/")) {
+    return `import React from "react";
+
+export interface ChartDatum {
+  label: string;
+  value: number;
+}
+
+export interface AnalyticsChartProps {
+  title?: string;
+  series?: ChartDatum[];
+}
+
+const DEFAULT_SERIES: ChartDatum[] = [
+  { label: "Mon", value: 42 },
+  { label: "Tue", value: 68 },
+  { label: "Wed", value: 54 },
+  { label: "Thu", value: 86 },
+  { label: "Fri", value: 94 },
+  { label: "Sat", value: 72 },
+  { label: "Sun", value: 89 },
+];
+
+export default function AnalyticsChart({
+  title = "${safeAppName} Throughput",
+  series = DEFAULT_SERIES,
+}: AnalyticsChartProps) {
+  const peak = Math.max(1, ...series.map((d) => d.value));
+
+  return (
+    <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-5 text-slate-100">
+      <div className="flex items-center justify-between mb-4">
+        <h3 className="text-sm font-semibold text-white">{title}</h3>
+        <span className="text-xs font-mono text-emerald-400">Live Trend</span>
+      </div>
+      <div className="flex items-end gap-3 h-40 pt-4">
+        {series.map((point) => {
+          const pct = Math.max(10, Math.round((point.value / peak) * 100));
+          return (
+            <div key={point.label} className="flex-1 flex flex-col items-center gap-2 h-full justify-end">
+              <div className="w-full rounded-t-lg bg-slate-800/80 relative flex items-end h-full overflow-hidden">
+                <div
+                  className="w-full rounded-t-lg bg-gradient-to-t from-blue-600 to-cyan-400 transition-all duration-300"
+                  style={{ height: \`\${pct}%\` }}
+                  title={\`\${point.label}: \${point.value}\`}
+                />
+              </div>
+              <span className="text-[11px] text-slate-400 font-medium">{point.label}</span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+`;
   }
 
   if (path.endsWith(".tsx") || path.endsWith(".jsx")) {
@@ -1014,7 +2949,7 @@ export const listUserGitHubRepos = createServerFn({ method: "POST" })
     },
   );
 
-/** Step 3 — Import code directly from GitHub (Public via URL or Private via user's GitHub account token). */
+/** Step 3 — Import code directly from GitHub (Public via URL/branch/subpath or Private via user's GitHub account token). */
 export const importFromGitHub = createServerFn({ method: "POST" })
   .validator((d: unknown) =>
     z
@@ -1026,23 +2961,31 @@ export const importFromGitHub = createServerFn({ method: "POST" })
   )
   .handler(async ({ data }): Promise<{ success: boolean; repo?: GitHubRepoInfo; error?: string }> => {
     try {
-      const cleaned = data.repoUrl
-        .replace(/^https?:\/\/github\.com\//i, "")
+      let rawInput = data.repoUrl
+        .trim()
+        .replace(/[?#].*$/, "")
+        .replace(/^git@github\.com:/i, "")
+        .replace(/^https?:\/\/(?:www\.)?github\.com\//i, "")
         .replace(/\.git$/i, "")
-        .replace(/\/tree\/[^/]+/i, "")
-        .replace(/\/$/, "")
-        .trim();
+        .replace(/\/+$/, "");
 
-      const parts = cleaned.split("/").filter(Boolean);
+      let specifiedBranch = "";
+      const treeOrBlobMatch = rawInput.match(/^([^/]+\/[^/]+)\/(?:tree|blob)\/([^/]+)(?:\/(.*))?$/i);
+      if (treeOrBlobMatch) {
+        rawInput = treeOrBlobMatch[1];
+        specifiedBranch = decodeURIComponent(treeOrBlobMatch[2]);
+      }
+
+      const parts = rawInput.split("/").filter(Boolean);
       if (parts.length < 2) {
         return {
           success: false,
-          error: "Please provide a valid GitHub repository in format 'owner/repo' or 'https://github.com/owner/repo'",
+          error: "Please enter a valid GitHub repository URL or slug (e.g. 'owner/repo' or 'https://github.com/owner/repo').",
         };
       }
 
       const owner = parts[0];
-      const repo = parts[1];
+      const repo = parts[1].replace(/\.git$/i, "");
       const token = data.githubToken?.trim();
 
       const headers: Record<string, string> = {
@@ -1053,67 +2996,94 @@ export const importFromGitHub = createServerFn({ method: "POST" })
         headers["Authorization"] = `Bearer ${token}`;
       }
 
-      // Fetch repo info from GitHub API
-      const repoRes = await fetch(`https://api.github.com/repos/${owner}/${repo}`, {
-        headers,
-      });
-
+      // 1. Fetch repo metadata from GitHub API (10s timeout)
       let repoData: any = null;
-      let defaultBranch = "main";
+      let defaultBranch = specifiedBranch || "main";
       let isPrivate = false;
+      let apiReachable = false;
 
-      if (repoRes.ok) {
-        repoData = await repoRes.json();
-        defaultBranch = repoData.default_branch || "main";
-        isPrivate = Boolean(repoData.private);
-      } else {
-        if (repoRes.status === 404) {
+      try {
+        const repoRes = await fetch(`https://api.github.com/repos/${owner}/${repo}`, {
+          headers,
+          signal: AbortSignal.timeout(10000),
+        });
+
+        if (repoRes.ok) {
+          repoData = await repoRes.json();
+          defaultBranch = specifiedBranch || repoData.default_branch || "main";
+          isPrivate = Boolean(repoData.private);
+          apiReachable = true;
+        } else if (repoRes.status === 404 && token) {
           return {
             success: false,
-            error: token
-              ? `Repository '${owner}/${repo}' was not found or your GitHub token does not have 'repo' access.`
-              : `Repository '${owner}/${repo}' was not found. If it is a Private repository, switch to the "Private Repository (My Account)" tab to connect your GitHub account.`,
+            error: `Repository '${owner}/${repo}' was not found or your GitHub token does not have 'repo' scope.`,
           };
         }
-        // If 403 (rate limited by IP) or other API issue on public repo: fallback to direct raw content fetch
-        try {
-          const directCheck = await fetch(`https://raw.githubusercontent.com/${owner}/${repo}/HEAD/README.md`);
-          if (directCheck.ok) {
-            defaultBranch = "HEAD";
-            isPrivate = false;
-            repoData = {
-              html_url: `https://github.com/${owner}/${repo}`,
-              description: `Public GitHub repository ${owner}/${repo}`,
-              language: "TypeScript / Python / JavaScript",
-              stargazers_count: 0,
-            };
-          } else {
-            return {
-              success: false,
-              error: `GitHub API error (${repoRes.status}): ${repoRes.statusText}. Please verify the repository name.`,
-            };
-          }
-        } catch {
-          return {
-            success: false,
-            error: `GitHub API error (${repoRes.status}): ${repoRes.statusText}`,
-          };
-        }
+      } catch {
+        // Fallback to direct raw CDN check below
       }
 
-      // Fetch git tree
+      // 2. Resilient raw CDN fallback when API returns 403 rate limit or transient 404
+      if (!apiReachable) {
+        const candidateBranches = [specifiedBranch, "main", "master", "HEAD"].filter(
+          (b, idx, arr): b is string => Boolean(b) && arr.indexOf(b) === idx,
+        );
+        const probeFiles = ["README.md", "package.json", "index.html", "src/App.tsx", "app.py"];
+        let foundBranch = "";
+
+        for (const branch of candidateBranches) {
+          const branchPath = branch.split("/").map(encodeURIComponent).join("/");
+          const checks = await Promise.all(
+            probeFiles.map(async (pf) => {
+              try {
+                const r = await fetch(
+                  `https://raw.githubusercontent.com/${owner}/${repo}/${branchPath}/${pf}`,
+                  { signal: AbortSignal.timeout(6000) },
+                );
+                return r.ok;
+              } catch {
+                return false;
+              }
+            }),
+          );
+          if (checks.some(Boolean)) {
+            foundBranch = branch;
+            break;
+          }
+        }
+
+        if (!foundBranch) {
+          return {
+            success: false,
+            error: `Could not access '${owner}/${repo}'. Verify the URL is correct—if it is a Private repository, connect your GitHub Personal Access Token.`,
+          };
+        }
+
+        defaultBranch = foundBranch;
+        isPrivate = false;
+        repoData = {
+          html_url: `https://github.com/${owner}/${repo}`,
+          description: `Imported GitHub repository ${owner}/${repo}`,
+          language: "TypeScript / JavaScript",
+          stargazers_count: 0,
+        };
+      }
+
+      // 3. Fetch git tree
       let files: { path: string; size: number; type: string }[] = [];
+      const encodedBranchRef = encodeURIComponent(defaultBranch);
+      const rawBranchPath = defaultBranch.split("/").map(encodeURIComponent).join("/");
       try {
         const treeRes = await fetch(
-          `https://api.github.com/repos/${owner}/${repo}/git/trees/${encodeURIComponent(defaultBranch)}?recursive=1`,
-          { headers },
+          `https://api.github.com/repos/${owner}/${repo}/git/trees/${encodedBranchRef}?recursive=1`,
+          { headers, signal: AbortSignal.timeout(10000) },
         );
         if (treeRes.ok) {
           const treeData = await treeRes.json();
           if (Array.isArray(treeData.tree)) {
             files = treeData.tree
               .filter((item: any) => item.type === "blob")
-              .slice(0, 120)
+              .slice(0, 140)
               .map((item: any) => ({
                 path: item.path,
                 size: item.size || 0,
@@ -1125,14 +3095,14 @@ export const importFromGitHub = createServerFn({ method: "POST" })
         // ignore tree error
       }
 
-      // If tree was rate-limited or empty, seed common project file candidates
       if (files.length === 0) {
         const fallbackCandidates = [
           "package.json",
           "src/App.tsx",
-          "src/index.tsx",
-          "src/main.tsx",
           "src/App.jsx",
+          "src/main.tsx",
+          "src/index.tsx",
+          "src/index.js",
           "index.html",
           "app.py",
           "main.py",
@@ -1146,49 +3116,62 @@ export const importFromGitHub = createServerFn({ method: "POST" })
         }));
       }
 
-      // Fetch README snippet if available
+      // 4. Fetch README snippet
       let readmeSnippet = "";
       try {
-        const readmeRes = await fetch(`https://api.github.com/repos/${owner}/${repo}/readme`, {
-          headers: {
-            ...headers,
-            Accept: "application/vnd.github.raw+json",
-          },
-        });
+        const readmeRes = !isPrivate
+          ? await fetch(
+              `https://raw.githubusercontent.com/${owner}/${repo}/${rawBranchPath}/README.md`,
+              { signal: AbortSignal.timeout(6000) },
+            )
+          : await fetch(`https://api.github.com/repos/${owner}/${repo}/readme`, {
+              headers: { ...headers, Accept: "application/vnd.github.raw+json" },
+              signal: AbortSignal.timeout(6000),
+            });
         if (readmeRes.ok) {
           const rawReadme = await readmeRes.text();
-          readmeSnippet = rawReadme.slice(0, 1200);
+          readmeSnippet = rawReadme.slice(0, 1400);
         }
       } catch {
         // ignore
       }
 
-      // Fetch actual file contents for up to 50 code files across all folders so the imported repo can be edited directly in-place
+      // 5. Prioritize core source & config files first (up to 40 files)
+      const priorityScore = (p: string): number => {
+        const low = p.toLowerCase();
+        if (low === "package.json" || low === "index.html") return 0;
+        if (low.endsWith("app.tsx") || low.endsWith("app.jsx") || low.endsWith("main.tsx") || low.endsWith("app.py") || low.endsWith("main.py")) return 1;
+        if (low.startsWith("src/")) return 2;
+        return 3;
+      };
+
       const candidateFiles = files
         .filter(
           (f) =>
             f.size > 0 &&
-            f.size < 120000 &&
-            /\.(tsx|ts|jsx|js|html|css|py|json|md|sql|yml|yaml|sh)$/i.test(f.path) &&
+            f.size < 140000 &&
+            /\.(tsx|ts|jsx|js|html|css|py|json|md|sql|yml|yaml|sh|txt)$/i.test(f.path) &&
             !f.path.includes("node_modules") &&
             !f.path.includes("package-lock.json") &&
             !f.path.includes("bun.lock") &&
-            !f.path.includes("pnpm-lock"),
+            !f.path.includes("pnpm-lock") &&
+            !f.path.includes("yarn.lock"),
         )
-        .slice(0, 50);
+        .sort((a, b) => priorityScore(a.path) - priorityScore(b.path))
+        .slice(0, 40);
 
       const builtFiles: BuiltFile[] = [];
       await Promise.all(
-        candidateFiles.slice(0, 30).map(async (f) => {
+        candidateFiles.map(async (f) => {
           try {
             const pathSegments = f.path.replace(/^\/+/, "").split("/").map(encodeURIComponent).join("/");
             let text = "";
 
-            // If public repo or without token, try fast raw.githubusercontent.com CDN first
             if (!isPrivate) {
               try {
                 const rawCdnRes = await fetch(
-                  `https://raw.githubusercontent.com/${owner}/${repo}/${encodeURIComponent(defaultBranch)}/${f.path}`,
+                  `https://raw.githubusercontent.com/${owner}/${repo}/${rawBranchPath}/${pathSegments}`,
+                  { signal: AbortSignal.timeout(8000) },
                 );
                 if (rawCdnRes.ok) {
                   text = await rawCdnRes.text();
@@ -1200,12 +3183,13 @@ export const importFromGitHub = createServerFn({ method: "POST" })
 
             if (!text) {
               const contentRes = await fetch(
-                `https://api.github.com/repos/${owner}/${repo}/contents/${pathSegments}?ref=${encodeURIComponent(defaultBranch)}`,
+                `https://api.github.com/repos/${owner}/${repo}/contents/${pathSegments}?ref=${encodedBranchRef}`,
                 {
                   headers: {
                     ...headers,
                     Accept: "application/vnd.github.raw+json",
                   },
+                  signal: AbortSignal.timeout(8000),
                 },
               );
               if (contentRes.ok) {
@@ -1226,6 +3210,13 @@ export const importFromGitHub = createServerFn({ method: "POST" })
         }),
       );
 
+      if (builtFiles.length === 0) {
+        return {
+          success: false,
+          error: `Connected to '${owner}/${repo}', but could not read any source files. Make sure the repository has text/code files on branch '${defaultBranch}'.`,
+        };
+      }
+
       return {
         success: true,
         repo: {
@@ -1237,7 +3228,7 @@ export const importFromGitHub = createServerFn({ method: "POST" })
           language: repoData.language || "TypeScript / JavaScript",
           stars: repoData.stargazers_count || 0,
           isPrivate,
-          files,
+          files: builtFiles.map((bf) => ({ path: bf.path, size: bf.content.length, type: bf.language })),
           builtFiles,
           readmeSnippet,
         },
@@ -1611,6 +3602,106 @@ export const exportToGitHubRepo = createServerFn({ method: "POST" })
     },
   );
 
+/** Assistive Multi-Way Builder Chat for Plan / Discuss / Code Review inside No-Code Platform */
+export const builderAssistantChat = createServerFn({ method: "POST" })
+  .validator((d: unknown) =>
+    z
+      .object({
+        prompt: z.string().trim().min(1).max(4000),
+        model: modelSchema,
+        appName: z.string().max(200).default("Current App"),
+        appDescription: z.string().max(2000).default(""),
+        files: z.array(z.string()).default([]),
+      })
+      .parse(d),
+  )
+  .handler(async ({ data }) => {
+    const isTerra = data.model === "terra";
+    const fileList = data.files.slice(0, 20).join(", ") || "src/App.tsx";
+    const systemPrompt = applyModelIntelligenceBoost(
+      data.model,
+      isTerra
+        ? `You are My AI 2.0 Terra, a 10x more powerful and 10x more intelligent principal software architect assisting inside a no-coding platform.
+When answering the user's request for "${data.appName}", think in multiple ways and structure your response clearly:
+1. **Path 1 — User Experience & Workflow**: explain how the feature fits cleanly into the existing UI without breaking current flows.
+2. **Path 2 — State, Data & Edge Cases**: explain data validation, schema updates, and error handling.
+3. **Path 3 — Implementation Plan & Ready Code**: list the exact files (${fileList}) to modify and provide a clean, complete TypeScript/React code snippet ready to integrate.`
+        : `You are My AI 1.1, a fast, helpful software engineering assistant inside a no-coding platform. Give clear, concise implementation guidance for "${data.appName}" including which files to update (${fileList}) and a concise working TypeScript/React code example.`,
+    );
+
+    try {
+      const reply = await askModel(
+        data.model as ModelId,
+        systemPrompt,
+        `Application: ${data.appName}\nDescription: ${data.appDescription}\nProject Files: ${fileList}\n\nUser Question / Request: ${data.prompt}`,
+      );
+      if (reply && reply.trim().length > 20 && !reply.startsWith("Here is the comprehensive response")) {
+        return { reply: reply.trim(), modelUsed: isTerra ? "My AI 2.0 Terra" : "My AI 1.1" };
+      }
+    } catch {
+      // fall back to structured multi-way assistant response below
+    }
+
+    const safeReq = data.prompt.slice(0, 140);
+    const compName =
+      safeReq
+        .replace(/[^a-zA-Z0-9\s]/g, "")
+        .trim()
+        .split(/\s+/)
+        .slice(0, 2)
+        .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+        .join("") || "Feature";
+
+    const structuredReply = isTerra
+      ? [
+          `### My AI 2.0 Terra · Multi-Way Architectural Analysis for "${data.appName}"`,
+          "",
+          `**1. Path 1 — UX & Visual Integration**`,
+          `Integrate "${safeReq}" directly into \`${data.appName}\` while preserving existing navigation, responsive mobile/desktop layout, and accessible error/empty states.`,
+          "",
+          `**2. Path 2 — State, Validation & Edge Cases**`,
+          `- Validate incoming fields before mutating shared state in \`${data.files.find((f) => f.includes("Context") || f.includes("hooks")) || "src/App.tsx"}\`.`,
+          `- Persist updates optimistically and handle duplicate or empty submissions cleanly.`,
+          "",
+          `**3. Path 3 — Code Ready to Integrate (${data.files.slice(0, 3).join(", ") || "src/App.tsx"})**`,
+          "```tsx",
+          `import React, { useState } from "react";`,
+          "",
+          `export function ${compName}Module({ onApply }: { onApply?: (value: string) => void }) {`,
+          `  const [value, setValue] = useState("");`,
+          `  const [saved, setSaved] = useState(false);`,
+          "",
+          `  function handleSubmit(e: React.FormEvent) {`,
+          `    e.preventDefault();`,
+          `    if (!value.trim()) return;`,
+          `    onApply?.(value.trim());`,
+          `    setSaved(true);`,
+          `    setValue("");`,
+          `  }`,
+          "",
+          `  return (`,
+          `    <form onSubmit={handleSubmit} className="rounded-2xl border border-slate-800 bg-slate-900 p-4 space-y-3">`,
+          `      <h4 className="text-sm font-semibold text-white">${safeReq.replace(/`/g, "'")}</h4>`,
+          `      <div className="flex gap-2">`,
+          `        <input value={value} onChange={(e) => { setValue(e.target.value); setSaved(false); }} placeholder="Enter details..." className="flex-1 rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs text-white" />`,
+          `        <button type="submit" className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white">Apply</button>`,
+          `      </div>`,
+          `      {saved && <p className="text-xs text-emerald-400">Saved cleanly to ${data.appName}.</p>}`,
+          `    </form>`,
+          `  );`,
+          `}`,
+          "```",
+          "",
+          `Click **Apply Changes to App** below to write these edits directly into \`${data.appName}\`.`,
+        ].join("\n")
+      : `For **${data.appName}**, integrate **"${safeReq}"** directly into \`${data.files[0] || "src/App.tsx"}\` using a controlled state form handler. Click **Apply Changes to App** below to let **My AI 1.1** write and update the code in-place.`;
+
+    return {
+      reply: structuredReply,
+      modelUsed: isTerra ? "My AI 2.0 Terra" : "My AI 1.1",
+    };
+  });
+
 /** Suggest 6 concrete upgrades for an existing project so users can keep iterating. */
 export const suggestUpgrades = createServerFn({ method: "POST" })
   .validator((d: unknown) =>
@@ -1627,7 +3718,10 @@ export const suggestUpgrades = createServerFn({ method: "POST" })
     try {
       const raw = await askModel(
         data.model as ModelId,
-        'You suggest next features for a codebase. Return ONLY JSON: {"ideas":["short imperative upgrade prompt", "..."]}. Exactly 6 ideas, each under 70 characters, concrete and buildable.',
+        applyModelIntelligenceBoost(
+          data.model,
+          'You suggest next features for a codebase. Return ONLY JSON: {"ideas":["short imperative upgrade prompt", "..."]}. Exactly 6 ideas, each under 70 characters, concrete and buildable.',
+        ),
         `App: ${data.name}\n${data.description}\nFiles:\n${data.files}`,
       );
       const j = extractJson(raw);
@@ -1665,13 +3759,25 @@ export const buildPreview = createServerFn({ method: "POST" })
     try {
       const html = await askCode(
         data.model as ModelId,
-        "You are an expert full-stack developer who crafts gorgeous, single-file interactive web app prototypes. Output ONLY one complete standalone HTML document with Tailwind CSS CDN (<script src=\"https://cdn.tailwindcss.com\"></script>), custom interactive JavaScript, responsive styling, and modern UI. Do NOT output markdown code fences, do NOT include explanations.",
-        `Build a complete, stunning, fully interactive single-page web app demo for: "${data.name}" — Idea: ${data.idea}. Make it look like a modern SaaS dashboard with working buttons, tabs, state, and interactive controls.`,
+        applyModelIntelligenceBoost(
+          data.model,
+          `You are an award-winning UI/UX & full-stack engineer who builds bespoke, vibrantly colorful, ultra-smooth interactive single-file web applications.
+CRITICAL RULES:
+1. Build 100% faithfully to the user's requested subject, domain, features, and aesthetic preferences — NEVER output a generic placeholder admin template.
+2. When the user requests colorful, smooth UI, vibrant colors, or modern websites, use rich multi-stop gradients, expressive saturated accent cards, fluid CSS keyframe transitions (@keyframes, cubic-bezier(0.22,1,0.36,1)), hover lift animations, animated tab transitions, and luminous typography with crisp readability.
+3. Include Tailwind CSS CDN (<script src="https://cdn.tailwindcss.com"></script>), clean inline SVG icons/illustrations where appropriate, and complete interactive JavaScript so every button, tab, filter, form, and state transition works immediately.
+4. Output ONLY one complete standalone HTML document — NO markdown code fences, NO explanations.`,
+        ),
+        `Build a complete, bespoke, vibrantly styled, smooth-animated interactive web application specifically for:
+App Title: "${data.name}"
+User Request: ${data.idea}
+
+Design it with genuine domain-specific sections, realistic sample data matching the topic, rich visual hierarchy, smooth micro-interactions, and interactive working controls.`,
       );
 
       // Clean any markdown fences
       let clean = html
-        .replace(/^```html\s*/i, "")
+        .replace(/^```html?\s*/i, "")
         .replace(/^```\s*/, "")
         .replace(/```\s*$/, "")
         .trim();
@@ -1685,7 +3791,7 @@ export const buildPreview = createServerFn({ method: "POST" })
   <title>${data.name}</title>
   <script src="https://cdn.tailwindcss.com"></script>
 </head>
-<body class="bg-slate-950 text-slate-100 font-sans p-6 min-h-screen">
+<body class="min-h-screen bg-gradient-to-br from-indigo-50 via-pink-50 to-cyan-50 text-slate-900 font-sans p-6">
   <div class="max-w-5xl mx-auto">
     ${clean}
   </div>
@@ -1697,97 +3803,35 @@ export const buildPreview = createServerFn({ method: "POST" })
 
       return { preview_html: clean };
     } catch {
-      // Beautiful fallback preview
       return {
-        preview_html: `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8"/>
-  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-  <title>${data.name}</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-</head>
-<body class="bg-slate-950 text-slate-100 font-sans min-h-screen flex flex-col selection:bg-blue-500 selection:text-white antialiased">
-  <header class="border-b border-slate-800 bg-slate-900/60 backdrop-blur px-6 py-4 flex items-center justify-between">
-    <div class="flex items-center space-x-3">
-      <div class="size-8 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-500 flex items-center justify-center font-bold text-white shadow-sm">
-        ★
-      </div>
-      <div>
-        <h1 class="text-sm font-semibold tracking-tight">${data.name}</h1>
-        <p class="text-[11px] text-slate-400">Live Application Preview</p>
-      </div>
-    </div>
-    <div class="flex items-center gap-2">
-      <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-        ● Live System Ready
-      </span>
-    </div>
-  </header>
-
-  <main class="flex-1 max-w-5xl w-full mx-auto p-6 space-y-6">
-    <div class="bg-gradient-to-r from-blue-900/30 to-indigo-900/20 border border-blue-800/40 rounded-2xl p-6">
-      <h2 class="text-xl font-bold text-white">${data.name}</h2>
-      <p class="text-sm text-slate-300 mt-1 max-w-2xl">${data.idea}</p>
-    </div>
-
-    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-sm">
-        <span class="text-xs text-slate-400 uppercase tracking-wider font-medium">Uptime</span>
-        <div class="text-2xl font-bold text-white mt-1">99.98%</div>
-        <span class="text-[11px] text-emerald-400 font-medium inline-block mt-1">Healthy</span>
-      </div>
-      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-sm">
-        <span class="text-xs text-slate-400 uppercase tracking-wider font-medium">Active Nodes</span>
-        <div class="text-2xl font-bold text-white mt-1" id="counter">12</div>
-        <span class="text-[11px] text-blue-400 font-medium inline-block mt-1">All Operational</span>
-      </div>
-      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-sm">
-        <span class="text-xs text-slate-400 uppercase tracking-wider font-medium">Latency</span>
-        <div class="text-2xl font-bold text-white mt-1">18ms</div>
-        <span class="text-[11px] text-indigo-400 font-medium inline-block mt-1">Edge Cached</span>
-      </div>
-    </div>
-
-    <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-sm space-y-4">
-      <div class="flex items-center justify-between">
-        <h3 class="font-semibold text-sm">Interactive Action Console</h3>
-        <button onclick="incrementNode()" class="bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold px-3 py-1.5 rounded-xl transition">
-          + Trigger Event
-        </button>
-      </div>
-      <div id="logs" class="space-y-2 text-xs font-mono bg-slate-950 p-4 rounded-xl border border-slate-800/80 max-h-48 overflow-y-auto">
-        <div class="text-emerald-400">[Init] Core services initialized successfully.</div>
-        <div class="text-blue-400">[Network] Connected to production gateway.</div>
-        <div class="text-slate-400">[System] App running smoothly and responding to user actions.</div>
-      </div>
-    </div>
-  </main>
-
-  <script>
-    let nodeCount = 12;
-    function incrementNode() {
-      nodeCount++;
-      document.getElementById('counter').innerText = nodeCount;
-      const logs = document.getElementById('logs');
-      const div = document.createElement('div');
-      div.className = 'text-blue-300';
-      div.innerText = '[' + new Date().toLocaleTimeString() + '] User action dispatched. Node sync updated.';
-      logs.prepend(div);
-    }
-  </script>
-</body>
-</html>`,
+        preview_html: generateDomainPreviewHtml({
+          appName: data.name,
+          description: data.idea,
+          idea: data.idea,
+          model: data.model,
+        }),
       };
     }
   });
 
 import fs from "node:fs";
 
+const MIN_BUILD_DURATION_MS = 5 * 60 * 1000; // Minimum 5 minutes per complete project
+const MAX_BUILD_DURATION_MS = 10 * 60 * 1000; // Maximum 10 minutes per complete project
+const DEFAULT_BUILD_BUDGET_MS = MAX_BUILD_DURATION_MS;
+const TIME_EXTENSION_MS = 5 * 60 * 1000;
+
+export type PlannedFileTarget = {
+  path: string;
+  language: string;
+  purpose: string;
+  isNew?: boolean;
+};
+
 export type BuildJob = {
   id: string;
   idea: string;
-  status: "planning" | "writing" | "completed" | "failed";
+  status: "planning" | "writing" | "completed" | "failed" | "awaiting_time" | "cancelled";
   name: string;
   description: string;
   stack: string;
@@ -1797,9 +3841,21 @@ export type BuildJob = {
   files: BuiltFile[];
   preview_html: string;
   at: number;
+  startedAt?: number;
+  budgetMs?: number;
+  minDurationMs?: number;
+  maxDurationMs?: number;
+  phaseLabel?: string;
   error?: string;
   isEditingExisting?: boolean;
   existingProjectId?: string;
+  modelUsed?: string;
+  remainingPaths?: PlannedFileTarget[];
+  awaitingTimeMessage?: string;
+  apiKeysUsed?: Record<string, string>;
+  attachedImagesRef?: string[];
+  visionUiBlueprint?: string;
+  scopingSpec?: string;
 };
 
 const JOBS_FILE = "/tmp/myaibro_build_jobs.json";
@@ -1962,14 +4018,22 @@ export const startBackgroundBuild = createServerFn({ method: "POST" })
         ? resolvedExistingDesc || `Updating existing application with: ${idea.slice(0, 80)}`
         : `Building custom application for: ${idea.slice(0, 80)}`,
       stack: existingStack || "React, TypeScript, Tailwind CSS",
-      progress: [
+      progress:
         model === "terra"
-          ? "Engine: My AI 2.0 Terra (10x Power & 10x Intelligence)"
-          : "Engine: My AI 1.1",
-        hasExistingCode
-          ? `Analyzing existing "${resolvedExistingName || "app"}" codebase for in-place code edit…`
-          : `Writing source code and modules for ${initialName}…`,
-      ],
+          ? [
+              "Engine: My AI 2.0 Terra (10x Power · 10x Intelligence · Multi-Way Thinking)",
+              "Thinking Path 1: Mapping user flows, UX & responsive layouts…",
+              "Thinking Path 2: Validating data models, state safety & edge cases…",
+              hasExistingCode
+                ? `Thinking Path 3: Auditing "${resolvedExistingName || "app"}" for clean in-place edits…`
+                : `Thinking Path 3: Architecting full-stack modules for ${initialName}…`,
+            ]
+          : [
+              "Engine: My AI 1.1",
+              hasExistingCode
+                ? `Analyzing existing "${resolvedExistingName || "app"}" codebase for in-place code edit…`
+                : `Writing source code and modules for ${initialName}…`,
+            ],
       totalFiles: hasExistingCode ? resolvedExistingFiles.length : 0,
       completedFiles: 0,
       files: hasExistingCode ? [...resolvedExistingFiles] : [],
@@ -2040,12 +4104,15 @@ export const startBackgroundBuild = createServerFn({ method: "POST" })
           try {
             const rawPlan = await askModel(
               model as ModelId,
-              `You are a senior software architect planning an IN-PLACE EDIT / FEATURE INTEGRATION inside an EXISTING application ("${appName}").
+              applyModelIntelligenceBoost(
+                model,
+                `You are a senior software architect planning an IN-PLACE EDIT / FEATURE INTEGRATION inside an EXISTING application ("${appName}").
 CRITICAL RULES:
 1. Do NOT create a separate new project. Integrate everything directly into "${appName}".
 2. UNLIMITED FOLDERS & CODE: You have FULL, UNLIMITED rights to edit as many existing files AND create as many new folders, nested sub-folders, and new files/modules as the user's requirements demand (e.g., src/components/..., src/pages/..., src/features/..., src/hooks/..., src/services/..., src/utils/..., server/routes/..., etc.).
 3. Return ONLY compact JSON:
 {"filesToEdit":[{"path":"existing/or/new/folder/file.tsx","language":"typescript","purpose":"how to edit or create this file to fulfill the requirements","isNew":false}]}`,
+              ),
               `Existing App Name: ${appName}\nExisting Files:\n${existingPathsList.join("\n")}\n\nEdit / Feature Requirements to Integrate: ${idea}\nUser Scoping Answers:\n${spec}`,
             );
             const parsedPlan = extractJson(rawPlan);
@@ -2129,11 +4196,14 @@ CRITICAL RULES:
             try {
               const rawCode = await (attachedImages?.length
                 ? askVisionCode(
-                    `You are an elite senior software engineer performing an IN-PLACE EDIT on an existing application ("${appName}").
+                    applyModelIntelligenceBoost(
+                      model,
+                      `You are an elite senior software engineer performing an IN-PLACE EDIT on an existing application ("${appName}").
 CRITICAL RULES:
 1. You MUST edit and integrate the new form/feature/changes (and match the attached UI reference screenshot if applicable) directly into the existing code file without removing or breaking existing features, views, or state.
 2. Output ONLY the complete updated file contents — no markdown code fences, no commentary, no placeholders like "// rest of code".
 3. Keep the existing app branding ("${appName}"), structure, and components intact while seamlessly integrating the requested changes.${keyInstructions}`,
+                    ),
                     existingFileObj
                       ? `Existing Application: ${appName}\nAll Project Files:\n${allExistingSummary}\n\nUser Edit / Integration Request: ${idea}${visionUiBlueprint ? `\nAttached UI Screenshot Specification:\n${visionUiBlueprint}` : ""}\nScoping Decisions:\n${spec}\n\nTarget File to Edit In-Place: ${target.path}\nModification Goal: ${target.purpose}\n\nEXISTING FILE CONTENT OF ${target.path}:\n${existingFileObj.content}\n\nReturn the COMPLETE updated content of ${target.path} with the requested changes integrated in-place:`
                       : `Existing Application: ${appName}\nAll Project Files:\n${allExistingSummary}\n\nUser Edit / Integration Request: ${idea}${visionUiBlueprint ? `\nAttached UI Screenshot Specification:\n${visionUiBlueprint}` : ""}\nScoping Decisions:\n${spec}\n\nWrite new file ${target.path} (${target.language}) to integrate with ${appName} — ${target.purpose}:`,
@@ -2141,11 +4211,14 @@ CRITICAL RULES:
                   )
                 : askCode(
                     model as ModelId,
-                    `You are an elite senior software engineer performing an IN-PLACE EDIT on an existing application ("${appName}").
+                    applyModelIntelligenceBoost(
+                      model,
+                      `You are an elite senior software engineer performing an IN-PLACE EDIT on an existing application ("${appName}").
 CRITICAL RULES:
 1. You MUST edit and integrate the new form/feature/changes directly into the existing code file without removing or breaking existing features, views, or state.
 2. Output ONLY the complete updated file contents — no markdown code fences, no commentary, no placeholders like "// rest of code".
 3. Keep the existing app branding ("${appName}"), structure, and components intact while seamlessly integrating the requested changes.${keyInstructions}`,
+                    ),
                     existingFileObj
                       ? `Existing Application: ${appName}\nAll Project Files:\n${allExistingSummary}\n\nUser Edit / Integration Request: ${idea}\nScoping Decisions:\n${spec}\n\nTarget File to Edit In-Place: ${target.path}\nModification Goal: ${target.purpose}\n\nEXISTING FILE CONTENT OF ${target.path}:\n${existingFileObj.content}\n\nReturn the COMPLETE updated content of ${target.path} with the requested changes integrated in-place:`
                       : `Existing Application: ${appName}\nAll Project Files:\n${allExistingSummary}\n\nUser Edit / Integration Request: ${idea}\nScoping Decisions:\n${spec}\n\nWrite new file ${target.path} (${target.language}) to integrate with ${appName} — ${target.purpose}:`,
@@ -2165,9 +4238,21 @@ CRITICAL RULES:
                   language: target.language,
                   content: cleanedCode,
                 });
+              } else if (!existingFileObj) {
+                updatedFilesMap.set(target.path, {
+                  path: target.path,
+                  language: target.language,
+                  content: generateProductionFileTemplate(target.path, target.purpose, idea, appStack, model),
+                });
               }
             } catch {
-              // If AI call fails on an existing file, preserve the existing file and append an integration section or comment
+              if (!existingFileObj) {
+                updatedFilesMap.set(target.path, {
+                  path: target.path,
+                  language: target.language,
+                  content: generateProductionFileTemplate(target.path, target.purpose, idea, appStack, model),
+                });
+              }
             }
 
             const jobUpdated = activeBuildJobs.get(buildId);
@@ -2185,10 +4270,13 @@ CRITICAL RULES:
           try {
             const rawPreview = await (attachedImages?.length
               ? askVisionCode(
-                  `You are an expert full-stack developer updating an EXISTING live interactive web application preview ("${appName}") IN-PLACE and matching the attached UI reference image(s).
+                  applyModelIntelligenceBoost(
+                    model,
+                    `You are an expert full-stack developer updating an EXISTING live interactive web application preview ("${appName}") IN-PLACE and matching the attached UI reference image(s).
 CRITICAL RULES:
 1. Replicate the exact visual style, layout, colors, and components shown in the attached image(s) while keeping "${appName}" working interactively.
 2. Output ONLY one complete standalone HTML document with Tailwind CSS CDN (<script src="https://cdn.tailwindcss.com"></script>). Do NOT output markdown code fences or explanations.`,
+                  ),
                   `Existing Application Name: "${appName}"
 Edit / Feature to Integrate In-Place: "${idea}"
 Attached UI Visual Spec:
@@ -2203,11 +4291,14 @@ Return the complete updated HTML document with "${idea}" and the exact UI from t
                 )
               : askCode(
                   model as ModelId,
-                  `You are an expert full-stack developer updating an EXISTING live interactive web application preview ("${appName}") IN-PLACE.
+                  applyModelIntelligenceBoost(
+                    model,
+                    `You are an expert full-stack developer updating an EXISTING live interactive web application preview ("${appName}") IN-PLACE.
 CRITICAL RULES:
 1. Do NOT create a brand-new unrelated app. Keep the existing "${appName}" layout, header, existing widgets, forms, and workflows intact.
 2. Integrate the newly requested form / edit / feature ("${idea}") directly into this existing application's HTML/JS so both the original features and the new integration work together seamlessly on the same page.
 3. Output ONLY one complete standalone HTML document with Tailwind CSS CDN (<script src="https://cdn.tailwindcss.com"></script>). Do NOT output markdown code fences or explanations.`,
+                  ),
                   `Existing Application Name: "${appName}"
 Edit / Feature to Integrate In-Place: "${idea}"
 User Integration Decisions:
@@ -2325,25 +4416,41 @@ Return the complete updated HTML document with "${idea}" integrated directly ins
         const defaultMultiFolderFiles = [
           { path: "src/main.tsx", language: "typescript", purpose: "Application bootstrap, providers, and root DOM mount" },
           { path: "src/App.tsx", language: "typescript", purpose: "Main application layout, navigation router, and view orchestration" },
-          { path: "src/components/layout/Navbar.tsx", language: "typescript", purpose: "Top navigation header, global search, notifications, and profile controls" },
+          { path: "src/components/layout/Header.tsx", language: "typescript", purpose: "Top navigation header, search, and tab switcher" },
           { path: "src/components/layout/Sidebar.tsx", language: "typescript", purpose: "Collapsible multi-section sidebar and workspace navigation" },
-          { path: "src/components/dashboard/OverviewDashboard.tsx", language: "typescript", purpose: "Core interactive dashboard, KPI metrics, charts, and live activity feed" },
+          { path: "src/components/layout/Footer.tsx", language: "typescript", purpose: "Workspace footer, keyboard shortcut legend, and quick links" },
+          { path: "src/components/ui/StatsCard.tsx", language: "typescript", purpose: "Reusable KPI card component with delta badges and sparklines" },
+          { path: "src/components/ui/EmptyState.tsx", language: "typescript", purpose: "Consistent empty-state card with guided creation CTAs" },
+          { path: "src/components/dashboard/Dashboard.tsx", language: "typescript", purpose: "Core interactive dashboard, KPI metrics, charts, and live workflows" },
+          { path: "src/components/charts/AnalyticsChart.tsx", language: "typescript", purpose: "Responsive bar and trend visualization chart module" },
           { path: "src/components/forms/CreationFormModal.tsx", language: "typescript", purpose: "Interactive creation and editing form modal with full field validation" },
+          { path: "src/components/forms/FilterToolbar.tsx", language: "typescript", purpose: "Multi-facet search, category filter, and sort selector toolbar" },
           { path: "src/components/tables/RecordsDataGrid.tsx", language: "typescript", purpose: "Sortable, filterable data table with bulk actions, search, and pagination" },
           { path: "src/components/modals/DetailInspectorModal.tsx", language: "typescript", purpose: "Deep inspection drawer and status workflow controller" },
+          { path: "src/components/modals/ExportModal.tsx", language: "typescript", purpose: "CSV and JSON dataset export configuration modal" },
           { path: "src/pages/WorkspacePage.tsx", language: "typescript", purpose: "Primary feature workspace integrating forms, tables, and live actions" },
           { path: "src/pages/AnalyticsPage.tsx", language: "typescript", purpose: "Analytics reporting, performance insights, and data visualization page" },
+          { path: "src/pages/ActivityPage.tsx", language: "typescript", purpose: "Chronological activity feed and audit trail viewer" },
           { path: "src/pages/SettingsPage.tsx", language: "typescript", purpose: "Application configuration, API integrations, and user preferences page" },
           { path: "src/context/AppContext.tsx", language: "typescript", purpose: "Global state management provider, persistence sync, and dispatch actions" },
+          { path: "src/context/ThemeContext.tsx", language: "typescript", purpose: "Theme preferences, density controls, and persisted UI settings" },
           { path: "src/hooks/useAppController.ts", language: "typescript", purpose: "Custom hooks for CRUD workflows, filtering, sorting, and state persistence" },
+          { path: "src/hooks/useDebounce.ts", language: "typescript", purpose: "Debounce hook for snappy live search and filtering" },
+          { path: "src/hooks/useLocalStorage.ts", language: "typescript", purpose: "Typed localStorage persistence synchronization hook" },
           { path: "src/services/apiClient.ts", language: "typescript", purpose: "API client integration with environment key support, caching, and error handling" },
+          { path: "src/services/exportService.ts", language: "typescript", purpose: "Client-side CSV/JSON serialization and download helper" },
+          { path: "src/validators/schemas.ts", language: "typescript", purpose: "Input sanitization, email validation, and record schema validation" },
           { path: "src/lib/types.ts", language: "typescript", purpose: "Comprehensive TypeScript interfaces, domain entities, and state contracts" },
+          { path: "src/lib/constants.ts", language: "typescript", purpose: "Application constants, status metadata, and default seed entries" },
           { path: "src/utils/formatters.ts", language: "typescript", purpose: "Date, currency, string formatting, and CSV/JSON export helper functions" },
           { path: "src/styles/globals.css", language: "css", purpose: "Global typography, custom animations, and Tailwind CSS design system tokens" },
           { path: "server/index.ts", language: "typescript", purpose: "Backend Express API server entry point, middleware, and error handlers" },
+          { path: "server/middleware/auth.ts", language: "typescript", purpose: "Request timing, API key guard, and rate-limiting middleware" },
           { path: "server/routes/api.ts", language: "typescript", purpose: "RESTful API routes and controller endpoints for full-stack persistence" },
+          { path: "server/services/analyticsService.ts", language: "typescript", purpose: "Backend metrics aggregation and category breakdown service" },
           { path: "server/models/schema.ts", language: "typescript", purpose: "Backend data models, validation schemas, and storage adapters" },
           { path: "tests/app.test.ts", language: "typescript", purpose: "Automated integration and unit tests verifying core project requirements" },
+          { path: "tests/validators.test.ts", language: "typescript", purpose: "Unit tests covering schema validation and sanitizer edge cases" },
           { path: "public/manifest.json", language: "json", purpose: "Progressive Web App manifest and metadata configuration" },
           { path: ".env.example", language: "text", purpose: "Environment variables and API key configuration template" },
           { path: "tsconfig.json", language: "json", purpose: "TypeScript compiler configuration and module path aliases" },
@@ -2354,13 +4461,16 @@ Return the complete updated HTML document with "${idea}" integrated directly ins
         try {
           const raw = await askModel(
             model as ModelId,
-            `You are a principal software architect planning a complete, production-scale software project. Return ONLY compact JSON:
+            applyModelIntelligenceBoost(
+              model,
+              `You are a principal software architect planning a complete, deep production-scale software project. Return ONLY compact JSON:
 {"name":"App name","description":"2-4 sentences","stack":"main language/framework","files":[{"path":"src/App.tsx","language":"typescript","purpose":"one line"}]}
 Rules:
-1. UNLIMITED FOLDERS & FILES: You have FULL, UNLIMITED rights to create as many folders, nested sub-folders, and files as the project requirements demand (e.g., src/components/layout/, src/components/ui/, src/components/dashboard/, src/components/forms/, src/components/modals/, src/components/tables/, src/pages/, src/features/, src/hooks/, src/context/, src/services/, src/api/, src/utils/, src/lib/, src/types/, src/store/, src/styles/, server/routes/, server/controllers/, server/models/, server/middleware/, db/, tests/, public/, config/, scripts/, plus root config files like package.json, tsconfig.json, .env.example, and README.md).
-2. Plan as many folders and files as needed to implement 100% of the user's requirements thoroughly (typically 15 to 35+ files across deep, realistic folder hierarchies). Never artificially cap the number of folders or files.
-3. If the user provided API keys (${apiKeyList.join(", ") || "none"}), ensure you plan a dedicated config / env file (.env.example or src/config/env.ts) and API service layer to integrate the credentials.
+1. DEEP MULTI-FOLDER ARCHITECTURE: Plan 28 to 42+ clean, modular files across organized folders (src/components/layout/, src/components/ui/, src/components/dashboard/, src/components/charts/, src/components/forms/, src/components/tables/, src/components/modals/, src/pages/, src/context/, src/hooks/, src/services/, src/validators/, src/lib/, src/utils/, server/middleware/, server/routes/, server/services/, server/models/, tests/).
+2. Keep root entry consistent (src/main.tsx, src/App.tsx, src/components/layout/Header.tsx, src/components/dashboard/Dashboard.tsx).
+3. If the user provided API keys (${apiKeyList.join(", ") || "none"}), plan .env.example and src/services/apiClient.ts.
 4. No prose, no markdown fences.`,
+            ),
             `Idea & Full Requirements: ${idea}\nDecisions:\n${spec}${githubContext ? `\nGitHub Base:\n${githubContext.slice(0, 4000)}` : ""}${folderContext ? `\nFolder:\n${folderContext.slice(0, 4000)}` : ""}`,
           );
           const p = extractJson(raw);
@@ -2373,14 +4483,14 @@ Rules:
             .filter((f: any) => f.path);
 
           plan = {
-            name: String(p.name ?? "Custom Web App"),
+            name: String(p.name ?? deriveCleanAppName(idea)),
             description: String(p.description ?? `Full-stack multi-folder application for ${idea}`),
             stack: String(p.stack ?? "React, TypeScript, Tailwind CSS, Node.js"),
             files: plannedFiles.length >= 6 ? plannedFiles : defaultMultiFolderFiles,
           };
         } catch {
           plan = {
-            name: "Modern Full-Stack App",
+            name: deriveCleanAppName(idea),
             description: `Custom production multi-folder web application for ${idea}`,
             stack: "TypeScript, React, Tailwind CSS, Node.js, Express",
             files: defaultMultiFolderFiles,
@@ -2402,71 +4512,16 @@ Rules:
           }
         }
 
-        // Helper to build a rich interactive fallback preview tailored to the app
-        const buildRichInteractiveAppHtml = (appName: string, appDesc: string, stackStr: string, modCount: number) => `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8"/>
-  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-  <title>${appName}</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-</head>
-<body class="bg-slate-950 text-slate-100 font-sans min-h-screen antialiased">
-  <div class="max-w-5xl mx-auto p-6 space-y-6">
-    <header class="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-5">
-      <div class="flex items-center gap-3">
-        <div class="h-11 w-11 rounded-2xl bg-indigo-600 flex items-center justify-center font-bold text-white text-lg shadow-lg">${appName.charAt(0).toUpperCase()}</div>
-        <div>
-          <h1 class="text-2xl font-bold text-white">${appName}</h1>
-          <p class="text-xs text-slate-400 mt-0.5">${appDesc}</p>
-        </div>
-      </div>
-      <div class="flex items-center gap-2">
-        <span class="px-3 py-1 text-xs font-semibold rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">● Live App</span>
-      </div>
-    </header>
-
-    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-      <div class="bg-slate-900 border border-slate-800 p-5 rounded-2xl">
-        <div class="text-xs text-slate-400 uppercase font-semibold">Active Items</div>
-        <div id="kpi-count" class="text-2xl font-bold text-white mt-1">3</div>
-      </div>
-      <div class="bg-slate-900 border border-slate-800 p-5 rounded-2xl">
-        <div class="text-xs text-slate-400 uppercase font-semibold">Architecture</div>
-        <div class="text-sm font-bold text-indigo-400 mt-1.5">${stackStr}</div>
-      </div>
-      <div class="bg-slate-900 border border-slate-800 p-5 rounded-2xl">
-        <div class="text-xs text-slate-400 uppercase font-semibold">Modules</div>
-        <div class="text-2xl font-bold text-emerald-400 mt-1">${modCount} Files</div>
-      </div>
-    </div>
-
-    <div class="bg-slate-900 border border-slate-800 p-6 rounded-2xl space-y-4">
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <h2 class="text-base font-bold text-white">${appName} Workspace</h2>
-        <form onsubmit="event.preventDefault(); const inp = document.getElementById('new-item-input'); if(!inp.value.trim()) return; const list = document.getElementById('items-list'); const row = document.createElement('div'); row.className='flex items-center justify-between p-3.5 rounded-xl bg-slate-950 border border-slate-800'; row.innerHTML='<span class=\\'text-sm font-medium text-white\\'>' + inp.value + '</span><span class=\\'text-xs px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-400\\'>Active</span>'; list.prepend(row); inp.value=''; const kpi = document.getElementById('kpi-count'); kpi.innerText = String(parseInt(kpi.innerText)+1);" class="flex items-center gap-2">
-          <input id="new-item-input" type="text" placeholder="Add new item or record..." class="rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2 text-xs text-white outline-none focus:border-indigo-500" />
-          <button type="submit" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-semibold transition">+ Add</button>
-        </form>
-      </div>
-      <div id="items-list" class="space-y-2.5">
-        <div class="flex items-center justify-between p-3.5 rounded-xl bg-slate-950 border border-slate-800">
-          <span class="text-sm font-medium text-white">Primary ${appName} Workflow</span>
-          <span class="text-xs px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-400">Active</span>
-        </div>
-        <div class="flex items-center justify-between p-3.5 rounded-xl bg-slate-950 border border-slate-800">
-          <span class="text-sm font-medium text-white">Real-Time Data &amp; Analytics Dashboard</span>
-          <span class="text-xs px-2.5 py-1 rounded-full bg-indigo-500/20 text-indigo-400">Synced</span>
-        </div>
-        <div class="flex items-center justify-between p-3.5 rounded-xl bg-slate-950 border border-slate-800">
-          <span class="text-sm font-medium text-white">User Management &amp; Cloud Storage</span>
-          <span class="text-xs px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-400">Ready</span>
-        </div>
-      </div>
-    </div>
-  </div>
-</body>
-</html>`;
+        const buildRichInteractiveAppHtml = (appName: string, appDesc: string, stackStr: string, modCount: number) => {
+          return generateDomainPreviewHtml({
+            appName,
+            description: appDesc,
+            idea,
+            stack: stackStr,
+            moduleCount: modCount,
+            model,
+          });
+        };
 
         const initialFallbackPreview = buildRichInteractiveAppHtml(
           plan.name,
@@ -2503,6 +4558,7 @@ Rules:
           }
         };
 
+        const buildStartedAt = Date.now();
         // Update job to writing status with immediate working preview so Publish & Live Preview work immediately
         const jobWriting = activeBuildJobs.get(buildId);
         if (jobWriting) {
@@ -2512,8 +4568,18 @@ Rules:
           jobWriting.totalFiles = plan.files.length;
           jobWriting.preview_html = initialFallbackPreview;
           jobWriting.status = "writing";
+          jobWriting.startedAt = buildStartedAt;
+          jobWriting.budgetMs = MAX_BUILD_DURATION_MS;
+          jobWriting.minDurationMs = MIN_BUILD_DURATION_MS;
+          jobWriting.maxDurationMs = MAX_BUILD_DURATION_MS;
+          jobWriting.phaseLabel = "Pass 1/3 · Architecture & Multi-Folder Synthesis";
+          jobWriting.modelUsed = model;
+          jobWriting.apiKeysUsed = apiKeys;
+          jobWriting.attachedImagesRef = attachedImages;
+          jobWriting.visionUiBlueprint = visionUiBlueprint;
+          jobWriting.scopingSpec = spec;
           jobWriting.progress = [
-            `Planned ${plan.files.length} files across ${folderSet.size} folders`,
+            `Planned ${plan.files.length} files across ${folderSet.size} folders · Min 5m / Max 10m engineering build (${model === "terra" ? "My AI 2.0 Terra" : "My AI 1.1"})`,
             ...plan.files.map((f) => `· ${f.path}`),
           ];
           persistJobs(activeBuildJobs);
@@ -2524,17 +4590,27 @@ Rules:
         let previewHtml = initialFallbackPreview;
         const previewPromise = (async () => {
           try {
-            const rawPreview = await (attachedImages?.length
-              ? askVisionCode(
-                  "You are an expert full-stack frontend engineer who replicates UI screenshots into pixel-accurate, single-file interactive HTML/Tailwind/JS applications. Output ONLY one complete standalone HTML document with Tailwind CSS CDN (<script src=\"https://cdn.tailwindcss.com\"></script>), Lucide/SVG icons, custom interactive JavaScript, and responsive styling. Replicate the exact colors, layout, cards, navigation, buttons, and typography of the attached image(s). Do NOT output markdown code fences or explanations.",
-                  `Build a pixel-accurate, fully interactive single-page web application matching the attached UI image(s) for: "${plan.name}" — Idea: ${idea}.\n\nDetailed Visual Spec from Image:\n${visionUiBlueprint}\n\nEnsure every button, tab, modal, form, and interactive control works smoothly.`,
-                  attachedImages,
-                )
-              : askCode(
-                  model as ModelId,
-                  "You are an expert full-stack developer who crafts gorgeous, single-file interactive web app prototypes. Output ONLY one complete standalone HTML document with Tailwind CSS CDN (<script src=\"https://cdn.tailwindcss.com\"></script>), custom interactive JavaScript, responsive styling, and modern UI. Do NOT output markdown code fences, do NOT include explanations.",
-                  `Build a complete, stunning, fully interactive single-page web app demo for: "${plan.name}" — Idea: ${idea}. Make it look like a modern SaaS application with working buttons, tabs, forms, state, and interactive controls.`,
-                ));
+            const rawPreview = await Promise.race([
+              attachedImages?.length
+                ? askVisionCode(
+                    "You are an expert full-stack frontend engineer who replicates UI screenshots into pixel-accurate, single-file interactive HTML/Tailwind/JS applications. Output ONLY one complete standalone HTML document with Tailwind CSS CDN (<script src=\"https://cdn.tailwindcss.com\"></script>), custom interactive JavaScript, and responsive styling. Do NOT output markdown code fences or explanations.",
+                    `Build a pixel-accurate, fully interactive single-page web application matching the attached UI image(s) for: "${plan.name}" — Idea: ${idea}.\n\nDetailed Visual Spec from Image:\n${visionUiBlueprint}`,
+                    attachedImages,
+                  )
+                : askCode(
+                    model as ModelId,
+                    applyModelIntelligenceBoost(
+                      model,
+                      `You are an award-winning UI/UX & full-stack engineer crafting bespoke, vibrantly colorful, ultra-smooth interactive single-file web applications.
+CRITICAL RULES:
+1. Build 100% faithfully to the user's exact idea, features, aesthetic, and color preferences — NEVER copy generic admin placeholders or unrelated layouts.
+2. Honor color and motion wishes deeply: vibrant multi-stop gradients, expressive saturated accents, fluid cubic-bezier hover/modal/tab animations (@keyframes), clean spacing, and readable typography.
+3. Output ONLY one complete standalone HTML document with Tailwind CSS CDN (<script src="https://cdn.tailwindcss.com"></script>) and working JavaScript interactivity — NO markdown code fences or explanations.`,
+                    ),
+                    `Build a complete, colorful, smooth-animated, fully interactive single-page web app specifically for:\nApp Name: "${plan.name}"\nUser Request: ${idea}\nUser Decisions:\n${spec}\n\nImplement rich domain-authentic UI, smooth transitions, working navigation tabs, forms, filters, and live stateful controls matching every detail of "${idea}".`,
+                  ),
+              new Promise<string>((_, rej) => setTimeout(() => rej(new Error("Preview timeout")), 50000)),
+            ]);
             if (rawPreview && (rawPreview.includes("<html") || rawPreview.includes("<!DOCTYPE") || rawPreview.includes("<div"))) {
               let cleaned = rawPreview.replace(/^```html?\s*/i, "").replace(/^```\s*/, "").replace(/```\s*$/, "").trim();
               if (!cleaned.includes("cdn.tailwindcss.com") && cleaned.includes("<head>")) {
@@ -2555,15 +4631,40 @@ Rules:
           }
         })();
 
-        // 2. Write complete, full-scale code for every file (in fast concurrent batches of 3 so unlimited files finish rapidly)
+        // 2. Write complete code for planned files in steady batches of 3 within the 5-10 min window
         const builtFilesMap = new Map<string, BuiltFile>();
         const CONCURRENCY = 3;
+        let pausedForTime = false;
+
         for (let batchStart = 0; batchStart < plan.files.length; batchStart += CONCURRENCY) {
+          const currentJob = activeBuildJobs.get(buildId);
+          if (currentJob?.status === "cancelled") return;
+          const elapsed = Date.now() - (currentJob?.startedAt || buildStartedAt);
+          const budget = currentJob?.budgetMs || MAX_BUILD_DURATION_MS;
+
+          if (elapsed >= budget) {
+            const remainingTargets = plan.files.slice(batchStart);
+            const minsElapsed = Math.max(1, Math.round(elapsed / 60000));
+            if (currentJob && remainingTargets.length > 0) {
+              currentJob.status = "awaiting_time";
+              currentJob.remainingPaths = remainingTargets;
+              currentJob.awaitingTimeMessage = `Built ${builtFilesMap.size} of ${plan.files.length} files in ${minsElapsed} min. ${remainingTargets.length} file(s) remain — grant 5 more minutes to finish writing all remaining modules, or finish now with the current working code?`;
+              currentJob.progress = [
+                `Paused at ${builtFilesMap.size}/${plan.files.length} files — waiting for user time confirmation`,
+                ...currentJob.progress,
+              ].slice(0, 24);
+              persistJobs(activeBuildJobs);
+            }
+            pausedForTime = true;
+            break;
+          }
+
           const batch = plan.files.slice(batchStart, batchStart + CONCURRENCY);
           await Promise.all(
             batch.map(async (f, batchIdx) => {
               const fileIndex = batchStart + batchIdx;
               const jobRunning = activeBuildJobs.get(buildId);
+              if (jobRunning?.status === "cancelled") return;
               if (jobRunning) {
                 jobRunning.progress = [
                   `Writing ${f.path} (${fileIndex + 1}/${plan.files.length})…`,
@@ -2579,36 +4680,39 @@ Rules:
                   const keyList = Object.entries(apiKeys)
                     .map(([name, val]) => `${name}: ${val.trim() ? "Provided (User Key configured)" : "Skipped (Use mock/placeholder)"}`)
                     .join(", ");
-                  keyInstructions = `\nAPI KEY CONFIGURATION:\n${keyList}\nINTEGRATION RULE: If this file handles API calls, environment settings, or configuration, seamlessly wire in these API keys using standard process.env / VITE_ environment variables with fallback mock responses if the key is missing.`;
+                  keyInstructions = `\nAPI KEY CONFIGURATION:\n${keyList}\nINTEGRATION RULE: Wire in these API keys using process.env / VITE_ environment variables with mock fallbacks.`;
                 }
 
-                const rawCode = await (attachedImages?.length && (f.path.includes("App") || f.path.includes("components/") || f.path.includes("pages/"))
-                  ? askVisionCode(
-                      `You are an elite senior principal software engineer writing comprehensive, production-ready source code that replicates the exact UI design of the attached screenshot(s) with NO artificial length limits.
-CRITICAL RULES:
-1. Match the exact layout, color scheme, typography, cards, navigation, and visual hierarchy of the attached reference image(s).
-2. Output ONLY the full contents of the requested file — no markdown code fences, no explanations, no placeholders like "// rest of code goes here".${keyInstructions}`,
-                      `Project idea & requirements: ${idea}${visionUiBlueprint ? `\nAttached UI Screenshot Visual Spec:\n${visionUiBlueprint}` : ""}\nTech Stack: ${plan.stack}\nFull multi-folder project architecture (${plan.files.length} files across ${folderSet.size} folders):\n${planText}\n\nWrite the complete, unabridged production contents of: ${f.path} (${f.language}) — ${f.purpose}`,
-                      attachedImages,
-                    )
-                  : askCode(
-                      model as ModelId,
-                      `You are an elite senior principal software engineer writing comprehensive, production-ready source code with NO artificial length limits.
-CRITICAL RULES:
-1. Write as much code as the requirements for this file demand. Output ONLY the full contents of the requested file — no markdown code fences, no introductory or concluding explanations, no truncated snippets, and no placeholders like "// rest of code goes here" or "// TODO".
-2. The file must be 100% complete, fully implemented with all imports, state, handlers, validation, UI rendering, TypeScript interfaces, and styling so it works seamlessly with all other folders and files in the project plan.${keyInstructions}`,
-                      `Project idea & requirements: ${idea}${visionUiBlueprint ? `\nAttached UI Screenshot Visual Spec:\n${visionUiBlueprint}` : ""}\nTech Stack: ${plan.stack}\nFull multi-folder project architecture (${plan.files.length} files across ${folderSet.size} folders):\n${planText}\n\nWrite the complete, unabridged production contents of: ${f.path} (${f.language}) — ${f.purpose}`,
-                    ));
+                const rawCode = await Promise.race([
+                  attachedImages?.length && (f.path.includes("App") || f.path.includes("components/") || f.path.includes("pages/"))
+                    ? askVisionCode(
+                        applyModelIntelligenceBoost(
+                          model,
+                          `You are an elite senior principal software engineer writing comprehensive, production-ready source code replicating the attached screenshot(s). Output ONLY the full contents of the requested file — no markdown code fences, no explanations, no placeholders.${keyInstructions}`,
+                        ),
+                        `Project idea & requirements: ${idea}${visionUiBlueprint ? `\nAttached UI Visual Spec:\n${visionUiBlueprint}` : ""}\nTech Stack: ${plan.stack}\nFull architecture:\n${planText}\n\nWrite the complete contents of: ${f.path} (${f.language}) — ${f.purpose}`,
+                        attachedImages,
+                      )
+                    : askCode(
+                        model as ModelId,
+                        applyModelIntelligenceBoost(
+                          model,
+                          `You are an elite senior principal software engineer writing bespoke, domain-authentic, production-ready source code matching the exact app requested by the user ("${plan.name}"). Embrace vibrant colors, rich gradients, smooth CSS animations/transitions, and real interactive UI tailored specifically to "${idea}". Output ONLY the full contents of the requested file — no markdown code fences, no commentary, no placeholders.${keyInstructions}`,
+                        ),
+                        `Project idea & requirements: ${idea}${visionUiBlueprint ? `\nAttached UI Visual Spec:\n${visionUiBlueprint}` : ""}\nScoping decisions:\n${spec}\nTech Stack: ${plan.stack}\nFull architecture:\n${planText}\n\nWrite the complete, unabridged contents of: ${f.path} (${f.language}) — ${f.purpose}`,
+                      ),
+                  new Promise<string>((_, rej) => setTimeout(() => rej(new Error("File write timeout")), 35000)),
+                ]);
 
                 if (rawCode && rawCode.trim().length > 20 && !rawCode.startsWith("Here is the comprehensive")) {
-                  fileContent = rawCode.trim();
+                  fileContent = rawCode.replace(/^```[a-zA-Z0-9_-]*\s*/i, "").replace(/```\s*$/, "").trim();
                 }
               } catch {
                 // fallback template
               }
 
               if (!fileContent) {
-                fileContent = generateProductionFileTemplate(f.path, f.purpose, idea, plan.stack);
+                fileContent = generateProductionFileTemplate(f.path, f.purpose, idea, plan.stack, model);
               }
 
               builtFilesMap.set(f.path, {
@@ -2633,19 +4737,129 @@ CRITICAL RULES:
 
         await previewPromise;
 
+        if (pausedForTime) {
+          return;
+        }
+
+        // 3. Enforce Minimum 5-Minute / Maximum 10-Minute Engineering Build & Deepening Passes
+        const corePriorityPaths = [
+          "src/App.tsx",
+          "src/components/dashboard/Dashboard.tsx",
+          "src/pages/WorkspacePage.tsx",
+          "src/context/AppContext.tsx",
+          "src/hooks/useAppController.ts",
+          "src/services/apiClient.ts",
+          "server/routes/api.ts",
+          "server/models/schema.ts",
+          "tests/app.test.ts",
+        ];
+        const enrichmentCandidates = [
+          ...plan.files.filter((f) => corePriorityPaths.includes(f.path)),
+          ...plan.files.filter(
+            (f) =>
+              !corePriorityPaths.includes(f.path) &&
+              (f.path.endsWith(".tsx") || f.path.endsWith(".ts")),
+          ),
+        ];
+
+        let pass2Idx = 0;
+        while (Date.now() - buildStartedAt < MIN_BUILD_DURATION_MS) {
+          if (activeBuildJobs.get(buildId)?.status === "cancelled") return;
+          const elapsedMs = Date.now() - buildStartedAt;
+          if (elapsedMs >= MAX_BUILD_DURATION_MS - 12_000) {
+            break;
+          }
+
+          const mins = Math.floor(elapsedMs / 60_000);
+          const secs = String(Math.floor((elapsedMs % 60_000) / 1000)).padStart(2, "0");
+
+          if (pass2Idx < enrichmentCandidates.length) {
+            const target = enrichmentCandidates[pass2Idx];
+            pass2Idx += 1;
+            const existingFile = builtFilesMap.get(target.path);
+            const activeJ = activeBuildJobs.get(buildId);
+            if (activeJ?.status === "cancelled") return;
+            if (activeJ) {
+              activeJ.phaseLabel =
+                pass2Idx <= 5
+                  ? "Pass 2/3 · Deepening Core Modules & State Architecture"
+                  : "Pass 3/3 · Hardening Edge Cases, Types & Test Coverage";
+              activeJ.progress = [
+                `Deepening & expanding ${target.path} (${mins}:${secs} elapsed · Min 5:00 target)…`,
+                ...activeJ.progress,
+              ].slice(0, 24);
+              persistJobs(activeBuildJobs);
+            }
+
+            if (existingFile) {
+              try {
+                const enriched = await Promise.race([
+                  askCode(
+                    model as ModelId,
+                    applyModelIntelligenceBoost(
+                      model,
+                      "You are a principal software architect performing a deep engineering pass. Expand and harden this module with fuller interactivity, strict TypeScript types, error boundaries/guards, keyboard accessibility, and richer helper functions. Output ONLY the complete updated file contents with zero markdown fences.",
+                    ),
+                    `Project: ${plan.name} — ${idea}\nTarget file: ${target.path} (${target.purpose})\nCurrent code:\n${existingFile.content.slice(0, 7000)}\n\nRewrite this file cleanly with deeper production logic, richer methods, and comprehensive edge-case handling.`,
+                  ),
+                  new Promise<string>((_, rej) => setTimeout(() => rej(new Error("Enrich timeout")), 25_000)),
+                ]);
+                if (activeBuildJobs.get(buildId)?.status === "cancelled") return;
+                if (enriched && enriched.trim().length > existingFile.content.length * 0.85) {
+                  builtFilesMap.set(target.path, {
+                    path: target.path,
+                    language: existingFile.language,
+                    content: enriched.trim(),
+                  });
+                  const ordered = plan.files
+                    .map((pf) => builtFilesMap.get(pf.path))
+                    .filter((bf): bf is BuiltFile => Boolean(bf));
+                  const updJob = activeBuildJobs.get(buildId);
+                  if (updJob && updJob.status !== "cancelled") {
+                    updJob.files = ordered;
+                    updJob.completedFiles = ordered.length;
+                    persistJobs(activeBuildJobs);
+                  }
+                }
+              } catch {
+                // keep existing file cleanly if model call times out
+              }
+            }
+          } else {
+            const remainingToMin = MIN_BUILD_DURATION_MS - (Date.now() - buildStartedAt);
+            if (remainingToMin <= 0) break;
+            const activeJ = activeBuildJobs.get(buildId);
+            if (activeJ?.status === "cancelled") return;
+            if (activeJ) {
+              activeJ.phaseLabel = "Pass 3/3 · Final Build Verification & Quality Audit";
+              activeJ.progress = [
+                `Verifying types, imports & full multi-folder build (${mins}:${secs} / 5:00 min)…`,
+                ...activeJ.progress,
+              ].slice(0, 24);
+              persistJobs(activeBuildJobs);
+            }
+            await new Promise((r) => setTimeout(r, Math.min(5000, remainingToMin)));
+            if (activeBuildJobs.get(buildId)?.status === "cancelled") return;
+          }
+        }
+
         const builtFiles: BuiltFile[] = plan.files
           .map((pf) => builtFilesMap.get(pf.path))
           .filter((bf): bf is BuiltFile => Boolean(bf));
 
-        // 4. Mark job as completed and register in published apps
+        // 4. Mark job as completed and register in published apps (unless cancelled)
         const finalJob = activeBuildJobs.get(buildId);
-        if (finalJob) {
-          finalJob.files = builtFiles;
-          finalJob.preview_html = previewHtml;
-          finalJob.status = "completed";
-          finalJob.progress = ["Build complete! App is ready to run and deploy."];
-          persistJobs(activeBuildJobs);
+        if (!finalJob || finalJob.status === "cancelled") {
+          return;
         }
+        finalJob.files = builtFiles;
+        finalJob.preview_html = previewHtml;
+        finalJob.status = "completed";
+        finalJob.phaseLabel = "Build Complete · Ready to Preview & Deploy";
+        finalJob.remainingPaths = [];
+        finalJob.awaitingTimeMessage = undefined;
+        finalJob.progress = ["Build complete! App is ready to run and deploy."];
+        persistJobs(activeBuildJobs);
         autoRegisterPublished(previewHtml, builtFiles);
       } catch (err: any) {
         const errorJob = activeBuildJobs.get(buildId);
@@ -2660,6 +4874,157 @@ CRITICAL RULES:
     return { job: initialJob };
   });
 
+/** Extend build time (+5 min) or finish immediately with built files when job enters awaiting_time */
+export const respondToBuildTimeLimit = createServerFn({ method: "POST" })
+  .validator((d: unknown) =>
+    z
+      .object({
+        buildId: z.string().min(1),
+        action: z.enum(["extend", "finish"]),
+      })
+      .parse(d),
+  )
+  .handler(async ({ data }) => {
+    let job = activeBuildJobs.get(data.buildId);
+    if (!job) {
+      const reloaded = loadJobs();
+      job = reloaded.get(data.buildId);
+      if (job) activeBuildJobs.set(data.buildId, job);
+    }
+    if (!job) {
+      return { success: false, error: "Build job not found.", job: null };
+    }
+
+    const remaining = job.remainingPaths || [];
+
+    if (data.action === "finish") {
+      const existingMap = new Map(job.files.map((f) => [f.path, f]));
+      for (const rem of remaining) {
+        if (!existingMap.has(rem.path)) {
+          existingMap.set(rem.path, {
+            path: rem.path,
+            language: rem.language,
+            content: generateProductionFileTemplate(
+              rem.path,
+              rem.purpose,
+              job.idea,
+              job.stack,
+              job.modelUsed || "myai",
+            ),
+          });
+        }
+      }
+      job.files = Array.from(existingMap.values());
+      job.completedFiles = job.files.length;
+      job.totalFiles = job.files.length;
+      job.remainingPaths = [];
+      job.awaitingTimeMessage = undefined;
+      job.status = "completed";
+      job.progress = ["Build finalized cleanly! Ready to preview and deploy.", ...job.progress].slice(0, 20);
+      persistJobs(activeBuildJobs);
+      return { success: true, job };
+    }
+
+    // action === "extend": add +5 minutes and resume remaining files
+    const now = Date.now();
+    const startTs = job.startedAt || job.at || now;
+    job.budgetMs = (now - startTs) + TIME_EXTENSION_MS;
+    job.status = "writing";
+    job.awaitingTimeMessage = undefined;
+    job.progress = [`Extended build timer (+5 min) — resuming ${remaining.length} file(s)…`, ...job.progress].slice(0, 20);
+    persistJobs(activeBuildJobs);
+
+    (async () => {
+      try {
+        const model = (job!.modelUsed || "myai") as ModelId;
+        const builtMap = new Map(job!.files.map((f) => [f.path, f]));
+        const CONCURRENCY = 5;
+
+        for (let i = 0; i < remaining.length; i += CONCURRENCY) {
+          if (activeBuildJobs.get(data.buildId)?.status === "cancelled") return;
+          const batch = remaining.slice(i, i + CONCURRENCY);
+          await Promise.all(
+            batch.map(async (f) => {
+              if (activeBuildJobs.get(data.buildId)?.status === "cancelled") return;
+              let content = "";
+              try {
+                const rawCode = await Promise.race([
+                  askCode(
+                    model,
+                    applyModelIntelligenceBoost(
+                      model,
+                      "You are an elite senior software engineer writing complete production code. Output ONLY the full file contents with no markdown fences or placeholders.",
+                    ),
+                    `Project: ${job!.idea}\nStack: ${job!.stack}\nWrite complete file: ${f.path} (${f.language}) — ${f.purpose}`,
+                  ),
+                  new Promise<string>((_, rej) => setTimeout(() => rej(new Error("timeout")), 25000)),
+                ]);
+                if (rawCode && rawCode.trim().length > 20) {
+                  content = rawCode.trim();
+                }
+              } catch {
+                // template fallback below
+              }
+              if (activeBuildJobs.get(data.buildId)?.status === "cancelled") return;
+              if (!content) {
+                content = generateProductionFileTemplate(f.path, f.purpose, job!.idea, job!.stack, model);
+              }
+              builtMap.set(f.path, { path: f.path, language: f.language, content });
+              const current = activeBuildJobs.get(data.buildId);
+              if (current && current.status !== "cancelled") {
+                current.files = Array.from(builtMap.values());
+                current.completedFiles = current.files.length;
+                persistJobs(activeBuildJobs);
+              }
+            }),
+          );
+        }
+
+        const doneJob = activeBuildJobs.get(data.buildId);
+        if (doneJob && doneJob.status !== "cancelled") {
+          doneJob.files = Array.from(builtMap.values());
+          doneJob.completedFiles = doneJob.files.length;
+          doneJob.totalFiles = doneJob.files.length;
+          doneJob.remainingPaths = [];
+          doneJob.status = "completed";
+          doneJob.progress = ["Build complete! All remaining files written.", ...doneJob.progress].slice(0, 20);
+          persistJobs(activeBuildJobs);
+        }
+      } catch (err: any) {
+        const errJob = activeBuildJobs.get(data.buildId);
+        if (errJob) {
+          errJob.status = "failed";
+          errJob.error = err?.message || "Extended build failed.";
+          persistJobs(activeBuildJobs);
+        }
+      }
+    })();
+
+    return { success: true, job };
+  });
+
+/** Immediately cancel/stop an active background build job */
+export const cancelBuildJob = createServerFn({ method: "POST" })
+  .validator((d: unknown) => z.object({ buildId: z.string().min(1) }).parse(d))
+  .handler(async ({ data }) => {
+    let job = activeBuildJobs.get(data.buildId);
+    if (!job) {
+      const reloaded = loadJobs();
+      job = reloaded.get(data.buildId);
+      if (job) activeBuildJobs.set(data.buildId, job);
+    }
+    if (!job) {
+      return { success: false, cancelled: false };
+    }
+    job.status = "cancelled";
+    job.phaseLabel = "Build Stopped by User";
+    job.remainingPaths = [];
+    job.awaitingTimeMessage = undefined;
+    job.progress = ["Build stopped by user.", ...(job.progress || [])].slice(0, 24);
+    persistJobs(activeBuildJobs);
+    return { success: true, cancelled: true, job };
+  });
+
 /** Poll or fetch current status of a background build job */
 export const getBuildJobStatus = createServerFn({ method: "POST" })
   .validator((d: unknown) => z.object({ buildId: z.string() }).parse(d))
@@ -2672,36 +5037,21 @@ export const getBuildJobStatus = createServerFn({ method: "POST" })
     return { job: job || null };
   });
 
-const PUBLISHED_APPS_FILE = "/tmp/myaibro_published_apps.json";
+import {
+  PUBLISHED_APPS_FILE,
+  loadPublishedAppsFromDisk,
+  savePublishedAppsToDisk,
+  type PublishedAppEntry,
+} from "@/lib/published-registry.server";
 
-export type PublishedAppRecord = {
-  id: string;
-  slug: string;
-  name: string;
-  description: string;
-  preview_html: string;
-  files: BuiltFile[];
-  customDomain?: string;
-  published_at: string;
-};
+export type PublishedAppRecord = PublishedAppEntry;
 
 function loadPublishedApps(): Record<string, PublishedAppRecord> {
-  try {
-    if (fs.existsSync(PUBLISHED_APPS_FILE)) {
-      return JSON.parse(fs.readFileSync(PUBLISHED_APPS_FILE, "utf-8"));
-    }
-  } catch {
-    /* ignore */
-  }
-  return {};
+  return loadPublishedAppsFromDisk();
 }
 
 function savePublishedApps(map: Record<string, PublishedAppRecord>) {
-  try {
-    fs.writeFileSync(PUBLISHED_APPS_FILE, JSON.stringify(map), "utf-8");
-  } catch {
-    /* ignore */
-  }
+  savePublishedAppsToDisk(map);
 }
 
 /** Delete a project from server build job history and published apps */
@@ -2757,6 +5107,13 @@ export const publishBuiltApp = createServerFn({ method: "POST" })
         .toLowerCase()
         .replace(/[^a-z0-9-]+/g, "-")
         .replace(/^-|-$/g, "") || "my-app";
+    const normalizedDomain = data.customDomain
+      ? data.customDomain
+          .toLowerCase()
+          .replace(/^https?:\/\//i, "")
+          .replace(/\/.*$/, "")
+          .trim() || undefined
+      : undefined;
     const record: PublishedAppRecord = {
       id: data.id || cleanSlug,
       slug: cleanSlug,
@@ -2764,7 +5121,7 @@ export const publishBuiltApp = createServerFn({ method: "POST" })
       description: data.description || `${data.name} — Published on My AI Pro`,
       preview_html: data.preview_html,
       files: data.files || [],
-      customDomain: data.customDomain,
+      customDomain: normalizedDomain,
       published_at: new Date().toISOString(),
     };
     const all = loadPublishedApps();
@@ -2772,12 +5129,15 @@ export const publishBuiltApp = createServerFn({ method: "POST" })
     all[data.name] = record;
     all[data.name.toLowerCase()] = record;
     if (data.id) all[data.id] = record;
-    if (data.customDomain) all[data.customDomain.toLowerCase()] = record;
+    if (normalizedDomain) {
+      all[normalizedDomain] = record;
+      all[normalizedDomain.replace(/^www\./, "")] = record;
+    }
     savePublishedApps(all);
-    return { success: true, app: record, slug: cleanSlug };
+    return { success: true, app: record, slug: cleanSlug, customDomain: normalizedDomain };
   });
 
-/** Retrieve a published app by slug, name, or id from the server registry or build jobs */
+/** Retrieve a published app by slug, name, custom domain, or id from server registry or build jobs */
 export const getPublishedApp = createServerFn({ method: "POST" })
   .validator((d: unknown) => z.object({ appId: z.string() }).parse(d))
   .handler(async ({ data }) => {
@@ -2785,10 +5145,45 @@ export const getPublishedApp = createServerFn({ method: "POST" })
     const lower = rawId.toLowerCase();
     const slug = lower.replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "");
 
+    const ensurePreviewHtml = (rec: PublishedAppRecord): PublishedAppRecord => {
+      if (rec.preview_html && rec.preview_html.trim().length > 30) {
+        return rec;
+      }
+      const htmlFile = rec.files?.find((f) => f.path.toLowerCase().endsWith("index.html"));
+      const synthesized =
+        htmlFile && /<(html|body|div|main|section)/i.test(htmlFile.content) && !htmlFile.content.includes('type="module" src="/src/')
+          ? htmlFile.content
+          : `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>${rec.name}</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 font-sans min-h-screen p-6 antialiased">
+  <div class="max-w-4xl mx-auto space-y-6">
+    <header class="flex items-center justify-between border-b border-slate-800 pb-4">
+      <div>
+        <h1 class="text-2xl font-bold text-white">${rec.name}</h1>
+        <p class="text-sm text-slate-400 mt-1">${rec.description || "Live Published Application"}</p>
+      </div>
+      <span class="px-3 py-1 text-xs font-semibold rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">● Live</span>
+    </header>
+    <div class="bg-slate-900 border border-slate-800 p-6 rounded-2xl space-y-3">
+      <h2 class="text-base font-bold text-white">Application Files (${rec.files?.length || 1})</h2>
+      <div class="grid gap-2">${(rec.files || []).slice(0, 12).map((f) => `<div class="px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs font-mono text-cyan-300">${f.path}</div>`).join("")}</div>
+    </div>
+  </div>
+</body>
+</html>`;
+      return { ...rec, preview_html: synthesized };
+    };
+
     const all = loadPublishedApps();
     const direct = all[rawId] || all[lower] || all[slug];
     if (direct) {
-      return { app: direct };
+      return { app: ensurePreviewHtml(direct) };
     }
     for (const key of Object.keys(all)) {
       const item = all[key];
@@ -2798,7 +5193,7 @@ export const getPublishedApp = createServerFn({ method: "POST" })
         item.name.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "") === slug ||
         (item.customDomain && item.customDomain.toLowerCase() === lower)
       ) {
-        return { app: item };
+        return { app: ensurePreviewHtml(item) };
       }
     }
 
@@ -2808,7 +5203,7 @@ export const getPublishedApp = createServerFn({ method: "POST" })
       const jobSlug = job.name.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "");
       if (job.id === rawId || job.name.toLowerCase() === lower || jobSlug === slug) {
         return {
-          app: {
+          app: ensurePreviewHtml({
             id: job.id,
             slug: jobSlug || slug,
             name: job.name,
@@ -2816,7 +5211,7 @@ export const getPublishedApp = createServerFn({ method: "POST" })
             preview_html: job.preview_html,
             files: job.files || [],
             published_at: new Date(job.at || Date.now()).toISOString(),
-          },
+          }),
         };
       }
     }

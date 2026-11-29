@@ -1,15 +1,14 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, useMemo, useCallback } from "react";
 import {
   getPresentation,
   updatePresentation,
-  generateSlideImage,
-  editSlideImage,
-  enhanceSlidePrompt,
   illustrateDeck,
   chatWithSlideCopilot,
+  publishPresentationUrl,
+  editPresentationDeck,
   type Slide,
 } from "@/lib/presentations.functions";
 import {
@@ -21,11 +20,17 @@ import {
   Share2,
   Play,
   Volume2,
+  Square as StopIcon,
   LayoutGrid,
-  Type as TypeIcon,
-  Image as ImageIcon,
+  LayoutTemplate,
   Shapes,
+  Type as TypeIcon,
   Palette,
+  Upload,
+  PenTool,
+  Folder,
+  Music,
+  Mic,
   Plus,
   Trash2,
   X,
@@ -34,34 +39,14 @@ import {
   Copy,
   Sparkles,
   Wand2,
-  Sliders,
-  Upload,
-  Eye,
   AlignLeft,
   AlignCenter,
   AlignRight,
-  Circle,
-  Square,
-  Triangle,
-  Hexagon,
-  Star,
-  Heart,
-  ArrowRight,
-  Shield,
-  Zap,
-  Bookmark,
-  Smile,
-  Sun,
-  Moon,
-  Cloud,
   CheckCircle,
-  Clock,
-  Radio,
   Globe,
   Undo2,
   Redo2,
   Columns,
-  ListOrdered,
   Quote,
   TrendingUp,
   Send,
@@ -69,8 +54,13 @@ import {
   Pencil,
   Columns2,
   Calendar,
-  Layers,
   Sparkle,
+  ExternalLink,
+  MoreHorizontal,
+  Presentation,
+  Image as ImageIcon,
+  Layers,
+  StickyNote,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -97,187 +87,240 @@ export const Route = createFileRoute("/_authenticated/presentations/$id")({
   component: DeckPage,
 });
 
-/** Presenton-Inspired Color & Style Themes */
-const THEMES = [
+interface ThemeSpec {
+  id: string;
+  name: string;
+  bg: string;
+  fg: string;
+  mutedFg: string;
+  accent: string;
+  cardBg: string;
+  surfaceBg: string;
+  border: string;
+  isLight: boolean;
+  pptBg: string;
+  pptFg: string;
+  pptAccent: string;
+}
+
+const THEMES: ThemeSpec[] = [
   {
     id: "midnight",
-    name: "Midnight Sapphire",
-    bg: "linear-gradient(135deg, #070e20 0%, #0c1938 50%, #15224e 100%)",
+    name: "Midnight Sapphire (Myaipro)",
+    bg: "linear-gradient(135deg, #070e20 0%, #0c1938 52%, #15224e 100%)",
     fg: "#ffffff",
+    mutedFg: "rgba(191, 219, 254, 0.86)",
+    accent: "#38bdf8",
+    cardBg: "rgba(12, 25, 56, 0.88)",
+    surfaceBg: "rgba(56, 189, 248, 0.12)",
+    border: "rgba(96, 165, 250, 0.28)",
+    isLight: false,
+    pptBg: "070E20",
+    pptFg: "FFFFFF",
+    pptAccent: "38BDF8",
+  },
+  {
+    id: "cobalt",
+    name: "Cobalt Horizon",
+    bg: "linear-gradient(135deg, #081226 0%, #102a5c 50%, #1d4ed8 100%)",
+    fg: "#ffffff",
+    mutedFg: "rgba(219, 234, 254, 0.88)",
     accent: "#60a5fa",
-    cardBg: "rgba(12, 25, 56, 0.85)",
-    border: "rgba(96, 165, 250, 0.25)",
+    cardBg: "rgba(8, 18, 38, 0.78)",
+    surfaceBg: "rgba(255, 255, 255, 0.1)",
+    border: "rgba(147, 197, 253, 0.3)",
+    isLight: false,
+    pptBg: "081226",
+    pptFg: "FFFFFF",
+    pptAccent: "60A5FA",
+  },
+  {
+    id: "slate",
+    name: "Obsidian Slate",
+    bg: "linear-gradient(135deg, #0f172a 0%, #1e293b 50%, #334155 100%)",
+    fg: "#ffffff",
+    mutedFg: "rgba(226, 232, 240, 0.85)",
+    accent: "#38bdf8",
+    cardBg: "rgba(30, 41, 59, 0.88)",
+    surfaceBg: "rgba(255, 255, 255, 0.08)",
+    border: "rgba(203, 213, 225, 0.24)",
+    isLight: false,
+    pptBg: "0F172A",
+    pptFg: "FFFFFF",
+    pptAccent: "38BDF8",
   },
   {
     id: "teal",
     name: "Deep Teal",
     bg: "linear-gradient(135deg, #053b3b 0%, #0a4f4d 50%, #0d5c5a 100%)",
     fg: "#ffffff",
+    mutedFg: "rgba(204, 251, 241, 0.85)",
     accent: "#5eead4",
     cardBg: "rgba(10, 79, 77, 0.85)",
+    surfaceBg: "rgba(255, 255, 255, 0.08)",
     border: "rgba(94, 234, 212, 0.25)",
-  },
-  {
-    id: "royal",
-    name: "Royal Purple",
-    bg: "linear-gradient(135deg, #2e1065 0%, #3b0764 50%, #581c87 100%)",
-    fg: "#ffffff",
-    accent: "#d8b4fe",
-    cardBg: "rgba(59, 7, 100, 0.85)",
-    border: "rgba(216, 180, 254, 0.25)",
-  },
-  {
-    id: "sunset",
-    name: "Sunset Ember",
-    bg: "linear-gradient(135deg, #451a03 0%, #78350f 50%, #b45309 100%)",
-    fg: "#ffffff",
-    accent: "#fde68a",
-    cardBg: "rgba(120, 53, 15, 0.85)",
-    border: "rgba(253, 230, 138, 0.25)",
+    isLight: false,
+    pptBg: "053B3B",
+    pptFg: "FFFFFF",
+    pptAccent: "5EEAD4",
   },
   {
     id: "forest",
     name: "Emerald Forest",
     bg: "linear-gradient(135deg, #062c1d 0%, #0e442d 50%, #166534 100%)",
     fg: "#ffffff",
+    mutedFg: "rgba(220, 252, 231, 0.86)",
     accent: "#86efac",
     cardBg: "rgba(14, 68, 45, 0.85)",
+    surfaceBg: "rgba(255, 255, 255, 0.08)",
     border: "rgba(134, 239, 172, 0.25)",
-  },
-  {
-    id: "crimson",
-    name: "Crimson Velvet",
-    bg: "linear-gradient(135deg, #4c0519 0%, #881337 50%, #9f1239 100%)",
-    fg: "#ffffff",
-    accent: "#fda4af",
-    cardBg: "rgba(136, 19, 55, 0.85)",
-    border: "rgba(253, 164, 175, 0.25)",
+    isLight: false,
+    pptBg: "062C1D",
+    pptFg: "FFFFFF",
+    pptAccent: "86EFAC",
   },
   {
     id: "cyber",
     name: "Cyber Neon",
     bg: "linear-gradient(135deg, #09090b 0%, #18181b 50%, #27272a 100%)",
-    fg: "#22c55e",
+    fg: "#ecfdf5",
+    mutedFg: "rgba(167, 243, 208, 0.8)",
     accent: "#4ade80",
     cardBg: "rgba(24, 24, 27, 0.9)",
+    surfaceBg: "rgba(74, 222, 128, 0.1)",
     border: "rgba(74, 222, 128, 0.3)",
+    isLight: false,
+    pptBg: "09090B",
+    pptFg: "ECFDF5",
+    pptAccent: "4ADE80",
   },
   {
-    id: "slate",
-    name: "Slate Minimal",
-    bg: "linear-gradient(135deg, #1e293b 0%, #334155 50%, #475569 100%)",
-    fg: "#ffffff",
-    accent: "#cbd5e1",
-    cardBg: "rgba(51, 65, 85, 0.85)",
-    border: "rgba(203, 213, 225, 0.25)",
+    id: "ivory",
+    name: "Editorial Ivory",
+    bg: "linear-gradient(135deg, #faf8f5 0%, #f5f2eb 50%, #ede8dc 100%)",
+    fg: "#18181b",
+    mutedFg: "#52525b",
+    accent: "#0f766e",
+    cardBg: "rgba(255, 255, 255, 0.88)",
+    surfaceBg: "rgba(24, 24, 27, 0.06)",
+    border: "rgba(24, 24, 27, 0.14)",
+    isLight: true,
+    pptBg: "FAF8F5",
+    pptFg: "18181B",
+    pptAccent: "0F766E",
   },
   {
     id: "paper",
     name: "Clean Paper",
     bg: "linear-gradient(135deg, #ffffff 0%, #f8fafc 50%, #f1f5f9 100%)",
     fg: "#0f172a",
+    mutedFg: "#475569",
     accent: "#0284c7",
-    cardBg: "rgba(248, 250, 252, 0.95)",
-    border: "rgba(2, 132, 199, 0.25)",
+    cardBg: "rgba(255, 255, 255, 0.94)",
+    surfaceBg: "rgba(15, 23, 42, 0.05)",
+    border: "rgba(15, 23, 42, 0.14)",
+    isLight: true,
+    pptBg: "FFFFFF",
+    pptFg: "0F172A",
+    pptAccent: "0284C7",
   },
-] as const;
+];
 
-/** Presenton Slide Layout Templates for New Slides */
-const PRESENTON_SLIDE_TEMPLATES = [
+const SLIDE_LAYOUT_TEMPLATES = [
   {
-    id: "hero",
+    id: "hero" as const,
     name: "Cover & Title",
-    desc: "Bold centered headline with subtitle and badge",
+    desc: "Bold centered headline with subtitle and visual backdrop",
     icon: Sparkle,
     initial: {
       title: "Executive Strategic Overview",
       subtitle: "Accelerating Growth & Next-Gen Innovation",
-      bullets: ["Q1 Blueprint & Strategic Vision", "Key Deliverables & Action Items"],
+      bullets: ["Core Vision & Opportunity", "Key Deliverables & Action Items"],
       slide_layout: "hero" as const,
     },
   },
   {
-    id: "split",
+    id: "split" as const,
     name: "Two-Column Split",
-    desc: "Structured bullet points on left, featured media on right",
+    desc: "Structured bullets on left, visual showcase on right",
     icon: Columns2,
     initial: {
       title: "Core Architecture & Capabilities",
       bullets: [
         "**Scalable Foundation**: Modular, high-throughput backend services",
         "**Intuitive Interface**: Seamless user experience and accessibility",
-        "**Real-time Synchronization**: Persistent state across all client nodes",
+        "**Real-Time Sync**: Persistent state across devices",
       ],
       slide_layout: "split" as const,
     },
   },
   {
-    id: "cards",
+    id: "cards" as const,
     name: "Three-Card Grid",
-    desc: "3 distinctive glass cards highlight core value pillars",
+    desc: "Three clean glass cards highlighting value pillars",
     icon: LayoutGrid,
     initial: {
       title: "Three Pillars of Innovation",
       bullets: [
-        "**Speed to Market**: 10x faster execution cycles with automated delivery",
-        "**Enterprise Security**: Military-grade encryption and access controls",
-        "**Actionable Insights**: AI-powered telemetry and predictive analytics",
+        "**Speed to Market**: Faster execution cycles with automated delivery",
+        "**Enterprise Security**: Clean isolation and access controls",
+        "**Actionable Insights**: Predictive metrics & reporting",
       ],
       slide_layout: "cards" as const,
     },
   },
   {
-    id: "timeline",
+    id: "timeline" as const,
     name: "Timeline & Roadmap",
-    desc: "Chronological milestone sequence with date badges",
+    desc: "Chronological milestone sequence with phase badges",
     icon: Calendar,
     initial: {
       title: "Strategic Rollout Roadmap",
       bullets: [
-        "**Phase 1: Architecture**: Foundation design and core API deployment",
-        "**Phase 2: Beta Launch**: Closed pilot with early adopters",
-        "**Phase 3: Global Scale**: Full production rollout with enterprise SLA",
+        "**Phase 1**: Foundation & scoping",
+        "**Phase 2**: Core delivery & validation",
+        "**Phase 3**: Global scale & measurement",
       ],
       timeline_steps: [
-        { date: "Q1 2026", label: "Architecture", text: "Foundation setup & protocol verification" },
-        { date: "Q2 2026", label: "Beta Pilot", text: "Targeted customer rollout & testing" },
-        { date: "Q3 2026", label: "Enterprise Scale", text: "Full commercial availability & SLA" },
+        { date: "Q1 2026", label: "Architecture", text: "Foundation setup & verification" },
+        { date: "Q2 2026", label: "Beta Pilot", text: "Targeted customer rollout & feedback" },
+        { date: "Q3 2026", label: "Enterprise Scale", text: "Full production availability" },
       ],
       slide_layout: "timeline" as const,
     },
   },
   {
-    id: "stats",
+    id: "stats" as const,
     name: "Metrics & Big Number",
-    desc: "Massive stat callout for KPI impact and growth benchmarks",
+    desc: "Bold KPI callout for impact and growth benchmarks",
     icon: TrendingUp,
     initial: {
       title: "Measurable Business Impact",
       stat_number: "94.8%",
       stat_label: "Efficiency & Speed Increase",
       bullets: [
-        "**Reduced Operational Overhead**: Streamlined automated pipelines",
-        "**Customer Retention**: Record-high Net Promoter Scores across cohorts",
+        "**Reduced Overhead**: Automated end-to-end pipelines",
+        "**Stronger Retention**: Record engagement across cohorts",
       ],
       slide_layout: "stats" as const,
     },
   },
   {
-    id: "comparison",
+    id: "comparison" as const,
     name: "Comparison Matrix",
-    desc: "Side-by-side comparative table (Current vs Future)",
+    desc: "Side-by-side comparison columns",
     icon: Columns,
     initial: {
       title: "Market Approach Comparison",
-      bullets: ["Comparing legacy workflow with next-generation automated suite"],
+      bullets: ["Comparing legacy workflows with modern unified architecture"],
       comparison_columns: [
         {
-          title: "Legacy Alternative",
-          points: ["Manual file uploads & static edits", "Fragmented disconnected tooling", "Delayed turnarounds"],
+          title: "Legacy Workflow",
+          points: ["Manual static edits", "Fragmented tooling", "Delayed turnarounds"],
         },
         {
-          title: "My AI Studio Platform",
-          points: ["Automated real-time AI generation", "Interactive 16:9 visual canvas", "Instant native PPTX/PDF export"],
+          title: "Modern Solution",
+          points: ["Real-time automated workflow", "Interactive 16:9 canvas", "Instant PPTX/PDF export"],
           accent: "#38bdf8",
         },
       ],
@@ -285,116 +328,163 @@ const PRESENTON_SLIDE_TEMPLATES = [
     },
   },
   {
-    id: "quote",
-    name: "Quote & Testimonial",
-    desc: "Prominent quote statement with author credential",
+    id: "quote" as const,
+    name: "Quote & Proof",
+    desc: "Featured quote callout with attribution",
     icon: Quote,
     initial: {
-      title: "Leadership Voice",
+      title: "Leadership Perspective",
       bullets: [
-        "“The convergence of automated design systems with real-time intelligence changes how modern organizations communicate ideas.”",
+        "“Clarity of storytelling paired with disciplined execution is the fastest multiplier for any team.”",
       ],
-      quote_author: "Executive Advisory Council",
-      quote_role: "Global Innovation Summit",
+      quote_author: "Executive Strategy Council",
+      quote_role: "Annual Summit",
       slide_layout: "quote" as const,
     },
   },
   {
-    id: "standard",
+    id: "standard" as const,
     name: "Standard Classic",
-    desc: "Universal presentation slide with title, bullets, and media",
+    desc: "Universal slide with headline, bullets, and media",
     icon: FileText,
     initial: {
-      title: "Key Takeaways & Strategic Next Steps",
+      title: "Key Takeaways & Next Steps",
       bullets: [
-        "Align cross-functional leads around Q1 milestone deliverables",
-        "Establish unified KPI tracking across core service modules",
-        "Finalize integration roadmap with technical partners",
+        "Align stakeholders around top Q1 priorities",
+        "Track core KPIs across execution phases",
+        "Confirm immediate action owners",
       ],
       slide_layout: "standard" as const,
     },
   },
 ];
 
-const SHAPE_CATEGORIES = [
+const WORLD_CLASS_DECK_FRAMEWORKS = [
   {
-    name: "Geometric",
-    shapes: [
-      { name: "Circle", icon: Circle },
-      { name: "Square", icon: Square },
-      { name: "Triangle", icon: Triangle },
-      { name: "Hexagon", icon: Hexagon },
-      { name: "Star", icon: Star },
-      { name: "Heart", icon: Heart },
-    ],
+    id: "sequoia",
+    name: "Sequoia 10-Slide Pitch",
+    desc: "Investor arc: Purpose -> Problem -> Solution -> Traction -> Roadmap",
+    instruction:
+      "Restructure this entire presentation using the Sequoia Capital & YC Investor Pitch framework: crisp action titles, strong quantified proof, clear comparison vs legacy alternatives, and concrete milestones.",
   },
   {
-    name: "Badges & UI",
-    shapes: [
-      { name: "Arrow", icon: ArrowRight },
-      { name: "Shield", icon: Shield },
-      { name: "Zap", icon: Zap },
-      { name: "Bookmark", icon: Bookmark },
-      { name: "Check", icon: CheckCircle },
-      { name: "Clock", icon: Clock },
-    ],
+    id: "apple",
+    name: "Apple Keynote Rule-of-Three",
+    desc: "Ultra-punchy headlines, high contrast, minimal bullet density",
+    instruction:
+      "Restructure this entire presentation in Apple Keynote style: ultra-short punchy headlines (3-6 words), Rule-of-Three card pillars, crisp dramatic stats, and natural conversational presenter notes.",
   },
   {
-    name: "Status & Nature",
-    shapes: [
-      { name: "Sun", icon: Sun },
-      { name: "Moon", icon: Moon },
-      { name: "Cloud", icon: Cloud },
-      { name: "Radio", icon: Radio },
-      { name: "Globe", icon: Globe },
-      { name: "Smile", icon: Smile },
-    ],
+    id: "mckinsey",
+    name: "McKinsey Pyramid Strategy",
+    desc: "Every slide title states the executive takeaway & proof",
+    instruction:
+      "Restructure this entire presentation using the McKinsey Pyramid Principle: rewrite every slide title into a complete insight-driven Action Title, quantify impact on stats slides, and tighten bullets for boardroom clarity.",
+  },
+  {
+    id: "qbr",
+    name: "SaaS QBR & Metrics Story",
+    desc: "ROI wins, adoption benchmarks, and next-quarter priorities",
+    instruction:
+      "Restructure this presentation into a SaaS Quarterly Business Review (QBR) covering executive wins, ROI KPIs, comparison progress, and a 3-phase next-quarter roadmap.",
   },
 ];
 
-type ToolType = "slides" | "text" | "image" | "voice" | "shapes" | "theme" | null;
+type DockTab =
+  | "templates"
+  | "elements"
+  | "text"
+  | "brand"
+  | "upload"
+  | "tools"
+  | "projects"
+  | "apps"
+  | "audio"
+  | "voice"
+  | null;
+
+function hexToPptColor(hex: string | undefined, fallback: string): string {
+  const clean = (hex || "").replace(/^#/, "").trim();
+  return /^[0-9a-fA-F]{6}$/.test(clean) ? clean.toUpperCase() : fallback;
+}
+
+function renderFormattedBullet(text: string, accentColor?: string) {
+  if (!text) return null;
+  const parts = text.split(/(\*\*[^*]+\*\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      return (
+        <strong
+          key={idx}
+          className="font-bold"
+          style={accentColor ? { color: accentColor } : undefined}
+        >
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    return <span key={idx}>{part}</span>;
+  });
+}
 
 function DeckPage() {
   const { id } = Route.useParams();
   const search = Route.useSearch();
+  const navigate = useNavigate();
   const qc = useQueryClient();
 
   const getFn = useServerFn(getPresentation);
   const updFn = useServerFn(updatePresentation);
-  const imgFn = useServerFn(generateSlideImage);
-  const editImgFn = useServerFn(editSlideImage);
-  const enhanceImgFn = useServerFn(enhanceSlidePrompt);
   const copilotFn = useServerFn(chatWithSlideCopilot);
+  const illustrateFn = useServerFn(illustrateDeck);
+  const publishDeckFn = useServerFn(publishPresentationUrl);
+  const editDeckFn = useServerFn(editPresentationDeck);
 
-  // Load from local store
-  const allLocalDecks = useMemo(() => loadAllPresentations(), []);
-  const localTarget = allLocalDecks.find((d) => d.id === id);
+  const localTarget = useMemo(
+    () => loadAllPresentations().find((d) => d.id === id),
+    [id],
+  );
 
   const { data: serverData } = useQuery({
     queryKey: ["presentation", id],
     queryFn: () => getFn({ data: { id } }),
-    initialData: localTarget ? { id: localTarget.id, title: localTarget.title, slides: localTarget.slides } : undefined,
+    initialData: localTarget
+      ? {
+          id: localTarget.id,
+          title: localTarget.title,
+          topic: localTarget.topic || localTarget.title,
+          slides: localTarget.slides,
+          video_url: localTarget.video_url ?? null,
+          updated_at: localTarget.updated_at,
+        }
+      : undefined,
   });
 
   const [currentDeck, setCurrentDeck] = useState<PresentationDeckItem | null>(() => {
-    return localTarget || (serverData ? {
+    if (localTarget) return localTarget;
+    if (!serverData) return null;
+    const normalizedSlides = Array.isArray(serverData.slides)
+      ? (serverData.slides as unknown as PresentationDeckItem["slides"])
+      : [];
+    return {
       id: serverData.id,
       title: serverData.title,
-      slides: serverData.slides,
+      slides: normalizedSlides,
       sharedWith: [],
-      updated_at: new Date().toISOString(),
-    } : null);
+      updated_at: serverData.updated_at || new Date().toISOString(),
+    };
   });
 
   const [slides, setSlides] = useState<Slide[]>(() => {
-    return (localTarget?.slides || serverData?.slides || [
-      {
-        title: "Executive Strategic Overview",
-        subtitle: "Accelerating Innovation",
-        bullets: ["Add key strategy point or research finding"],
-        slide_layout: "hero",
-      },
-    ]) as Slide[];
+    return (localTarget?.slides ||
+      serverData?.slides || [
+        {
+          title: "Executive Strategic Overview",
+          subtitle: "Accelerating Innovation",
+          bullets: ["Add key strategy point or research finding"],
+          slide_layout: "hero",
+        },
+      ]) as Slide[];
   });
 
   const [title, setTitle] = useState(() => localTarget?.title || serverData?.title || "Presentation Deck");
@@ -402,74 +492,198 @@ function DeckPage() {
   const [dirty, setDirty] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [present, setPresent] = useState(false);
-  const [theme, setTheme] = useState<(typeof THEMES)[number]>(THEMES[0]);
-  const [zoomLevel, setZoomLevel] = useState<"fit" | "100" | "75">("fit");
+
+  // Theme & Myaipro Brand Kit state (default: Midnight Sapphire)
+  const [theme, setTheme] = useState<ThemeSpec>(() => {
+    const saved = localTarget?.themeId ? THEMES.find((t) => t.id === localTarget.themeId) : undefined;
+    return saved || THEMES[0];
+  });
+  const [customBgColor, setCustomBgColor] = useState<string>(() => localTarget?.customBgColor || "");
+  const [customTextColor, setCustomTextColor] = useState<string>(() => localTarget?.customTextColor || "");
+  const [customAccentColor, setCustomAccentColor] = useState<string>(() => localTarget?.customAccentColor || "");
+
+  const effectiveTheme = useMemo<ThemeSpec>(() => {
+    if (!customBgColor && !customTextColor && !customAccentColor) return theme;
+    return {
+      ...theme,
+      bg: customBgColor || theme.bg,
+      fg: customTextColor || theme.fg,
+      accent: customAccentColor || theme.accent,
+      pptBg: customBgColor ? hexToPptColor(customBgColor, theme.pptBg) : theme.pptBg,
+      pptFg: customTextColor ? hexToPptColor(customTextColor, theme.pptFg) : theme.pptFg,
+      pptAccent: customAccentColor ? hexToPptColor(customAccentColor, theme.pptAccent) : theme.pptAccent,
+    };
+  }, [theme, customBgColor, customTextColor, customAccentColor]);
+
+  // Dock & Menus
+  const [activeDock, setActiveDock] = useState<DockTab>(null);
+  const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
+  const [showNotesBar, setShowNotesBar] = useState(true);
   const [textAlign, setTextAlign] = useState<"left" | "center" | "right">("left");
-  const [isNewSlideOpen, setIsNewSlideOpen] = useState(false);
-  const [isCopilotOpen, setIsCopilotOpen] = useState(false);
-  const [isInspectorOpen, setIsInspectorOpen] = useState(false);
-  const [inspectorTab, setInspectorTab] = useState<"content" | "media">("content");
-  const [sidebarWidth, setSidebarWidth] = useState<number>(264);
-  const [isResizingSidebar, setIsResizingSidebar] = useState(false);
+  const [isDraggingOver, setIsDraggingOver] = useState(false);
+  const [isShareModalOpen, setIsShareModalOpen] = useState(false);
+
+  // Undo / Redo History
+  const [history, setHistory] = useState<Slide[][]>([slides]);
+  const [historyIdx, setHistoryIdx] = useState(0);
+
+  // Copilot + Full-Deck AI Editor state
+  const [copilotModel, setCopilotModel] = useState<"myai" | "terra">("myai");
   const [copilotInput, setCopilotInput] = useState("");
   const [isCopilotThinking, setIsCopilotThinking] = useState(false);
   const [copilotMessages, setCopilotMessages] = useState<Array<{ role: "user" | "assistant"; text: string }>>([
     {
       role: "assistant",
-      text: "I'm your AI Slide Copilot. Ask me to rephrase bullets, build a timeline roadmap, generate visuals, format metrics, or polish slide layouts.",
+      text: "Ask me to rewrite this slide, add a timeline/comparison layout, or edit your whole presentation at once.",
     },
   ]);
+  const [deckEditInstruction, setDeckEditInstruction] = useState("");
+  const [isEditingWholeDeck, setIsEditingWholeDeck] = useState(false);
 
-  // Undo / Redo History Stack
-  const [history, setHistory] = useState<Slide[][]>([slides]);
-  const [historyIdx, setHistoryIdx] = useState(0);
+  // Visual & publishing state
+  const [isIllustratingAll, setIsIllustratingAll] = useState(false);
+  const [publishingUrl, setPublishingUrl] = useState(false);
+  const [publishedDeckUrl, setPublishedDeckUrl] = useState<string | null>(null);
+  const [savedAssets, setSavedAssets] = useState(() => loadAllPresentationAssets());
 
-  // Presenter voice narration
+  // Audio & AI Voice state
   const [speaking, setSpeaking] = useState(false);
-  const [isDraggingOver, setIsDraggingOver] = useState(false);
-  const [isShareModalOpen, setIsShareModalOpen] = useState(false);
-  const [isExportMenuOpen, setIsExportMenuOpen] = useState(false);
-  const [isThemeMenuOpen, setIsThemeMenuOpen] = useState(false);
-
-  // AI Visual Generator / Editor Modal inside Canvas
-  const [isAiImageModalOpen, setIsAiImageModalOpen] = useState(false);
-  const [aiImageMode, setAiImageMode] = useState<"generate" | "edit">("generate");
-  const [aiImagePrompt, setAiImagePrompt] = useState("");
-  const [aiImageStyle, setAiImageStyle] = useState("photorealistic");
-  const [isGeneratingAiImage, setIsGeneratingAiImage] = useState(false);
-  const [isEnhancingPrompt, setIsEnhancingPrompt] = useState(false);
-  const [inlineEditImgPrompt, setInlineEditImgPrompt] = useState("");
+  const [voiceRate, setVoiceRate] = useState<number>(1.0);
+  const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [selectedVoiceUri, setSelectedVoiceUri] = useState<string>("");
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const copilotScrollRef = useRef<HTMLDivElement>(null);
+  const prevDeckIdRef = useRef<string>(id);
+  const appliedForwardedRef = useRef<string | null>(null);
 
   const isViewOnly = Boolean(search.share === "view");
   const slide = slides[currentIdx] || slides[0] || { title: "", bullets: [] };
 
-  // Smooth drag-resize for left slide sidebar
+  // Load saved assets listener
   useEffect(() => {
-    if (!isResizingSidebar) return;
-    const handlePointerMove = (e: PointerEvent) => {
-      const next = Math.min(440, Math.max(210, e.clientX));
-      setSidebarWidth(next);
-    };
-    const handlePointerUp = () => setIsResizingSidebar(false);
-    window.addEventListener("pointermove", handlePointerMove);
-    window.addEventListener("pointerup", handlePointerUp);
-    return () => {
-      window.removeEventListener("pointermove", handlePointerMove);
-      window.removeEventListener("pointerup", handlePointerUp);
-    };
-  }, [isResizingSidebar]);
+    const refresh = () => setSavedAssets(loadAllPresentationAssets());
+    window.addEventListener("myaipro_presentation_assets_updated", refresh);
+    return () => window.removeEventListener("myaipro_presentation_assets_updated", refresh);
+  }, []);
 
-  // Sync state into undo history
-  const pushHistory = useCallback((nextSlides: Slide[]) => {
-    setHistory((prev) => {
-      const sliced = prev.slice(0, historyIdx + 1);
-      return [...sliced, nextSlides];
-    });
-    setHistoryIdx((prev) => prev + 1);
-  }, [historyIdx]);
+  // Load speechSynthesis voices
+  useEffect(() => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    const loadVoices = () => {
+      const list = window.speechSynthesis.getVoices();
+      if (list.length > 0) setAvailableVoices(list);
+    };
+    loadVoices();
+    window.speechSynthesis.onvoiceschanged = loadVoices;
+    return () => {
+      window.speechSynthesis.cancel();
+    };
+  }, []);
+
+  // Reset all deck state when navigating between decks
+  useEffect(() => {
+    if (prevDeckIdRef.current === id) return;
+    prevDeckIdRef.current = id;
+    appliedForwardedRef.current = null;
+
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    setSpeaking(false);
+    setPresent(false);
+    setActiveDock(null);
+    setIsMoreMenuOpen(false);
+    setPublishedDeckUrl(null);
+    setDirty(false);
+    setCurrentIdx(0);
+
+    const freshTarget = loadAllPresentations().find((d) => d.id === id);
+    if (freshTarget) {
+      const targetSlides = (
+        freshTarget.slides?.length
+          ? freshTarget.slides
+          : [
+              {
+                title: "Executive Strategic Overview",
+                subtitle: "Accelerating Innovation",
+                bullets: ["Add key strategy point or research finding"],
+                slide_layout: "hero" as const,
+              },
+            ]
+      ) as Slide[];
+      setCurrentDeck(freshTarget);
+      setSlides(targetSlides);
+      setTitle(freshTarget.title || "Presentation Deck");
+      setTheme(THEMES.find((t) => t.id === freshTarget.themeId) || THEMES[0]);
+      setCustomBgColor(freshTarget.customBgColor || "");
+      setCustomTextColor(freshTarget.customTextColor || "");
+      setCustomAccentColor(freshTarget.customAccentColor || "");
+      setHistory([targetSlides]);
+      setHistoryIdx(0);
+    } else {
+      setCurrentDeck(null);
+      setTheme(THEMES[0]);
+      setCustomBgColor("");
+      setCustomTextColor("");
+      setCustomAccentColor("");
+    }
+  }, [id]);
+
+  // Sync async serverData when deck isn't loaded locally
+  useEffect(() => {
+    if (!serverData || dirty || serverData.id !== id) return;
+    const serverSlides = Array.isArray(serverData.slides) ? (serverData.slides as Slide[]) : [];
+    if (serverSlides.length > 0 && (!localTarget || currentDeck?.id !== serverData.id)) {
+      setSlides(serverSlides);
+      setTitle(serverData.title || "Presentation Deck");
+      setHistory([serverSlides]);
+      setHistoryIdx(0);
+      setCurrentDeck({
+        id: serverData.id,
+        title: serverData.title || "Presentation Deck",
+        topic: serverData.topic || serverData.title,
+        slides: serverSlides,
+        sharedWith: [],
+        updated_at: serverData.updated_at || new Date().toISOString(),
+      });
+    }
+  }, [serverData, dirty, localTarget, currentDeck?.id, id]);
+
+  // Accept forwarded image URLs from Chat/Canvas once per navigation
+  useEffect(() => {
+    const incoming =
+      search.forwardedImage || search.image || search.img || getPendingForwardedImage();
+    const key = incoming ? `${id}:${incoming}` : null;
+    if (incoming && key && appliedForwardedRef.current !== key && slides[currentIdx]) {
+      appliedForwardedRef.current = key;
+      clearPendingForwardedImage();
+      if (slides[currentIdx].image_url !== incoming) {
+        const next = [...slides];
+        next[currentIdx] = {
+          ...next[currentIdx],
+          image_url: incoming,
+          image_scale: 85,
+          image_align: "center",
+          image_fit: "cover",
+        };
+        setSlides(next);
+        setHistory((prev) => [...prev.slice(0, historyIdx + 1), next]);
+        setHistoryIdx((prev) => prev + 1);
+        setDirty(true);
+        toast.success("Inserted forwarded image onto slide!");
+      }
+    }
+  }, [id, search.forwardedImage, search.image, search.img, currentIdx, slides, historyIdx]);
+
+  // History management
+  const pushHistory = useCallback(
+    (nextSlides: Slide[]) => {
+      setHistory((prev) => [...prev.slice(0, historyIdx + 1), nextSlides]);
+      setHistoryIdx((prev) => prev + 1);
+    },
+    [historyIdx],
+  );
 
   const handleUndo = useCallback(() => {
     if (historyIdx > 0) {
@@ -477,7 +691,7 @@ function DeckPage() {
       setHistoryIdx(prevIdx);
       setSlides(history[prevIdx]);
       setDirty(true);
-      toast.info("Undo: Reverted slide change");
+      toast.info("Undid change");
     }
   }, [history, historyIdx]);
 
@@ -487,13 +701,29 @@ function DeckPage() {
       setHistoryIdx(nextIdx);
       setSlides(history[nextIdx]);
       setDirty(true);
-      toast.info("Redo: Restored slide change");
+      toast.info("Redid change");
     }
   }, [history, historyIdx]);
 
-  // Keyboard shortcut listeners (Undo: Ctrl+Z, Redo: Ctrl+Y / Shift+Ctrl+Z, Esc: exit modal)
+  // Keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (present) {
+        if (e.key === "ArrowRight" || e.key === " ") {
+          e.preventDefault();
+          setCurrentIdx((i) => Math.min(slides.length - 1, i + 1));
+          return;
+        }
+        if (e.key === "ArrowLeft") {
+          e.preventDefault();
+          setCurrentIdx((i) => Math.max(0, i - 1));
+          return;
+        }
+        if (e.key === "Escape") {
+          setPresent(false);
+          return;
+        }
+      }
       if ((e.ctrlKey || e.metaKey) && e.key === "z") {
         if (e.shiftKey) {
           e.preventDefault();
@@ -506,25 +736,20 @@ function DeckPage() {
         e.preventDefault();
         handleRedo();
       } else if (e.key === "Escape") {
-        if (present) setPresent(false);
-        setIsNewSlideOpen(false);
-        setIsExportMenuOpen(false);
-        setIsThemeMenuOpen(false);
-        setIsAiImageModalOpen(false);
+        setIsMoreMenuOpen(false);
+        setActiveDock(null);
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [handleUndo, handleRedo, present]);
+  }, [handleUndo, handleRedo, present, slides.length]);
 
-  // Auto-scroll copilot messages
   useEffect(() => {
     if (copilotScrollRef.current) {
       copilotScrollRef.current.scrollTop = copilotScrollRef.current.scrollHeight;
     }
-  }, [copilotMessages, isCopilotOpen]);
+  }, [copilotMessages, activeDock]);
 
-  // Update slide helper
   function updateCurrentSlide(patch: Partial<Slide>) {
     if (isViewOnly) return;
     const next = [...slides];
@@ -534,8 +759,8 @@ function DeckPage() {
     setDirty(true);
   }
 
-  // Slide Management
-  function addSlideWithTemplate(template: (typeof PRESENTON_SLIDE_TEMPLATES)[number]) {
+  function addSlideWithTemplate(template: (typeof SLIDE_LAYOUT_TEMPLATES)[number]) {
+    if (isViewOnly) return;
     const newSlide: Slide = {
       ...template.initial,
       notes: `Speaker notes for ${template.initial.title}`,
@@ -546,14 +771,12 @@ function DeckPage() {
     pushHistory(next);
     setCurrentIdx(currentIdx + 1);
     setDirty(true);
-    setIsNewSlideOpen(false);
-    toast.success(`Added new "${template.name}" slide!`);
+    toast.success(`Inserted "${template.name}" slide`);
   }
 
   function duplicateSlide(idx = currentIdx) {
-    const target = slides[idx];
-    if (!target) return;
-    const clone = JSON.parse(JSON.stringify(target));
+    if (isViewOnly || !slides[idx]) return;
+    const clone = JSON.parse(JSON.stringify(slides[idx])) as Slide;
     clone.title = `${clone.title || "Slide"} (Copy)`;
     const next = [...slides];
     next.splice(idx + 1, 0, clone);
@@ -561,10 +784,11 @@ function DeckPage() {
     pushHistory(next);
     setCurrentIdx(idx + 1);
     setDirty(true);
-    toast.success("Duplicated slide!");
+    toast.success("Slide duplicated");
   }
 
   function removeSlide(idx = currentIdx) {
+    if (isViewOnly) return;
     if (slides.length <= 1) {
       toast.error("Presentations must have at least one slide.");
       return;
@@ -572,45 +796,52 @@ function DeckPage() {
     const next = slides.filter((_, i) => i !== idx);
     setSlides(next);
     pushHistory(next);
-    setCurrentIdx(Math.max(0, idx - 1));
+    setCurrentIdx(Math.max(0, Math.min(idx, next.length - 1)));
     setDirty(true);
-    toast.success("Slide deleted.");
+    toast.success("Slide deleted");
   }
 
   function moveSlide(idx: number, direction: "up" | "down") {
-    if ((direction === "up" && idx === 0) || (direction === "down" && idx === slides.length - 1)) {
-      return;
-    }
+    if (isViewOnly) return;
+    if ((direction === "up" && idx === 0) || (direction === "down" && idx === slides.length - 1)) return;
     const targetIdx = direction === "up" ? idx - 1 : idx + 1;
     const next = [...slides];
-    const temp = next[idx];
+    const tmp = next[idx];
     next[idx] = next[targetIdx];
-    next[targetIdx] = temp;
+    next[targetIdx] = tmp;
     setSlides(next);
     pushHistory(next);
     setCurrentIdx(targetIdx);
     setDirty(true);
   }
 
-  // Save Deck to local & server
+  // Save changes to server + local storage
   const saveMut = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (override?: { title?: string; slides?: Slide[] }) => {
+      const saveTitle = override?.title ?? title;
+      const saveSlides = override?.slides ?? slides;
       setIsSaving(true);
       await updFn({
         data: {
           id,
-          title,
-          slides,
+          title: saveTitle,
+          slides: saveSlides,
         },
-      });
+      }).catch(() => {});
 
-      // Save locally using fresh snapshot so prior edits are never lost
       const freshLocal = loadAllPresentations();
       const updatedItem: PresentationDeckItem = {
         id,
-        title,
-        slides,
-        topic: currentDeck?.topic || title,
+        title: saveTitle,
+        slides: saveSlides,
+        topic: currentDeck?.topic || saveTitle,
+        ownerEmail: currentDeck?.ownerEmail || getCurrentUserEmail(),
+        themeId: theme.id,
+        customBgColor: customBgColor || undefined,
+        customTextColor: customTextColor || undefined,
+        customAccentColor: customAccentColor || undefined,
+        cover: saveSlides[0]?.image_url || currentDeck?.cover || null,
+        slideCount: saveSlides.length,
         sharedWith: currentDeck?.sharedWith || [],
         updated_at: new Date().toISOString(),
       };
@@ -623,15 +854,47 @@ function DeckPage() {
       setIsSaving(false);
       qc.invalidateQueries({ queryKey: ["presentation", id] });
       qc.invalidateQueries({ queryKey: ["presentations"] });
-      toast.success("All presentation changes saved!");
+      toast.success("Presentation saved!");
     },
     onError: (err: any) => {
       setIsSaving(false);
-      toast.error(err?.message || "Failed to save presentation changes");
+      toast.error(err?.message || "Failed to save presentation");
     },
   });
 
-  // Call Slide Copilot
+  // Full-deck AI editor (edits entire presentation coherently)
+  async function handleEditWholeDeck(customInstruction?: string) {
+    const instruction = (customInstruction ?? deckEditInstruction).trim();
+    if (!instruction || isEditingWholeDeck) return;
+    setIsEditingWholeDeck(true);
+    try {
+      const res = await editDeckFn({
+        data: {
+          id,
+          title,
+          slides,
+          instruction,
+          model: copilotModel,
+        },
+      });
+      if (res?.slides?.length) {
+        setTitle(res.title || title);
+        setSlides(res.slides);
+        pushHistory(res.slides);
+        setCurrentIdx((idx) => Math.min(idx, res.slides.length - 1));
+        setDeckEditInstruction("");
+        setDirty(false);
+        saveMut.mutate({ title: res.title || title, slides: res.slides });
+        toast.success(res.summary || "Entire deck updated by My AI!");
+      }
+    } catch (err: any) {
+      toast.error(err?.message || "Could not apply deck-wide AI edit");
+    } finally {
+      setIsEditingWholeDeck(false);
+    }
+  }
+
+  // Single-slide AI Copilot
   async function handleSendCopilotPrompt(customText?: string) {
     const textToSend = (customText ?? copilotInput).trim();
     if (!textToSend || isCopilotThinking) return;
@@ -648,6 +911,7 @@ function DeckPage() {
           userPrompt: textToSend,
           currentSlide: slide,
           deckTitle: title,
+          model: copilotModel,
         },
       });
 
@@ -662,114 +926,69 @@ function DeckPage() {
         setDirty(true);
         setCopilotMessages((prev) => [
           ...prev,
-          { role: "assistant", text: res.message || "Slide updated with your instructions!" },
+          { role: "assistant", text: res.message || "Applied changes to this slide." },
         ]);
-        toast.success("Applied AI changes to current slide!");
+        toast.success("Slide updated with AI Copilot!");
       } else {
         setCopilotMessages((prev) => [
           ...prev,
-          { role: "assistant", text: res.message || "Could not apply changes. Please try a different instruction." },
+          { role: "assistant", text: res.message || "Could not apply changes. Try another instruction." },
         ]);
       }
-    } catch (e: any) {
+    } catch {
       setCopilotMessages((prev) => [
         ...prev,
-        { role: "assistant", text: "Encountered an issue communicating with AI. Please try again." },
+        { role: "assistant", text: "AI connection issue — please try again." },
       ]);
     } finally {
       setIsCopilotThinking(false);
     }
   }
 
-  // AI Image Generator & Image Editor for current slide
-  async function handleGenerateAiImage(overridePrompt?: string) {
-    const promptToRun = (overridePrompt ?? aiImagePrompt).trim();
-    if (!promptToRun || isGeneratingAiImage) return;
-    setIsGeneratingAiImage(true);
-    try {
-      if (aiImageMode === "edit" && slide.image_url) {
-        const res = await editImgFn({
-          data: {
-            id,
-            slideIndex: currentIdx,
-            currentImageUrl: slide.image_url,
-            editPrompt: promptToRun,
-            style: aiImageStyle,
-          },
-        });
-        if (res?.image_url) {
-          updateCurrentSlide({ image_url: res.image_url });
-          setIsAiImageModalOpen(false);
-          setAiImagePrompt("");
-          setInlineEditImgPrompt("");
-          toast.success("Slide image edited with AI!");
-        }
-      } else {
-        const res = await imgFn({
-          data: {
-            id,
-            slideIndex: currentIdx,
-            prompt: promptToRun,
-            style: aiImageStyle,
-            aspectRatio: "16:9",
-          },
-        });
-        if (res?.image_url) {
-          updateCurrentSlide({
-            image_url: res.image_url,
-            image_size: "medium",
-            image_scale: 80,
-            image_align: "center",
-            image_fit: "cover",
-          });
-          setIsAiImageModalOpen(false);
-          setAiImagePrompt("");
-          toast.success("AI visual generated & placed onto slide!");
-        }
-      }
-    } catch {
-      toast.error("Failed to process AI visual. Please try again.");
-    } finally {
-      setIsGeneratingAiImage(false);
-    }
-  }
-
-  async function handleEnhanceImagePrompt() {
-    if (!aiImagePrompt.trim() || isEnhancingPrompt) return;
-    setIsEnhancingPrompt(true);
-    try {
-      const res = await enhanceImgFn({
-        data: { prompt: aiImagePrompt.trim(), style: aiImageStyle },
-      });
-      if (res?.enhancedPrompt) {
-        setAiImagePrompt(res.enhancedPrompt);
-        toast.success("Prompt enhanced for sharper visual quality!");
-      }
-    } catch {
-      // ignore
-    } finally {
-      setIsEnhancingPrompt(false);
-    }
-  }
-
-  // Handle image upload from disk
+  // Upload image to active slide
   async function handleUploadImage(file: File) {
     try {
       const compressed = await compressImageToDataUrl(file, 1280, 0.85);
-      savePresentationAsset(compressed.dataUrl);
+      savePresentationAsset({ url: compressed.dataUrl, name: file.name, source: "upload" });
       updateCurrentSlide({
         image_url: compressed.dataUrl,
         image_size: "medium",
-        image_scale: 75,
+        image_scale: 85,
         image_align: "center",
+        image_fit: "cover",
       });
-      toast.success("Image placed onto slide!");
+      toast.success("Added image to active slide!");
     } catch {
-      toast.error("Could not process uploaded image");
+      toast.error("Could not process image upload");
     }
   }
 
-  // Download PPTX via pptxgenjs
+  // Rasterize SVG or WebP to PNG for reliable PPTX embedding
+  async function rasterizeDataUrlToPng(url: string): Promise<string | null> {
+    if (typeof window === "undefined") return null;
+    if (/^data:image\/(png|jpeg|jpg);/i.test(url)) return url;
+    if (!url.startsWith("data:image/svg+xml") && !url.startsWith("data:image/webp")) return null;
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const canvas = document.createElement("canvas");
+          canvas.width = 960;
+          canvas.height = 540;
+          const ctx = canvas.getContext("2d");
+          if (!ctx) return resolve(null);
+          ctx.drawImage(img, 0, 0, 960, 540);
+          resolve(canvas.toDataURL("image/png"));
+        } catch {
+          resolve(null);
+        }
+      };
+      img.onerror = () => resolve(null);
+      img.src = url;
+    });
+  }
+
+  // Export PPTX across all 8 structured layouts
   async function downloadPPT() {
     try {
       const { default: PptxGenJS } = await import("pptxgenjs");
@@ -777,342 +996,548 @@ function DeckPage() {
       pptx.title = title;
       pptx.layout = "LAYOUT_16x9";
 
-      slides.forEach((s, idx) => {
-        const pSlide = pptx.addSlide();
-        pSlide.background = { color: idx === 0 ? "070E20" : "0C1938" };
+      const cardFillColor = effectiveTheme.isLight ? "F8FAFC" : "0C1938";
+      const mutedColor = effectiveTheme.isLight ? "475569" : "BFDBFE";
 
-        // Title
+      for (let idx = 0; idx < slides.length; idx++) {
+        const s = slides[idx];
+        const pSlide = pptx.addSlide();
+        pSlide.background = { color: effectiveTheme.pptBg };
+
+        const isHero = s.slide_layout === "hero";
         pSlide.addText(s.title || `Slide ${idx + 1}`, {
-          x: 0.8,
-          y: s.slide_layout === "hero" ? 2.0 : 0.6,
-          w: 8.5,
-          h: 1.0,
-          fontSize: s.slide_layout === "hero" ? 34 : 26,
+          x: 0.65,
+          y: isHero ? 1.65 : 0.45,
+          w: 8.7,
+          h: 0.8,
+          fontSize: isHero ? 32 : 23,
           bold: true,
-          color: "FFFFFF",
+          color: effectiveTheme.pptFg,
+          fontFace: "Calibri",
+          align: isHero ? "center" : "left",
+        });
+
+        if (s.subtitle) {
+          pSlide.addText(s.subtitle, {
+            x: 0.65,
+            y: isHero ? 2.55 : 1.15,
+            w: 8.7,
+            h: 0.45,
+            fontSize: 14,
+            color: effectiveTheme.pptAccent,
+            fontFace: "Calibri",
+            align: isHero ? "center" : "left",
+          });
+        }
+
+        const bodyTopY = s.subtitle ? 1.75 : 1.45;
+
+        if (s.slide_layout === "cards" && (s.bullets?.length || 0) > 0) {
+          const cardItems = (s.bullets || []).slice(0, 4);
+          const countCards = cardItems.length;
+          const totalW = 8.7;
+          const gap = 0.22;
+          const cardW = (totalW - gap * (countCards - 1)) / countCards;
+
+          cardItems.forEach((b, cIdx) => {
+            const cx = 0.65 + cIdx * (cardW + gap);
+            pSlide.addShape(pptx.ShapeType.roundRect, {
+              x: cx,
+              y: bodyTopY,
+              w: cardW,
+              h: 2.95,
+              fill: { color: cardFillColor },
+              line: { color: effectiveTheme.pptAccent, pt: 1 },
+              rectRadius: 0.12,
+            });
+            pSlide.addText(`0${cIdx + 1}`, {
+              x: cx + 0.18,
+              y: bodyTopY + 0.18,
+              w: 0.8,
+              h: 0.35,
+              fontSize: 13,
+              bold: true,
+              color: effectiveTheme.pptAccent,
+              fontFace: "Calibri",
+            });
+            pSlide.addText(b.replace(/\*\*/g, ""), {
+              x: cx + 0.18,
+              y: bodyTopY + 0.65,
+              w: cardW - 0.36,
+              h: 2.1,
+              fontSize: countCards === 4 ? 11.5 : 12.5,
+              color: effectiveTheme.pptFg,
+              fontFace: "Calibri",
+              valign: "top",
+            });
+          });
+        } else if (s.slide_layout === "timeline") {
+          const steps =
+            s.timeline_steps && s.timeline_steps.length > 0
+              ? s.timeline_steps.slice(0, 4)
+              : (s.bullets || []).slice(0, 4).map((b, i) => ({
+                  date: `Phase ${i + 1}`,
+                  label: `Stage ${i + 1}`,
+                  text: b.replace(/\*\*/g, ""),
+                }));
+          const countSteps = Math.max(1, steps.length);
+          const totalW = 8.7;
+          const gap = 0.22;
+          const stepW = (totalW - gap * (countSteps - 1)) / countSteps;
+
+          steps.forEach((step, tIdx) => {
+            const sx = 0.65 + tIdx * (stepW + gap);
+            pSlide.addShape(pptx.ShapeType.roundRect, {
+              x: sx,
+              y: bodyTopY,
+              w: stepW,
+              h: 2.95,
+              fill: { color: cardFillColor },
+              line: { color: effectiveTheme.pptAccent, pt: 1 },
+              rectRadius: 0.12,
+            });
+            pSlide.addText((step.date || `Phase ${tIdx + 1}`).toUpperCase(), {
+              x: sx + 0.18,
+              y: bodyTopY + 0.18,
+              w: stepW - 0.36,
+              h: 0.35,
+              fontSize: 10.5,
+              bold: true,
+              color: effectiveTheme.pptAccent,
+              fontFace: "Calibri",
+            });
+            pSlide.addText(step.label || "", {
+              x: sx + 0.18,
+              y: bodyTopY + 0.6,
+              w: stepW - 0.36,
+              h: 0.45,
+              fontSize: 13.5,
+              bold: true,
+              color: effectiveTheme.pptFg,
+              fontFace: "Calibri",
+            });
+            pSlide.addText((step.text || "").replace(/\*\*/g, ""), {
+              x: sx + 0.18,
+              y: bodyTopY + 1.15,
+              w: stepW - 0.36,
+              h: 1.65,
+              fontSize: 11.5,
+              color: mutedColor,
+              fontFace: "Calibri",
+              valign: "top",
+            });
+          });
+        } else if (s.slide_layout === "comparison") {
+          const cols =
+            s.comparison_columns && s.comparison_columns.length > 0
+              ? s.comparison_columns.slice(0, 2)
+              : [
+                  { title: "Baseline", points: (s.bullets || []).slice(0, 2) },
+                  { title: "Modern Solution", points: (s.bullets || []).slice(1, 3), accent: "#38BDF8" },
+                ];
+          const colW = 4.2;
+          cols.forEach((col, cIdx) => {
+            const cx = 0.65 + cIdx * (colW + 0.3);
+            pSlide.addShape(pptx.ShapeType.roundRect, {
+              x: cx,
+              y: bodyTopY,
+              w: colW,
+              h: 3.1,
+              fill: { color: cardFillColor },
+              line: { color: col.accent ? effectiveTheme.pptAccent : mutedColor, pt: 1 },
+              rectRadius: 0.12,
+            });
+            pSlide.addText(col.title || "", {
+              x: cx + 0.22,
+              y: bodyTopY + 0.18,
+              w: colW - 0.44,
+              h: 0.45,
+              fontSize: 15,
+              bold: true,
+              color: effectiveTheme.pptAccent,
+              fontFace: "Calibri",
+            });
+            const pts = (col.points || []).map((pt) => ({
+              text: pt.replace(/\*\*/g, ""),
+              options: { fontSize: 12, color: effectiveTheme.pptFg, bullet: true },
+            }));
+            if (pts.length > 0) {
+              pSlide.addText(pts, {
+                x: cx + 0.22,
+                y: bodyTopY + 0.72,
+                w: colW - 0.44,
+                h: 2.2,
+                valign: "top",
+              });
+            }
+          });
+        } else if (s.slide_layout === "quote") {
+          pSlide.addText(`“${(s.bullets?.[0] || "").replace(/^[“"]|[”"]$/g, "")}”`, {
+            x: 1.0,
+            y: 1.85,
+            w: 8.0,
+            h: 1.8,
+            fontSize: 22,
+            italic: true,
+            color: effectiveTheme.pptFg,
+            fontFace: "Georgia",
+            align: "center",
+            valign: "middle",
+          });
+          if (s.quote_author) {
+            pSlide.addText(
+              `${s.quote_author}${s.quote_role ? ` — ${s.quote_role}` : ""}`,
+              {
+                x: 1.0,
+                y: 3.8,
+                w: 8.0,
+                h: 0.45,
+                fontSize: 13,
+                bold: true,
+                color: effectiveTheme.pptAccent,
+                align: "center",
+              },
+            );
+          }
+        } else {
+          if (s.stat_number) {
+            pSlide.addText(s.stat_number, {
+              x: 0.65,
+              y: 1.75,
+              w: 4.5,
+              h: 0.9,
+              fontSize: 44,
+              bold: true,
+              color: effectiveTheme.pptAccent,
+            });
+            if (s.stat_label) {
+              pSlide.addText(s.stat_label, {
+                x: 0.65,
+                y: 2.65,
+                w: 5.0,
+                h: 0.4,
+                fontSize: 13,
+                bold: true,
+                color: effectiveTheme.pptFg,
+              });
+            }
+          }
+
+          if (s.bullets && s.bullets.length > 0) {
+            const bulletTexts = s.bullets.map((b) => ({
+              text: b.replace(/\*\*/g, ""),
+              options: { fontSize: 13, color: effectiveTheme.pptFg, bullet: true },
+            }));
+            pSlide.addText(bulletTexts, {
+              x: 0.65,
+              y: s.stat_number ? 3.2 : isHero ? 3.25 : bodyTopY,
+              w: s.image_url && !isHero ? 4.95 : 8.7,
+              h: 3.2,
+              valign: "top",
+            });
+          }
+
+          if (s.image_url) {
+            try {
+              const imgBox = isHero
+                ? { x: 0, y: 0, w: 10, h: 5.625 }
+                : { x: 5.85, y: 1.75, w: 3.55, h: 2.55 };
+              if (s.image_url.startsWith("http")) {
+                pSlide.addImage({ path: s.image_url, ...imgBox });
+              } else if (s.image_url.startsWith("data:image/")) {
+                const pngData = await rasterizeDataUrlToPng(s.image_url);
+                if (pngData) pSlide.addImage({ data: pngData, ...imgBox });
+              }
+            } catch {
+              // ignore image embed errors
+            }
+          }
+        }
+
+        // Slide footer
+        pSlide.addText(title, {
+          x: 0.65,
+          y: 5.18,
+          w: 6.5,
+          h: 0.28,
+          fontSize: 9.5,
+          color: mutedColor,
+          fontFace: "Calibri",
+        });
+        pSlide.addText(`${idx + 1} / ${slides.length}`, {
+          x: 7.5,
+          y: 5.18,
+          w: 1.85,
+          h: 0.28,
+          fontSize: 9.5,
+          bold: true,
+          color: effectiveTheme.pptAccent,
+          align: "right",
           fontFace: "Calibri",
         });
 
-        // Subtitle
-        if (s.subtitle) {
-          pSlide.addText(s.subtitle, {
-            x: 0.8,
-            y: 3.1,
-            w: 8.5,
-            h: 0.6,
-            fontSize: 18,
-            color: "60A5FA",
-            fontFace: "Calibri",
-          });
-        }
-
-        // Stat callout
-        if (s.stat_number) {
-          pSlide.addText(s.stat_number, {
-            x: 0.8,
-            y: 1.8,
-            w: 4.0,
-            h: 0.9,
-            fontSize: 44,
-            bold: true,
-            color: "38BDF8",
-          });
-          if (s.stat_label) {
-            pSlide.addText(s.stat_label, {
-              x: 0.8,
-              y: 2.7,
-              w: 5.0,
-              h: 0.5,
-              fontSize: 14,
-              bold: true,
-              color: "E2E8F0",
-            });
-          }
-        }
-
-        // Bullets
-        if (s.bullets && s.bullets.length > 0) {
-          const bulletTexts = s.bullets.map((b) => ({
-            text: b.replace(/\*\*/g, ""),
-            options: { fontSize: 14, color: "E2E8F0", bullet: true },
-          }));
-          pSlide.addText(bulletTexts, {
-            x: 0.8,
-            y: s.stat_number ? 3.3 : s.slide_layout === "hero" ? 3.8 : 1.8,
-            w: s.image_url ? 4.8 : 8.5,
-            h: 3.5,
-            valign: "top",
-          });
-        }
-
-        // Image
-        if (s.image_url && s.image_url.startsWith("http")) {
-          try {
-            pSlide.addImage({
-              path: s.image_url,
-              x: 5.8,
-              y: 1.8,
-              w: 3.5,
-              h: 2.5,
-            });
-          } catch {
-            // ignore remote image fetch issues
-          }
-        }
-      });
+        if (s.notes) pSlide.addNotes(s.notes);
+      }
 
       await pptx.writeFile({ fileName: `${title.replace(/[^\w]+/g, "-") || "presentation"}.pptx` });
-      toast.success("PowerPoint presentation (.pptx) downloaded!");
+      toast.success("Downloaded PowerPoint (.pptx)!");
     } catch (e: any) {
-      toast.error("Export to PPTX failed: " + (e?.message || "Unknown error"));
+      toast.error("Export failed: " + (e?.message || "Unknown error"));
     }
   }
 
-  // Voice narration playback
-  function speakSlide() {
+  // Publish live URL
+  async function handlePublishUrl() {
+    setPublishingUrl(true);
+    try {
+      const res = await publishDeckFn({
+        data: {
+          id,
+          title,
+          slides,
+          themeBg: effectiveTheme.bg,
+          themeFg: effectiveTheme.fg,
+          themeAccent: effectiveTheme.accent,
+        },
+      });
+      setPublishedDeckUrl(res.url);
+      toast.success(`Live URL published: ${res.url}`);
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to publish URL");
+    } finally {
+      setPublishingUrl(false);
+    }
+  }
+
+  // AI Voice / Audio Narration
+  function speakSlide(targetIndex = currentIdx) {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) {
       toast.error("Speech narration not supported in this browser.");
       return;
     }
     window.speechSynthesis.cancel();
-    const textToSpeak = slide.notes || `${slide.title}. ${(slide.bullets || []).join(". ")}`;
+    const s = slides[targetIndex] || slide;
+    const textToSpeak = s.notes || `${s.title}. ${(s.bullets || []).map((b) => b.replace(/\*\*/g, "")).join(". ")}`;
     const utterance = new SpeechSynthesisUtterance(textToSpeak);
-    utterance.rate = 1.0;
+    utterance.rate = voiceRate;
+    if (selectedVoiceUri) {
+      const match = availableVoices.find((v) => v.voiceURI === selectedVoiceUri);
+      if (match) utterance.voice = match;
+    }
     utterance.onstart = () => setSpeaking(true);
     utterance.onend = () => setSpeaking(false);
     utterance.onerror = () => setSpeaking(false);
     window.speechSynthesis.speak(utterance);
-    toast.success("Playing AI Voice Narration...");
   }
 
+  function stopSpeaking() {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    setSpeaking(false);
+  }
+
+  function toggleDock(tab: DockTab) {
+    setIsMoreMenuOpen(false);
+    setActiveDock((prev) => (prev === tab ? null : tab));
+  }
+
+  const otherDecks = useMemo(
+    () => loadAllPresentations().filter((d) => d.id !== id).slice(0, 8),
+    [id],
+  );
+
+  const DOCK_TOOLS: Array<{ id: Exclude<DockTab, null>; label: string; icon: typeof LayoutTemplate }> = [
+    { id: "templates", label: "Templates", icon: LayoutTemplate },
+    { id: "elements", label: "Elements", icon: Shapes },
+    { id: "text", label: "Text", icon: TypeIcon },
+    { id: "brand", label: "Brand", icon: Palette },
+    { id: "upload", label: "Upload", icon: Upload },
+    { id: "tools", label: "Tools", icon: PenTool },
+    { id: "projects", label: "Projects", icon: Folder },
+    { id: "apps", label: "Apps", icon: LayoutGrid },
+    { id: "audio", label: "Audio", icon: Music },
+    { id: "voice", label: "AI Voice", icon: Mic },
+  ];
+
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#060c1d] text-white font-sans select-none">
-      {/* ============================================================== */}
-      {/* 1. PRESENTON PRESENTATION HEADER */}
-      {/* ============================================================== */}
-      <header className="flex h-14 shrink-0 items-center justify-between border-b border-blue-900/40 bg-[#081226]/95 px-3 sm:px-5 backdrop-blur-md z-30">
-        {/* Left: Back button & Title with Saved Status */}
-        <div className="flex items-center gap-3">
+    <div className="flex h-[100dvh] w-screen flex-col overflow-hidden bg-[#070e20] text-blue-50 font-sans select-none">
+      {/* Hidden global file input */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) handleUploadImage(f);
+          e.currentTarget.value = "";
+        }}
+      />
+
+      {/* ======================================================================== */}
+      {/* 1. COMPACT TOP STRIP (Canva Geometry Restyled Strictly in Myaipro Navy)  */}
+      {/* ======================================================================== */}
+      <header className="relative z-30 flex h-14 shrink-0 items-center justify-between border-b border-blue-500/25 bg-gradient-to-r from-[#081226] via-[#0c1938] to-[#132554] px-3 sm:px-4 shadow-lg">
+        {/* Left: Back Chevron + Inline Title + Saved Indicator */}
+        <div className="flex items-center gap-2 min-w-0">
           <Link
             to="/presentations"
-            className="flex items-center gap-2 rounded-xl border border-blue-500/30 bg-[#0c1938] px-2.5 py-1.5 text-xs font-semibold text-blue-200 hover:text-white hover:bg-blue-600/25 transition cursor-pointer"
-            title="Back to Presentations Library"
+            className="flex size-9 shrink-0 items-center justify-center rounded-xl text-blue-100 hover:bg-white/10 hover:text-white transition"
+            title="Back to Presentation Maker"
           >
-            <img src="/logo.png" alt="My AI Pro" className="size-5 shrink-0 object-cover rounded-md" />
-            <ChevronLeft className="size-3.5" />
-            <span className="hidden sm:inline">Decks</span>
+            <ChevronLeft className="size-5" />
           </Link>
 
-          <div className="flex items-center gap-2">
-            <input
-              value={title}
-              disabled={isViewOnly}
-              onChange={(e) => {
-                setTitle(e.target.value);
-                setDirty(true);
-              }}
-              onBlur={() => {
-                if (dirty) saveMut.mutate();
-              }}
-              placeholder="Presentation title..."
-              className="max-w-[140px] sm:max-w-xs md:max-w-md truncate border-none bg-transparent font-serif text-sm sm:text-base font-bold text-white outline-none focus:ring-1 focus:ring-blue-400/50 rounded px-1.5 py-0.5 hover:bg-white/5 transition"
-            />
-            <Pencil className="size-3 text-blue-400/60 hidden sm:inline" />
-          </div>
+          <input
+            value={title}
+            disabled={isViewOnly}
+            onChange={(e) => {
+              setTitle(e.target.value);
+              setDirty(true);
+            }}
+            onBlur={() => {
+              if (dirty && !isViewOnly) saveMut.mutate(undefined);
+            }}
+            placeholder="Untitled Presentation"
+            className="min-w-0 max-w-[140px] sm:max-w-xs md:max-w-sm truncate rounded-lg bg-transparent px-1.5 py-1 text-sm font-bold text-white outline-none hover:bg-white/5 focus:bg-[#070e20]/60 focus:ring-1 focus:ring-sky-400/50"
+          />
 
-          {/* Status & Explicit Save Button */}
-          <div className="hidden md:flex items-center gap-2 text-[11px] font-medium text-blue-300/80 border-l border-blue-500/20 pl-3">
-            {isSaving ? (
-              <>
-                <Loader2 className="size-3 animate-spin text-blue-400" />
-                <span>Saving...</span>
-              </>
-            ) : dirty ? (
-              <button
-                type="button"
-                onClick={() => saveMut.mutate()}
-                className="flex items-center gap-1.5 rounded-full bg-amber-500/20 border border-amber-400/40 px-2.5 py-0.5 text-[11px] font-bold text-amber-300 hover:bg-amber-500/30 transition cursor-pointer"
-                title="Save all changes now"
-              >
-                <Save className="size-3" />
-                <span>Save changes</span>
-              </button>
-            ) : (
-              <span className="text-emerald-300/90">All changes saved</span>
-            )}
-          </div>
+          {!isViewOnly && (
+            <div className="flex items-center gap-1.5 shrink-0">
+              {isSaving ? (
+                <span className="flex items-center gap-1 rounded-full bg-blue-500/20 px-2 py-0.5 text-[10px] font-semibold text-sky-300">
+                  <Loader2 className="size-3 animate-spin" />
+                  <span className="hidden sm:inline">Saving</span>
+                </span>
+              ) : dirty ? (
+                <button
+                  type="button"
+                  onClick={() => saveMut.mutate(undefined)}
+                  className="flex items-center gap-1 rounded-full border border-sky-400/40 bg-blue-600/35 px-2.5 py-0.5 text-[10px] font-bold text-white hover:bg-blue-600/60 transition cursor-pointer"
+                  title="Save presentation changes"
+                >
+                  <Save className="size-3 text-sky-300" />
+                  <span>Save</span>
+                </button>
+              ) : (
+                <span
+                  className="hidden sm:inline-flex items-center gap-1 text-[11px] font-medium text-emerald-300/85"
+                  title="All changes saved"
+                >
+                  <span className="size-1.5 rounded-full bg-emerald-400" />
+                  <span>Saved</span>
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
-        {/* Center / Right Controls: Undo/Redo, Edit Slide, Theme, Copilot, Present, Export */}
-        <div className="flex items-center gap-1.5 sm:gap-2">
-          {/* Explicit Edit Slide Inspector Button */}
+        {/* Right Actions matching Canva top strip: ..., Present Easel, Share/Export */}
+        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0 relative">
+          {/* Quick Undo/Redo on desktop */}
           {!isViewOnly && (
-            <button
-              type="button"
-              onClick={() => {
-                setIsInspectorOpen((v) => !v);
-                if (isCopilotOpen) setIsCopilotOpen(false);
-              }}
-              className={cn(
-                "flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold transition cursor-pointer",
-                isInspectorOpen
-                  ? "bg-blue-600 text-white shadow-sm shadow-blue-500/30 ring-2 ring-blue-400/50"
-                  : "border border-blue-500/40 bg-blue-600/15 text-blue-100 hover:bg-blue-600/30 hover:text-white",
-              )}
-              title="Open Slide & Image Editor Panel"
-            >
-              <Sliders className="size-3.5 text-cyan-300" />
-              <span>Edit Slide</span>
-            </button>
-          )}
-
-          {/* Undo & Redo */}
-          {!isViewOnly && (
-            <div className="hidden sm:flex items-center rounded-full border border-blue-500/30 bg-[#0c1938] p-0.5">
+            <div className="hidden md:flex items-center gap-0.5 mr-1">
               <button
                 type="button"
                 onClick={handleUndo}
                 disabled={historyIdx === 0}
-                className="rounded-full p-1.5 text-blue-300 hover:text-white disabled:opacity-30 transition cursor-pointer"
+                className="flex size-8 items-center justify-center rounded-lg text-blue-200 hover:bg-white/10 hover:text-white disabled:opacity-30 cursor-pointer"
                 title="Undo (Ctrl+Z)"
               >
-                <Undo2 className="size-3.5" />
+                <Undo2 className="size-4" />
               </button>
               <button
                 type="button"
                 onClick={handleRedo}
                 disabled={historyIdx >= history.length - 1}
-                className="rounded-full p-1.5 text-blue-300 hover:text-white disabled:opacity-30 transition cursor-pointer"
+                className="flex size-8 items-center justify-center rounded-lg text-blue-200 hover:bg-white/10 hover:text-white disabled:opacity-30 cursor-pointer"
                 title="Redo (Ctrl+Y)"
               >
-                <Redo2 className="size-3.5" />
+                <Redo2 className="size-4" />
               </button>
             </div>
           )}
 
-          {/* Theme Selector Popover */}
+          {/* More (...) Menu */}
           <div className="relative">
             <button
               type="button"
-              onClick={() => setIsThemeMenuOpen(!isThemeMenuOpen)}
-              className="flex items-center gap-1.5 rounded-full border border-blue-500/30 bg-[#0c1938] px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-blue-200 hover:text-white hover:bg-blue-600/20 transition cursor-pointer"
-              title="Theme Palette"
+              onClick={() => setIsMoreMenuOpen((v) => !v)}
+              className="flex size-9 items-center justify-center rounded-xl text-white hover:bg-white/10 transition cursor-pointer"
+              title="More options, export & publish"
             >
-              <Palette className="size-3.5 text-blue-400" />
-              <span className="hidden md:inline">{theme.name}</span>
+              <MoreHorizontal className="size-5" />
             </button>
 
-            {isThemeMenuOpen && (
-              <div className="absolute right-0 top-full mt-2 w-64 rounded-2xl border border-blue-500/30 bg-[#0c1938] p-2 shadow-2xl z-50 animate-in fade-in zoom-in-95">
-                <div className="px-2 py-1 text-[11px] font-bold uppercase tracking-wider text-blue-300">
-                  Select Theme Palette
-                </div>
-                <div className="space-y-1 mt-1 max-h-60 overflow-y-auto pr-1">
-                  {THEMES.map((t) => (
+            {isMoreMenuOpen && (
+              <div className="absolute right-0 top-full mt-2 w-60 rounded-2xl border border-blue-500/35 bg-[#0c1938] p-1.5 shadow-2xl z-50 animate-in fade-in zoom-in-95">
+                {!isViewOnly && (
+                  <>
                     <button
-                      key={t.id}
+                      type="button"
                       onClick={() => {
-                        setTheme(t);
-                        setIsThemeMenuOpen(false);
-                        setDirty(true);
+                        setIsMoreMenuOpen(false);
+                        saveMut.mutate(undefined);
                       }}
-                      className={cn(
-                        "flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-xs transition cursor-pointer",
-                        theme.id === t.id ? "bg-blue-600 text-white font-bold" : "text-blue-200 hover:bg-blue-600/20",
-                      )}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-white hover:bg-blue-600/25 text-left cursor-pointer"
                     >
-                      <div className="flex items-center gap-2">
-                        <span className="size-3.5 rounded-full shadow-xs" style={{ background: t.accent }} />
-                        <span>{t.name}</span>
-                      </div>
-                      <span className="size-4 rounded border border-white/20" style={{ background: t.bg }} />
+                      <Save className="size-4 text-sky-400" />
+                      <span>Save Presentation</span>
                     </button>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsMoreMenuOpen(false);
+                        handleUndo();
+                      }}
+                      disabled={historyIdx === 0}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-blue-100 hover:bg-blue-600/25 disabled:opacity-35 text-left cursor-pointer"
+                    >
+                      <Undo2 className="size-4 text-blue-300" />
+                      <span>Undo Change</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsMoreMenuOpen(false);
+                        setShowNotesBar((v) => !v);
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-blue-100 hover:bg-blue-600/25 text-left cursor-pointer"
+                    >
+                      <StickyNote className="size-4 text-indigo-300" />
+                      <span>{showNotesBar ? "Hide Speaker Notes Bar" : "Show Speaker Notes Bar"}</span>
+                    </button>
+                    <div className="my-1 border-t border-blue-500/20" />
+                  </>
+                )}
 
-          {/* AI Slide Copilot Button */}
-          <button
-            type="button"
-            onClick={() => {
-              setIsCopilotOpen((v) => !v);
-              if (isInspectorOpen) setIsInspectorOpen(false);
-            }}
-            className={cn(
-              "flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold transition shadow-sm cursor-pointer",
-              isCopilotOpen
-                ? "bg-gradient-to-r from-indigo-600 to-blue-600 text-white ring-2 ring-blue-400/50"
-                : "bg-[#0c1938] border border-blue-500/40 text-blue-200 hover:text-white hover:bg-blue-600/20",
-            )}
-            title="Chat with AI Slide Copilot"
-          >
-            <Sparkles className="size-3.5 text-cyan-300" />
-            <span className="hidden sm:inline">AI Copilot</span>
-          </button>
-
-          {/* Present Slideshow */}
-          <button
-            type="button"
-            onClick={() => setPresent(true)}
-            className="flex items-center gap-1.5 rounded-full bg-gradient-to-r from-blue-600 to-indigo-600 px-3.5 sm:px-4 py-1.5 text-xs font-bold text-white shadow-md shadow-blue-500/30 hover:brightness-110 active:scale-95 transition cursor-pointer"
-            title="Start Full-Screen Presentation"
-          >
-            <Play className="size-3.5 fill-current" />
-            <span className="hidden sm:inline">Present</span>
-          </button>
-
-          {/* Export & Download Menu */}
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setIsExportMenuOpen(!isExportMenuOpen)}
-              className="flex items-center gap-1.5 rounded-full border border-blue-500/30 bg-[#0c1938] px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-blue-200 hover:text-white hover:bg-blue-600/20 transition cursor-pointer"
-              title="Export Deck"
-            >
-              <Download className="size-3.5" />
-              <span className="hidden md:inline">Export</span>
-            </button>
-
-            {isExportMenuOpen && (
-              <div className="absolute right-0 top-full mt-2 w-56 rounded-2xl border border-blue-500/30 bg-[#0c1938] p-1.5 shadow-2xl z-50 animate-in fade-in zoom-in-95">
                 <button
                   type="button"
                   onClick={() => {
-                    setIsExportMenuOpen(false);
+                    setIsMoreMenuOpen(false);
                     downloadPPT();
                   }}
-                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-white hover:bg-blue-600/20 transition text-left cursor-pointer"
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-white hover:bg-blue-600/25 text-left cursor-pointer"
                 >
-                  <Download className="size-4 text-blue-400" />
-                  <div>
-                    <div className="font-semibold">Download PowerPoint</div>
-                    <div className="text-[10px] text-blue-300/60">Editable native .pptx deck</div>
-                  </div>
+                  <Download className="size-4 text-sky-400" />
+                  <span>Download PowerPoint (.pptx)</span>
                 </button>
-
                 <button
                   type="button"
                   onClick={() => {
-                    setIsExportMenuOpen(false);
+                    setIsMoreMenuOpen(false);
                     window.print();
                   }}
-                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-white hover:bg-blue-600/20 transition text-left cursor-pointer"
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-white hover:bg-blue-600/25 text-left cursor-pointer"
                 >
                   <FileText className="size-4 text-emerald-400" />
-                  <div>
-                    <div className="font-semibold">Print / Save as PDF</div>
-                    <div className="text-[10px] text-blue-300/60">High quality printable document</div>
-                  </div>
+                  <span>Print / Save as PDF</span>
                 </button>
-
-                <div className="my-1 border-t border-blue-500/20" />
-
                 <button
                   type="button"
                   onClick={() => {
-                    setIsExportMenuOpen(false);
+                    setIsMoreMenuOpen(false);
                     const jsonStr = JSON.stringify({ id, title, slides }, null, 2);
                     const blob = new Blob([jsonStr], { type: "application/json" });
                     const url = URL.createObjectURL(blob);
@@ -1121,470 +1546,191 @@ function DeckPage() {
                     a.download = `${title.replace(/\s+/g, "_")}.json`;
                     a.click();
                     URL.revokeObjectURL(url);
-                    toast.success("Presentation JSON exported!");
+                    toast.success("Exported presentation JSON!");
                   }}
-                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-white hover:bg-blue-600/20 transition text-left cursor-pointer"
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-white hover:bg-blue-600/25 text-left cursor-pointer"
                 >
-                  <Share2 className="size-4 text-cyan-400" />
-                  <div>
-                    <div className="font-semibold">Export JSON Data</div>
-                    <div className="text-[10px] text-blue-300/60">Raw presentation schema</div>
-                  </div>
+                  <Layers className="size-4 text-cyan-400" />
+                  <span>Export JSON Schema</span>
+                </button>
+                <div className="my-1 border-t border-blue-500/20" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsMoreMenuOpen(false);
+                    handlePublishUrl();
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-sky-300 hover:bg-blue-600/25 text-left cursor-pointer"
+                >
+                  <Globe className="size-4 text-sky-400" />
+                  <span>{publishedDeckUrl ? "Republish Live URL" : "Publish Live Web URL"}</span>
                 </button>
               </div>
             )}
           </div>
 
-          {/* Share Modal Trigger */}
+          {/* Present Slideshow Button (Easel Icon) */}
+          <button
+            type="button"
+            onClick={() => setPresent(true)}
+            className="flex size-9 sm:w-auto sm:px-3 items-center justify-center gap-1.5 rounded-xl text-white hover:bg-white/10 transition cursor-pointer"
+            title="Present full screen"
+          >
+            <Presentation className="size-5 text-sky-300" />
+            <span className="hidden sm:inline text-xs font-bold">Present</span>
+          </button>
+
+          {/* Share / Publish Button */}
           <button
             type="button"
             onClick={() => setIsShareModalOpen(true)}
-            className="flex size-8 items-center justify-center rounded-full border border-blue-500/30 bg-[#0c1938] text-blue-200 hover:text-white hover:bg-blue-600/25 transition cursor-pointer"
-            title="Share Presentation"
+            className="flex size-9 sm:w-auto sm:px-3 items-center justify-center gap-1.5 rounded-xl bg-blue-600/80 hover:bg-blue-500 text-white shadow-sm shadow-blue-950/40 transition cursor-pointer"
+            title="Share presentation"
           >
-            <Share2 className="size-3.5 text-blue-300" />
+            <Share2 className="size-4" />
+            <span className="hidden sm:inline text-xs font-bold">Share</span>
           </button>
         </div>
       </header>
 
-      {/* ============================================================== */}
-      {/* 2. BODY: LEFT SIDEPANEL + MAIN CANVAS + RIGHT COPILOT CHAT */}
-      {/* ============================================================== */}
-      <div className="flex flex-1 min-h-0 overflow-hidden relative">
-        {/* ------------------------------------------------------------ */}
-        {/* LEFT SIDEPANEL: Resizable, Scrollable Slide Thumbnails        */}
-        {/* ------------------------------------------------------------ */}
-        <aside
-          style={{ width: `${sidebarWidth}px` }}
-          className="shrink-0 border-r border-blue-900/40 bg-[#070e20]/95 flex flex-col justify-between overflow-hidden relative"
-        >
-          {/* Header + Width / Slide Size Adjuster Bar */}
-          <div className="border-b border-blue-900/40 px-3 py-2.5 space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold uppercase tracking-wider text-blue-300 flex items-center gap-1.5">
-                <LayoutGrid className="size-3.5 text-blue-400" />
-                <span>Slides ({slides.length})</span>
-              </span>
+      {/* ======================================================================== */}
+      {/* 2. CENTER STAGE (Myaipro Dark Navy Viewport Framing User Presentation)   */}
+      {/* ======================================================================== */}
+      <main className="relative flex-1 min-h-0 flex flex-col items-center justify-center overflow-y-auto px-3 sm:px-8 py-4">
+        {/* Ambient cosmic blue glow */}
+        <div className="pointer-events-none absolute inset-0 overflow-hidden">
+          <div className="absolute top-1/4 left-1/3 size-96 rounded-full bg-blue-600/10 blur-[120px]" />
+          <div className="absolute bottom-1/4 right-1/4 size-80 rounded-full bg-indigo-600/10 blur-[120px]" />
+        </div>
 
-              {!isViewOnly && (
-                <button
-                  type="button"
-                  onClick={() => setIsNewSlideOpen(true)}
-                  className="flex items-center gap-1 rounded-lg bg-blue-600 px-2 py-1 text-[11px] font-bold text-white hover:bg-blue-500 transition cursor-pointer"
-                  title="Add New Slide with Layout Template"
-                >
-                  <Plus className="size-3" />
-                  <span>New</span>
-                </button>
-              )}
-            </div>
+        {/* Slide Stage Row with Hover Prev / Next Arrows */}
+        <div className="relative z-10 flex w-full max-w-4xl items-center justify-center gap-2 sm:gap-4 my-auto">
+          <button
+            type="button"
+            disabled={currentIdx === 0}
+            onClick={() => setCurrentIdx((i) => Math.max(0, i - 1))}
+            className="hidden sm:flex size-10 shrink-0 items-center justify-center rounded-full border border-blue-500/25 bg-[#0c1938]/80 text-blue-200 hover:bg-blue-600/30 hover:text-white disabled:opacity-20 transition cursor-pointer"
+            title="Previous slide"
+          >
+            <ChevronLeft className="size-5" />
+          </button>
 
-            {/* Slide Sidebar Size & Increase Bar */}
-            <div className="flex items-center gap-2 rounded-xl bg-[#0c1938] border border-blue-500/20 px-2.5 py-1.5">
-              <span className="text-[10px] font-semibold text-blue-300/80 shrink-0">Size</span>
-              <input
-                type="range"
-                min={210}
-                max={440}
-                step={4}
-                value={sidebarWidth}
-                onChange={(e) => setSidebarWidth(Number(e.target.value))}
-                className="flex-1 h-1.5 accent-blue-500 cursor-pointer"
-                title="Increase or decrease slide sidebar & preview size"
-              />
-              <span className="font-mono text-[10px] text-blue-200 tabular-nums shrink-0">{sidebarWidth}px</span>
-            </div>
-          </div>
-
-          {/* Scrollable Thumbnail List (vertical + horizontal scrollbars enabled) */}
-          <div className="flex-1 overflow-y-auto overflow-x-auto p-2.5 space-y-2.5 slide-sidebar-scroll">
-            {slides.map((s, idx) => (
-              <div
-                key={idx}
-                onClick={() => setCurrentIdx(idx)}
-                className={cn(
-                  "group relative rounded-xl border p-2 text-left transition-all cursor-pointer shadow-xs min-w-[180px]",
-                  idx === currentIdx
-                    ? "border-blue-400 ring-2 ring-blue-500/60 bg-[#0c1938] shadow-md shadow-blue-950"
-                    : "border-blue-900/40 bg-[#060c18] hover:border-blue-500/40 hover:bg-[#0c1938]/40",
-                )}
-              >
-                {/* 16:9 Mini Canvas Preview */}
-                <div
-                  className="relative aspect-video w-full rounded-lg overflow-hidden border border-white/10 p-2 flex flex-col justify-between"
-                  style={{ background: theme.bg, color: theme.fg }}
-                >
-                  {s.image_url && (
-                    <img
-                      src={s.image_url}
-                      alt=""
-                      className="absolute inset-0 size-full object-cover opacity-30 pointer-events-none"
-                    />
-                  )}
-                  <div className="relative z-10 font-bold truncate text-xs leading-tight">{s.title || "Slide"}</div>
-                  {s.stat_number && (
-                    <div className="relative z-10 text-sm font-black text-cyan-300 tabular-nums">{s.stat_number}</div>
-                  )}
-                  <div className="relative z-10 flex items-center justify-between text-[9px] text-white/75">
-                    <span className="capitalize">{s.slide_layout || "standard"}</span>
-                    <span>{(s.bullets || []).length} pts</span>
-                  </div>
-                </div>
-
-                {/* Footer bar: slide number & quick buttons */}
-                <div className="mt-1.5 flex items-center justify-between text-[11px]">
-                  <span className="font-mono text-xs font-bold text-blue-400 tabular-nums">#{idx + 1}</span>
-
-                  {!isViewOnly && (
-                    <div className="flex items-center gap-0.5 opacity-80 group-hover:opacity-100 transition-opacity">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setCurrentIdx(idx);
-                          setIsInspectorOpen(true);
-                        }}
-                        className="p-1 text-cyan-300 hover:text-white cursor-pointer"
-                        title="Edit this slide"
-                      >
-                        <Pencil className="size-3" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          moveSlide(idx, "up");
-                        }}
-                        disabled={idx === 0}
-                        className="p-1 text-blue-300 hover:text-white disabled:opacity-20 cursor-pointer"
-                        title="Move Up"
-                      >
-                        <ChevronUp className="size-3" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          moveSlide(idx, "down");
-                        }}
-                        disabled={idx === slides.length - 1}
-                        className="p-1 text-blue-300 hover:text-white disabled:opacity-20 cursor-pointer"
-                        title="Move Down"
-                      >
-                        <ChevronDown className="size-3" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          duplicateSlide(idx);
-                        }}
-                        className="p-1 text-blue-300 hover:text-white cursor-pointer"
-                        title="Duplicate"
-                      >
-                        <Copy className="size-3" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          removeSlide(idx);
-                        }}
-                        className="p-1 text-red-400 hover:text-red-300 cursor-pointer"
-                        title="Delete"
-                      >
-                        <Trash2 className="size-3" />
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-
-          {/* Bottom SidePanel Actions */}
-          {!isViewOnly && (
-            <div className="p-3 border-t border-blue-900/40 bg-[#060c18]">
-              <button
-                type="button"
-                onClick={() => setIsNewSlideOpen(true)}
-                className="w-full flex items-center justify-center gap-2 rounded-xl border border-dashed border-blue-500/40 bg-blue-500/10 py-2 text-xs font-bold text-blue-200 hover:text-white hover:bg-blue-600/20 transition cursor-pointer"
-              >
-                <Plus className="size-3.5" />
-                <span>Add Slide Layout</span>
-              </button>
-            </div>
-          )}
-
-          {/* Drag-to-resize Bar along right edge of slide sidebar */}
-          <div
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="Resize slide panel"
-            onPointerDown={() => setIsResizingSidebar(true)}
-            className={cn(
-              "absolute top-0 right-0 bottom-0 w-1.5 cursor-col-resize z-30 transition-colors",
-              isResizingSidebar ? "bg-blue-400" : "hover:bg-blue-500/70 bg-transparent",
-            )}
-            title="Drag to resize slide sidebar"
-          />
-        </aside>
-
-        {/* ------------------------------------------------------------ */}
-        {/* CENTER STAGE: Canvas, Floating Action Bar & Slide Elements   */}
-        {/* ------------------------------------------------------------ */}
-        <main className="flex-1 flex flex-col min-w-0 overflow-y-auto bg-[#040814] p-3 sm:p-6 items-center justify-center relative">
-          {/* Floating Action Bar (Docked above Slide Canvas) */}
-          {!isViewOnly && (
-            <div className="mb-3.5 flex flex-wrap items-center justify-center gap-1.5 rounded-full border border-blue-500/30 bg-[#081226]/95 px-3 py-1.5 shadow-xl backdrop-blur-md z-20">
-              {/* Open Full Edit Inspector */}
-              <button
-                type="button"
-                onClick={() => {
-                  setIsInspectorOpen(true);
-                  setInspectorTab("content");
-                  if (isCopilotOpen) setIsCopilotOpen(false);
-                }}
-                className="flex items-center gap-1 rounded-full bg-blue-600/25 border border-blue-400/40 px-2.5 py-1 text-xs font-bold text-white hover:bg-blue-600/40 transition cursor-pointer"
-                title="Open Slide Content & Media Editor"
-              >
-                <Pencil className="size-3 text-cyan-300" />
-                <span>Edit</span>
-              </button>
-
-              {/* Insert Text */}
-              <button
-                type="button"
-                onClick={() => {
-                  updateCurrentSlide({
-                    bullets: [...(slide.bullets || []), "New strategic objective or takeaway point"],
-                  });
-                  toast.success("Added new bullet point to slide!");
-                }}
-                className="flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold text-blue-200 hover:bg-blue-600/20 hover:text-white transition cursor-pointer"
-                title="Insert Bullet Point"
-              >
-                <TypeIcon className="size-3.5 text-blue-400" />
-                <span>+ Text</span>
-              </button>
-
-              {/* Insert Image */}
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold text-blue-200 hover:bg-blue-600/20 hover:text-white transition cursor-pointer"
-                title="Upload Image from Disk"
-              >
-                <Upload className="size-3.5 text-emerald-400" />
-                <span>Upload Img</span>
-              </button>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                className="hidden"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) handleUploadImage(f);
-                }}
-              />
-
-              {/* Generate or Edit AI Visual */}
-              <button
-                type="button"
-                onClick={() => {
-                  setAiImageMode(slide.image_url ? "edit" : "generate");
-                  setAiImagePrompt(
-                    slide.image_url
-                      ? ""
-                      : `${slide.title}. Clean atmospheric editorial presentation illustration, 16:9, no embedded text`,
-                  );
-                  setIsAiImageModalOpen(true);
-                }}
-                className="flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold text-cyan-300 hover:bg-cyan-500/20 hover:text-white transition cursor-pointer"
-                title={slide.image_url ? "Generate or Edit Slide Visual with AI" : "Generate Visual with AI"}
-              >
-                <Wand2 className="size-3.5 text-cyan-400" />
-                <span>{slide.image_url ? "Edit/New Img" : "AI Visual"}</span>
-              </button>
-
-              <div className="h-4 w-px bg-blue-500/25 mx-1" />
-
-              {/* Text Align Controls */}
-              <div className="flex items-center gap-0.5">
-                {(
-                  [
-                    { id: "left", icon: AlignLeft },
-                    { id: "center", icon: AlignCenter },
-                    { id: "right", icon: AlignRight },
-                  ] as const
-                ).map((a) => {
-                  const Icon = a.icon;
-                  return (
-                    <button
-                      key={a.id}
-                      type="button"
-                      onClick={() => setTextAlign(a.id)}
-                      className={cn(
-                        "rounded-full p-1 transition cursor-pointer",
-                        textAlign === a.id ? "bg-blue-600 text-white" : "text-blue-300/70 hover:text-white",
-                      )}
-                      title={`Align ${a.id}`}
-                    >
-                      <Icon className="size-3" />
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="h-4 w-px bg-blue-500/25 mx-1" />
-
-              {/* Layout Switcher Selector */}
-              <div className="flex items-center gap-1 text-xs">
-                <span className="text-[10px] font-semibold uppercase text-blue-300/70 mr-1">Layout:</span>
-                {(["hero", "split", "cards", "timeline", "stats", "comparison", "quote", "standard"] as const).map(
-                  (lay) => (
-                    <button
-                      key={lay}
-                      type="button"
-                      onClick={() => {
-                        updateCurrentSlide({ slide_layout: lay });
-                        toast.success(`Switched slide layout to ${lay}!`);
-                      }}
-                      className={cn(
-                        "rounded-full px-2 py-0.5 text-[10px] font-bold uppercase transition cursor-pointer",
-                        (slide.slide_layout === lay || (!slide.slide_layout && lay === "standard"))
-                          ? "bg-blue-600 text-white shadow-xs"
-                          : "text-blue-300/70 hover:bg-blue-600/15 hover:text-white",
-                      )}
-                    >
-                      {lay}
-                    </button>
-                  ),
-                )}
-              </div>
-
-              <div className="h-4 w-px bg-blue-500/25 mx-1" />
-
-              {/* Voice narration preview */}
-              <button
-                type="button"
-                onClick={speakSlide}
-                className={cn(
-                  "flex items-center gap-1 rounded-full px-2 py-1 text-xs font-semibold transition cursor-pointer",
-                  speaking ? "bg-emerald-600 text-white" : "text-emerald-300 hover:bg-emerald-600/20",
-                )}
-                title="Play Audio Narration"
-              >
-                <Volume2 className="size-3.5" />
-                <span>{speaking ? "Speaking…" : "Narrate"}</span>
-              </button>
-            </div>
-          )}
-
-          {/* ---------------------------------------------------------- */}
-          {/* 16:9 PRESENTATION SLIDE CANVAS (1280x720 Geometry)         */}
-          {/* ---------------------------------------------------------- */}
+          {/* 16:9 USER PRESENTATION CANVAS */}
           <div
             onDragOver={(e) => {
               e.preventDefault();
               setIsDraggingOver(true);
             }}
             onDragLeave={() => setIsDraggingOver(false)}
-            onDrop={async (e) => {
+            onDrop={(e) => {
               e.preventDefault();
               setIsDraggingOver(false);
-              const files = Array.from(e.dataTransfer.files);
-              const imgFile = files.find((f) => f.type.startsWith("image/"));
+              const imgFile = Array.from(e.dataTransfer.files).find((f) => f.type.startsWith("image/"));
               if (imgFile) handleUploadImage(imgFile);
             }}
             className={cn(
-              "relative aspect-video w-full max-w-4xl rounded-3xl p-6 sm:p-10 shadow-2xl flex flex-col justify-between transition-all duration-200 border overflow-hidden",
-              isDraggingOver ? "ring-4 ring-cyan-400 border-cyan-400" : "border-white/10",
+              "relative min-h-[340px] sm:min-h-0 sm:aspect-video w-full rounded-2xl sm:rounded-3xl p-5 sm:p-9 shadow-2xl shadow-black/60 flex flex-col justify-between transition-all duration-200 border overflow-hidden",
+              isDraggingOver && "ring-4 ring-sky-400 border-sky-400",
             )}
             style={{
-              background: theme.bg,
-              color: theme.fg,
+              background: effectiveTheme.bg,
+              color: effectiveTheme.fg,
+              borderColor: isDraggingOver ? undefined : effectiveTheme.border,
               textAlign,
             }}
           >
-            {/* Drag & Drop Overlay */}
+            {/* Subtle Ambient Accent */}
+            <div
+              className="pointer-events-none absolute -top-24 -right-24 size-72 rounded-full blur-3xl opacity-15"
+              style={{ background: effectiveTheme.accent }}
+            />
+
             {isDraggingOver && (
-              <div className="absolute inset-0 z-40 flex flex-col items-center justify-center bg-blue-950/85 backdrop-blur-xs text-white">
-                <Upload className="size-10 text-cyan-400 animate-bounce mb-2" />
-                <p className="text-sm font-bold">Drop image here to place onto this slide</p>
+              <div className="absolute inset-0 z-40 flex flex-col items-center justify-center bg-[#070e20]/85 backdrop-blur-xs text-white">
+                <Upload className="size-9 text-sky-400 animate-bounce mb-2" />
+                <p className="text-xs sm:text-sm font-bold">Drop image onto slide</p>
               </div>
             )}
 
-            {/* Background subtle visual watermark if image exists in Hero layout */}
+            {/* Hero Background Image */}
             {slide.slide_layout === "hero" && slide.image_url && (
               <img
                 src={slide.image_url}
                 alt=""
-                className="absolute inset-0 size-full object-cover opacity-20 pointer-events-none"
+                className="absolute inset-0 size-full object-cover opacity-25 pointer-events-none"
               />
             )}
 
-            {/* TOP HEADER OF SLIDE: Title & Subtitle Inline Editable */}
-            <div className="relative z-10 space-y-2">
+            {/* Top Header: Inline Editable Title + Subtitle */}
+            <div className="relative z-10 space-y-1.5">
               <input
                 value={slide.title || ""}
                 disabled={isViewOnly}
                 onChange={(e) => updateCurrentSlide({ title: e.target.value })}
                 placeholder="Slide Title..."
                 className={cn(
-                  "w-full border-none bg-transparent font-serif font-black outline-none focus:ring-1 focus:ring-blue-400/40 rounded px-1 transition",
-                  slide.slide_layout === "hero" ? "text-3xl sm:text-5xl text-center" : "text-xl sm:text-3xl",
+                  "w-full border-none bg-transparent font-serif font-black outline-none focus:ring-1 focus:ring-sky-400/50 rounded px-1",
+                  slide.slide_layout === "hero" ? "text-2xl sm:text-5xl text-center" : "text-lg sm:text-3xl",
                 )}
-                style={{ color: theme.fg }}
+                style={{ color: effectiveTheme.fg }}
               />
-
-              {/* Subtitle */}
               {(slide.subtitle !== undefined || slide.slide_layout === "hero") && (
                 <input
                   value={slide.subtitle || ""}
                   disabled={isViewOnly}
                   onChange={(e) => updateCurrentSlide({ subtitle: e.target.value })}
-                  placeholder="Subtitle or strategic context..."
+                  placeholder="Subtitle or takeaway context..."
                   className={cn(
-                    "w-full border-none bg-transparent font-sans text-sm sm:text-base outline-none focus:ring-1 focus:ring-blue-400/40 rounded px-1 text-blue-200/90",
+                    "w-full border-none bg-transparent font-sans text-xs sm:text-base outline-none focus:ring-1 focus:ring-sky-400/40 rounded px-1",
                     slide.slide_layout === "hero" && "text-center",
                   )}
+                  style={{ color: effectiveTheme.mutedFg }}
                 />
               )}
             </div>
 
-            {/* DYNAMIC CONTENT AREA BASED ON PRESENTON LAYOUT */}
-            <div className="relative z-10 my-auto py-3">
-              {/* Layout 1: STATS (Big KPI Counter) */}
+            {/* Body Canvas matching all 8 Layouts */}
+            <div className="relative z-10 my-auto py-2">
               {slide.slide_layout === "stats" && (
-                <div className="my-2 flex flex-col items-center justify-center text-center space-y-2">
+                <div className="my-2 flex flex-col items-center justify-center text-center space-y-1.5">
                   <input
                     value={slide.stat_number || "85%"}
                     disabled={isViewOnly}
                     onChange={(e) => updateCurrentSlide({ stat_number: e.target.value })}
-                    className="w-full text-center border-none bg-transparent font-sans text-5xl sm:text-7xl font-black text-cyan-300 outline-none focus:ring-1 focus:ring-cyan-400/40 rounded tracking-tight"
+                    className="w-full text-center border-none bg-transparent font-sans text-4xl sm:text-7xl font-black outline-none focus:ring-1 focus:ring-sky-400/40 rounded tabular-nums"
+                    style={{ color: effectiveTheme.accent }}
                   />
                   <input
-                    value={slide.stat_label || "Growth & Operational Impact"}
+                    value={slide.stat_label || "Measurable Impact"}
                     disabled={isViewOnly}
                     onChange={(e) => updateCurrentSlide({ stat_label: e.target.value })}
-                    className="w-full text-center border-none bg-transparent font-sans text-xs sm:text-sm font-bold uppercase tracking-wider text-white/90 outline-none focus:ring-1 focus:ring-blue-400/40 rounded"
+                    className="w-full text-center border-none bg-transparent text-[11px] sm:text-sm font-bold uppercase tracking-wider outline-none focus:ring-1 focus:ring-sky-400/40 rounded"
+                    style={{ color: effectiveTheme.mutedFg }}
                   />
                 </div>
               )}
 
-              {/* Layout 2: CARDS (Three-Pillar Glass Cards) */}
               {slide.slide_layout === "cards" ? (
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  {(slide.bullets || []).slice(0, 3).map((bullet, bIdx) => (
+                <div
+                  className={cn(
+                    "grid grid-cols-1 gap-2.5 sm:gap-3",
+                    (slide.bullets || []).length === 4 ? "sm:grid-cols-2 lg:grid-cols-4" : "sm:grid-cols-3",
+                  )}
+                >
+                  {(slide.bullets || []).slice(0, 4).map((bullet, bIdx) => (
                     <div
                       key={bIdx}
-                      className="rounded-2xl p-4 shadow-lg backdrop-blur-md border border-white/15 space-y-2 flex flex-col justify-between"
-                      style={{ background: theme.cardBg }}
+                      className="rounded-xl sm:rounded-2xl p-3 sm:p-4 shadow-lg backdrop-blur-md border space-y-2 flex flex-col justify-between"
+                      style={{ background: effectiveTheme.cardBg, borderColor: effectiveTheme.border }}
                     >
-                      <div className="size-7 rounded-xl bg-blue-500/20 flex items-center justify-center font-bold text-xs text-blue-300">
-                        0{bIdx + 1}
+                      <div className="flex items-center justify-between">
+                        <span
+                          className="size-6 rounded-md flex items-center justify-center font-bold text-[11px] font-mono"
+                          style={{ background: effectiveTheme.surfaceBg, color: effectiveTheme.accent }}
+                        >
+                          0{bIdx + 1}
+                        </span>
+                        <div className="h-1 w-8 rounded-full" style={{ background: effectiveTheme.accent }} />
                       </div>
                       <textarea
                         value={bullet}
@@ -1595,116 +1741,79 @@ function DeckPage() {
                           next[bIdx] = e.target.value;
                           updateCurrentSlide({ bullets: next });
                         }}
-                        className="w-full resize-none border-none bg-transparent text-xs sm:text-sm leading-relaxed text-white outline-none focus:ring-1 focus:ring-blue-400/40 rounded"
+                        className="w-full resize-none border-none bg-transparent text-xs sm:text-sm leading-snug outline-none focus:ring-1 focus:ring-sky-400/40 rounded"
+                        style={{ color: effectiveTheme.fg }}
                       />
                     </div>
                   ))}
                 </div>
               ) : slide.slide_layout === "timeline" ? (
-                /* Layout 3: TIMELINE / ROADMAP (Fully Inline Editable) */
-                <div className="space-y-2.5">
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 relative">
-                    {(slide.timeline_steps && slide.timeline_steps.length > 0
-                      ? slide.timeline_steps
-                      : [
-                          { date: "Phase 1", label: "Kickoff", text: slide.bullets?.[0] || "Architecture & Discovery" },
-                          { date: "Phase 2", label: "Delivery", text: slide.bullets?.[1] || "Core Implementation" },
-                          { date: "Phase 3", label: "Scale", text: slide.bullets?.[2] || "Enterprise Deployment" },
-                        ]
-                    ).map((step, tIdx, arr) => (
-                      <div
-                        key={tIdx}
-                        className="rounded-2xl p-3.5 border border-blue-400/30 backdrop-blur-md shadow-lg space-y-1.5 relative group"
-                        style={{ background: theme.cardBg }}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <input
-                            value={step.date || `Q${tIdx + 1}`}
-                            disabled={isViewOnly}
-                            onChange={(e) => {
-                              const next = arr.map((item, i) => (i === tIdx ? { ...item, date: e.target.value } : item));
-                              updateCurrentSlide({ timeline_steps: next });
-                            }}
-                            className="w-24 rounded-full bg-blue-500/25 px-2.5 py-0.5 text-[10px] font-bold text-cyan-300 outline-none focus:ring-1 focus:ring-cyan-400/50"
-                          />
-                          {!isViewOnly && arr.length > 1 && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const next = arr.filter((_, i) => i !== tIdx);
-                                updateCurrentSlide({ timeline_steps: next });
-                              }}
-                              className="opacity-0 group-hover:opacity-100 text-red-400 hover:text-red-300 p-0.5 cursor-pointer transition"
-                              title="Remove milestone"
-                            >
-                              <X className="size-3" />
-                            </button>
-                          )}
-                        </div>
-                        <input
-                          value={step.label}
-                          disabled={isViewOnly}
-                          onChange={(e) => {
-                            const next = arr.map((item, i) => (i === tIdx ? { ...item, label: e.target.value } : item));
-                            updateCurrentSlide({ timeline_steps: next });
-                          }}
-                          className="w-full bg-transparent text-xs font-bold text-white outline-none focus:ring-1 focus:ring-blue-400/40 rounded px-0.5"
-                          placeholder="Milestone title"
-                        />
-                        <textarea
-                          value={step.text}
-                          disabled={isViewOnly}
-                          rows={2}
-                          onChange={(e) => {
-                            const next = arr.map((item, i) => (i === tIdx ? { ...item, text: e.target.value } : item));
-                            updateCurrentSlide({ timeline_steps: next });
-                          }}
-                          className="w-full resize-none bg-transparent text-[11px] text-blue-200/85 leading-relaxed outline-none focus:ring-1 focus:ring-blue-400/40 rounded px-0.5"
-                          placeholder="Milestone details..."
-                        />
-                      </div>
-                    ))}
-                  </div>
-                  {!isViewOnly && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const base = slide.timeline_steps && slide.timeline_steps.length > 0
-                          ? slide.timeline_steps
-                          : [
-                              { date: "Phase 1", label: "Kickoff", text: slide.bullets?.[0] || "Architecture & Discovery" },
-                              { date: "Phase 2", label: "Delivery", text: slide.bullets?.[1] || "Core Implementation" },
-                              { date: "Phase 3", label: "Scale", text: slide.bullets?.[2] || "Enterprise Deployment" },
-                            ];
-                        updateCurrentSlide({
-                          timeline_steps: [...base, { date: `Phase ${base.length + 1}`, label: "Next Milestone", text: "Key deliverable" }],
-                        });
-                      }}
-                      className="text-[11px] font-semibold text-cyan-300 hover:text-white flex items-center gap-1 cursor-pointer"
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3">
+                  {(slide.timeline_steps && slide.timeline_steps.length > 0
+                    ? slide.timeline_steps
+                    : [
+                        { date: "Phase 1", label: "Kickoff", text: slide.bullets?.[0] || "Discovery" },
+                        { date: "Phase 2", label: "Delivery", text: slide.bullets?.[1] || "Implementation" },
+                        { date: "Phase 3", label: "Scale", text: slide.bullets?.[2] || "Rollout" },
+                      ]
+                  ).map((step, tIdx, arr) => (
+                    <div
+                      key={tIdx}
+                      className="rounded-xl sm:rounded-2xl p-3 border backdrop-blur-md shadow-lg space-y-1 group"
+                      style={{ background: effectiveTheme.cardBg, borderColor: effectiveTheme.border }}
                     >
-                      <Plus className="size-3" /> Add Milestone
-                    </button>
-                  )}
+                      <input
+                        value={step.date || `Phase ${tIdx + 1}`}
+                        disabled={isViewOnly}
+                        onChange={(e) => {
+                          const next = arr.map((item, i) => (i === tIdx ? { ...item, date: e.target.value } : item));
+                          updateCurrentSlide({ timeline_steps: next });
+                        }}
+                        className="w-24 rounded px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider outline-none"
+                        style={{ background: effectiveTheme.surfaceBg, color: effectiveTheme.accent }}
+                      />
+                      <input
+                        value={step.label}
+                        disabled={isViewOnly}
+                        onChange={(e) => {
+                          const next = arr.map((item, i) => (i === tIdx ? { ...item, label: e.target.value } : item));
+                          updateCurrentSlide({ timeline_steps: next });
+                        }}
+                        className="w-full bg-transparent text-xs font-bold outline-none rounded"
+                        style={{ color: effectiveTheme.fg }}
+                      />
+                      <textarea
+                        value={step.text}
+                        disabled={isViewOnly}
+                        rows={2}
+                        onChange={(e) => {
+                          const next = arr.map((item, i) => (i === tIdx ? { ...item, text: e.target.value } : item));
+                          updateCurrentSlide({ timeline_steps: next });
+                        }}
+                        className="w-full resize-none bg-transparent text-[11px] leading-snug outline-none rounded"
+                        style={{ color: effectiveTheme.mutedFg }}
+                      />
+                    </div>
+                  ))}
                 </div>
               ) : slide.slide_layout === "comparison" ? (
-                /* Layout 4: COMPARISON MATRIX (Fully Inline Editable) */
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
                   {(slide.comparison_columns && slide.comparison_columns.length > 0
                     ? slide.comparison_columns
                     : [
-                        { title: "Standard Workflow", points: ["Static documents", "Slow revisions", "Manual errors"] },
-                        { title: "My AI Studio", points: ["AI Generation in seconds", "Visual slide canvas", "Instant PPTX & PDF"], accent: "#38bdf8" },
+                        { title: "Baseline", points: ["Manual workflow", "Higher turnaround", "Fragmented visibility"] },
+                        { title: "Modern", points: ["Automated execution", "Unified studio", "Instant export"], accent: "#38bdf8" },
                       ]
                   ).map((col, cIdx, colsArr) => (
                     <div
                       key={cIdx}
-                      className={cn(
-                        "rounded-2xl p-4 border backdrop-blur-md shadow-lg space-y-2",
-                        col.accent ? "border-cyan-400/50 bg-cyan-950/30" : "border-white/15",
-                      )}
-                      style={{ background: theme.cardBg }}
+                      className="rounded-xl sm:rounded-2xl p-3 sm:p-4 border backdrop-blur-md shadow-lg space-y-2"
+                      style={{
+                        background: effectiveTheme.cardBg,
+                        borderColor: col.accent ? effectiveTheme.accent : effectiveTheme.border,
+                      }}
                     >
-                      <div className="flex items-center justify-between border-b border-white/10 pb-1.5 gap-2">
+                      <div className="flex items-center justify-between border-b pb-1.5" style={{ borderColor: effectiveTheme.border }}>
                         <input
                           value={col.title}
                           disabled={isViewOnly}
@@ -1712,14 +1821,15 @@ function DeckPage() {
                             const next = colsArr.map((item, i) => (i === cIdx ? { ...item, title: e.target.value } : item));
                             updateCurrentSlide({ comparison_columns: next });
                           }}
-                          className="w-full bg-transparent text-sm font-bold text-white outline-none focus:ring-1 focus:ring-blue-400/40 rounded px-0.5"
+                          className="w-full bg-transparent text-xs sm:text-sm font-bold outline-none"
+                          style={{ color: effectiveTheme.fg }}
                         />
-                        {col.accent && <CheckCircle className="size-4 text-cyan-400 shrink-0" />}
+                        {col.accent && <CheckCircle className="size-4 shrink-0" style={{ color: effectiveTheme.accent }} />}
                       </div>
-                      <ul className="space-y-1.5 text-xs text-blue-200/90">
+                      <ul className="space-y-1 text-xs">
                         {col.points.map((pt, pIdx) => (
-                          <li key={pIdx} className="group/pt flex items-center gap-2">
-                            <span className="size-1.5 rounded-full bg-cyan-400 shrink-0" />
+                          <li key={pIdx} className="flex items-center gap-2">
+                            <span className="size-1.5 rounded-full shrink-0" style={{ background: effectiveTheme.accent }} />
                             <input
                               value={pt}
                               disabled={isViewOnly}
@@ -1731,80 +1841,47 @@ function DeckPage() {
                                 );
                                 updateCurrentSlide({ comparison_columns: next });
                               }}
-                              className="w-full bg-transparent text-xs text-blue-100 outline-none focus:ring-1 focus:ring-blue-400/40 rounded px-0.5"
+                              className="w-full bg-transparent text-xs outline-none"
+                              style={{ color: effectiveTheme.mutedFg }}
                             />
-                            {!isViewOnly && col.points.length > 1 && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const next = colsArr.map((item, i) =>
-                                    i === cIdx ? { ...item, points: item.points.filter((_, j) => j !== pIdx) } : item,
-                                  );
-                                  updateCurrentSlide({ comparison_columns: next });
-                                }}
-                                className="opacity-0 group-hover/pt:opacity-100 text-red-400 hover:text-red-300 cursor-pointer"
-                              >
-                                <X className="size-3" />
-                              </button>
-                            )}
                           </li>
                         ))}
                       </ul>
-                      {!isViewOnly && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const next = colsArr.map((item, i) =>
-                              i === cIdx ? { ...item, points: [...item.points, "New comparison point"] } : item,
-                            );
-                            updateCurrentSlide({ comparison_columns: next });
-                          }}
-                          className="text-[11px] font-semibold text-blue-300 hover:text-white flex items-center gap-1 cursor-pointer pt-1"
-                        >
-                          <Plus className="size-3" /> Add Point
-                        </button>
-                      )}
                     </div>
                   ))}
                 </div>
               ) : slide.slide_layout === "quote" ? (
-                /* Layout 5: QUOTE / TESTIMONIAL */
-                <div className="my-auto text-center space-y-3 px-4">
-                  <Quote className="size-8 text-cyan-400 mx-auto opacity-70" />
+                <div className="my-auto text-center space-y-2.5 px-4">
+                  <Quote className="size-7 mx-auto opacity-75" style={{ color: effectiveTheme.accent }} />
                   <textarea
-                    value={slide.bullets?.[0] || "“Elevating ideas through intuitive design and intelligence.”"}
+                    value={slide.bullets?.[0] || "“Design is how clarity meets momentum.”"}
                     disabled={isViewOnly}
                     rows={2}
                     onChange={(e) => updateCurrentSlide({ bullets: [e.target.value] })}
-                    className="w-full text-center border-none bg-transparent font-serif italic text-base sm:text-xl text-white outline-none focus:ring-1 focus:ring-cyan-400/40 rounded leading-relaxed resize-none"
+                    className="w-full text-center border-none bg-transparent font-serif italic text-base sm:text-xl outline-none resize-none"
+                    style={{ color: effectiveTheme.fg }}
                   />
-                  <div className="space-y-1">
-                    <input
-                      value={slide.quote_author || "Executive Committee"}
-                      disabled={isViewOnly}
-                      onChange={(e) => updateCurrentSlide({ quote_author: e.target.value })}
-                      placeholder="Author..."
-                      className="w-full border-none bg-transparent text-center text-xs font-bold text-cyan-300 outline-none"
-                    />
-                    <input
-                      value={slide.quote_role || ""}
-                      disabled={isViewOnly}
-                      onChange={(e) => updateCurrentSlide({ quote_role: e.target.value })}
-                      placeholder="Role / Organization (optional)..."
-                      className="w-full border-none bg-transparent text-center text-[11px] text-blue-200/70 outline-none"
-                    />
-                  </div>
+                  <input
+                    value={slide.quote_author || "Leadership Voice"}
+                    disabled={isViewOnly}
+                    onChange={(e) => updateCurrentSlide({ quote_author: e.target.value })}
+                    className="w-full bg-transparent text-center text-xs font-bold outline-none"
+                    style={{ color: effectiveTheme.accent }}
+                  />
                 </div>
               ) : (
-                /* Layout 6 & 7: STANDARD / SPLIT BULLETS & MEDIA */
-                <div className={cn("grid gap-4 items-center", slide.image_url ? "grid-cols-1 md:grid-cols-2" : "grid-cols-1")}>
-                  {/* Bullets */}
-                  <div className="space-y-2.5">
+                <div
+                  className={cn(
+                    "grid gap-4 items-center",
+                    slide.image_url && slide.slide_layout !== "hero" ? "grid-cols-1 sm:grid-cols-2" : "grid-cols-1",
+                  )}
+                >
+                  <div className="space-y-2">
                     {(slide.bullets || []).map((b, bIdx) => (
-                      <div key={bIdx} className="group flex items-start gap-2.5">
+                      <div key={bIdx} className="group flex items-start gap-2">
                         <span
-                          className="size-2 rounded-full mt-2 shrink-0 shadow-xs"
-                          style={{ background: theme.accent }}
+                          className="size-2 rounded-full mt-1.5 shrink-0"
+                          style={{ background: effectiveTheme.accent }}
                         />
                         <textarea
                           value={b}
@@ -1815,37 +1892,24 @@ function DeckPage() {
                             next[bIdx] = e.target.value;
                             updateCurrentSlide({ bullets: next });
                           }}
-                          className="w-full resize-none border-none bg-transparent text-xs sm:text-sm text-white outline-none focus:ring-1 focus:ring-blue-400/30 rounded leading-relaxed"
+                          className="w-full resize-none border-none bg-transparent text-xs sm:text-sm outline-none focus:ring-1 focus:ring-sky-400/30 rounded leading-snug"
+                          style={{ color: effectiveTheme.fg }}
                         />
                         {!isViewOnly && (
                           <button
                             type="button"
-                            onClick={() => {
-                              const next = (slide.bullets || []).filter((_, i) => i !== bIdx);
-                              updateCurrentSlide({ bullets: next });
-                            }}
-                            className="p-1 text-white/30 hover:text-red-400 opacity-0 group-hover:opacity-100 transition cursor-pointer"
-                            title="Remove bullet"
+                            onClick={() => updateCurrentSlide({ bullets: (slide.bullets || []).filter((_, i) => i !== bIdx) })}
+                            className="p-0.5 opacity-0 group-hover:opacity-100 text-red-400 hover:text-red-300 cursor-pointer"
+                            title="Delete bullet"
                           >
                             <X className="size-3" />
                           </button>
                         )}
                       </div>
                     ))}
-
-                    {!isViewOnly && (
-                      <button
-                        type="button"
-                        onClick={() => updateCurrentSlide({ bullets: [...(slide.bullets || []), "Key strategic takeaway point"] })}
-                        className="flex items-center gap-1.5 text-xs font-semibold text-blue-300 hover:text-white pt-1 transition cursor-pointer"
-                      >
-                        <Plus className="size-3" /> Add bullet point
-                      </button>
-                    )}
                   </div>
 
-                  {/* Media / Image Box with Scale, Align & AI Edit Overlay */}
-                  {slide.image_url && (
+                  {slide.image_url && slide.slide_layout !== "hero" && (
                     <div
                       className={cn(
                         "flex w-full",
@@ -1857,8 +1921,8 @@ function DeckPage() {
                       )}
                     >
                       <div
-                        style={{ width: `${slide.image_scale ?? 100}%` }}
-                        className="relative rounded-2xl overflow-hidden border border-white/20 shadow-xl group/img max-h-60 transition-all"
+                        style={{ width: `${slide.image_scale ?? 100}%`, borderColor: effectiveTheme.border }}
+                        className="relative rounded-2xl overflow-hidden border shadow-xl group/img max-h-56 transition-all"
                       >
                         <img
                           src={slide.image_url}
@@ -1869,41 +1933,29 @@ function DeckPage() {
                           )}
                         />
                         {!isViewOnly && (
-                          <div className="absolute top-2 right-2 flex items-center gap-1 opacity-0 group-hover/img:opacity-100 transition-opacity bg-black/85 backdrop-blur-md rounded-lg p-1 border border-white/20">
+                          <div className="absolute top-2 right-2 flex items-center gap-1 opacity-0 group-hover/img:opacity-100 transition-opacity bg-[#070e20]/90 backdrop-blur-md rounded-lg p-1 border border-blue-500/30">
                             <button
                               type="button"
-                              onClick={() => {
-                                setAiImageMode("edit");
-                                setAiImagePrompt("");
-                                setIsAiImageModalOpen(true);
-                              }}
-                              className="px-1.5 py-0.5 text-[9px] font-bold rounded bg-cyan-600/80 text-white hover:bg-cyan-500 cursor-pointer flex items-center gap-1"
-                              title="Edit image with AI"
+                              onClick={() => setActiveDock("tools")}
+                              className="px-1.5 py-0.5 text-[9px] font-bold rounded bg-blue-600 text-white hover:bg-blue-500 cursor-pointer"
                             >
-                              <Wand2 className="size-2.5" /> AI Edit
+                              Copilot
                             </button>
                             <button
                               type="button"
-                              onClick={() => {
-                                setIsInspectorOpen(true);
-                                setInspectorTab("media");
-                              }}
-                              className="px-1.5 py-0.5 text-[9px] font-bold rounded bg-white/15 text-white hover:bg-white/25 cursor-pointer"
-                              title="Adjust image scale, fit & alignment"
-                            >
-                              Adjust
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => updateCurrentSlide({ image_fit: slide.image_fit === "contain" ? "cover" : "contain" })}
+                              onClick={() =>
+                                updateCurrentSlide({
+                                  image_fit: slide.image_fit === "contain" ? "cover" : "contain",
+                                })
+                              }
                               className="px-1.5 py-0.5 text-[9px] font-bold rounded bg-white/10 text-white hover:bg-white/20 cursor-pointer"
                             >
-                              {slide.image_fit === "contain" ? "Cover" : "Contain"}
+                              {slide.image_fit === "contain" ? "Cover" : "Fit"}
                             </button>
                             <button
                               type="button"
                               onClick={() => updateCurrentSlide({ image_url: undefined })}
-                              className="p-1 text-red-400 hover:text-red-300 cursor-pointer"
+                              className="p-0.5 text-red-400 hover:text-red-300 cursor-pointer"
                               title="Remove image"
                             >
                               <Trash2 className="size-3" />
@@ -1917,630 +1969,968 @@ function DeckPage() {
               )}
             </div>
 
-            {/* SLIDE FOOTER: Speaker Notes Preview & Slide Index */}
-            <div className="relative z-10 flex items-center justify-between text-[11px] text-white/60 border-t border-white/10 pt-2.5 gap-3">
-              <span className="font-serif italic truncate max-w-xs">{title}</span>
-              <span className="font-mono font-bold text-blue-300 tabular-nums">
+            {/* Slide Footer */}
+            <div
+              className="relative z-10 flex items-center justify-between text-[10px] sm:text-[11px] border-t pt-2 gap-3"
+              style={{ color: effectiveTheme.mutedFg, borderColor: effectiveTheme.border }}
+            >
+              <span className="truncate max-w-xs font-medium">{title}</span>
+              <span className="font-mono font-bold tabular-nums" style={{ color: effectiveTheme.accent }}>
                 {currentIdx + 1} / {slides.length}
               </span>
             </div>
           </div>
-        </main>
 
-        {/* ------------------------------------------------------------ */}
-        {/* RIGHT SLIDE & MEDIA INSPECTOR DRAWER (Full Manual Editing)   */}
-        {/* ------------------------------------------------------------ */}
-        {isInspectorOpen && !isViewOnly && (
-          <aside className="w-80 sm:w-96 shrink-0 border-l border-blue-900/40 bg-[#081226] flex flex-col justify-between shadow-2xl z-20">
-            {/* Header */}
-            <div className="flex items-center justify-between px-4 py-3 border-b border-blue-900/40">
-              <div className="flex items-center gap-2">
-                <Sliders className="size-4 text-cyan-400" />
-                <span className="text-xs font-bold text-white">Edit Slide #{currentIdx + 1}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsInspectorOpen(false)}
-                className="rounded-lg p-1 text-blue-300 hover:bg-blue-600/20 hover:text-white transition cursor-pointer"
-              >
-                <X className="size-4" />
-              </button>
-            </div>
-
-            {/* Inspector Tabs */}
-            <div className="grid grid-cols-2 gap-1 p-2 bg-[#060c18] border-b border-blue-900/30">
-              <button
-                type="button"
-                onClick={() => setInspectorTab("content")}
-                className={cn(
-                  "rounded-xl py-1.5 text-xs font-bold transition cursor-pointer",
-                  inspectorTab === "content" ? "bg-blue-600 text-white" : "text-blue-300/70 hover:text-white",
-                )}
-              >
-                Content &amp; Notes
-              </button>
-              <button
-                type="button"
-                onClick={() => setInspectorTab("media")}
-                className={cn(
-                  "rounded-xl py-1.5 text-xs font-bold transition cursor-pointer",
-                  inspectorTab === "media" ? "bg-blue-600 text-white" : "text-blue-300/70 hover:text-white",
-                )}
-              >
-                Image &amp; Visuals
-              </button>
-            </div>
-
-            {/* Body */}
-            <div className="flex-1 overflow-y-auto p-4 space-y-4 slide-sidebar-scroll">
-              {inspectorTab === "content" ? (
-                <>
-                  <div>
-                    <label className="text-[11px] font-bold uppercase tracking-wider text-blue-300 block mb-1">
-                      Slide Title
-                    </label>
-                    <input
-                      value={slide.title || ""}
-                      onChange={(e) => updateCurrentSlide({ title: e.target.value })}
-                      className="w-full rounded-xl border border-blue-500/30 bg-[#070e20] px-3 py-2 text-xs text-white outline-none focus:border-blue-400"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="text-[11px] font-bold uppercase tracking-wider text-blue-300 block mb-1">
-                      Subtitle
-                    </label>
-                    <input
-                      value={slide.subtitle || ""}
-                      onChange={(e) => updateCurrentSlide({ subtitle: e.target.value })}
-                      placeholder="Optional subtitle..."
-                      className="w-full rounded-xl border border-blue-500/30 bg-[#070e20] px-3 py-2 text-xs text-white outline-none focus:border-blue-400"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="text-[11px] font-bold uppercase tracking-wider text-blue-300 block mb-1">
-                      Layout Template
-                    </label>
-                    <select
-                      value={slide.slide_layout || "standard"}
-                      onChange={(e) => updateCurrentSlide({ slide_layout: e.target.value as Slide["slide_layout"] })}
-                      className="w-full rounded-xl border border-blue-500/30 bg-[#070e20] px-3 py-2 text-xs text-white outline-none focus:border-blue-400"
-                    >
-                      <option value="hero">Hero Title Cover</option>
-                      <option value="split">Two-Column Split</option>
-                      <option value="cards">Three-Card Pillars</option>
-                      <option value="timeline">Timeline &amp; Roadmap</option>
-                      <option value="stats">KPI &amp; Big Metric</option>
-                      <option value="comparison">Comparison Matrix</option>
-                      <option value="quote">Executive Quote</option>
-                      <option value="standard">Standard Classic</option>
-                    </select>
-                  </div>
-
-                  {slide.slide_layout === "stats" && (
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className="text-[10px] font-bold text-blue-300 block mb-1">Big Metric</label>
-                        <input
-                          value={slide.stat_number || ""}
-                          onChange={(e) => updateCurrentSlide({ stat_number: e.target.value })}
-                          placeholder="e.g. 94%"
-                          className="w-full rounded-xl border border-blue-500/30 bg-[#070e20] px-2.5 py-1.5 text-xs text-white outline-none"
-                        />
-                      </div>
-                      <div>
-                        <label className="text-[10px] font-bold text-blue-300 block mb-1">Metric Label</label>
-                        <input
-                          value={slide.stat_label || ""}
-                          onChange={(e) => updateCurrentSlide({ stat_label: e.target.value })}
-                          placeholder="Impact label"
-                          className="w-full rounded-xl border border-blue-500/30 bg-[#070e20] px-2.5 py-1.5 text-xs text-white outline-none"
-                        />
-                      </div>
-                    </div>
-                  )}
-
-                  <div>
-                    <div className="flex items-center justify-between mb-1.5">
-                      <label className="text-[11px] font-bold uppercase tracking-wider text-blue-300">
-                        Bullet Points ({(slide.bullets || []).length})
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => updateCurrentSlide({ bullets: [...(slide.bullets || []), "New key insight"] })}
-                        className="text-[11px] font-bold text-cyan-300 hover:text-white flex items-center gap-0.5 cursor-pointer"
-                      >
-                        <Plus className="size-3" /> Add
-                      </button>
-                    </div>
-                    <div className="space-y-2">
-                      {(slide.bullets || []).map((b, bIdx) => (
-                        <div key={bIdx} className="flex items-start gap-1.5">
-                          <textarea
-                            rows={2}
-                            value={b}
-                            onChange={(e) => {
-                              const next = [...(slide.bullets || [])];
-                              next[bIdx] = e.target.value;
-                              updateCurrentSlide({ bullets: next });
-                            }}
-                            className="flex-1 rounded-xl border border-blue-500/25 bg-[#070e20] p-2 text-xs text-white outline-none focus:border-blue-400"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => updateCurrentSlide({ bullets: (slide.bullets || []).filter((_, i) => i !== bIdx) })}
-                            className="p-1.5 text-red-400 hover:text-red-300 cursor-pointer"
-                            title="Delete bullet"
-                          >
-                            <Trash2 className="size-3.5" />
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="text-[11px] font-bold uppercase tracking-wider text-blue-300 block mb-1">
-                      Speaker Notes
-                    </label>
-                    <textarea
-                      rows={4}
-                      value={slide.notes || ""}
-                      onChange={(e) => updateCurrentSlide({ notes: e.target.value })}
-                      placeholder="Presenter notes & talking points..."
-                      className="w-full rounded-xl border border-blue-500/30 bg-[#070e20] p-2.5 text-xs text-white outline-none focus:border-blue-400"
-                    />
-                  </div>
-                </>
-              ) : (
-                <>
-                  {/* Media & Image Editor */}
-                  {slide.image_url ? (
-                    <div className="space-y-3">
-                      <div className="aspect-video w-full rounded-2xl overflow-hidden border border-blue-500/30 bg-black">
-                        <img
-                          src={slide.image_url}
-                          alt=""
-                          className={cn(
-                            "size-full",
-                            slide.image_fit === "contain" ? "object-contain" : "object-cover",
-                          )}
-                        />
-                      </div>
-
-                      {/* Edit Existing Image with AI */}
-                      <div className="space-y-1.5 rounded-2xl border border-cyan-500/30 bg-[#070e20] p-3">
-                        <label className="text-[11px] font-bold text-cyan-300 flex items-center gap-1.5">
-                          <Wand2 className="size-3.5" /> Edit Current Image with AI
-                        </label>
-                        <textarea
-                          rows={2}
-                          value={inlineEditImgPrompt}
-                          onChange={(e) => setInlineEditImgPrompt(e.target.value)}
-                          placeholder="e.g. Make background darker midnight blue, add soft volumetric rim light..."
-                          className="w-full rounded-xl border border-blue-500/25 bg-[#0c1938] p-2 text-xs text-white outline-none focus:border-cyan-400"
-                        />
-                        <button
-                          type="button"
-                          disabled={!inlineEditImgPrompt.trim() || isGeneratingAiImage}
-                          onClick={async () => {
-                            setIsGeneratingAiImage(true);
-                            try {
-                              const res = await editImgFn({
-                                data: {
-                                  id,
-                                  slideIndex: currentIdx,
-                                  currentImageUrl: slide.image_url!,
-                                  editPrompt: inlineEditImgPrompt.trim(),
-                                  style: aiImageStyle,
-                                },
-                              });
-                              if (res?.image_url) {
-                                updateCurrentSlide({ image_url: res.image_url });
-                                setInlineEditImgPrompt("");
-                                toast.success("Slide image updated with AI!");
-                              }
-                            } catch {
-                              toast.error("Could not edit slide image.");
-                            } finally {
-                              setIsGeneratingAiImage(false);
-                            }
-                          }}
-                          className="w-full rounded-xl bg-cyan-600 hover:bg-cyan-500 py-1.5 text-xs font-bold text-white disabled:opacity-50 cursor-pointer flex items-center justify-center gap-1.5"
-                        >
-                          {isGeneratingAiImage ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
-                          <span>{isGeneratingAiImage ? "Editing Image..." : "Apply AI Edit"}</span>
-                        </button>
-                      </div>
-
-                      {/* Scale Slider */}
-                      <div>
-                        <div className="flex justify-between text-[11px] font-semibold text-blue-200 mb-1">
-                          <span>Image Width Scale</span>
-                          <span className="font-mono tabular-nums">{slide.image_scale ?? 100}%</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={40}
-                          max={100}
-                          step={5}
-                          value={slide.image_scale ?? 100}
-                          onChange={(e) => updateCurrentSlide({ image_scale: Number(e.target.value) })}
-                          className="w-full accent-blue-500 cursor-pointer"
-                        />
-                      </div>
-
-                      {/* Fit & Align */}
-                      <div className="grid grid-cols-2 gap-2">
-                        <div>
-                          <label className="text-[10px] font-bold text-blue-300 block mb-1">Fit</label>
-                          <div className="grid grid-cols-2 gap-1">
-                            {(["cover", "contain"] as const).map((f) => (
-                              <button
-                                key={f}
-                                type="button"
-                                onClick={() => updateCurrentSlide({ image_fit: f })}
-                                className={cn(
-                                  "rounded-lg py-1 text-[11px] font-semibold capitalize cursor-pointer border",
-                                  (slide.image_fit || "cover") === f
-                                    ? "bg-blue-600 border-blue-400 text-white"
-                                    : "bg-[#070e20] border-blue-500/20 text-blue-200",
-                                )}
-                              >
-                                {f}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                        <div>
-                          <label className="text-[10px] font-bold text-blue-300 block mb-1">Align</label>
-                          <div className="grid grid-cols-3 gap-1">
-                            {(["left", "center", "right"] as const).map((al) => (
-                              <button
-                                key={al}
-                                type="button"
-                                onClick={() => updateCurrentSlide({ image_align: al })}
-                                className={cn(
-                                  "rounded-lg py-1 text-[10px] font-semibold capitalize cursor-pointer border",
-                                  (slide.image_align || "center") === al
-                                    ? "bg-blue-600 border-blue-400 text-white"
-                                    : "bg-[#070e20] border-blue-500/20 text-blue-200",
-                                )}
-                              >
-                                {al}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => updateCurrentSlide({ image_url: undefined })}
-                        className="w-full rounded-xl border border-red-500/30 bg-red-500/10 py-2 text-xs font-bold text-red-300 hover:bg-red-500/20 cursor-pointer flex items-center justify-center gap-1.5"
-                      >
-                        <Trash2 className="size-3.5" /> Remove Image
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="rounded-2xl border border-dashed border-blue-500/30 bg-[#070e20] p-6 text-center space-y-3">
-                      <ImageIcon className="size-8 text-blue-400 mx-auto" />
-                      <p className="text-xs text-blue-200/80">No image placed on this slide yet.</p>
-                    </div>
-                  )}
-
-                  <div className="grid grid-cols-2 gap-2 pt-2 border-t border-blue-900/40">
-                    <button
-                      type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      className="rounded-xl border border-blue-500/30 bg-[#0c1938] py-2 text-xs font-semibold text-white hover:bg-blue-600/20 cursor-pointer flex items-center justify-center gap-1.5"
-                    >
-                      <Upload className="size-3.5 text-emerald-400" /> Upload
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAiImageMode("generate");
-                        setAiImagePrompt(`${slide.title}. Clean atmospheric editorial visual, 16:9, no text`);
-                        setIsAiImageModalOpen(true);
-                      }}
-                      className="rounded-xl bg-gradient-to-r from-cyan-600 to-blue-600 py-2 text-xs font-bold text-white hover:brightness-110 cursor-pointer flex items-center justify-center gap-1.5"
-                    >
-                      <Wand2 className="size-3.5" /> Generate AI
-                    </button>
-                  </div>
-                </>
-              )}
-            </div>
-
-            <div className="p-3 border-t border-blue-900/40 bg-[#060c18]">
-              <button
-                type="button"
-                onClick={() => saveMut.mutate()}
-                disabled={isSaving}
-                className="w-full rounded-xl bg-blue-600 hover:bg-blue-500 py-2 text-xs font-bold text-white transition cursor-pointer flex items-center justify-center gap-1.5"
-              >
-                {isSaving ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />}
-                <span>Save Slide Changes</span>
-              </button>
-            </div>
-          </aside>
-        )}
-
-        {/* ------------------------------------------------------------ */}
-        {/* RIGHT COPILOT PANEL: Chat with AI to Edit Slides             */}
-        {/* ------------------------------------------------------------ */}
-        {isCopilotOpen && !isViewOnly && (
-          <aside className="w-72 sm:w-80 shrink-0 border-l border-blue-900/40 bg-[#081226] flex flex-col justify-between shadow-2xl animate-in slide-in-from-right-4 z-20">
-            {/* Header */}
-            <div className="flex items-center justify-between px-4 py-3 border-b border-blue-900/40">
-              <div className="flex items-center gap-2">
-                <Sparkles className="size-4 text-cyan-400" />
-                <span className="text-xs font-bold text-white">AI Slide Copilot</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsCopilotOpen(false)}
-                className="rounded-lg p-1 text-blue-300 hover:bg-blue-600/20 hover:text-white transition cursor-pointer"
-              >
-                <X className="size-4" />
-              </button>
-            </div>
-
-            {/* Quick Prompt Suggestions */}
-            <div className="p-3 border-b border-blue-900/30 bg-[#060c18] space-y-1.5">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-blue-300/70">Quick Actions</span>
-              <div className="flex flex-wrap gap-1.5">
-                {[
-                  "Make bullets punchier",
-                  "Turn into 3-card layout",
-                  "Turn into timeline roadmap",
-                  "Add comparison matrix",
-                  "Add high-impact speaker notes",
-                ].map((sug, sIdx) => (
-                  <button
-                    key={sIdx}
-                    type="button"
-                    onClick={() => handleSendCopilotPrompt(sug)}
-                    className="rounded-full bg-blue-950/80 border border-blue-500/30 px-2.5 py-1 text-[10px] font-semibold text-blue-200 hover:text-white hover:bg-blue-600/30 transition cursor-pointer"
-                  >
-                    {sug}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Conversation Log */}
-            <div ref={copilotScrollRef} className="flex-1 overflow-y-auto p-3 space-y-3">
-              {copilotMessages.map((msg, mIdx) => (
-                <div
-                  key={mIdx}
-                  className={cn(
-                    "rounded-2xl p-3 text-xs leading-relaxed",
-                    msg.role === "user"
-                      ? "ml-6 bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-sm"
-                      : "mr-4 bg-white/5 border border-white/10 text-blue-100",
-                  )}
-                >
-                  {msg.text}
-                </div>
-              ))}
-              {isCopilotThinking && (
-                <div className="flex items-center gap-2 rounded-2xl bg-white/5 border border-white/10 p-3 text-xs text-cyan-300">
-                  <Loader2 className="size-3.5 animate-spin text-cyan-400" />
-                  <span>AI Copilot is modifying slide...</span>
-                </div>
-              )}
-            </div>
-
-            {/* Prompt Input */}
-            <div className="p-3 border-t border-blue-900/40 bg-[#060c18]">
-              <div className="flex items-center rounded-2xl border border-blue-500/30 bg-[#081226] px-3 py-1.5 focus-within:border-blue-400 transition">
-                <input
-                  value={copilotInput}
-                  onChange={(e) => setCopilotInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.shiftKey) {
-                      e.preventDefault();
-                      handleSendCopilotPrompt();
-                    }
-                  }}
-                  placeholder="Ask AI to rephrase, add timeline, metrics..."
-                  className="w-full bg-transparent text-xs text-white placeholder:text-blue-300/40 outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={() => handleSendCopilotPrompt()}
-                  disabled={!copilotInput.trim() || isCopilotThinking}
-                  className="p-1 rounded-xl bg-blue-600 text-white hover:bg-blue-500 disabled:opacity-40 transition cursor-pointer shrink-0"
-                >
-                  <Send className="size-3.5" />
-                </button>
-              </div>
-            </div>
-          </aside>
-        )}
-      </div>
-
-      {/* ============================================================== */}
-      {/* 3. PRESENTON NEW SLIDE TEMPLATE SELECTOR MODAL                  */}
-      {/* ============================================================== */}
-      {isNewSlideOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in">
-          <div className="w-full max-w-2xl rounded-3xl border border-blue-500/30 bg-[#081226] p-5 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-blue-500/20 pb-3">
-              <div>
-                <h3 className="text-base font-bold text-white flex items-center gap-2">
-                  <Plus className="size-4 text-blue-400" />
-                  <span>Choose Presenton Slide Template</span>
-                </h3>
-                <p className="text-xs text-blue-300/70 mt-0.5">Select a layout designed for executive presentations</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsNewSlideOpen(false)}
-                className="rounded-full p-1.5 text-blue-300 hover:bg-blue-600/20 hover:text-white cursor-pointer"
-              >
-                <X className="size-4" />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[60vh] overflow-y-auto pr-1">
-              {PRESENTON_SLIDE_TEMPLATES.map((tmpl) => {
-                const Icon = tmpl.icon;
-                return (
-                  <button
-                    key={tmpl.id}
-                    type="button"
-                    onClick={() => addSlideWithTemplate(tmpl)}
-                    className="flex items-start gap-3 rounded-2xl border border-blue-500/20 bg-[#0c1938]/60 p-3.5 text-left hover:border-blue-400 hover:bg-blue-600/15 transition cursor-pointer group"
-                  >
-                    <div className="size-9 rounded-xl bg-blue-600/20 border border-blue-400/30 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
-                      <Icon className="size-4 text-blue-300" />
-                    </div>
-                    <div>
-                      <div className="text-xs font-bold text-white">{tmpl.name}</div>
-                      <div className="text-[11px] text-blue-200/70 mt-0.5 leading-relaxed">{tmpl.desc}</div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+          <button
+            type="button"
+            disabled={currentIdx >= slides.length - 1}
+            onClick={() => setCurrentIdx((i) => Math.min(slides.length - 1, i + 1))}
+            className="hidden sm:flex size-10 shrink-0 items-center justify-center rounded-full border border-blue-500/25 bg-[#0c1938]/80 text-blue-200 hover:bg-blue-600/30 hover:text-white disabled:opacity-20 transition cursor-pointer"
+            title="Next slide"
+          >
+            <ChevronRight className="size-5" />
+          </button>
         </div>
-      )}
 
-      {/* ============================================================== */}
-      {/* 4. AI IMAGE GENERATION & EDITING MODAL                          */}
-      {/* ============================================================== */}
-      {isAiImageModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in">
-          <div className="w-full max-w-md rounded-3xl border border-cyan-500/30 bg-[#081226] p-5 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-blue-500/20 pb-3">
-              <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                <Wand2 className="size-4 text-cyan-400" />
-                <span>{aiImageMode === "edit" ? "Edit Slide Image with AI" : "Generate Slide Visual with AI"}</span>
-              </h3>
+        {/* ======================================================================== */}
+        {/* 3. PAGINATION DOTS INDICATOR ROW (Matching Canva Bottom Stage Indicator) */}
+        {/* ======================================================================== */}
+        <div className="relative z-10 mt-4 flex flex-wrap items-center justify-center gap-3">
+          <button
+            type="button"
+            disabled={currentIdx === 0}
+            onClick={() => setCurrentIdx((i) => Math.max(0, i - 1))}
+            className="sm:hidden flex size-7 items-center justify-center rounded-full border border-blue-500/30 bg-[#0c1938] text-blue-200 disabled:opacity-30"
+          >
+            <ChevronLeft className="size-4" />
+          </button>
+
+          <div className="flex items-center gap-2 rounded-full border border-blue-500/20 bg-[#081226]/90 px-3.5 py-2 shadow-lg">
+            {slides.map((s, idx) => (
+              <button
+                key={idx}
+                type="button"
+                onClick={() => setCurrentIdx(idx)}
+                className={cn(
+                  "h-2 rounded-full transition-all duration-200 cursor-pointer",
+                  idx === currentIdx
+                    ? "w-7 bg-gradient-to-r from-sky-400 to-blue-500 shadow-sm shadow-sky-400/50"
+                    : "w-2 bg-blue-300/30 hover:bg-blue-300/60",
+                )}
+                title={`Slide ${idx + 1}: ${s.title || "Slide"}`}
+              />
+            ))}
+          </div>
+
+          {!isViewOnly && (
+            <button
+              type="button"
+              onClick={() => setActiveDock("templates")}
+              className="flex items-center gap-1 rounded-full border border-blue-500/30 bg-[#0c1938] px-2.5 py-1 text-[11px] font-bold text-sky-300 hover:bg-blue-600/25 hover:text-white transition cursor-pointer"
+              title="Add new slide"
+            >
+              <Plus className="size-3" />
+              <span>Add</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            disabled={currentIdx >= slides.length - 1}
+            onClick={() => setCurrentIdx((i) => Math.min(slides.length - 1, i + 1))}
+            className="sm:hidden flex size-7 items-center justify-center rounded-full border border-blue-500/30 bg-[#0c1938] text-blue-200 disabled:opacity-30"
+          >
+            <ChevronRight className="size-4" />
+          </button>
+        </div>
+
+        {/* Collapsible Speaker Notes Strip */}
+        {showNotesBar && !isViewOnly && (
+          <div className="relative z-10 mt-3 w-full max-w-4xl rounded-2xl border border-blue-500/20 bg-[#081226]/90 px-3.5 py-2 flex items-center gap-2.5">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-sky-400 shrink-0">
+              Notes
+            </span>
+            <input
+              value={slide.notes || ""}
+              onChange={(e) => updateCurrentSlide({ notes: e.target.value })}
+              placeholder="Presenter script / down text for this slide..."
+              className="w-full bg-transparent text-xs text-blue-100 placeholder:text-blue-300/40 outline-none"
+            />
+            {speaking ? (
               <button
                 type="button"
-                onClick={() => setIsAiImageModalOpen(false)}
-                className="rounded-full p-1 text-blue-300 hover:bg-blue-600/20 hover:text-white cursor-pointer"
+                onClick={stopSpeaking}
+                className="flex items-center gap-1 rounded-lg bg-red-600/80 px-2 py-1 text-[10px] font-bold text-white cursor-pointer shrink-0"
+              >
+                <StopIcon className="size-3" /> Stop
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => speakSlide(currentIdx)}
+                className="flex items-center gap-1 rounded-lg border border-blue-500/30 bg-[#0c1938] px-2 py-1 text-[10px] font-bold text-sky-300 hover:bg-blue-600/30 cursor-pointer shrink-0"
+              >
+                <Volume2 className="size-3" /> Speak
+              </button>
+            )}
+          </div>
+        )}
+      </main>
+
+      {/* ======================================================================== */}
+      {/* 4. TOOL DRAWER OVERLAY (Opens Above Bottom Dock When Any Tool Selected)  */}
+      {/* ======================================================================== */}
+      {activeDock && (
+        <section className="relative z-30 border-t border-blue-500/30 bg-[#081226]/98 backdrop-blur-xl shadow-2xl animate-in slide-in-from-bottom-4 duration-200">
+          <div className="max-w-5xl mx-auto px-4 py-3.5 max-h-[46vh] overflow-y-auto space-y-3">
+            {/* Drawer Header */}
+            <div className="flex items-center justify-between border-b border-blue-500/20 pb-2">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-bold uppercase tracking-wider text-sky-300">
+                  {DOCK_TOOLS.find((t) => t.id === activeDock)?.label}
+                </span>
+                <span className="text-[11px] text-blue-300/70">
+                  · Slide #{currentIdx + 1} of {slides.length}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveDock(null)}
+                className="rounded-lg p-1 text-blue-300 hover:bg-blue-600/25 hover:text-white cursor-pointer"
               >
                 <X className="size-4" />
               </button>
             </div>
 
-            {slide.image_url && (
-              <div className="grid grid-cols-2 gap-1 rounded-xl bg-[#070e20] p-1 border border-blue-500/20 text-xs">
+            {/* TAB 1: TEMPLATES */}
+            {activeDock === "templates" && (
+              <div className="space-y-4">
+                <div>
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-blue-300 mb-2">
+                    World-Class Presentation Frameworks (AI Deck Transform)
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                    {WORLD_CLASS_DECK_FRAMEWORKS.map((fw) => (
+                      <button
+                        key={fw.id}
+                        type="button"
+                        disabled={isEditingWholeDeck || isViewOnly}
+                        onClick={() => handleEditWholeDeck(fw.instruction)}
+                        className="rounded-xl border border-blue-500/25 bg-[#0c1938] p-2.5 text-left hover:border-sky-400 hover:bg-blue-600/20 transition cursor-pointer disabled:opacity-50"
+                      >
+                        <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                          <Sparkles className="size-3.5 text-sky-400 shrink-0" />
+                          <span className="truncate">{fw.name}</span>
+                        </div>
+                        <p className="text-[11px] text-blue-200/70 mt-1 line-clamp-2">{fw.desc}</p>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-blue-300 mb-2">
+                    Add New Slide or Switch Active Slide Layout
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {SLIDE_LAYOUT_TEMPLATES.map((tmpl) => {
+                      const Icon = tmpl.icon;
+                      return (
+                        <div
+                          key={tmpl.id}
+                          className="rounded-xl border border-blue-500/25 bg-[#070e20] p-2.5 flex flex-col justify-between gap-2"
+                        >
+                          <div className="flex items-start gap-2">
+                            <Icon className="size-4 text-sky-400 shrink-0 mt-0.5" />
+                            <div>
+                              <div className="text-xs font-bold text-white">{tmpl.name}</div>
+                              <div className="text-[10px] text-blue-300/70 leading-tight">{tmpl.desc}</div>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={isViewOnly}
+                              onClick={() => updateCurrentSlide({ slide_layout: tmpl.id })}
+                              className="flex-1 rounded-lg border border-blue-500/30 bg-[#0c1938] py-1 text-[10px] font-bold text-blue-100 hover:bg-blue-600/30 cursor-pointer"
+                            >
+                              Apply Layout
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isViewOnly}
+                              onClick={() => addSlideWithTemplate(tmpl)}
+                              className="rounded-lg bg-blue-600 px-2 py-1 text-[10px] font-bold text-white hover:bg-blue-500 cursor-pointer"
+                            >
+                              + Slide
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* TAB 2: ELEMENTS */}
+            {activeDock === "elements" && (
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2">
                 <button
                   type="button"
-                  onClick={() => setAiImageMode("generate")}
-                  className={cn(
-                    "rounded-lg py-1.5 font-semibold cursor-pointer transition",
-                    aiImageMode === "generate" ? "bg-blue-600 text-white" : "text-blue-300/70 hover:text-white",
-                  )}
+                  disabled={isViewOnly}
+                  onClick={() => {
+                    updateCurrentSlide({
+                      slide_layout: "stats",
+                      stat_number: slide.stat_number || "3.4x",
+                      stat_label: slide.stat_label || "Performance Multiplier",
+                    });
+                    toast.success("Added KPI Metric Callout!");
+                  }}
+                  className="rounded-xl border border-blue-500/25 bg-[#0c1938] p-3 text-left hover:border-sky-400 cursor-pointer space-y-1"
                 >
-                  Generate New
+                  <TrendingUp className="size-4 text-sky-400" />
+                  <div className="text-xs font-bold text-white">Stat Callout</div>
+                  <div className="text-[10px] text-blue-300/70">Big KPI badge</div>
                 </button>
                 <button
                   type="button"
-                  onClick={() => setAiImageMode("edit")}
-                  className={cn(
-                    "rounded-lg py-1.5 font-semibold cursor-pointer transition",
-                    aiImageMode === "edit" ? "bg-cyan-600 text-white" : "text-blue-300/70 hover:text-white",
-                  )}
+                  disabled={isViewOnly}
+                  onClick={() => {
+                    updateCurrentSlide({
+                      slide_layout: "cards",
+                      bullets:
+                        (slide.bullets || []).length >= 3
+                          ? slide.bullets
+                          : [
+                              slide.bullets?.[0] || "**Pillar 1**: Core capability",
+                              slide.bullets?.[1] || "**Pillar 2**: Speed & reliability",
+                              "**Pillar 3**: Measurable outcome",
+                            ],
+                    });
+                    toast.success("Switched to Three-Pillar Cards!");
+                  }}
+                  className="rounded-xl border border-blue-500/25 bg-[#0c1938] p-3 text-left hover:border-sky-400 cursor-pointer space-y-1"
                 >
-                  Edit Existing
+                  <LayoutGrid className="size-4 text-indigo-400" />
+                  <div className="text-xs font-bold text-white">3-Card Grid</div>
+                  <div className="text-[10px] text-blue-300/70">Bento pillar cards</div>
+                </button>
+                <button
+                  type="button"
+                  disabled={isViewOnly}
+                  onClick={() => {
+                    const existing = slide.timeline_steps || [];
+                    updateCurrentSlide({
+                      slide_layout: "timeline",
+                      timeline_steps:
+                        existing.length > 0
+                          ? [...existing, { date: `Phase ${existing.length + 1}`, label: "Milestone", text: "Key deliverable" }]
+                          : [
+                              { date: "Phase 1", label: "Discovery", text: "Define scope & goals" },
+                              { date: "Phase 2", label: "Execution", text: "Build & validate" },
+                              { date: "Phase 3", label: "Launch", text: "Scale & measure" },
+                            ],
+                    });
+                    toast.success("Inserted Timeline Milestone!");
+                  }}
+                  className="rounded-xl border border-blue-500/25 bg-[#0c1938] p-3 text-left hover:border-sky-400 cursor-pointer space-y-1"
+                >
+                  <Calendar className="size-4 text-cyan-400" />
+                  <div className="text-xs font-bold text-white">Timeline Step</div>
+                  <div className="text-[10px] text-blue-300/70">Roadmap cards</div>
+                </button>
+                <button
+                  type="button"
+                  disabled={isViewOnly}
+                  onClick={() => {
+                    updateCurrentSlide({
+                      slide_layout: "comparison",
+                      comparison_columns: slide.comparison_columns || [
+                        { title: "Before", points: ["Manual workflow", "Slow iteration"] },
+                        { title: "With My AI", points: ["Automated speed", "Unified editing"], accent: "#38bdf8" },
+                      ],
+                    });
+                    toast.success("Inserted Comparison Matrix!");
+                  }}
+                  className="rounded-xl border border-blue-500/25 bg-[#0c1938] p-3 text-left hover:border-sky-400 cursor-pointer space-y-1"
+                >
+                  <Columns className="size-4 text-sky-300" />
+                  <div className="text-xs font-bold text-white">Comparison</div>
+                  <div className="text-[10px] text-blue-300/70">2-column contrast</div>
+                </button>
+                <button
+                  type="button"
+                  disabled={isViewOnly}
+                  onClick={() => {
+                    updateCurrentSlide({
+                      slide_layout: "quote",
+                      quote_author: slide.quote_author || "Leadership Voice",
+                    });
+                    toast.success("Inserted Quote Callout!");
+                  }}
+                  className="rounded-xl border border-blue-500/25 bg-[#0c1938] p-3 text-left hover:border-sky-400 cursor-pointer space-y-1"
+                >
+                  <Quote className="size-4 text-blue-300" />
+                  <div className="text-xs font-bold text-white">Quote Block</div>
+                  <div className="text-[10px] text-blue-300/70">Editorial pullquote</div>
+                </button>
+                <button
+                  type="button"
+                  disabled={isViewOnly}
+                  onClick={() => {
+                    updateCurrentSlide({
+                      bullets: [...(slide.bullets || []), "**Key Point**: Add structured strategic takeaway"],
+                    });
+                    toast.success("Added highlighted bullet!");
+                  }}
+                  className="rounded-xl border border-blue-500/25 bg-[#0c1938] p-3 text-left hover:border-sky-400 cursor-pointer space-y-1"
+                >
+                  <Plus className="size-4 text-emerald-400" />
+                  <div className="text-xs font-bold text-white">Bullet Point</div>
+                  <div className="text-[10px] text-blue-300/70">Append insight row</div>
                 </button>
               </div>
             )}
 
-            <div className="space-y-3">
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="text-xs font-semibold text-blue-200">
-                    {aiImageMode === "edit" ? "What would you like to change?" : "Visual Prompt:"}
+            {/* TAB 3: TEXT */}
+            {activeDock === "text" && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <label className="text-[10px] font-bold uppercase tracking-wider text-blue-300">
+                      Slide Headline &amp; Alignment
+                    </label>
+                    <div className="flex items-center gap-1">
+                      {(
+                        [
+                          { id: "left", icon: AlignLeft },
+                          { id: "center", icon: AlignCenter },
+                          { id: "right", icon: AlignRight },
+                        ] as const
+                      ).map((a) => {
+                        const Icon = a.icon;
+                        return (
+                          <button
+                            key={a.id}
+                            type="button"
+                            onClick={() => setTextAlign(a.id)}
+                            className={cn(
+                              "rounded-md p-1 cursor-pointer",
+                              textAlign === a.id ? "bg-blue-600 text-white" : "text-blue-300 hover:bg-white/10",
+                            )}
+                          >
+                            <Icon className="size-3.5" />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <input
+                    value={slide.title || ""}
+                    disabled={isViewOnly}
+                    onChange={(e) => updateCurrentSlide({ title: e.target.value })}
+                    placeholder="Slide Title"
+                    className="w-full rounded-xl border border-blue-500/30 bg-[#070e20] px-3 py-2 text-xs text-white outline-none focus:border-sky-400"
+                  />
+                  <input
+                    value={slide.subtitle || ""}
+                    disabled={isViewOnly}
+                    onChange={(e) => updateCurrentSlide({ subtitle: e.target.value })}
+                    placeholder="Subtitle / Context"
+                    className="w-full rounded-xl border border-blue-500/30 bg-[#070e20] px-3 py-2 text-xs text-blue-100 outline-none focus:border-sky-400"
+                  />
+                  <textarea
+                    rows={2}
+                    value={slide.notes || ""}
+                    disabled={isViewOnly}
+                    onChange={(e) => updateCurrentSlide({ notes: e.target.value })}
+                    placeholder="Speaker notes / presenter script..."
+                    className="w-full rounded-xl border border-blue-500/30 bg-[#070e20] p-2.5 text-xs text-blue-100 outline-none focus:border-sky-400"
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="text-[10px] font-bold uppercase tracking-wider text-blue-300">
+                      Bullet Points ({(slide.bullets || []).length})
+                    </label>
+                    {!isViewOnly && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateCurrentSlide({ bullets: [...(slide.bullets || []), "New key insight"] })
+                        }
+                        className="flex items-center gap-1 text-[11px] font-bold text-sky-300 hover:text-white cursor-pointer"
+                      >
+                        <Plus className="size-3" /> Add Bullet
+                      </button>
+                    )}
+                  </div>
+                  <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
+                    {(slide.bullets || []).map((b, bIdx) => (
+                      <div key={bIdx} className="flex items-center gap-1.5">
+                        <input
+                          value={b}
+                          disabled={isViewOnly}
+                          onChange={(e) => {
+                            const next = [...(slide.bullets || [])];
+                            next[bIdx] = e.target.value;
+                            updateCurrentSlide({ bullets: next });
+                          }}
+                          className="flex-1 rounded-xl border border-blue-500/25 bg-[#070e20] px-2.5 py-1.5 text-xs text-white outline-none focus:border-sky-400"
+                        />
+                        {!isViewOnly && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateCurrentSlide({ bullets: (slide.bullets || []).filter((_, i) => i !== bIdx) })
+                            }
+                            className="p-1 text-red-400 hover:text-red-300 cursor-pointer"
+                          >
+                            <Trash2 className="size-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* TAB 4: BRAND (Myaipro Midnight Navy Default + Custom Colors) */}
+            {activeDock === "brand" && (
+              <div className="space-y-3">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {THEMES.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => {
+                        setTheme(t);
+                        setCustomBgColor("");
+                        setCustomTextColor("");
+                        setCustomAccentColor("");
+                        setDirty(true);
+                        toast.success(`Applied "${t.name}" palette!`);
+                      }}
+                      className={cn(
+                        "flex items-center gap-2.5 rounded-xl border p-2.5 text-left transition cursor-pointer",
+                        theme.id === t.id && !customBgColor
+                          ? "border-sky-400 bg-blue-600/25 ring-1 ring-sky-400/50"
+                          : "border-blue-500/25 bg-[#0c1938] hover:border-blue-400/60",
+                      )}
+                    >
+                      <span
+                        className="size-6 shrink-0 rounded-lg border border-white/25"
+                        style={{ background: t.bg }}
+                      />
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-white truncate">{t.name}</div>
+                        <div className="text-[10px] text-blue-300/70">{t.isLight ? "Light" : "Dark"}</div>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3 rounded-xl border border-blue-500/25 bg-[#070e20] p-3">
+                  <span className="text-xs font-bold text-white">Custom Brand Colors:</span>
+                  <label className="flex items-center gap-1.5 text-xs text-blue-200 cursor-pointer">
+                    <span>Background</span>
+                    <input
+                      type="color"
+                      value={customBgColor || "#070e20"}
+                      onChange={(e) => {
+                        setCustomBgColor(e.target.value);
+                        setDirty(true);
+                      }}
+                      className="size-6 rounded border-0 bg-transparent cursor-pointer"
+                    />
                   </label>
+                  <label className="flex items-center gap-1.5 text-xs text-blue-200 cursor-pointer">
+                    <span>Text</span>
+                    <input
+                      type="color"
+                      value={customTextColor || "#ffffff"}
+                      onChange={(e) => {
+                        setCustomTextColor(e.target.value);
+                        setDirty(true);
+                      }}
+                      className="size-6 rounded border-0 bg-transparent cursor-pointer"
+                    />
+                  </label>
+                  <label className="flex items-center gap-1.5 text-xs text-blue-200 cursor-pointer">
+                    <span>Accent</span>
+                    <input
+                      type="color"
+                      value={customAccentColor || "#38bdf8"}
+                      onChange={(e) => {
+                        setCustomAccentColor(e.target.value);
+                        setDirty(true);
+                      }}
+                      className="size-6 rounded border-0 bg-transparent cursor-pointer"
+                    />
+                  </label>
+                  {(customBgColor || customTextColor || customAccentColor) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCustomBgColor("");
+                        setCustomTextColor("");
+                        setCustomAccentColor("");
+                        setTheme(THEMES[0]);
+                        setDirty(true);
+                      }}
+                      className="ml-auto rounded-lg border border-blue-500/30 px-2.5 py-1 text-[11px] font-semibold text-sky-300 hover:bg-blue-600/20 cursor-pointer"
+                    >
+                      Reset to Myaipro Navy
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* TAB 5: UPLOAD (Insert Image onto Active Slide) */}
+            {activeDock === "upload" && (
+              <div className="rounded-2xl border border-blue-500/25 bg-[#070e20] p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-white">Insert Image on Slide #{currentIdx + 1}</span>
                   <button
                     type="button"
-                    onClick={handleEnhanceImagePrompt}
-                    disabled={!aiImagePrompt.trim() || isEnhancingPrompt}
-                    className="text-[11px] font-semibold text-cyan-300 hover:text-white disabled:opacity-40 cursor-pointer flex items-center gap-1"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="flex items-center gap-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 px-3 py-1.5 text-xs font-bold text-white cursor-pointer"
                   >
-                    {isEnhancingPrompt ? <Loader2 className="size-3 animate-spin" /> : <Sparkles className="size-3" />}
-                    <span>Enhance Prompt</span>
+                    <Upload className="size-3.5" /> Upload Image
                   </button>
                 </div>
-                <textarea
-                  value={aiImagePrompt}
-                  onChange={(e) => setAiImagePrompt(e.target.value)}
-                  placeholder={
-                    aiImageMode === "edit"
-                      ? "e.g. Shift color palette to deep cobalt blue, soften lighting, remove background clutter..."
-                      : "Describe the image (e.g. sleek modern glass architecture at twilight, editorial lighting)..."
-                  }
-                  rows={3}
-                  className="w-full rounded-2xl border border-blue-500/30 bg-[#070e20] p-3 text-xs text-white placeholder:text-blue-300/40 outline-none focus:border-cyan-400"
-                />
+                {slide.image_url && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <span className="text-[11px] text-blue-300">Scale:</span>
+                    <input
+                      type="range"
+                      min={45}
+                      max={100}
+                      step={5}
+                      value={slide.image_scale ?? 100}
+                      onChange={(e) => updateCurrentSlide({ image_scale: Number(e.target.value) })}
+                      className="w-24 accent-sky-400"
+                    />
+                    {(["left", "center", "right"] as const).map((al) => (
+                      <button
+                        key={al}
+                        type="button"
+                        onClick={() => updateCurrentSlide({ image_align: al })}
+                        className={cn(
+                          "rounded px-2 py-0.5 text-[10px] font-bold capitalize cursor-pointer border",
+                          (slide.image_align || "center") === al
+                            ? "bg-blue-600 border-sky-400 text-white"
+                            : "bg-[#0c1938] border-blue-500/25 text-blue-200",
+                        )}
+                      >
+                        {al}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {savedAssets.length > 0 && (
+                  <div className="flex items-center gap-2 overflow-x-auto pt-1">
+                    {savedAssets.slice(0, 6).map((asset) => (
+                      <button
+                        key={asset.id}
+                        type="button"
+                        onClick={() =>
+                          updateCurrentSlide({
+                            image_url: asset.url,
+                            image_scale: 85,
+                            image_fit: "cover",
+                          })
+                        }
+                        className="relative h-12 w-20 shrink-0 rounded-lg overflow-hidden border border-blue-500/30 hover:border-sky-400 cursor-pointer"
+                      >
+                        <img src={asset.url} alt={asset.name || "Asset"} className="size-full object-cover" />
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
+            )}
 
-              <div>
-                <label className="text-xs font-semibold text-blue-200 block mb-1">Style:</label>
-                <select
-                  value={aiImageStyle}
-                  onChange={(e) => setAiImageStyle(e.target.value)}
-                  className="w-full rounded-xl border border-blue-500/30 bg-[#070e20] p-2 text-xs text-white outline-none focus:border-cyan-400"
-                >
-                  <option value="photorealistic">Photorealistic</option>
-                  <option value="cinematic">Cinematic Shot</option>
-                  <option value="3d_render">3D Isometric Render</option>
-                  <option value="vector">Vector Flat Art</option>
-                  <option value="minimalist">Minimalist Studio</option>
-                  <option value="cyberpunk">Cyberpunk Tech</option>
-                </select>
+            {/* TAB 6: TOOLS (Full-Deck AI Editor + Single-Slide Copilot) */}
+            {activeDock === "tools" && (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                {/* 1. Full-Deck AI Editor */}
+                <div className="rounded-2xl border border-blue-500/25 bg-[#070e20] p-3 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-white flex items-center gap-1.5">
+                      <Sparkles className="size-3.5 text-sky-400" /> AI Edit Entire Presentation
+                    </span>
+                    <div className="inline-flex rounded-lg border border-blue-500/25 bg-[#0c1938] p-0.5 text-[10px]">
+                      {(["myai", "terra"] as const).map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => setCopilotModel(m)}
+                          className={cn(
+                            "rounded px-1.5 py-0.5 font-bold cursor-pointer",
+                            copilotModel === m ? "bg-blue-600 text-white" : "text-blue-300",
+                          )}
+                        >
+                          {m === "terra" ? "Terra" : "1.1"}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <textarea
+                    rows={2}
+                    value={deckEditInstruction}
+                    onChange={(e) => setDeckEditInstruction(e.target.value)}
+                    placeholder="e.g. Tighten all bullets for executives, add a metrics slide & roadmap..."
+                    className="w-full rounded-xl border border-blue-500/30 bg-[#0c1938] p-2 text-xs text-white outline-none focus:border-sky-400"
+                  />
+                  <button
+                    type="button"
+                    disabled={!deckEditInstruction.trim() || isEditingWholeDeck || isViewOnly}
+                    onClick={() => handleEditWholeDeck()}
+                    className="w-full rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 py-1.5 text-xs font-bold text-white hover:brightness-110 disabled:opacity-45 cursor-pointer flex items-center justify-center gap-1.5"
+                  >
+                    {isEditingWholeDeck ? <Loader2 className="size-3.5 animate-spin" /> : <Wand2 className="size-3.5" />}
+                    <span>{isEditingWholeDeck ? "Editing Whole Deck..." : "Apply AI Edit to All Slides"}</span>
+                  </button>
+                </div>
+
+                {/* 2. Slide Copilot */}
+                <div className="rounded-2xl border border-blue-500/25 bg-[#070e20] p-3 flex flex-col justify-between space-y-2">
+                  <div className="text-xs font-bold text-white">AI Copilot (Slide #{currentIdx + 1})</div>
+                  <div ref={copilotScrollRef} className="max-h-24 overflow-y-auto space-y-1.5 pr-1">
+                    {copilotMessages.slice(-4).map((msg, mIdx) => (
+                      <div
+                        key={mIdx}
+                        className={cn(
+                          "rounded-xl px-2.5 py-1.5 text-[11px]",
+                          msg.role === "user" ? "bg-blue-600/35 text-white ml-4" : "bg-[#0c1938] text-blue-100 mr-4",
+                        )}
+                      >
+                        {msg.text}
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      value={copilotInput}
+                      onChange={(e) => setCopilotInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          handleSendCopilotPrompt();
+                        }
+                      }}
+                      placeholder="Edit this slide with AI..."
+                      className="flex-1 rounded-xl border border-blue-500/30 bg-[#0c1938] px-2.5 py-1.5 text-xs text-white outline-none"
+                    />
+                    <button
+                      type="button"
+                      disabled={!copilotInput.trim() || isCopilotThinking || isViewOnly}
+                      onClick={() => handleSendCopilotPrompt()}
+                      className="rounded-xl bg-blue-600 p-2 text-white hover:bg-blue-500 disabled:opacity-45 cursor-pointer"
+                    >
+                      {isCopilotThinking ? <Loader2 className="size-3.5 animate-spin" /> : <Send className="size-3.5" />}
+                    </button>
+                  </div>
+                </div>
               </div>
+            )}
 
-              <div className="flex items-center justify-end gap-2 pt-2">
+            {/* TAB 7: PROJECTS (Slide Organizer + Switch User Decks) */}
+            {activeDock === "projects" && (
+              <div className="space-y-3">
+                <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                  {slides.map((s, idx) => (
+                    <div
+                      key={idx}
+                      onClick={() => setCurrentIdx(idx)}
+                      className={cn(
+                        "w-44 shrink-0 rounded-xl border p-2 cursor-pointer transition space-y-1.5",
+                        idx === currentIdx
+                          ? "border-sky-400 bg-blue-600/20 ring-1 ring-sky-400/50"
+                          : "border-blue-500/25 bg-[#070e20] hover:border-blue-400/50",
+                      )}
+                    >
+                      <div className="flex items-center justify-between text-[10px] font-mono text-sky-300">
+                        <span>#{idx + 1} · {s.slide_layout || "standard"}</span>
+                        {!isViewOnly && (
+                          <div className="flex items-center gap-0.5">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                moveSlide(idx, "up");
+                              }}
+                              disabled={idx === 0}
+                              className="p-0.5 hover:text-white disabled:opacity-25 cursor-pointer"
+                              title="Move Left"
+                            >
+                              <ChevronUp className="size-3 -rotate-90" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                moveSlide(idx, "down");
+                              }}
+                              disabled={idx === slides.length - 1}
+                              className="p-0.5 hover:text-white disabled:opacity-25 cursor-pointer"
+                              title="Move Right"
+                            >
+                              <ChevronDown className="size-3 -rotate-90" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                duplicateSlide(idx);
+                              }}
+                              className="p-0.5 hover:text-white cursor-pointer"
+                              title="Duplicate"
+                            >
+                              <Copy className="size-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                removeSlide(idx);
+                              }}
+                              className="p-0.5 text-red-400 hover:text-red-300 cursor-pointer"
+                              title="Delete"
+                            >
+                              <Trash2 className="size-3" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                      <div className="text-xs font-bold text-white truncate">{s.title || "Untitled Slide"}</div>
+                    </div>
+                  ))}
+                </div>
+
+                {otherDecks.length > 0 && (
+                  <div className="flex items-center gap-2 overflow-x-auto pt-2 border-t border-blue-500/20">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-blue-300 shrink-0">
+                      Your Decks:
+                    </span>
+                    {otherDecks.map((d) => (
+                      <button
+                        key={d.id}
+                        type="button"
+                        onClick={() => navigate({ to: `/presentations/${d.id}` })}
+                        className="rounded-lg border border-blue-500/25 bg-[#0c1938] px-2.5 py-1 text-xs font-semibold text-blue-100 hover:border-sky-400 hover:text-white shrink-0 cursor-pointer"
+                      >
+                        {d.title}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* TAB 8: APPS (Export PPTX, Print PDF, Live Web URL, Illustrate All) */}
+            {activeDock === "apps" && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                 <button
                   type="button"
-                  onClick={() => setIsAiImageModalOpen(false)}
-                  className="rounded-xl px-4 py-2 text-xs font-semibold text-blue-200 hover:text-white cursor-pointer"
+                  onClick={downloadPPT}
+                  className="rounded-xl border border-blue-500/25 bg-[#0c1938] p-3 text-left hover:border-sky-400 cursor-pointer space-y-1"
                 >
-                  Cancel
+                  <Download className="size-4 text-sky-400" />
+                  <div className="text-xs font-bold text-white">PowerPoint (.pptx)</div>
+                  <div className="text-[10px] text-blue-300/75">Native editable slides</div>
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleGenerateAiImage()}
-                  disabled={!aiImagePrompt.trim() || isGeneratingAiImage}
-                  className="flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 px-4 py-2 text-xs font-bold text-white shadow-md hover:brightness-110 disabled:opacity-50 cursor-pointer"
+                  onClick={() => window.print()}
+                  className="rounded-xl border border-blue-500/25 bg-[#0c1938] p-3 text-left hover:border-sky-400 cursor-pointer space-y-1"
                 >
-                  {isGeneratingAiImage ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
-                  <span>
-                    {isGeneratingAiImage
-                      ? aiImageMode === "edit"
-                        ? "Editing Image…"
-                        : "Generating Visual…"
-                      : aiImageMode === "edit"
-                        ? "Apply AI Edit"
-                        : "Generate & Insert"}
-                  </span>
+                  <FileText className="size-4 text-emerald-400" />
+                  <div className="text-xs font-bold text-white">Print / Save PDF</div>
+                  <div className="text-[10px] text-blue-300/75">Clean printable deck</div>
+                </button>
+                <button
+                  type="button"
+                  disabled={publishingUrl}
+                  onClick={handlePublishUrl}
+                  className="rounded-xl border border-blue-500/25 bg-[#0c1938] p-3 text-left hover:border-sky-400 cursor-pointer space-y-1"
+                >
+                  {publishedDeckUrl ? (
+                    <ExternalLink className="size-4 text-emerald-400" />
+                  ) : (
+                    <Globe className="size-4 text-sky-300" />
+                  )}
+                  <div className="text-xs font-bold text-white">
+                    {publishingUrl ? "Publishing..." : publishedDeckUrl ? "Published Web URL" : "Publish Live URL"}
+                  </div>
+                  <div className="text-[10px] text-blue-300/75 truncate">
+                    {publishedDeckUrl || "Share interactive link"}
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  disabled={isIllustratingAll || isViewOnly}
+                  onClick={async () => {
+                    setIsIllustratingAll(true);
+                    try {
+                      const res = await illustrateFn({ data: { id } });
+                      if (res?.slides?.length) {
+                        setSlides(res.slides);
+                        pushHistory(res.slides);
+                        setDirty(true);
+                        toast.success(`Added slide visuals to ${res.added} slide(s)!`);
+                      }
+                    } catch {
+                      toast.error("Could not illustrate remaining slides.");
+                    } finally {
+                      setIsIllustratingAll(false);
+                    }
+                  }}
+                  className="rounded-xl border border-blue-500/25 bg-[#0c1938] p-3 text-left hover:border-sky-400 cursor-pointer space-y-1 disabled:opacity-50"
+                >
+                  <ImageIcon className="size-4 text-cyan-300" />
+                  <div className="text-xs font-bold text-white">
+                    {isIllustratingAll ? "Illustrating..." : "Illustrate All Slides"}
+                  </div>
+                  <div className="text-[10px] text-blue-300/75">Auto-add slide visuals</div>
                 </button>
               </div>
-            </div>
+            )}
+
+            {/* TAB 9: AUDIO */}
+            {activeDock === "audio" && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-blue-500/25 bg-[#070e20] p-3.5">
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => (speaking ? stopSpeaking() : speakSlide(currentIdx))}
+                    className={cn(
+                      "flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold text-white cursor-pointer",
+                      speaking ? "bg-red-600 hover:bg-red-500" : "bg-blue-600 hover:bg-blue-500",
+                    )}
+                  >
+                    {speaking ? <StopIcon className="size-3.5" /> : <Play className="size-3.5" />}
+                    <span>{speaking ? "Stop Audio" : "Play Slide Audio"}</span>
+                  </button>
+                  <span className="text-xs text-blue-200">Narration Speed:</span>
+                  {[0.85, 1.0, 1.2, 1.4].map((r) => (
+                    <button
+                      key={r}
+                      type="button"
+                      onClick={() => setVoiceRate(r)}
+                      className={cn(
+                        "rounded-lg px-2.5 py-1 text-xs font-mono font-bold cursor-pointer border",
+                        voiceRate === r
+                          ? "bg-blue-600 border-sky-400 text-white"
+                          : "bg-[#0c1938] border-blue-500/25 text-blue-200",
+                      )}
+                    >
+                      {r}x
+                    </button>
+                  ))}
+                </div>
+                {publishedDeckUrl && (
+                  <a
+                    href={publishedDeckUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center gap-1 text-xs font-bold text-sky-300 hover:text-white"
+                  >
+                    <ExternalLink className="size-3.5" /> Open Live URL
+                  </a>
+                )}
+              </div>
+            )}
+
+            {/* TAB 10: AI VOICE */}
+            {activeDock === "voice" && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-blue-500/25 bg-[#070e20] p-3.5">
+                <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-[220px]">
+                  <span className="text-xs font-bold text-white">AI Presenter Voice:</span>
+                  <select
+                    value={selectedVoiceUri}
+                    onChange={(e) => setSelectedVoiceUri(e.target.value)}
+                    className="flex-1 max-w-xs rounded-xl border border-blue-500/30 bg-[#0c1938] px-3 py-1.5 text-xs text-white outline-none"
+                  >
+                    <option value="">System Default Voice</option>
+                    {availableVoices.slice(0, 20).map((v) => (
+                      <option key={v.voiceURI} value={v.voiceURI}>
+                        {v.name} ({v.lang})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => (speaking ? stopSpeaking() : speakSlide(currentIdx))}
+                    className="flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 px-4 py-2 text-xs font-bold text-white cursor-pointer"
+                  >
+                    <Mic className="size-3.5" />
+                    <span>{speaking ? "Stop AI Voice" : `Speak Slide #${currentIdx + 1}`}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPresent(true);
+                      speakSlide(currentIdx);
+                    }}
+                    className="flex items-center gap-1.5 rounded-xl border border-sky-400/40 bg-[#0c1938] px-3 py-2 text-xs font-bold text-sky-200 hover:bg-blue-600/25 cursor-pointer"
+                  >
+                    <Pencil className="size-3.5" /> Present + Voice
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
-        </div>
+        </section>
       )}
 
-      {/* ============================================================== */}
-      {/* 5. FULL-SCREEN PRESENTATION MODE                                */}
-      {/* ============================================================== */}
+      {/* ======================================================================== */}
+      {/* 5. BOTTOM CANVA TOOL DOCK (Exact 10 Tools in Myaipro Navy, No Paywalls) */}
+      {/* ======================================================================== */}
+      <footer className="relative z-30 shrink-0 border-t border-blue-500/25 bg-[#081226] px-2 py-2 shadow-2xl">
+        <div className="mx-auto flex max-w-4xl items-center gap-1 overflow-x-auto scrollbar-none sm:justify-around">
+          {DOCK_TOOLS.map((tool) => {
+            const Icon = tool.icon;
+            const isActive = activeDock === tool.id;
+            return (
+              <button
+                key={tool.id}
+                type="button"
+                onClick={() => toggleDock(tool.id)}
+                className={cn(
+                  "flex min-w-[68px] shrink-0 flex-col items-center justify-center gap-1 rounded-xl px-2.5 py-1.5 transition cursor-pointer",
+                  isActive
+                    ? "bg-blue-600/30 text-sky-300 ring-1 ring-sky-400/40"
+                    : "text-blue-200/80 hover:bg-white/5 hover:text-white",
+                )}
+              >
+                <Icon className={cn("size-5", isActive ? "text-sky-300" : "text-blue-200")} />
+                <span className="text-[11px] font-medium whitespace-nowrap">{tool.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </footer>
+
+      {/* ======================================================================== */}
+      {/* 6. FULL-SCREEN PRESENTATION MODE                                         */}
+      {/* ======================================================================== */}
       {present && (
-        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black p-4 select-none animate-in fade-in">
-          {/* Main 16:9 Slide in Presentation Mode */}
+        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#040916] p-4 select-none animate-in fade-in">
           <div
-            className="relative aspect-video w-full max-w-6xl rounded-3xl p-8 sm:p-14 shadow-2xl flex flex-col justify-between border border-white/10"
-            style={{ background: theme.bg, color: theme.fg }}
+            className="relative aspect-video w-full max-w-6xl rounded-3xl p-8 sm:p-14 shadow-2xl flex flex-col justify-between border overflow-hidden"
+            style={{
+              background: effectiveTheme.bg,
+              color: effectiveTheme.fg,
+              borderColor: effectiveTheme.border,
+            }}
           >
             {slide.slide_layout === "hero" && slide.image_url && (
               <img
@@ -2551,58 +2941,126 @@ function DeckPage() {
             )}
 
             <div className="relative z-10 space-y-3">
-              <h1 className={cn("font-serif font-black", slide.slide_layout === "hero" ? "text-4xl sm:text-6xl text-center" : "text-3xl sm:text-4xl")}>
+              <h1
+                className={cn(
+                  "font-serif font-black",
+                  slide.slide_layout === "hero" ? "text-4xl sm:text-6xl text-center" : "text-3xl sm:text-4xl",
+                )}
+                style={{ color: effectiveTheme.fg }}
+              >
                 {slide.title}
               </h1>
               {slide.subtitle && (
-                <p className={cn("text-lg sm:text-xl text-blue-200/90", slide.slide_layout === "hero" && "text-center")}>
+                <p
+                  className={cn("text-lg sm:text-xl", slide.slide_layout === "hero" && "text-center")}
+                  style={{ color: effectiveTheme.mutedFg }}
+                >
                   {slide.subtitle}
                 </p>
               )}
             </div>
 
-            {/* Content Display */}
             <div className="relative z-10 my-auto py-4">
               {slide.slide_layout === "stats" && (
                 <div className="text-center space-y-2 mb-4">
-                  <div className="text-6xl sm:text-8xl font-black text-cyan-300 tracking-tight tabular-nums">{slide.stat_number}</div>
-                  <div className="text-sm sm:text-base font-bold uppercase tracking-wider text-white/90">{slide.stat_label}</div>
+                  <div
+                    className="text-6xl sm:text-8xl font-black tracking-tight tabular-nums"
+                    style={{ color: effectiveTheme.accent }}
+                  >
+                    {slide.stat_number}
+                  </div>
+                  <div
+                    className="text-sm sm:text-base font-bold uppercase tracking-wider"
+                    style={{ color: effectiveTheme.mutedFg }}
+                  >
+                    {slide.stat_label}
+                  </div>
                 </div>
               )}
 
               {slide.slide_layout === "cards" ? (
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  {(slide.bullets || []).map((b, idx) => (
-                    <div key={idx} className="rounded-2xl p-5 border border-white/20 backdrop-blur-md" style={{ background: theme.cardBg }}>
-                      <div className="size-8 rounded-xl bg-blue-500/20 font-bold flex items-center justify-center text-blue-300 mb-2">
+                <div
+                  className={cn(
+                    "grid grid-cols-1 gap-4",
+                    (slide.bullets || []).length === 4 ? "sm:grid-cols-2 lg:grid-cols-4" : "sm:grid-cols-3",
+                  )}
+                >
+                  {(slide.bullets || []).slice(0, 4).map((b, idx) => (
+                    <div
+                      key={idx}
+                      className="rounded-2xl p-5 border backdrop-blur-md space-y-2"
+                      style={{ background: effectiveTheme.cardBg, borderColor: effectiveTheme.border }}
+                    >
+                      <div
+                        className="size-8 rounded-lg font-bold font-mono flex items-center justify-center mb-2"
+                        style={{ background: effectiveTheme.surfaceBg, color: effectiveTheme.accent }}
+                      >
                         0{idx + 1}
                       </div>
-                      <p className="text-sm leading-relaxed text-white">{b}</p>
+                      <p className="text-sm leading-relaxed" style={{ color: effectiveTheme.fg }}>
+                        {renderFormattedBullet(b, effectiveTheme.accent)}
+                      </p>
                     </div>
                   ))}
                 </div>
               ) : slide.slide_layout === "timeline" ? (
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  {(slide.timeline_steps || []).map((step, idx) => (
-                    <div key={idx} className="rounded-2xl p-5 border border-blue-400/30 backdrop-blur-md space-y-2" style={{ background: theme.cardBg }}>
-                      <span className="inline-block rounded-full bg-blue-500/30 px-2.5 py-0.5 text-xs font-bold text-cyan-300">
+                  {(slide.timeline_steps && slide.timeline_steps.length > 0
+                    ? slide.timeline_steps
+                    : [
+                        { date: "Phase 1", label: "Foundation", text: slide.bullets?.[0] || "Initial setup" },
+                        { date: "Phase 2", label: "Build", text: slide.bullets?.[1] || "Core execution" },
+                        { date: "Phase 3", label: "Launch", text: slide.bullets?.[2] || "Delivery" },
+                      ]
+                  ).map((step, idx) => (
+                    <div
+                      key={idx}
+                      className="rounded-2xl p-5 border backdrop-blur-md space-y-2"
+                      style={{ background: effectiveTheme.cardBg, borderColor: effectiveTheme.border }}
+                    >
+                      <span
+                        className="inline-block rounded-md px-2.5 py-0.5 text-xs font-bold uppercase tracking-wider"
+                        style={{ background: effectiveTheme.surfaceBg, color: effectiveTheme.accent }}
+                      >
                         {step.date || `Phase ${idx + 1}`}
                       </span>
-                      <div className="text-base font-bold text-white">{step.label}</div>
-                      <p className="text-sm text-blue-200/85 leading-relaxed">{step.text}</p>
+                      <div className="text-base font-bold" style={{ color: effectiveTheme.fg }}>
+                        {step.label}
+                      </div>
+                      <p className="text-sm leading-relaxed" style={{ color: effectiveTheme.mutedFg }}>
+                        {step.text}
+                      </p>
                     </div>
                   ))}
                 </div>
               ) : slide.slide_layout === "comparison" ? (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-                  {(slide.comparison_columns || []).map((col, cIdx) => (
-                    <div key={cIdx} className="rounded-2xl p-6 border border-white/20 backdrop-blur-md space-y-3" style={{ background: theme.cardBg }}>
-                      <h4 className="text-lg font-bold text-white border-b border-white/10 pb-2">{col.title}</h4>
-                      <ul className="space-y-2 text-sm text-blue-100">
-                        {col.points.map((pt, pIdx) => (
+                  {(slide.comparison_columns && slide.comparison_columns.length > 0
+                    ? slide.comparison_columns
+                    : [
+                        { title: "Baseline", points: (slide.bullets || []).slice(0, 2) },
+                        { title: "Enhanced", points: (slide.bullets || []).slice(1, 3) },
+                      ]
+                  ).map((col, cIdx) => (
+                    <div
+                      key={cIdx}
+                      className="rounded-2xl p-6 border backdrop-blur-md space-y-3"
+                      style={{ background: effectiveTheme.cardBg, borderColor: effectiveTheme.border }}
+                    >
+                      <h4
+                        className="text-lg font-bold border-b pb-2"
+                        style={{ color: effectiveTheme.fg, borderColor: effectiveTheme.border }}
+                      >
+                        {col.title}
+                      </h4>
+                      <ul className="space-y-2 text-sm" style={{ color: effectiveTheme.mutedFg }}>
+                        {(col.points || []).map((pt, pIdx) => (
                           <li key={pIdx} className="flex items-start gap-2.5">
-                            <span className="size-2 rounded-full bg-cyan-400 mt-1.5 shrink-0" />
-                            <span>{pt}</span>
+                            <span
+                              className="size-2 rounded-full mt-1.5 shrink-0"
+                              style={{ background: effectiveTheme.accent }}
+                            />
+                            <span>{renderFormattedBullet(pt, effectiveTheme.accent)}</span>
                           </li>
                         ))}
                       </ul>
@@ -2611,55 +3069,67 @@ function DeckPage() {
                 </div>
               ) : slide.slide_layout === "quote" ? (
                 <div className="text-center space-y-4 px-8">
-                  <Quote className="size-10 text-cyan-400 mx-auto opacity-75" />
-                  <p className="font-serif italic text-2xl sm:text-3xl text-white leading-relaxed">
+                  <Quote className="size-10 mx-auto opacity-75" style={{ color: effectiveTheme.accent }} />
+                  <p className="font-serif italic text-2xl sm:text-3xl leading-relaxed" style={{ color: effectiveTheme.fg }}>
                     {slide.bullets?.[0]}
                   </p>
                   {slide.quote_author && (
-                    <div className="text-sm font-bold text-cyan-300">
-                      {slide.quote_author}{slide.quote_role ? ` — ${slide.quote_role}` : ""}
+                    <div className="text-sm font-bold" style={{ color: effectiveTheme.accent }}>
+                      {slide.quote_author}
+                      {slide.quote_role ? ` — ${slide.quote_role}` : ""}
                     </div>
                   )}
                 </div>
               ) : (
-                <div className={cn("grid gap-6 items-center", slide.image_url ? "grid-cols-2" : "grid-cols-1")}>
+                <div
+                  className={cn(
+                    "grid gap-6 items-center",
+                    slide.image_url && slide.slide_layout !== "hero" ? "grid-cols-1 md:grid-cols-2" : "grid-cols-1",
+                  )}
+                >
                   <ul className="space-y-4">
                     {(slide.bullets || []).map((b, idx) => (
-                      <li key={idx} className="flex items-start gap-3 text-base sm:text-lg">
-                        <span className="size-2.5 rounded-full mt-2.5 shrink-0" style={{ background: theme.accent }} />
-                        <span>{b}</span>
+                      <li key={idx} className="flex items-start gap-3 text-base sm:text-lg" style={{ color: effectiveTheme.fg }}>
+                        <span
+                          className="size-2.5 rounded-full mt-2.5 shrink-0"
+                          style={{ background: effectiveTheme.accent }}
+                        />
+                        <span>{renderFormattedBullet(b, effectiveTheme.accent)}</span>
                       </li>
                     ))}
                   </ul>
-                  {slide.image_url && (
+                  {slide.image_url && slide.slide_layout !== "hero" && (
                     <img
                       src={slide.image_url}
                       alt=""
                       className={cn(
-                        "rounded-2xl max-h-80 w-full border border-white/20 shadow-xl",
+                        "rounded-2xl max-h-80 w-full border shadow-xl",
                         slide.image_fit === "contain" ? "object-contain bg-black/40" : "object-cover",
                       )}
+                      style={{ borderColor: effectiveTheme.border }}
                     />
                   )}
                 </div>
               )}
             </div>
 
-            <div className="relative z-10 flex items-center justify-between text-xs text-white/60 border-t border-white/10 pt-3">
-              <span className="font-serif italic">{title}</span>
-              <span className="font-mono font-bold text-blue-300 tabular-nums">
+            <div
+              className="relative z-10 flex items-center justify-between gap-4 text-xs border-t pt-3"
+              style={{ color: effectiveTheme.mutedFg, borderColor: effectiveTheme.border }}
+            >
+              <span className="truncate max-w-xl">{slide.notes ? slide.notes : title}</span>
+              <span className="font-mono font-bold tabular-nums shrink-0" style={{ color: effectiveTheme.accent }}>
                 {currentIdx + 1} / {slides.length}
               </span>
             </div>
           </div>
 
-          {/* Floating Presentation Controls */}
-          <div className="fixed bottom-6 flex items-center gap-3 rounded-full bg-black/80 border border-white/20 px-4 py-2 backdrop-blur-md shadow-2xl">
+          <div className="fixed bottom-6 flex items-center gap-3 rounded-full bg-[#081226]/95 border border-blue-500/35 px-4 py-2 backdrop-blur-md shadow-2xl">
             <button
               type="button"
               onClick={() => setCurrentIdx(Math.max(0, currentIdx - 1))}
               disabled={currentIdx === 0}
-              className="p-1.5 text-white hover:text-cyan-400 disabled:opacity-30 cursor-pointer"
+              className="p-1.5 text-white hover:text-sky-400 disabled:opacity-30 cursor-pointer"
             >
               <ChevronLeft className="size-5" />
             </button>
@@ -2670,15 +3140,15 @@ function DeckPage() {
               type="button"
               onClick={() => setCurrentIdx(Math.min(slides.length - 1, currentIdx + 1))}
               disabled={currentIdx === slides.length - 1}
-              className="p-1.5 text-white hover:text-cyan-400 disabled:opacity-30 cursor-pointer"
+              className="p-1.5 text-white hover:text-sky-400 disabled:opacity-30 cursor-pointer"
             >
               <ChevronRight className="size-5" />
             </button>
-            <div className="h-4 w-px bg-white/20" />
+            <div className="h-4 w-px bg-blue-500/30" />
             <button
               type="button"
-              onClick={speakSlide}
-              className={cn("p-1.5 text-white transition", speaking && "text-emerald-400 animate-pulse")}
+              onClick={() => (speaking ? stopSpeaking() : speakSlide(currentIdx))}
+              className={cn("p-1.5 text-white transition cursor-pointer", speaking && "text-emerald-400 animate-pulse")}
               title="Narrate Slide"
             >
               <Volume2 className="size-5" />
@@ -2686,7 +3156,7 @@ function DeckPage() {
             <button
               type="button"
               onClick={() => setPresent(false)}
-              className="rounded-full bg-white/10 px-3 py-1 text-xs font-bold text-white hover:bg-white/20 cursor-pointer"
+              className="rounded-full bg-blue-600/30 px-3 py-1 text-xs font-bold text-white hover:bg-blue-600/50 cursor-pointer"
             >
               Exit (Esc)
             </button>

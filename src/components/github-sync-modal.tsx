@@ -224,7 +224,12 @@ export function GitHubSyncModal({
           <div className="flex items-center gap-1">
             <button
               type="button"
-              className="p-1 text-zinc-500 hover:text-zinc-300 transition"
+              onClick={() =>
+                setActiveTab((prev) =>
+                  prev === "github" ? "versions" : prev === "integrations" ? "github" : "integrations",
+                )
+              }
+              className="p-1 text-zinc-500 hover:text-zinc-300 transition cursor-pointer"
               aria-label="Previous tab"
             >
               <ChevronLeft className="size-4" />
@@ -234,7 +239,7 @@ export function GitHubSyncModal({
               type="button"
               onClick={() => setActiveTab("versions")}
               className={cn(
-                "rounded-full px-3 py-1 text-xs font-medium transition",
+                "rounded-full px-3 py-1 text-xs font-medium transition cursor-pointer",
                 activeTab === "versions"
                   ? "bg-zinc-800 text-white"
                   : "text-zinc-400 hover:text-zinc-200",
@@ -247,7 +252,7 @@ export function GitHubSyncModal({
               type="button"
               onClick={() => setActiveTab("github")}
               className={cn(
-                "flex items-center gap-1.5 rounded-full px-3.5 py-1 text-xs font-semibold transition",
+                "flex items-center gap-1.5 rounded-full px-3.5 py-1 text-xs font-semibold transition cursor-pointer",
                 activeTab === "github"
                   ? "bg-zinc-800/90 text-white shadow-xs border border-zinc-700/60"
                   : "text-zinc-400 hover:text-zinc-200",
@@ -261,7 +266,7 @@ export function GitHubSyncModal({
               type="button"
               onClick={() => setActiveTab("integrations")}
               className={cn(
-                "rounded-full px-3 py-1 text-xs font-medium transition",
+                "rounded-full px-3 py-1 text-xs font-medium transition cursor-pointer",
                 activeTab === "integrations"
                   ? "bg-zinc-800 text-white"
                   : "text-zinc-400 hover:text-zinc-200",
@@ -272,7 +277,12 @@ export function GitHubSyncModal({
 
             <button
               type="button"
-              className="p-1 text-zinc-500 hover:text-zinc-300 transition"
+              onClick={() =>
+                setActiveTab((prev) =>
+                  prev === "versions" ? "github" : prev === "github" ? "integrations" : "versions",
+                )
+              }
+              className="p-1 text-zinc-500 hover:text-zinc-300 transition cursor-pointer"
               aria-label="Next tab"
             >
               <ChevronRight className="size-4" />
@@ -299,11 +309,82 @@ export function GitHubSyncModal({
           >
             <ArrowLeft className="size-4" />
           </button>
-          <h2 className="text-lg font-semibold text-white tracking-tight">GitHub sync</h2>
+          <h2 className="text-lg font-semibold text-white tracking-tight">
+            {activeTab === "versions"
+              ? "Project Versions"
+              : activeTab === "integrations"
+                ? "Connected Integrations"
+                : "GitHub sync"}
+          </h2>
         </div>
 
         {/* Modal Body */}
         <div className="flex-1 overflow-y-auto px-6 py-2 space-y-5">
+          {activeTab === "versions" ? (
+            <div className="space-y-3 py-2">
+              <div className="rounded-2xl bg-zinc-900/90 border border-zinc-800 p-4 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-white">Current Workspace Snapshot</span>
+                  <span className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                    Active
+                  </span>
+                </div>
+                <p className="text-xs text-zinc-400">
+                  {projectName} — {files.length} source {files.length === 1 ? "file" : "files"} staged for export.
+                </p>
+                <div className="max-h-48 overflow-y-auto space-y-1 pt-2 border-t border-zinc-800">
+                  {files.slice(0, 20).map((f) => (
+                    <div key={f.path} className="flex items-center justify-between text-[11px] font-mono text-zinc-300 py-1 px-2 rounded-lg bg-zinc-950/70">
+                      <span className="truncate">{f.path}</span>
+                      <span className="text-zinc-500 shrink-0 ml-2">{f.content.length} B</span>
+                    </div>
+                  ))}
+                  {files.length === 0 && (
+                    <p className="text-xs text-zinc-500 py-2">No source files staged yet.</p>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveTab("github")}
+                className="w-full rounded-xl bg-zinc-800 hover:bg-zinc-700 py-2.5 text-xs font-semibold text-white transition cursor-pointer"
+              >
+                Push Snapshot to GitHub
+              </button>
+            </div>
+          ) : activeTab === "integrations" ? (
+            <div className="space-y-3 py-2">
+              <div className="rounded-2xl bg-zinc-900/90 border border-zinc-800 p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="text-xs font-semibold text-white">GitHub Repository Sync</p>
+                    <p className="text-[11px] text-zinc-400">
+                      {githubUser ? `Authenticated as @${githubUser.login}` : "Not connected yet"}
+                    </p>
+                  </div>
+                  <span className={cn(
+                    "rounded-full px-2.5 py-0.5 text-[10px] font-semibold border",
+                    githubUser
+                      ? "bg-emerald-500/15 border-emerald-500/30 text-emerald-300"
+                      : "bg-zinc-800 border-zinc-700 text-zinc-400",
+                  )}>
+                    {githubUser ? "Connected" : "Setup Required"}
+                  </span>
+                </div>
+                {exportSuccessUrl && (
+                  <p className="text-[11px] font-mono text-emerald-300 truncate">{exportSuccessUrl}</p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveTab("github")}
+                className="w-full rounded-xl bg-zinc-800 hover:bg-zinc-700 py-2.5 text-xs font-semibold text-white transition cursor-pointer"
+              >
+                Configure GitHub Export
+              </button>
+            </div>
+          ) : (
+          <>
           {/* GitHub Connection State Banner */}
           {!token.trim() || !githubUser ? (
             <div className="rounded-2xl bg-zinc-900/90 border border-zinc-800 p-4 space-y-3">
@@ -509,26 +590,30 @@ export function GitHubSyncModal({
               </div>
             </label>
           </div>
+          </>
+          )}
         </div>
 
         {/* Bottom Button matching screenshot: Create GitHub repository */}
-        <div className="border-t border-zinc-800/80 p-5 bg-[#141416]">
-          <button
-            type="button"
-            onClick={handleCreateRepository}
-            disabled={isExporting || !repoName.trim() || !token.trim()}
-            className="flex w-full items-center justify-center gap-2 rounded-2xl bg-zinc-800/90 hover:bg-zinc-700 py-3.5 px-5 text-sm font-semibold text-white border border-zinc-700/60 shadow-lg transition active:scale-[0.99] disabled:opacity-40 disabled:hover:bg-zinc-800 cursor-pointer"
-          >
-            {isExporting ? (
-              <>
-                <Loader2 className="size-4 animate-spin text-white" />
-                <span>Creating GitHub repository & transferring code…</span>
-              </>
-            ) : (
-              <span>Create GitHub repository</span>
-            )}
-          </button>
-        </div>
+        {activeTab === "github" && (
+          <div className="border-t border-zinc-800/80 p-5 bg-[#141416]">
+            <button
+              type="button"
+              onClick={handleCreateRepository}
+              disabled={isExporting || !repoName.trim() || !token.trim()}
+              className="flex w-full items-center justify-center gap-2 rounded-2xl bg-zinc-800/90 hover:bg-zinc-700 py-3.5 px-5 text-sm font-semibold text-white border border-zinc-700/60 shadow-lg transition active:scale-[0.99] disabled:opacity-40 disabled:hover:bg-zinc-800 cursor-pointer"
+            >
+              {isExporting ? (
+                <>
+                  <Loader2 className="size-4 animate-spin text-white" />
+                  <span>Creating GitHub repository & transferring code…</span>
+                </>
+              ) : (
+                <span>Create GitHub repository</span>
+              )}
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -56,40 +56,70 @@ Strict rules:
 
           let transcript = "";
 
+          const {
+            isGeminiModelOnCooldown,
+            isGeminiQuotaOrRateLimitError,
+            markGeminiModelQuotaHit,
+            formatGeminiQuotaErrorMessage,
+          } = await import("@/lib/ai-providers.server");
+
           // Use valid neural AI models for accurate audio transcription
           const transcribeModels = [
             "gemini-3.5-transcribe",
-            "gemini-3.5-flash",
-            "gemini-3.5-flash-lite",
-            "gemini-flash-latest",
+            "gemini-4-hydrogen",
+            "gemini-3.1-flash-lite",
           ];
-          for (const model of transcribeModels) {
-            try {
-              const response = await ai.models.generateContent({
-                model,
-                contents: [
-                  {
-                    role: "user",
-                    parts: [
-                      {
-                        inlineData: {
-                          data: base64Data,
-                          mimeType,
-                        },
-                      },
-                      { text: prompt },
-                    ],
-                  },
-                ],
-              });
-
-              if (response.text && response.text.trim()) {
-                transcript = response.text.trim();
-                break;
+          let quotaHit = transcribeModels.every((m) => isGeminiModelOnCooldown(m));
+          let lastQuotaErr: unknown = null;
+          if (!quotaHit) {
+            for (const model of transcribeModels) {
+              if (isGeminiModelOnCooldown(model)) {
+                quotaHit = true;
+                continue;
               }
-            } catch {
-              // try next model
+              try {
+                const response = await ai.models.generateContent({
+                  model,
+                  contents: [
+                    {
+                      role: "user",
+                      parts: [
+                        {
+                          inlineData: {
+                            data: base64Data,
+                            mimeType,
+                          },
+                        },
+                        { text: prompt },
+                      ],
+                    },
+                  ],
+                });
+
+                if (response.text && response.text.trim()) {
+                  transcript = response.text.trim();
+                  break;
+                }
+              } catch (err) {
+                if (isGeminiQuotaOrRateLimitError(err)) {
+                  quotaHit = true;
+                  lastQuotaErr = err;
+                  markGeminiModelQuotaHit(model, err);
+                  continue;
+                }
+              }
             }
+          }
+
+          if (!transcript && quotaHit) {
+            return new Response(
+              JSON.stringify({
+                error: formatGeminiQuotaErrorMessage(lastQuotaErr),
+                transcript: "",
+                success: false,
+              }),
+              { status: 429, headers: { "content-type": "application/json" } },
+            );
           }
 
           // Clean up any artifact quotes or "Transcribed: " prefixes

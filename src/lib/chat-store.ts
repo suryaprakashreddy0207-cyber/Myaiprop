@@ -1,4 +1,5 @@
 import { getActiveUserSession, getActiveUserStorageKey } from "@/lib/user-session";
+import type { ClarificationPromptState } from "@/lib/code-workflow";
 
 export interface LocalThread {
   id: string;
@@ -20,6 +21,11 @@ export interface LocalMessage {
   content: string;
   image_url: string | null;
   images?: string[];
+  clarification?: ClarificationPromptState;
+  publishedUrl?: string;
+  publishedSiteName?: string;
+  isError?: boolean;
+  retryPrompt?: string;
   created_at: string;
 }
 
@@ -69,11 +75,32 @@ export function getLocalThreads(): LocalThread[] {
   }
 }
 
+let pendingThreadsNotify = false;
+
+function notifyThreadsUpdated(): void {
+  if (typeof window === "undefined" || pendingThreadsNotify) return;
+  pendingThreadsNotify = true;
+  const dispatch = () => {
+    pendingThreadsNotify = false;
+    try {
+      window.dispatchEvent(new CustomEvent("myaipro_threads_updated"));
+    } catch {
+      // ignore
+    }
+  };
+  if (typeof queueMicrotask === "function") {
+    queueMicrotask(dispatch);
+  } else {
+    setTimeout(dispatch, 0);
+  }
+}
+
 /** Save list of threads for the active user */
 export function saveLocalThreads(threads: LocalThread[]): void {
   if (typeof window === "undefined") return;
   try {
     localStorage.setItem(getThreadsKey(), JSON.stringify(threads));
+    notifyThreadsUpdated();
   } catch {
     // ignore quota
   }
@@ -112,19 +139,63 @@ export function getLocalMessages(threadId: string): LocalMessage[] {
 export function saveLocalMessages(threadId: string, messages: LocalMessage[]): void {
   if (typeof window === "undefined") return;
   try {
+    const targetKey = getMessagesKey(threadId);
     try {
-      localStorage.setItem(getMessagesKey(threadId), JSON.stringify(messages));
+      localStorage.setItem(targetKey, JSON.stringify(messages));
     } catch {
-      // Quota exceeded fallback: strip massive base64 strings so storage never throws
+      // First evict heavy base64 images from older cached threads to make room for current thread
       try {
-        const sanitized = messages.map((m) => ({
-          ...m,
-          image_url: m.image_url && m.image_url.startsWith("data:") ? m.image_url.slice(0, 120) : m.image_url,
-          images: m.images?.map((img) => (img.startsWith("data:") ? img.slice(0, 120) : img)),
-        }));
-        localStorage.setItem(getMessagesKey(threadId), JSON.stringify(sanitized));
+        for (const k of Object.keys(localStorage)) {
+          if (k.startsWith(LEGACY_MESSAGES_PREFIX) && k !== targetKey) {
+            const raw = localStorage.getItem(k);
+            if (raw && raw.includes("data:image/")) {
+              try {
+                const parsed = JSON.parse(raw) as LocalMessage[];
+                if (Array.isArray(parsed)) {
+                  const stripped = parsed.map((m) => ({
+                    ...m,
+                    image_url: m.image_url?.startsWith("data:") ? null : m.image_url,
+                    images: m.images?.filter((img) => !img.startsWith("data:")),
+                  }));
+                  localStorage.setItem(k, JSON.stringify(stripped));
+                }
+              } catch {
+                // ignore
+              }
+            }
+          }
+        }
+        localStorage.setItem(targetKey, JSON.stringify(messages));
       } catch {
-        // ignore
+        // Still over quota: strip oversized data: URLs cleanly instead of corrupting with 120-char stubs
+        try {
+          const sanitized = messages.map((m, idx) => {
+            const keepLastTwo = idx >= messages.length - 2;
+            const safeImg =
+              m.image_url && m.image_url.startsWith("data:")
+                ? keepLastTwo && m.image_url.length < 1_500_000
+                  ? m.image_url
+                  : null
+                : m.image_url;
+            const safeList = m.images
+              ?.map((img) =>
+                img.startsWith("data:")
+                  ? keepLastTwo && img.length < 1_500_000
+                    ? img
+                    : ""
+                  : img,
+              )
+              .filter(Boolean);
+            return {
+              ...m,
+              image_url: safeImg,
+              images: safeList && safeList.length > 0 ? safeList : undefined,
+            };
+          });
+          localStorage.setItem(targetKey, JSON.stringify(sanitized));
+        } catch {
+          // ignore
+        }
       }
     }
 
@@ -190,6 +261,7 @@ export function deleteLocalThread(threadId: string): void {
     localStorage.removeItem(getMessagesKey(threadId));
     const threads = getLocalThreads().filter((t) => t.id !== threadId);
     saveLocalThreads(threads);
+    notifyThreadsUpdated();
   } catch {
     // ignore
   }

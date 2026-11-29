@@ -10,6 +10,11 @@ service cloud.firestore {
     function existing() { return resource.data; }
     function isSignedIn() { return request.auth != null; }
     function isOwner(userId) { return isSignedIn() && request.auth.uid == userId; }
+    function isThreadOwner(threadId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/threads/$(threadId)) &&
+        get(/databases/$(database)/documents/threads/$(threadId)).data.userId == request.auth.uid;
+    }
 
     // Test connection check
     match /test/{docId} {
@@ -25,7 +30,7 @@ service cloud.firestore {
     }
 
     match /threads/{threadId} {
-      allow get: if isSignedIn() && existing().userId == request.auth.uid;
+      allow get: if isSignedIn() && (resource == null || existing().userId == request.auth.uid);
       allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
       allow create: if isSignedIn() && isValidId(threadId) && incoming().userId == request.auth.uid;
       allow update: if isSignedIn() && existing().userId == request.auth.uid && incoming().userId == existing().userId;
@@ -33,20 +38,15 @@ service cloud.firestore {
     }
 
     match /threads/{threadId}/messages/{messageId} {
-      allow get: if isSignedIn() && get(/databases/$(database)/documents/threads/$(threadId)).data.userId == request.auth.uid;
-      allow list: if isSignedIn() && get(/databases/$(database)/documents/threads/$(threadId)).data.userId == request.auth.uid;
-      allow create: if isSignedIn() && isValidId(messageId) &&
-        get(/databases/$(database)/documents/threads/$(threadId)).data.userId == request.auth.uid &&
-        incoming().userId == request.auth.uid;
-      allow update: if isSignedIn() &&
-        get(/databases/$(database)/documents/threads/$(threadId)).data.userId == request.auth.uid &&
-        existing().userId == request.auth.uid;
-      allow delete: if isSignedIn() &&
-        get(/databases/$(database)/documents/threads/$(threadId)).data.userId == request.auth.uid;
+      allow get: if isThreadOwner(threadId);
+      allow list: if isThreadOwner(threadId);
+      allow create: if isValidId(messageId) && isThreadOwner(threadId) && incoming().userId == request.auth.uid;
+      allow update: if isThreadOwner(threadId) && existing().userId == request.auth.uid && incoming().userId == existing().userId;
+      allow delete: if isThreadOwner(threadId);
     }
 
     match /presentations/{presentationId} {
-      allow get: if resource.data.published == true || (isSignedIn() && existing().userId == request.auth.uid);
+      allow get: if (resource != null && resource.data.published == true) || (isSignedIn() && (resource == null || existing().userId == request.auth.uid));
       allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
       allow create: if isSignedIn() && isValidId(presentationId) && incoming().userId == request.auth.uid;
       allow update: if isSignedIn() && existing().userId == request.auth.uid && incoming().userId == existing().userId;
@@ -61,6 +61,10 @@ service cloud.firestore {
       allow get, list, create, update, delete: if true;
     }
 
+    match /project_shares/{shareId} {
+      allow get, list, create, update, delete: if true;
+    }
+
     match /published_apps/{appId} {
       allow get, list, create, update, delete: if true;
     }
@@ -70,7 +74,7 @@ service cloud.firestore {
     }
 
     match /otp_verifications/{emailKey} {
-      allow read, write: if true;
+      allow read, write: if false;
     }
 
     // Default deny catch-all

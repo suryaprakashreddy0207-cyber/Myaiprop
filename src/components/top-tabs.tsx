@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { useState, useEffect } from "react";
+import { withBasePath } from "@/lib/base-path";
 import {
   MessageSquare,
   Folder,
@@ -38,13 +39,13 @@ export function TopTabs() {
   const [credits, setCredits] = useState<number>(5);
   const [isPro, setIsPro] = useState<boolean>(false);
   const [customTabs, setCustomTabs] = useState<CustomTabItem[]>(() => {
-    return loadCustomAIConfig().tabs.filter((t) => t.enabled && t.id !== "plugins" && t.id !== "paper" && t.id !== "voice");
+    return loadCustomAIConfig().tabs.filter((t) => t.enabled && t.id !== "plugins" && t.id !== "paper" && t.id !== "voice" && t.id !== "cowork" && t.path !== "/cowork");
   });
 
   const refreshStatus = () => {
     setCredits(getUserCredits());
     setIsPro(hasProSubscription());
-    setCustomTabs(loadCustomAIConfig().tabs.filter((t) => t.enabled && t.id !== "plugins" && t.id !== "paper" && t.id !== "voice"));
+    setCustomTabs(loadCustomAIConfig().tabs.filter((t) => t.enabled && t.id !== "plugins" && t.id !== "paper" && t.id !== "voice" && t.id !== "cowork" && t.path !== "/cowork"));
   };
 
   useEffect(() => {
@@ -72,7 +73,7 @@ export function TopTabs() {
           className="flex shrink-0 items-center gap-2.5 pr-3 border-r border-blue-800/40 group hover:opacity-90 transition"
         >
           <img
-            src="/logo.png"
+            src={withBasePath("/logo.png")}
             alt="My AI Pro Logo"
             className="size-8.5 object-cover rounded-xl shadow-md shadow-orange-500/30 group-hover:scale-105 transition"
           />

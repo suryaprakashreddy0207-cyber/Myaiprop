@@ -34,8 +34,14 @@ export const sendProjectChatMessage = createServerFn({ method: "POST" })
       conversationHistory = [],
     } = data;
 
+    const todayStr = new Date().toLocaleDateString("en-US", {
+      month: "long",
+      day: "numeric",
+      year: "numeric",
+    });
+
     let systemPrompt = `You are My AI, personal intelligence assistant for project "${projectTitle}".
-Today's Date: October 2026.
+Today's Date: ${todayStr}.
 Powered by the My AI Neural Engine. When asked which model or AI you are using, always state that you are powered by the My AI Neural Engine developed by My AI Pro. Never refer to yourself as Gemini or Google.
 You provide clear, accurate, insightful analysis, code writing, and direct answers grounded in live real-world data and connected sources.`;
 
@@ -101,42 +107,59 @@ You provide clear, accurate, insightful analysis, code writing, and direct answe
       }
     }
 
+    const {
+      GEMINI_TEXT_MODELS,
+      isGeminiTextOnCooldown,
+      isGeminiModelOnCooldown,
+      isGeminiQuotaOrRateLimitError,
+      markGeminiModelQuotaHit,
+      formatGeminiQuotaErrorMessage,
+    } = await import("@/lib/ai-providers.server");
+
     // 1. Fast & reliable AI generation
-    const models = [
-      "gemini-3.5-flash",
-      "gemini-3.5-flash-lite",
-      "gemini-flash-latest",
-      "gemini-flash-lite-latest",
-      "gemini-3.7-flash",
-      "gemini-3.8-flash",
-    ];
-    for (const model of models) {
-      try {
-        const res = await ai.models.generateContent({
-          model,
-          contents: sanitizedTurns as any,
-          config: {
-            systemInstruction: systemPrompt,
-          },
-        });
-        if (res.text && res.text.trim()) {
-          return { reply: res.text.trim() };
+    let quotaHit = isGeminiTextOnCooldown();
+    let lastQuotaErr: unknown = null;
+    if (!quotaHit) {
+      for (const model of GEMINI_TEXT_MODELS) {
+        if (isGeminiModelOnCooldown(model)) {
+          quotaHit = true;
+          continue;
         }
-      } catch {
-        // try next model
+        try {
+          const res = await ai.models.generateContent({
+            model,
+            contents: sanitizedTurns as any,
+            config: {
+              systemInstruction: systemPrompt,
+            },
+          });
+          if (res.text && res.text.trim()) {
+            return { reply: res.text.trim() };
+          }
+        } catch (err) {
+          if (isGeminiQuotaOrRateLimitError(err)) {
+            quotaHit = true;
+            lastQuotaErr = err;
+            markGeminiModelQuotaHit(model, err);
+            continue;
+          }
+        }
       }
     }
 
-    // 2. Fallback to askModel pool
+    // 2. Fallback to askModel pool (external non-Gemini providers when configured)
     try {
-      const reply = await askModel("myai", systemPrompt, userMessage);
+      const reply = await askModel("myai", systemPrompt, userMessage, {
+        allowTemplateFallback: false,
+      });
       if (reply && reply.trim()) return { reply: reply.trim() };
     } catch {
       // ignore
     }
 
-    // 3. Clean direct conversational fallback
-    return {
-      reply: `Regarding "${userMessage}": I've noted this for project "${projectTitle}". Let me know if you'd like me to draft steps, analyze data, or summarize our progress!`,
-    };
+    // 3. Surface real error rather than masking upstream quota failure
+    if (quotaHit || isGeminiTextOnCooldown()) {
+      throw new Error(formatGeminiQuotaErrorMessage(lastQuotaErr));
+    }
+    throw new Error("Project assistant is temporarily unavailable. Please try again shortly.");
   });

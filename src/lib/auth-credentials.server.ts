@@ -21,11 +21,34 @@ type StoredResetToken = {
 const CREDENTIALS_FILE = "/tmp/myaipro_user_credentials.json";
 const RESET_TOKENS_FILE = "/tmp/myaipro_reset_tokens.json";
 
-const CREDENTIAL_SECRET =
-  process.env.OTP_SIGNING_SECRET ||
-  process.env.FIREBASE_PRIVATE_KEY ||
-  process.env.GEMINI_API_KEY ||
-  "myaipro_credential_hmac_secret_v1";
+const RUNTIME_SECRET_FILE = "/tmp/.myaipro_runtime_secret";
+
+export function getServerSigningSecret(): string {
+  const fromEnv =
+    process.env.OTP_SIGNING_SECRET?.trim() ||
+    process.env.FIREBASE_PRIVATE_KEY?.trim() ||
+    process.env.GEMINI_API_KEY?.trim() ||
+    process.env.__MYAIPRO_RUNTIME_KEY?.trim();
+  if (fromEnv) return fromEnv;
+
+  try {
+    if (fs.existsSync(RUNTIME_SECRET_FILE)) {
+      const existing = fs.readFileSync(RUNTIME_SECRET_FILE, "utf8").trim();
+      if (existing.length >= 32) {
+        process.env.__MYAIPRO_RUNTIME_KEY = existing;
+        return existing;
+      }
+    }
+    const generated = crypto.randomBytes(32).toString("hex");
+    fs.writeFileSync(RUNTIME_SECRET_FILE, generated, { mode: 0o600, encoding: "utf8" });
+    process.env.__MYAIPRO_RUNTIME_KEY = generated;
+    return generated;
+  } catch {
+    const ephemeral = crypto.randomBytes(32).toString("hex");
+    process.env.__MYAIPRO_RUNTIME_KEY = ephemeral;
+    return ephemeral;
+  }
+}
 
 export function normalizeCredentialKey(email: string): string {
   return email.trim().toLowerCase().replace(/[^a-z0-9]/g, "_");
@@ -136,7 +159,7 @@ export async function verifyStoredUserCredential(params: {
 
 function hashResetToken(emailKey: string, rawToken: string): string {
   return crypto
-    .createHmac("sha256", CREDENTIAL_SECRET)
+    .createHmac("sha256", getServerSigningSecret())
     .update(`${emailKey}:${rawToken}`)
     .digest("hex");
 }
@@ -150,7 +173,7 @@ export async function createPasswordResetToken(email: string): Promise<{
   const nonce = crypto.randomBytes(24).toString("base64url");
   const expiresAt = Date.now() + 30 * 60 * 1000;
   const sig = crypto
-    .createHmac("sha256", CREDENTIAL_SECRET)
+    .createHmac("sha256", getServerSigningSecret())
     .update(`${emailKey}:${nonce}:${expiresAt}`)
     .digest("base64url");
   const token = `${nonce}.${expiresAt}.${sig}`;
@@ -201,7 +224,7 @@ export async function validatePasswordResetToken(params: {
   }
 
   const expectedSig = crypto
-    .createHmac("sha256", CREDENTIAL_SECRET)
+    .createHmac("sha256", getServerSigningSecret())
     .update(`${emailKey}:${nonce}:${expiresAt}`)
     .digest("base64url");
   const sigBuf = Buffer.from(sig, "utf8");

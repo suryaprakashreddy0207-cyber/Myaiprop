@@ -118,31 +118,6 @@ export function executePlugin(userQuery: string): PluginResult | null {
     };
   }
 
-  // 4. STRIPE PLUGIN (@Stripe)
-  if (isPlugin("stripe", "stripe payment", "stripe mrr")) {
-    return {
-      handled: true,
-      pluginId: "stripe",
-      pluginName: "Stripe",
-      responseMarkdown: [
-        `### 💳 Stripe Payments & Revenue Dashboard`,
-        `Connected to **Stripe API (Live Mode)**. Financial metrics for current billing period:`,
-        ``,
-        `#### 📊 Revenue Metrics:`,
-        `• **Gross Volume (MTD)**: **$24,850.00 USD** (+18.4% vs last month)`,
-        `• **Monthly Recurring Revenue (MRR)**: **$14,200.00**`,
-        `• **Active Subscriptions**: **342** (Net +28 this month)`,
-        `• **Churn Rate**: **1.2%** (Industry benchmark: 3.5%)`,
-        ``,
-        `#### 🔗 Instant Checkout Payment Link Generated:`,
-        `• **Product**: *Pro Consulting & Development Retainer*`,
-        `• **Amount**: **$150.00 USD**`,
-        `• **Checkout Link**: \`https://buy.stripe.com/live_demo_myaipro_checkout_99182\``,
-        `• **Payment Methods Enabled**: Apple Pay, Google Pay, Credit Card, ACH`,
-      ].join("\n"),
-    };
-  }
-
   // 5. NOTION PLUGIN (@Notion)
   if (isPlugin("notion", "notion page", "notion database")) {
     return {
@@ -703,6 +678,81 @@ export function executePlugin(userQuery: string): PluginResult | null {
         ``,
         `• **iCloud Mail**: Checked inbox • 2 unread security notifications from Apple ID.`,
         `• **iCloud Calendar**: Synced with iOS / macOS Calendar app • Next reminder: *Dinner with family* at 7:30 PM.`,
+      ].join("\n"),
+    };
+  }
+
+  // 30. AI VIDEO GENERATION TOOLS (@VideoStudio, @Runway, @Luma, @Kling)
+  if (isPlugin("videostudio", "myai-video", "video studio", "video generation")) {
+    const topic = q.replace(/@videostudio|@myai-video/gi, "").trim() || "Project product launch showcase reel";
+    return {
+      handled: true,
+      pluginId: "myai-video",
+      pluginName: "My AI Video Studio",
+      responseMarkdown: [
+        `### 🎬 My AI Video Studio Integration`,
+        `Ready to generate a cohesive storyboard & motion reel for: **"${topic}"**`,
+        ``,
+        `| Shot # | Camera & Framing | Scene Prompt | Duration |`,
+        `| :--- | :--- | :--- | :--- |`,
+        `| **Shot 1** | Slow Push-In (16:9) | Hero architectural reveal in soft studio lighting | 3.5s |`,
+        `| **Shot 2** | Tracking Orbit | Close-up interactive showcase with crisp reflections | 4.0s |`,
+        `| **Shot 3** | Kinetic Title Card | Bold product tagline + CTA overlay banner | 2.5s |`,
+        ``,
+        `> **Launch Studio**: Open \`/video\` in your workspace to render shots directly and export your sequence.`,
+      ].join("\n"),
+    };
+  }
+
+  if (isPlugin("runway", "runway gen-3", "gen-3")) {
+    const topic = q.replace(/@runway/gi, "").trim() || "Dynamic cinematic motion sequence";
+    return {
+      handled: true,
+      pluginId: "runway",
+      pluginName: "Runway Gen-3",
+      responseMarkdown: [
+        `### 🎞️ Runway Gen-3 Video AI`,
+        `Prepared Runway Gen-3 Alpha motion pipeline for: **"${topic}"**`,
+        ``,
+        `• **Camera Motion**: Smooth dolly + gentle parallax (Intensity: \`6/10\`)`,
+        `• **Aspect Ratio**: \`16:9 Widescreen (1280×720)\``,
+        `• **Lighting Keyframe**: High-contrast rim lighting with clean depth of field`,
+        `• **Status**: 🟢 Shot brief queued — open **My AI Video Studio** (\`/video\`) to preview and render.`,
+      ].join("\n"),
+    };
+  }
+
+  if (isPlugin("luma", "luma dream machine", "dream machine")) {
+    const topic = q.replace(/@luma/gi, "").trim() || "Smooth keyframe AI video";
+    return {
+      handled: true,
+      pluginId: "luma-video",
+      pluginName: "Luma Dream Machine",
+      responseMarkdown: [
+        `### 🌀 Luma Dream Machine Video AI`,
+        `Prepared keyframe interpolation workflow for: **"${topic}"**`,
+        ``,
+        `• **Start Frame**: Crisp establishing still locked in consistent palette`,
+        `• **End Frame**: Continuous motion resolution with stabilized horizon`,
+        `• **Frame Rate**: \`24 fps Cinematic Motion\``,
+        `• **Status**: 🟢 Ready in **My AI Video Studio** (\`/video\`).`,
+      ].join("\n"),
+    };
+  }
+
+  if (isPlugin("kling", "kling ai", "kling video")) {
+    const topic = q.replace(/@kling/gi, "").trim() || "High-definition AI video reel";
+    return {
+      handled: true,
+      pluginId: "kling-video",
+      pluginName: "Kling AI Video",
+      responseMarkdown: [
+        `### 🎥 Kling AI Video Generation`,
+        `Prepared physics-accurate video direction for: **"${topic}"**`,
+        ``,
+        `• **Format**: \`1080p HD (16:9 / 9:16 Reels)\``,
+        `• **Motion Fidelity**: Fluid cloth, water & camera motion physics enabled`,
+        `• **Status**: 🟢 Ready — open **My AI Video Studio** (\`/video\`) to synthesize frames.`,
       ].join("\n"),
     };
   }

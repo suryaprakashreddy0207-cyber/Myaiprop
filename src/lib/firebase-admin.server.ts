@@ -14,6 +14,22 @@ let cachedAdminApp: App | null = null;
 let cachedCredentialConfigured = false;
 let initAttempted = false;
 
+function resolveAdminProjectId(): string {
+  return (
+    process.env.FIREBASE_PROJECT_ID?.trim() ||
+    process.env.VITE_FIREBASE_PROJECT_ID?.trim() ||
+    firebaseConfig.projectId
+  );
+}
+
+function resolveAdminDatabaseId(): string | undefined {
+  const raw =
+    process.env.FIREBASE_FIRESTORE_DATABASE_ID?.trim() ||
+    process.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID?.trim() ||
+    (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId;
+  return raw && raw !== "(default)" ? raw : undefined;
+}
+
 function parseServiceAccount(): ServiceAccount | null {
   const rawJson = process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim();
   if (rawJson) {
@@ -24,7 +40,7 @@ function parseServiceAccount(): ServiceAccount | null {
       const parsed = JSON.parse(jsonStr);
       if (parsed.client_email && parsed.private_key) {
         return {
-          projectId: parsed.project_id || firebaseConfig.projectId,
+          projectId: parsed.project_id || resolveAdminProjectId(),
           clientEmail: parsed.client_email,
           privateKey: String(parsed.private_key).replace(/\\n/g, "\n"),
         };
@@ -38,7 +54,7 @@ function parseServiceAccount(): ServiceAccount | null {
   const privateKey = process.env.FIREBASE_PRIVATE_KEY?.trim();
   if (clientEmail && privateKey) {
     return {
-      projectId: process.env.FIREBASE_PROJECT_ID?.trim() || firebaseConfig.projectId,
+      projectId: resolveAdminProjectId(),
       clientEmail,
       privateKey: privateKey.replace(/\\n/g, "\n"),
     };
@@ -67,7 +83,7 @@ function ensureAdminInitialized(): App | null {
     try {
       cachedAdminApp = initializeApp({
         credential: cert(serviceAccount),
-        projectId: serviceAccount.projectId || firebaseConfig.projectId,
+        projectId: serviceAccount.projectId || resolveAdminProjectId(),
       });
       cachedCredentialConfigured = true;
       return cachedAdminApp;
@@ -82,7 +98,7 @@ function ensureAdminInitialized(): App | null {
     try {
       cachedAdminApp = initializeApp({
         credential: applicationDefault(),
-        projectId: process.env.FIREBASE_PROJECT_ID?.trim() || firebaseConfig.projectId,
+        projectId: resolveAdminProjectId(),
       });
       cachedCredentialConfigured = true;
       return cachedAdminApp;
@@ -115,7 +131,7 @@ export function getAdminFirestore(): Firestore | null {
   const app = ensureAdminInitialized();
   if (!app || !cachedCredentialConfigured) return null;
   try {
-    const dbId = (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId;
+    const dbId = resolveAdminDatabaseId();
     return dbId ? getFirestore(app, dbId) : getFirestore(app);
   } catch {
     return null;

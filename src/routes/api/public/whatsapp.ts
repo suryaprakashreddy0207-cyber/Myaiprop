@@ -35,26 +35,39 @@ Never invent unverified prices or inventory — offer to connect them with a hum
   // 1. Primary fast AI API
   if (process.env.GEMINI_API_KEY) {
     try {
-      const { GoogleGenAI } = await import("@google/genai");
-      const ai = new GoogleGenAI({
-        apiKey: process.env.GEMINI_API_KEY,
-        httpOptions: { headers: { "User-Agent": "aistudio-build" } },
-      });
-      for (const model of ["gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-flash-latest", "gemini-3.8-flash"]) {
-        try {
-          const res = await ai.models.generateContent({
-            model,
-            contents: opts.incomingText,
-            config: {
-              systemInstruction: system,
-              maxOutputTokens: 1024,
-            },
-          });
-          if (res.text && res.text.trim()) {
-            return res.text.trim();
+      const {
+        GEMINI_TEXT_MODELS,
+        isGeminiTextOnCooldown,
+        isGeminiModelOnCooldown,
+        isGeminiQuotaOrRateLimitError,
+        markGeminiModelQuotaHit,
+      } = await import("@/lib/ai-providers.server");
+      if (!isGeminiTextOnCooldown()) {
+        const { GoogleGenAI } = await import("@google/genai");
+        const ai = new GoogleGenAI({
+          apiKey: process.env.GEMINI_API_KEY,
+          httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+        });
+        for (const model of GEMINI_TEXT_MODELS) {
+          if (isGeminiModelOnCooldown(model)) continue;
+          try {
+            const res = await ai.models.generateContent({
+              model,
+              contents: opts.incomingText,
+              config: {
+                systemInstruction: system,
+                maxOutputTokens: 1024,
+              },
+            });
+            if (res.text && res.text.trim()) {
+              return res.text.trim();
+            }
+          } catch (err) {
+            if (isGeminiQuotaOrRateLimitError(err)) {
+              markGeminiModelQuotaHit(model, err);
+              continue;
+            }
           }
-        } catch {
-          // try next model
         }
       }
     } catch {

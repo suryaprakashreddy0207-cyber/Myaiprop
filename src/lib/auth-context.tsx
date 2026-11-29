@@ -1,7 +1,19 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
-import { auth, db } from "@/lib/firebase";
-import { onAuthStateChanged, signOut as fbSignOut, type User as FirebaseUser } from "firebase/auth";
-import { doc, getDoc, setDoc } from "firebase/firestore";
+import {
+  auth,
+  db,
+  ensureAuthReady,
+  signInWithEmailFirebase,
+  signUpWithEmailFirebase,
+  sendPasswordResetFirebase,
+  signInWithGoogleFirebase,
+  signOutFirebase,
+  handleFirestoreError,
+  OperationType,
+} from "@/lib/firebase";
+import { withBasePath } from "@/lib/base-path";
+import { onAuthStateChanged, type User as FirebaseUser } from "firebase/auth";
+import { doc, setDoc } from "firebase/firestore";
 import {
   getActiveUserSession,
   establishUserSession,
@@ -15,6 +27,14 @@ interface AuthContextType {
   session: AppUserSession | null;
   loading: boolean;
   isAuthenticated: boolean;
+  signInWithEmail: (email: string, password: string) => Promise<FirebaseUser>;
+  signUpWithEmail: (params: {
+    email: string;
+    password: string;
+    displayName?: string;
+  }) => Promise<FirebaseUser>;
+  sendPasswordReset: (email: string) => Promise<void>;
+  signInWithGoogle: () => Promise<FirebaseUser | null>;
   signOut: () => Promise<void>;
 }
 
@@ -23,30 +43,89 @@ const AuthContext = createContext<AuthContextType>({
   session: null,
   loading: true,
   isAuthenticated: false,
+  signInWithEmail: async () => {
+    throw new Error("AuthProvider not mounted");
+  },
+  signUpWithEmail: async () => {
+    throw new Error("AuthProvider not mounted");
+  },
+  sendPasswordReset: async () => {
+    throw new Error("AuthProvider not mounted");
+  },
+  signInWithGoogle: async () => {
+    throw new Error("AuthProvider not mounted");
+  },
   signOut: async () => {},
 });
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<FirebaseUser | null>(null);
-  const [session, setSession] = useState<AppUserSession | null>(() => getActiveUserSession());
-  const [loading, setLoading] = useState(true);
+  const [session, setSession] = useState<AppUserSession | null>(null);
+  const [loading, setLoading] = useState<boolean>(true);
 
   useEffect(() => {
-    // 1. Initial synchronous check from stored session
-    const existing = getActiveUserSession();
-    if (existing) {
-      setSession(existing);
+    let mounted = true;
+    let settled = false;
+
+    const initialLoggedOut =
+      typeof window !== "undefined" && localStorage.getItem("myaipro_user_logged_out") === "true";
+    if (!initialLoggedOut) {
+      if (auth.currentUser) {
+        setUser(auth.currentUser);
+      }
+      const localSess = getActiveUserSession();
+      if (localSess) {
+        setSession(localSess);
+      }
     }
 
-    // 2. Firebase Auth state listener
-    const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
-      setUser(currentUser);
+    const failsafeTimer = setTimeout(() => {
+      if (mounted && !settled) {
+        settled = true;
+        setLoading(false);
+      }
+    }, 2500);
 
-      if (currentUser && currentUser.email) {
-        const cleanEmail = normalizeEmailKey(currentUser.email);
+    // Ensure Firebase Auth has finished hydrating IndexedDB state
+    ensureAuthReady(2500)
+      .then((readyUser) => {
+        if (!mounted) return;
+        const isLoggedOut =
+          typeof window !== "undefined" &&
+          localStorage.getItem("myaipro_user_logged_out") === "true";
+        if (readyUser && !isLoggedOut) {
+          setUser(readyUser);
+        }
+        if (!settled) {
+          settled = true;
+          clearTimeout(failsafeTimer);
+          setLoading(false);
+        }
+      })
+      .catch(() => {
+        if (mounted && !settled) {
+          settled = true;
+          clearTimeout(failsafeTimer);
+          setLoading(false);
+        }
+      });
+
+    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+      if (!mounted) return;
+      settled = true;
+      clearTimeout(failsafeTimer);
+
+      const isLoggedOut =
+        typeof window !== "undefined" &&
+        localStorage.getItem("myaipro_user_logged_out") === "true";
+
+      if (currentUser && !isLoggedOut) {
+        setUser(currentUser);
+        const cleanEmail = normalizeEmailKey(
+          currentUser.email || `${currentUser.uid}@users.myaipro.app`,
+        );
         const name = currentUser.displayName || cleanEmail.split("@")[0] || "User";
 
-        // Establish or refresh local user session
         const sess = establishUserSession({
           email: cleanEmail,
           displayName: name,
@@ -56,59 +135,96 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         });
         setSession(sess);
 
-        // Sync to Firestore in background
         try {
           setDoc(
             doc(db, "users", currentUser.uid),
             {
               id: currentUser.uid,
-              email: currentUser.email,
+              email: currentUser.email || cleanEmail,
               displayName: name,
               photoURL: currentUser.photoURL || "",
               lastLoginAt: new Date().toISOString(),
             },
             { merge: true },
-          ).catch(() => {});
+          ).catch((error) => {
+            try {
+              handleFirestoreError(error, OperationType.WRITE, `users/${currentUser.uid}`);
+            } catch {
+              // Logged via handleFirestoreError; keep auth hydration resilient
+            }
+          });
         } catch {
-          // ignore
+          // Non-fatal background sync
         }
-      } else if (!currentUser) {
-        // If Firebase says no user, but we have a valid session, keep session unless explicitly signed out
-        const curSession = getActiveUserSession();
-        setSession(curSession);
+      } else {
+        setUser(null);
+        setSession(isLoggedOut ? null : getActiveUserSession());
       }
 
       setLoading(false);
     });
 
-    // Listen to internal app auth change events
     function handleAuthChanged() {
-      const sess = getActiveUserSession();
-      setSession(sess);
+      const isLoggedOut =
+        typeof window !== "undefined" &&
+        localStorage.getItem("myaipro_user_logged_out") === "true";
+      setSession(isLoggedOut ? null : getActiveUserSession());
     }
     window.addEventListener("myaipro_auth_changed", handleAuthChanged);
 
     return () => {
+      mounted = false;
+      clearTimeout(failsafeTimer);
       unsubscribe();
       window.removeEventListener("myaipro_auth_changed", handleAuthChanged);
     };
   }, []);
 
+  const signInWithEmail = async (email: string, password: string) => {
+    const cred = await signInWithEmailFirebase(email, password);
+    setUser(cred.user);
+    return cred.user;
+  };
+
+  const signUpWithEmail = async (params: {
+    email: string;
+    password: string;
+    displayName?: string;
+  }) => {
+    const cred = await signUpWithEmailFirebase(params);
+    setUser(cred.user);
+    return cred.user;
+  };
+
+  const sendPasswordReset = async (email: string) => {
+    await sendPasswordResetFirebase(email);
+  };
+
+  const signInWithGoogle = async () => {
+    const { user: fbUser } = await signInWithGoogleFirebase();
+    if (fbUser) setUser(fbUser);
+    return fbUser;
+  };
+
   const signOut = async () => {
     try {
-      await fbSignOut(auth);
+      await signOutFirebase();
     } catch {
-      // ignore
+      if (typeof window !== "undefined") {
+        localStorage.setItem("myaipro_user_logged_out", "true");
+      }
     }
     clearActiveUserSession();
     setUser(null);
     setSession(null);
     if (typeof window !== "undefined") {
-      window.location.href = "/auth";
+      window.location.href = withBasePath("/auth");
     }
   };
 
-  const isAuthenticated = Boolean(user || session);
+  const isLoggedOut =
+    typeof window !== "undefined" && localStorage.getItem("myaipro_user_logged_out") === "true";
+  const isAuthenticated = !isLoggedOut && Boolean(user || session);
 
   return (
     <AuthContext.Provider
@@ -117,6 +233,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         session,
         loading,
         isAuthenticated,
+        signInWithEmail,
+        signUpWithEmail,
+        sendPasswordReset,
+        signInWithGoogle,
         signOut,
       }}
     >

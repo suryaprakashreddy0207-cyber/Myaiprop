@@ -7,8 +7,7 @@ import {
   ChevronUp,
   Send,
   Loader2,
-  ExternalLink,
-  Layers,
+  Sliders,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -16,24 +15,35 @@ import { cn } from "@/lib/utils";
 interface ChatImageCardProps {
   imageUrl: string;
   alt?: string;
-  onEdit?: (editPrompt: string, originalUrl: string, aspectRatio?: "1:1" | "16:9" | "9:16" | "4:3") => void;
+  imageEngine?: string;
+  imageModel?: string;
+  onEdit?: (
+    editPrompt: string,
+    originalUrl: string,
+    aspectRatio?: "1:1" | "16:9" | "9:16" | "4:3",
+    imageModel?: string,
+    imageSize?: "1K" | "2K" | "4K",
+  ) => void;
+  onOpenEditor?: (imageUrl: string) => void;
   isEditing?: boolean;
 }
 
 const EDIT_PRESETS = [
-  { label: "Anime Style", prompt: "Convert into high-quality Japanese anime manga aesthetic with vibrant cel-shading" },
-  { label: "Cyberpunk Neon", prompt: "Transform into a futuristic cyberpunk night scene with glowing neon lights and cinematic rain reflections" },
-  { label: "Sunset Golden Hour", prompt: "Shift lighting to warm golden hour sunset with rich orange hues and dramatic long shadows" },
-  { label: "35mm Vintage Film", prompt: "Give it authentic 35mm retro film grain, nostalgic colors, and subtle vintage analog texture" },
-  { label: "Add Snow & Frost", prompt: "Add gentle falling snowflakes and frosty winter atmosphere to the scene" },
-  { label: "3D Pixar Render", prompt: "Turn into a charming 3D stylized character animation render with soft subsurface scattering" },
-  { label: "Studio Portrait", prompt: "Enhance with professional studio portrait lighting, softbox highlights, and clean bokeh background" },
+  { label: "Anime Style", prompt: "Convert into high-quality anime cel-shaded illustration" },
+  { label: "Cyberpunk Neon", prompt: "Transform into a futuristic cyberpunk night scene with neon glow" },
+  { label: "Sunset Golden Hour", prompt: "Shift lighting to warm golden hour sunset hues" },
+  { label: "35mm Vintage Film", prompt: "Apply authentic 35mm retro vintage film tone" },
+  { label: "Add Snow & Frost", prompt: "Add gentle falling snowflakes and frosty winter atmosphere" },
+  { label: "B&W Noir", prompt: "Transform into dramatic high-contrast monochrome noir" },
+  { label: "Studio Lighting", prompt: "Enhance with crisp studio lighting and rich clarity" },
 ];
 
 export function ChatImageCard({
   imageUrl,
-  alt = "AI Generated Image",
+  alt = "My AI Image",
+  imageEngine,
   onEdit,
+  onOpenEditor,
   isEditing = false,
 }: ChatImageCardProps) {
   const [showEditPanel, setShowEditPanel] = useState(false);
@@ -50,7 +60,7 @@ export function ChatImageCard({
       document.body.removeChild(a);
       toast.success("Image download started");
     } catch {
-      window.open(imageUrl, "_blank");
+      toast.info("Right-click image and choose Save Image As to download.");
     }
   }
 
@@ -61,16 +71,16 @@ export function ChatImageCard({
       return;
     }
     if (onEdit) {
-      onEdit(text, imageUrl, aspectRatio);
+      onEdit(text, imageUrl, aspectRatio, "myai-edit-v1", "1K");
       setEditPrompt("");
       setShowEditPanel(false);
     }
   }
 
   return (
-    <div className="w-full max-w-lg overflow-hidden rounded-2xl border border-black/10 bg-surface shadow-md ring-1 ring-black/5 transition hover:shadow-lg">
+    <div className="w-full max-w-lg overflow-hidden rounded-2xl border border-white/10 bg-[#0b162f] shadow-md transition hover:shadow-lg">
       {/* Image Preview */}
-      <div className="relative group bg-black/5 overflow-hidden">
+      <div className="relative group bg-black/20 overflow-hidden">
         <img
           src={imageUrl}
           alt={alt}
@@ -81,84 +91,111 @@ export function ChatImageCard({
             const target = e.currentTarget;
             if (!target.dataset.triedFallback) {
               target.dataset.triedFallback = "true";
-              const fallbackSubject = encodeURIComponent(alt.slice(0, 50));
-              target.src = `https://image.pollinations.ai/prompt/${fallbackSubject}?width=800&height=600&nologo=true`;
+              const safeAlt = (alt || "My AI Image").replace(/[<>&"']/g, "").slice(0, 48);
+              const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600" viewBox="0 0 800 600"><defs><linearGradient id="g" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#081226"/><stop offset="100%" stop-color="#1e3a8a"/></linearGradient></defs><rect width="800" height="600" fill="url(#g)"/><text x="40" y="540" fill="#fff" font-family="system-ui,sans-serif" font-size="22" font-weight="600">${safeAlt}</text></svg>`;
+              target.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
             }
           }}
         />
 
         {/* Floating Quick Action Overlay */}
-        <div className="absolute top-2 right-2 flex items-center gap-1.5 opacity-90 transition-opacity">
+        <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5">
+          {onOpenEditor && (
+            <button
+              type="button"
+              onClick={() => onOpenEditor(imageUrl)}
+              className="flex items-center gap-1 rounded-lg bg-black/70 px-2.5 py-1 text-[11px] font-medium text-white backdrop-blur-md hover:bg-blue-600 transition cursor-pointer whitespace-nowrap"
+              title="Open in My AI Image Editor"
+            >
+              <Sliders className="size-3" />
+              <span>Editor</span>
+            </button>
+          )}
           <button
+            type="button"
             onClick={() => setShowEditPanel((v) => !v)}
-            className="flex items-center gap-1 rounded-full bg-black/60 px-2.5 py-1 text-[11px] font-medium text-white backdrop-blur-md hover:bg-brand transition"
-            title="Edit this image with AI"
+            className="flex items-center gap-1 rounded-lg bg-black/70 px-2.5 py-1 text-[11px] font-medium text-white backdrop-blur-md hover:bg-blue-600 transition cursor-pointer whitespace-nowrap"
+            title="AI Edit this image"
           >
             <Wand2 className="size-3" />
-            <span>Edit</span>
+            <span>AI Edit</span>
           </button>
           <button
+            type="button"
             onClick={handleDownload}
-            className="flex size-7 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-md hover:bg-black/80 transition"
+            className="flex size-7 items-center justify-center rounded-lg bg-black/70 text-white backdrop-blur-md hover:bg-black/90 transition cursor-pointer"
             title="Download image"
           >
             <Download className="size-3.5" />
           </button>
         </div>
 
-        {/* Image Tag */}
-        <div className="absolute bottom-2 left-2 flex items-center gap-1 rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-medium text-white/90 backdrop-blur-md">
-          <Sparkles className="size-2.5 text-amber-300" />
-          <span>AI Image</span>
+        {/* Source / Engine Attribution */}
+        <div className="absolute bottom-2 left-2 flex items-center gap-1.5 rounded-md bg-black/75 px-2 py-0.5 text-[10px] font-medium text-white/95 backdrop-blur-md">
+          <Sparkles className="size-2.5 text-cyan-300" />
+          <span>{imageEngine || "My AI Imagine"}</span>
         </div>
       </div>
 
       {/* Action Footer Bar */}
-      <div className="flex items-center justify-between border-t border-border/60 bg-canvas/40 px-3 py-2 text-xs">
-        <div className="flex items-center gap-2">
+      <div className="flex items-center justify-between gap-2 border-t border-white/10 bg-[#081124] px-3 py-2 text-xs">
+        <div className="flex items-center gap-1.5">
+          {onOpenEditor && (
+            <button
+              type="button"
+              onClick={() => onOpenEditor(imageUrl)}
+              className="flex items-center gap-1.5 rounded-lg bg-blue-600/20 border border-blue-500/30 px-2.5 py-1 font-medium text-blue-200 hover:bg-blue-600 hover:text-white transition cursor-pointer whitespace-nowrap"
+            >
+              <Sliders className="size-3.5" />
+              <span>Image Editor</span>
+            </button>
+          )}
           <button
+            type="button"
             onClick={() => setShowEditPanel((v) => !v)}
             className={cn(
-              "flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-medium transition",
+              "flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-medium transition cursor-pointer whitespace-nowrap",
               showEditPanel
-                ? "bg-brand text-brand-foreground"
-                : "text-muted-foreground hover:bg-surface hover:text-ink"
+                ? "bg-blue-600 text-white"
+                : "text-slate-300 hover:bg-white/10 hover:text-white",
             )}
           >
             <Wand2 className="size-3.5" />
-            <span>Edit Image</span>
+            <span>AI Edit</span>
             {showEditPanel ? <ChevronUp className="size-3" /> : <ChevronDown className="size-3" />}
           </button>
         </div>
 
         <button
+          type="button"
           onClick={handleDownload}
-          className="flex items-center gap-1 rounded-lg px-2 py-1 text-muted-foreground hover:text-ink hover:bg-surface transition"
+          className="flex items-center gap-1 rounded-lg px-2 py-1 text-slate-300 hover:text-white hover:bg-white/10 transition cursor-pointer whitespace-nowrap"
         >
           <Download className="size-3.5" />
           <span className="hidden sm:inline">Save</span>
         </button>
       </div>
 
-      {/* Expandable Image Edit Panel */}
+      {/* Expandable AI Image Edit Panel */}
       {showEditPanel && (
-        <div className="border-t border-border/80 bg-surface p-3 animate-in slide-in-from-top-2 duration-150">
-          <div className="mb-2 flex items-center justify-between">
-            <span className="text-[11px] font-semibold text-ink flex items-center gap-1">
-              <Sparkles className="size-3 text-brand" />
-              Edit Image with Prompt (⚡ High Speed)
+        <div className="border-t border-white/10 bg-[#0b162f] p-3 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold text-white flex items-center gap-1">
+              <Sparkles className="size-3 text-cyan-400" />
+              My AI Edit
             </span>
             <div className="flex items-center gap-1 text-[10px]">
-              <span className="text-muted-foreground">Ratio:</span>
+              <span className="text-slate-400">Ratio:</span>
               {(["1:1", "16:9", "9:16", "4:3"] as const).map((r) => (
                 <button
                   key={r}
+                  type="button"
                   onClick={() => setAspectRatio(r)}
                   className={cn(
-                    "rounded px-1.5 py-0.5 font-mono text-[9px] transition",
+                    "rounded px-1.5 py-0.5 font-mono text-[9px] transition cursor-pointer",
                     aspectRatio === r
-                      ? "bg-brand text-brand-foreground font-semibold"
-                      : "bg-canvas text-muted-foreground hover:text-ink"
+                      ? "bg-blue-600 text-white font-semibold"
+                      : "bg-[#060d1d] text-slate-400 hover:text-white",
                   )}
                 >
                   {r}
@@ -167,16 +204,17 @@ export function ChatImageCard({
             </div>
           </div>
 
-          {/* Quick 1-Click Preset Chips */}
-          <div className="mb-2.5 flex flex-wrap gap-1">
+          {/* Quick 1-Click Style Presets */}
+          <div className="flex flex-wrap gap-1">
             {EDIT_PRESETS.map((p, idx) => (
               <button
                 key={idx}
+                type="button"
                 onClick={() => {
                   setEditPrompt(p.prompt);
                   handleApplyEdit(p.prompt);
                 }}
-                className="rounded-full border border-border/60 bg-canvas px-2.5 py-0.5 text-[10px] text-ink hover:border-brand hover:text-brand transition"
+                className="rounded-md border border-white/10 bg-[#060d1d] px-2.5 py-0.5 text-[10px] text-slate-200 hover:border-blue-400 hover:text-white transition cursor-pointer whitespace-nowrap"
               >
                 {p.label}
               </button>
@@ -195,13 +233,14 @@ export function ChatImageCard({
                   handleApplyEdit();
                 }
               }}
-              placeholder="e.g. Add neon glasses, change to sunset background, make it anime..."
-              className="flex-1 rounded-xl border border-border/80 bg-canvas px-3 py-1.5 text-xs text-ink placeholder:text-muted-foreground outline-none focus:border-brand transition"
+              placeholder="Describe what to edit on this image..."
+              className="flex-1 rounded-xl border border-white/15 bg-[#060d1d] px-3 py-1.5 text-xs text-white placeholder:text-slate-500 outline-none focus:border-blue-400 transition"
             />
             <button
+              type="button"
               onClick={() => handleApplyEdit()}
               disabled={isEditing || !editPrompt.trim()}
-              className="flex items-center gap-1.5 rounded-xl bg-brand px-3 py-1.5 text-xs font-semibold text-brand-foreground shadow-sm hover:opacity-90 active:scale-95 transition disabled:opacity-40"
+              className="flex items-center gap-1.5 rounded-xl bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-blue-500 active:scale-95 transition disabled:opacity-40 cursor-pointer whitespace-nowrap"
             >
               {isEditing ? (
                 <Loader2 className="size-3.5 animate-spin" />
@@ -216,3 +255,4 @@ export function ChatImageCard({
     </div>
   );
 }
+

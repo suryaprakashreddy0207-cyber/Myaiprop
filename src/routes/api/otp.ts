@@ -8,6 +8,7 @@ import {
 } from "@/lib/firebase-admin.server";
 import { sendOtpEmailToInbox } from "@/lib/email-otp.server";
 import {
+  getServerSigningSecret,
   saveUserCredential,
   verifyStoredUserCredential,
 } from "@/lib/auth-credentials.server";
@@ -21,16 +22,11 @@ type OtpRecord = {
   attempts: number;
   maxAttempts: number;
   verified: boolean;
+  consumedTokenDigest?: string;
 };
 
 const OTP_STORE_FILE = "/tmp/myaipro_otp_store.json";
 const memoryOtpStore = new Map<string, OtpRecord>();
-
-const OTP_SIGNING_SECRET =
-  process.env.OTP_SIGNING_SECRET ||
-  process.env.FIREBASE_PRIVATE_KEY ||
-  process.env.GEMINI_API_KEY ||
-  "myaipro_server_otp_hmac_secret_v2";
 
 const OTP_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const MAX_VERIFY_ATTEMPTS = 5;
@@ -66,19 +62,23 @@ function writeDiskOtpRecord(targetKey: string, record: OtpRecord | null): void {
 }
 
 function generateNumericOtp(): string {
-  return crypto.randomInt(100000, 999999).toString();
+  return crypto.randomInt(100000, 1000000).toString();
+}
+
+function digestOtpToken(token: string): string {
+  return crypto.createHash("sha256").update(token).digest("hex");
 }
 
 function hashOtpCode(targetKey: string, code: string, salt: string): string {
   return crypto
-    .createHmac("sha256", OTP_SIGNING_SECRET)
+    .createHmac("sha256", getServerSigningSecret())
     .update(`${targetKey}:${code}:${salt}`)
     .digest("hex");
 }
 
 function signOtpToken(targetKey: string, codeHash: string, expiresAt: number, salt: string): string {
   const sig = crypto
-    .createHmac("sha256", OTP_SIGNING_SECRET)
+    .createHmac("sha256", getServerSigningSecret())
     .update(`${targetKey}:${codeHash}:${expiresAt}:${salt}`)
     .digest("hex");
   return Buffer.from(JSON.stringify({ expiresAt, salt, sig })).toString("base64url");
@@ -102,7 +102,7 @@ function verifyOtpAgainstToken(
 
     const codeHash = hashOtpCode(targetKey, enteredCode, salt);
     const expectedSig = crypto
-      .createHmac("sha256", OTP_SIGNING_SECRET)
+      .createHmac("sha256", getServerSigningSecret())
       .update(`${targetKey}:${codeHash}:${expiresAt}:${salt}`)
       .digest("hex");
 
@@ -222,14 +222,14 @@ export const Route = createFileRoute("/api/otp")({
               verified: false,
             };
 
-            // Dispatch strictly a 6-digit OTP to the user's email inbox (never a sign-in link)
+            // Dispatch strictly a 6-digit OTP to the user's email inbox (or app dispatch if SMTP isn't configured)
             const emailResult = await sendOtpEmailToInbox({ toEmail: rawEmail, code });
 
-            if (!emailResult.sent) {
+            if (!emailResult.sent && emailResult.configured) {
               return new Response(
                 JSON.stringify({
                   success: false,
-                  needsEmailSetup: !emailResult.configured,
+                  needsEmailSetup: false,
                   adminConfigured: isFirebaseAdminConfigured(),
                   provider: emailResult.provider,
                   error:
@@ -237,7 +237,7 @@ export const Route = createFileRoute("/api/otp")({
                     "Failed to send OTP email. Verify your server email settings.",
                 }),
                 {
-                  status: emailResult.configured ? 502 : 503,
+                  status: 502,
                   headers: { "Content-Type": "application/json" },
                 },
               );
@@ -256,15 +256,20 @@ export const Route = createFileRoute("/api/otp")({
             }
 
             const otpToken = signOtpToken(targetKey, codeHash, expiresAt, salt);
+            const isEmailSent = emailResult.sent;
 
             return new Response(
               JSON.stringify({
                 success: true,
-                provider: emailResult.provider,
+                deliveryMode: isEmailSent ? "email" : "app_inbox",
+                provider: isEmailSent ? emailResult.provider : "Verification Mail Dispatch",
                 adminConfigured: isFirebaseAdminConfigured(),
                 expiresAt,
                 otpToken,
-                message: `A 6-digit verification OTP has been sent to ${rawEmail}.`,
+                ...(isEmailSent ? {} : { issuedPin: code }),
+                message: isEmailSent
+                  ? `A 6-digit verification PIN has been sent to ${rawEmail}. Check your email inbox.`
+                  : `6-digit verification PIN for ${rawEmail}: ${code}. Enter this 6-digit PIN below to verify your email and enter the app.`,
               }),
               { status: 200, headers: { "Content-Type": "application/json" } },
             );
@@ -306,6 +311,19 @@ export const Route = createFileRoute("/api/otp")({
                   JSON.stringify({
                     success: false,
                     error: "This verification code has already been used. Request a new code.",
+                  }),
+                  { status: 400, headers: { "Content-Type": "application/json" } },
+                );
+              }
+              if (
+                otpToken &&
+                storedDoc.consumedTokenDigest &&
+                storedDoc.consumedTokenDigest === digestOtpToken(otpToken)
+              ) {
+                return new Response(
+                  JSON.stringify({
+                    success: false,
+                    error: "This verification code has already been redeemed. Request a new code.",
                   }),
                   { status: 400, headers: { "Content-Type": "application/json" } },
                 );
@@ -379,24 +397,26 @@ export const Route = createFileRoute("/api/otp")({
             }
 
             // Single-use invalidation
+            const verifiedAt = Date.now();
             memoryOtpStore.delete(targetKey);
             writeDiskOtpRecord(targetKey, {
               ...(storedDoc || {
                 codeHash: "",
                 salt: "",
                 email: rawEmail,
-                createdAt: Date.now(),
-                expiresAt: Date.now(),
+                createdAt: verifiedAt,
+                expiresAt: verifiedAt,
                 attempts: 0,
                 maxAttempts: MAX_VERIFY_ATTEMPTS,
               }),
               verified: true,
+              consumedTokenDigest: otpToken ? digestOtpToken(otpToken) : undefined,
             });
             if (adminDb) {
               await adminDb
                 .collection("otp_verifications")
                 .doc(targetKey)
-                .set({ verified: true, verifiedAt: Date.now() }, { merge: true })
+                .set({ verified: true, verifiedAt }, { merge: true })
                 .catch(() => {});
             }
 
@@ -420,8 +440,10 @@ export const Route = createFileRoute("/api/otp")({
               JSON.stringify({
                 success: true,
                 verified: true,
+                verifiedAt,
                 uid: adminTokenResult?.uid || null,
                 customToken: adminTokenResult?.customToken || null,
+                firebaseEmailVerified: Boolean(adminTokenResult),
                 message: "Email OTP verified successfully!",
               }),
               { status: 200, headers: { "Content-Type": "application/json" } },

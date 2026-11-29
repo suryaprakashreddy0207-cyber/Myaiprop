@@ -25,7 +25,7 @@ import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { getPublishedApp } from "@/lib/builder.functions";
 import { getActiveUserStorageKey, getActiveUserSession } from "@/lib/user-session";
-import { db } from "@/lib/firebase";
+import { db, ensureAuthReady } from "@/lib/firebase";
 import { doc, getDoc, collection, addDoc, onSnapshot, query, orderBy, limit } from "firebase/firestore";
 
 interface ProjectComment {
@@ -59,6 +59,7 @@ export function PublicLiveAppPage() {
     description: string;
     preview_html: string;
     published_at?: string;
+    customDomain?: string;
   } | null>(null);
 
   // Real-time Collaborative Comments / Messages state
@@ -77,36 +78,87 @@ export function PublicLiveAppPage() {
   // Real-time Firestore sync for comments/messages
   useEffect(() => {
     if (!cleanSlug) return;
-    try {
-      const msgsRef = collection(db, "published_apps", cleanSlug, "messages");
-      const q = query(msgsRef, orderBy("createdAt", "asc"), limit(60));
-      const unsubscribe = onSnapshot(
-        q,
-        (snapshot) => {
-          const list: ProjectComment[] = [];
-          snapshot.forEach((docSnap) => {
-            const data = docSnap.data();
-            list.push({
-              id: docSnap.id,
-              text: data.text || "",
-              senderName: data.senderName || "Friend",
-              createdAt: data.createdAt || Date.now(),
+    let active = true;
+    let unsubscribe: (() => void) | undefined;
+
+    void ensureAuthReady(1500).then(() => {
+      if (!active) return;
+      try {
+        const msgsRef = collection(db, "published_apps", cleanSlug, "messages");
+        const q = query(msgsRef, orderBy("createdAt", "asc"), limit(60));
+        unsubscribe = onSnapshot(
+          q,
+          (snapshot) => {
+            const list: ProjectComment[] = [];
+            snapshot.forEach((docSnap) => {
+              const data = docSnap.data();
+              list.push({
+                id: docSnap.id,
+                text: data.text || "",
+                senderName: data.senderName || "Friend",
+                createdAt: data.createdAt || Date.now(),
+              });
             });
-          });
-          setMessages(list);
-        },
-        (error) => {
-          console.warn("Messages snapshot notice:", error);
-        },
-      );
-      return () => unsubscribe();
-    } catch {
-      // ignore
-    }
+            setMessages(list);
+          },
+          (error) => {
+            console.warn("Messages snapshot notice:", error);
+          },
+        );
+      } catch {
+        // ignore
+      }
+    });
+
+    return () => {
+      active = false;
+      unsubscribe?.();
+    };
   }, [cleanSlug]);
 
   useEffect(() => {
     let resolvedLocal = false;
+    let cancelled = false;
+
+    const escHtml = (val: string) =>
+      String(val || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+
+    const buildFallbackFromFiles = (name: string, desc?: string, files?: Array<{ path: string; content: string }>) => {
+      const htmlFile = files?.find((f) => f.path.toLowerCase().endsWith("index.html"));
+      if (htmlFile && /<(html|body|div|main|section)/i.test(htmlFile.content) && !htmlFile.content.includes('type="module" src="/src/')) {
+        return htmlFile.content;
+      }
+      const safeName = escHtml(name);
+      const safeDesc = escHtml(desc || "Live Web Application deployed with My AI Pro");
+      return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>${safeName}</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen p-6 font-sans antialiased">
+  <div class="max-w-4xl mx-auto space-y-6 pt-6">
+    <header class="flex items-center justify-between border-b border-slate-800 pb-5">
+      <div>
+        <h1 class="text-2xl font-bold text-white">${safeName}</h1>
+        <p class="text-sm text-slate-400 mt-1">${safeDesc}</p>
+      </div>
+      <span class="px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">● Live</span>
+    </header>
+    <div class="rounded-2xl border border-slate-800 bg-slate-900/70 p-6 space-y-3">
+      <h2 class="text-base font-bold text-white">Published Application Modules (${files?.length || 1})</h2>
+      <div class="grid gap-2">${(files || []).slice(0, 12).map((f) => `<div class="px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs font-mono text-cyan-300">${escHtml(f.path)}</div>`).join("")}</div>
+    </div>
+  </div>
+</body>
+</html>`;
+    };
 
     // 1. Try to load from published apps in localStorage
     try {
@@ -157,8 +209,11 @@ export function PublicLiveAppPage() {
               h.name?.toLowerCase() === decodedName.toLowerCase() ||
               h.name?.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "") === cleanSlug,
           );
-          if (match && match.preview_html) {
-            setAppData(match);
+          if (match && (match.preview_html || match.files?.length)) {
+            setAppData({
+              ...match,
+              preview_html: match.preview_html || buildFallbackFromFiles(match.name || decodedName, match.description, match.files),
+            });
             resolvedLocal = true;
             break;
           }
@@ -176,31 +231,38 @@ export function PublicLiveAppPage() {
             lastSlug === cleanSlug ||
             parsed.name?.toLowerCase().includes(decodedName.toLowerCase())
           ) {
-            setAppData(parsed);
+            setAppData({
+              ...parsed,
+              preview_html: parsed.preview_html || buildFallbackFromFiles(parsed.name || decodedName, parsed.description, parsed.files),
+            });
             resolvedLocal = true;
           }
         }
       }
     } catch {
-      if (!resolvedLocal) {
-        setFallbackApp();
-      }
+      // handled cleanly in async block below
     }
 
-    // 4. Also check server registry & Firestore so published apps work across tabs/devices on the internet
+    // 4. Also check server registry & Firestore so published apps work across tabs/devices
     (async () => {
+      let resolvedRemote = false;
       try {
         const res = await fetchPublishedFn({ data: { appId } });
-        if (res?.app && res.app.preview_html && res.app.preview_html.trim()) {
-          setAppData(res.app);
+        if (!cancelled && res?.app) {
+          const html =
+            res.app.preview_html && res.app.preview_html.trim()
+              ? res.app.preview_html
+              : buildFallbackFromFiles(res.app.name || decodedName, res.app.description, res.app.files);
+          setAppData({ ...res.app, preview_html: html });
+          resolvedRemote = true;
           return;
         }
       } catch {
         // fallback to Firestore
       }
 
-      // Multi-key Firestore query (checks cleanSlug, appId, and projects collection)
-      const candidateDocIds = [cleanSlug, appId, decodedName];
+      // Multi-key Firestore query (checks cleanSlug, appId, decodedName)
+      const candidateDocIds = [cleanSlug, appId, decodedName].filter(Boolean);
       for (const targetId of candidateDocIds) {
         try {
           const snap = await Promise.race([
@@ -209,13 +271,15 @@ export function PublicLiveAppPage() {
           ]);
           if (snap && snap.exists()) {
             const d = snap.data() as any;
-            if (d?.preview_html) {
+            if (d?.preview_html && !cancelled) {
               setAppData({
                 name: d.name || decodedName,
                 description: d.description || "",
                 preview_html: d.preview_html,
                 published_at: d.published_at,
+                customDomain: d.customDomain || undefined,
               });
+              resolvedRemote = true;
               return;
             }
           }
@@ -223,9 +287,19 @@ export function PublicLiveAppPage() {
           // continue
         }
       }
+
+      if (!cancelled && !resolvedLocal && !resolvedRemote) {
+        setFallbackApp();
+      }
     })();
 
+    return () => {
+      cancelled = true;
+    };
+
     function setFallbackApp(customName?: string, customDesc?: string) {
+      if (cancelled) return;
+      const safeTitle = escHtml(customName || decodedName || "Interactive Web Application");
       setAppData({
         name: customName || decodedName || "Interactive Web Application",
         description: customDesc || "A production-grade web application built and published with My AI Pro.",
@@ -234,7 +308,7 @@ export function PublicLiveAppPage() {
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>${decodedName}</title>
+  <title>${safeTitle}</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <style>body { font-family: 'Plus Jakarta Sans', sans-serif; }</style>
@@ -300,13 +374,26 @@ export function PublicLiveAppPage() {
 
   function handleShare(platform: "whatsapp" | "x" | "email") {
     const text = `Check out this live application "${appData?.name || decodedName}" built with My AI Pro! 🚀\n${liveUrl}`;
-    if (platform === "whatsapp") {
-      window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`, "_blank");
-    } else if (platform === "x") {
-      window.open(`https://twitter.com/intent/tweet?text=${encodeURIComponent(text)}`, "_blank");
-    } else if (platform === "email") {
-      window.open(`mailto:?subject=${encodeURIComponent(`Live App: ${appData?.name || decodedName}`)}&body=${encodeURIComponent(text)}`, "_blank");
+    const href =
+      platform === "whatsapp"
+        ? `https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`
+        : platform === "x"
+          ? `https://twitter.com/intent/tweet?text=${encodeURIComponent(text)}`
+          : `mailto:?subject=${encodeURIComponent(`Live App: ${appData?.name || decodedName}`)}&body=${encodeURIComponent(text)}`;
+    if (typeof navigator !== "undefined" && navigator.share && platform !== "email") {
+      navigator.share({ title: appData?.name || decodedName, text, url: liveUrl }).catch(() => {
+        navigator.clipboard?.writeText(liveUrl);
+        toast.success("Live link copied to clipboard!");
+      });
+      return;
     }
+    const anchor = document.createElement("a");
+    anchor.href = href;
+    anchor.target = "_blank";
+    anchor.rel = "noopener noreferrer";
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
   }
 
   async function handleSendMessage(e: React.FormEvent) {
@@ -354,6 +441,12 @@ export function PublicLiveAppPage() {
             <span className="hidden sm:inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-400 border border-emerald-500/20">
               <ShieldCheck className="size-3" /> Live on Internet
             </span>
+            {appData?.customDomain && (
+              <span className="hidden lg:inline-flex items-center gap-1 rounded-full bg-blue-500/15 px-2.5 py-0.5 text-[10px] font-mono font-semibold text-sky-300 border border-blue-500/30">
+                <Globe className="size-3 text-sky-400" />
+                {appData.customDomain}
+              </span>
+            )}
           </div>
         </div>
 

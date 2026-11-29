@@ -720,6 +720,73 @@ export function PluginIcon({ type, className, size = "md", imageSrc }: PluginIco
         </div>
       );
 
+    // 36. MY AI VIDEO STUDIO
+    case "myaivideo":
+      return (
+        <div
+          className={cn(
+            "flex items-center justify-center bg-gradient-to-br from-cyan-500 via-blue-600 to-indigo-700 text-white shadow-lg shrink-0 border border-cyan-400/30",
+            sizeClasses,
+            className
+          )}
+        >
+          <svg className="size-3/5 fill-white" viewBox="0 0 24 24">
+            <path d="M4 5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-3.382l4.447 2.224A1 1 0 0 0 23 15V9a1 1 0 0 0-1.553-.832L17 10.382V7a2 2 0 0 0-2-2H4zm5.2 4.1 4.3 2.9-4.3 2.9V9.1z" />
+          </svg>
+        </div>
+      );
+
+    // 37. RUNWAY GEN-3
+    case "runway":
+      return (
+        <div
+          className={cn(
+            "flex items-center justify-center bg-[#111827] text-white shadow-lg shrink-0 border border-white/15",
+            sizeClasses,
+            className
+          )}
+        >
+          <svg className="size-3/5" viewBox="0 0 24 24" fill="none">
+            <rect x="3" y="4" width="18" height="16" rx="3" stroke="#ffffff" strokeWidth="2" />
+            <path d="M9 8h4.2a2.3 2.3 0 0 1 0 4.6H9V8zm4.2 4.6L16 16M9 12.6V16" stroke="#38bdf8" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </div>
+      );
+
+    // 38. LUMA DREAM MACHINE
+    case "luma":
+      return (
+        <div
+          className={cn(
+            "flex items-center justify-center bg-gradient-to-tr from-[#0f172a] via-[#1d4ed8] to-[#06b6d4] text-white shadow-lg shrink-0 border border-cyan-300/30",
+            sizeClasses,
+            className
+          )}
+        >
+          <svg className="size-3/5" viewBox="0 0 24 24" fill="none">
+            <polygon points="12,3 20,7.5 20,16.5 12,21 4,16.5 4,7.5" stroke="#ffffff" strokeWidth="1.8" />
+            <polygon points="10,9 16,12 10,15" fill="#67e8f9" />
+          </svg>
+        </div>
+      );
+
+    // 39. KLING AI VIDEO
+    case "kling":
+      return (
+        <div
+          className={cn(
+            "flex items-center justify-center bg-gradient-to-br from-emerald-600 to-teal-900 text-white shadow-lg shrink-0 border border-emerald-400/30",
+            sizeClasses,
+            className
+          )}
+        >
+          <svg className="size-3/5" viewBox="0 0 24 24" fill="none">
+            <circle cx="12" cy="12" r="8.5" stroke="#6ee7b7" strokeWidth="1.8" />
+            <path d="M10 8.5l6 3.5-6 3.5v-7z" fill="#ffffff" />
+          </svg>
+        </div>
+      );
+
     default:
       return (
         <div

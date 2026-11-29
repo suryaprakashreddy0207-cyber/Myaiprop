@@ -1,11 +1,11 @@
 import { createRoot } from "react-dom/client";
-import { StartClient } from "@tanstack/react-start";
+import { RouterProvider } from "@tanstack/react-router";
 import { getRouter } from "./router";
 import "./index.css";
 
 const router = getRouter();
 
 createRoot(document.getElementById("root")!).render(
-  <StartClient router={router} />
+  <RouterProvider router={router} />,
 );
 

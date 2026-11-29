@@ -17,10 +17,24 @@ export interface PresentationDeckItem {
   userRole?: "owner" | "edit" | "view";
   slides: {
     title: string;
+    subtitle?: string;
     bullets: string[];
     notes?: string;
+    visual_prompt?: string;
     image_url?: string;
     imageLayout?: "side" | "banner" | "card";
+    image_size?: "small" | "medium" | "large" | "full";
+    image_scale?: number;
+    image_fit?: "cover" | "contain";
+    image_align?: "left" | "center" | "right";
+    image_height?: number;
+    slide_layout?: "standard" | "hero" | "stats" | "cards" | "timeline" | "comparison" | "quote" | "split";
+    stat_number?: string;
+    stat_label?: string;
+    timeline_steps?: Array<{ label: string; text: string; date?: string }>;
+    comparison_columns?: Array<{ title: string; points: string[]; accent?: string }>;
+    quote_author?: string;
+    quote_role?: string;
   }[];
   slideCount?: number;
   cover?: string | null;
@@ -29,6 +43,7 @@ export interface PresentationDeckItem {
   themeId?: string;
   customBgColor?: string;
   customTextColor?: string;
+  customAccentColor?: string;
 }
 
 export interface PresentationAssetItem {
@@ -158,6 +173,44 @@ export function saveAllPresentations(list: PresentationDeckItem[]): void {
   }
 }
 
+export function generateEditorialSlideSvg(title: string, palette: "sapphire" | "emerald" | "indigo" = "sapphire"): string {
+  const safe = (title || "Presentation").replace(/[<>&"']/g, "").slice(0, 44);
+  const colors =
+    palette === "emerald"
+      ? { bg1: "#042f2e", bg2: "#064e3b", a1: "#10b981", a2: "#38bdf8" }
+      : palette === "indigo"
+        ? { bg1: "#090d26", bg2: "#1e1b4b", a1: "#818cf8", a2: "#f472b6" }
+        : { bg1: "#070e20", bg2: "#0f224a", a1: "#38bdf8", a2: "#6366f1" };
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="960" height="540">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="${colors.bg1}"/>
+      <stop offset="100%" stop-color="${colors.bg2}"/>
+    </linearGradient>
+    <radialGradient id="r1" cx="78%" cy="24%" r="55%">
+      <stop offset="0%" stop-color="${colors.a1}" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="${colors.a1}" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="r2" cx="20%" cy="82%" r="50%">
+      <stop offset="0%" stop-color="${colors.a2}" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="${colors.a2}" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="960" height="540" fill="url(#g)"/>
+  <rect width="960" height="540" fill="url(#r1)"/>
+  <rect width="960" height="540" fill="url(#r2)"/>
+  <g opacity="0.22" stroke="${colors.a1}" stroke-width="1.2" fill="none">
+    <circle cx="720" cy="180" r="140"/>
+    <circle cx="720" cy="180" r="95" stroke="${colors.a2}"/>
+    <circle cx="720" cy="180" r="52"/>
+    <path d="M60 410 Q280 300 480 370 T900 280" stroke-width="2"/>
+  </g>
+  <rect x="64" y="388" width="96" height="5" rx="2.5" fill="${colors.a1}"/>
+  <text x="64" y="438" fill="#ffffff" font-family="system-ui,-apple-system,sans-serif" font-size="28" font-weight="700" opacity="0.92">${safe}</text>
+</svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
 export function sharePresentationWithEmail(
   deckId: string,
   email: string,
@@ -211,33 +264,36 @@ export function removeCollaboratorFromPresentation(
 
 function getSampleDecks(): PresentationDeckItem[] {
   const currentEmail = getCurrentUserEmail();
+  const year = new Date().getFullYear();
+  const aiCover = generateEditorialSlideSvg(`AI Strategy & Roadmap ${year}`, "sapphire");
+  const pitchCover = generateEditorialSlideSvg("Investor Pitch Deck", "indigo");
   return [
     {
       id: "deck-ai-strategy-2026",
-      title: "AI Strategy & Roadmap 2026",
+      title: `AI Strategy & Roadmap ${year}`,
       topic: "Artificial Intelligence Enterprise Transformation",
       ownerEmail: currentEmail,
       sharedWith: [],
       slideCount: 5,
-      cover: "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?auto=format&fit=crop&w=600&q=80",
+      cover: aiCover,
       updated_at: new Date(Date.now() - 3600000).toISOString(),
       slides: [
         {
-          title: "AI Strategy & Enterprise Roadmap 2026",
+          title: `AI Strategy & Enterprise Roadmap ${year}`,
           bullets: [
             "Autonomous Agents & Real-Time Intelligence",
             "Accelerating Workflow Automation & Efficiency",
             "Data Governance, Security, and Scalability",
           ],
           notes: "Welcome everyone to our AI strategic briefing.",
-          image_url: "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?auto=format&fit=crop&w=600&q=80",
+          image_url: aiCover,
         },
         {
           title: "Executive Architecture & Key Drivers",
           bullets: [
-            "Modular LLM routing across Gemini, Claude, and GPT-4o",
+            "Modular intelligence routing for analysis, vision, and code",
             "Multi-tenant data isolation and edge delivery",
-            "Real-time vector search & cognitive memory integration",
+            "Real-time search grounding & persistent project memory",
           ],
           notes: "Focusing on architectural resilience and system speed.",
         },
@@ -254,7 +310,7 @@ function getSampleDecks(): PresentationDeckItem[] {
       isSharedWithMe: true,
       userRole: "edit",
       slideCount: 4,
-      cover: "https://images.unsplash.com/photo-1460925895917-afdab827c52f?auto=format&fit=crop&w=600&q=80",
+      cover: pitchCover,
       updated_at: new Date(Date.now() - 7200000).toISOString(),
       slides: [
         {
@@ -265,7 +321,7 @@ function getSampleDecks(): PresentationDeckItem[] {
             "Clear pathway to $10M ARR in next 18 months",
           ],
           notes: "Shared by partner for collaborative review and slide edits.",
-          image_url: "https://images.unsplash.com/photo-1460925895917-afdab827c52f?auto=format&fit=crop&w=600&q=80",
+          image_url: pitchCover,
         },
       ],
     },

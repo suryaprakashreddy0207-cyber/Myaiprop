@@ -1,7 +1,8 @@
 import React, { useState } from "react";
-import { X, Users, Share2, Mail, Loader2, CheckCircle2 } from "lucide-react";
+import { X, Users, Share2, Mail, Loader2, CheckCircle2, Link2, Copy, Check } from "lucide-react";
 import {
   shareProjectWithEmail,
+  enableProjectShareLink,
   getCurrentUserDisplayName,
   getCurrentUserEmail,
   type ProjectItem,
@@ -23,6 +24,13 @@ export function ShareProjectModal({
 }: ShareProjectModalProps) {
   const [email, setEmail] = useState("");
   const [isSharing, setIsSharing] = useState(false);
+  const [isCopyingLink, setIsCopyingLink] = useState(false);
+  const [linkCopied, setLinkCopied] = useState(false);
+  const [shareUrl, setShareUrl] = useState(() =>
+    typeof window !== "undefined"
+      ? `${window.location.origin}/projects/${encodeURIComponent(project.id)}?shared=1`
+      : `/projects/${encodeURIComponent(project.id)}?shared=1`,
+  );
   const [lastShareResult, setLastShareResult] = useState<{
     email: string;
     emailSent: boolean;
@@ -35,21 +43,29 @@ export function ShareProjectModal({
 
   async function handleShareEmail(e: React.FormEvent) {
     e.preventDefault();
-    const clean = email.trim().toLowerCase();
-    if (!clean || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) {
+    const emails = email
+      .split(/[,;\s]+/)
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+
+    if (emails.length === 0 || emails.some((em) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em))) {
       toast.error("Please enter a valid email address.");
       return;
     }
 
     setIsSharing(true);
     try {
-      const res = await shareProjectWithEmail(project.id, clean);
-      setLastShareResult({ email: clean, emailSent: res.emailSent });
-      if (res.emailSent) {
-        toast.success(`Project shared with ${clean} and email notification sent.`);
+      let sentCount = 0;
+      for (const em of emails) {
+        const res = await shareProjectWithEmail(project.id, em);
+        if (res.emailSent) sentCount++;
+        setLastShareResult({ email: em, emailSent: res.emailSent });
+      }
+      if (sentCount > 0) {
+        toast.success(`Project shared with ${emails.join(", ")} and email notification sent.`);
       } else {
         toast.success(
-          `Project shared with ${clean}. It now appears in their "Shared with you" tab.`,
+          `Project shared with ${emails.join(", ")}. It now appears in their "Shared with you" tab.`,
         );
       }
       setEmail("");
@@ -58,6 +74,23 @@ export function ShareProjectModal({
       toast.error(err.message || "Failed to share project");
     } finally {
       setIsSharing(false);
+    }
+  }
+
+  async function handleCopyShareLink() {
+    setIsCopyingLink(true);
+    try {
+      const url = await enableProjectShareLink(project.id);
+      setShareUrl(url);
+      await navigator.clipboard?.writeText(url);
+      setLinkCopied(true);
+      toast.success("Shareable project link copied!");
+      onUpdated?.();
+      setTimeout(() => setLinkCopied(false), 2500);
+    } catch (err: any) {
+      toast.error(err?.message || "Could not copy share link");
+    } finally {
+      setIsCopyingLink(false);
     }
   }
 
@@ -70,7 +103,7 @@ export function ShareProjectModal({
               <Share2 className="size-4" />
             </div>
             <div className="min-w-0">
-              <h3 className="font-semibold text-sm text-white">Share Project by Email</h3>
+              <h3 className="font-semibold text-sm text-white">Share Project</h3>
               <p className="text-xs text-blue-200/80 truncate">{project.title}</p>
             </div>
           </div>
@@ -86,20 +119,19 @@ export function ShareProjectModal({
 
         <div className="py-5 space-y-4">
           <p className="text-xs text-blue-200/80 leading-relaxed">
-            Projects can only be shared via email. Sharing sends an invitation from{" "}
-            <span className="font-semibold text-white">{senderName}</span> ({senderEmail}) and lists this project in their{" "}
-            <span className="font-semibold text-white">Shared with you</span> tab.
+            Invite people by email from{" "}
+            <span className="font-semibold text-white">{senderName}</span> ({senderEmail}) or share a direct link so collaborators can access this project.
           </p>
 
-          <form onSubmit={handleShareEmail} className="space-y-3">
+          <form onSubmit={handleShareEmail} className="space-y-2.5">
             <label className="block text-xs font-medium text-blue-200">
-              Recipient Email Address
+              Invite People by Email
             </label>
             <div className="flex items-center gap-2">
               <div className="relative flex-1">
                 <Mail className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 size-3.5 text-blue-400" />
                 <input
-                  type="email"
+                  type="text"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
@@ -121,6 +153,39 @@ export function ShareProjectModal({
             </div>
           </form>
 
+          {/* Direct Shareable Link */}
+          <div className="space-y-2 pt-1">
+            <label className="block text-xs font-medium text-blue-200">
+              Direct Share Link
+            </label>
+            <div className="flex items-center gap-2 rounded-xl bg-[#070e20] border border-blue-500/30 p-1.5 pl-3">
+              <Link2 className="size-3.5 text-cyan-400 shrink-0" />
+              <span className="text-[11px] text-blue-200/85 truncate flex-1 select-all">
+                {shareUrl}
+              </span>
+              <button
+                type="button"
+                onClick={handleCopyShareLink}
+                disabled={isCopyingLink}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-600/25 hover:bg-cyan-600/40 border border-cyan-400/30 px-3 py-1.5 text-[11px] font-medium text-cyan-200 transition cursor-pointer shrink-0"
+              >
+                {isCopyingLink ? (
+                  <Loader2 className="size-3 animate-spin" />
+                ) : linkCopied ? (
+                  <>
+                    <Check className="size-3 text-emerald-400" />
+                    Copied
+                  </>
+                ) : (
+                  <>
+                    <Copy className="size-3" />
+                    Copy Link
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+
           {lastShareResult && (
             <div className="flex items-start gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2.5 text-xs text-emerald-200">
               <CheckCircle2 className="size-4 shrink-0 mt-0.5 text-emerald-400" />
@@ -128,7 +193,7 @@ export function ShareProjectModal({
                 Shared with <strong>{lastShareResult.email}</strong> under your name ({senderName}).
                 {lastShareResult.emailSent
                   ? " Email notification delivered."
-                  : " Server email delivery requires SMTP/Gmail env configuration."}
+                  : " Added to their Shared with you tab."}
               </span>
             </div>
           )}
@@ -146,8 +211,8 @@ export function ShareProjectModal({
                     className="flex items-center justify-between rounded-xl bg-[#070e20] border border-blue-500/20 px-3 py-2 text-xs text-blue-200"
                   >
                     <span className="truncate">{em}</span>
-                    <span className="text-[11px] text-blue-300/70 shrink-0 ml-2">
-                      Email Access
+                    <span className="text-[11px] text-emerald-300/90 shrink-0 ml-2">
+                      Collaborator
                     </span>
                   </div>
                 ))}

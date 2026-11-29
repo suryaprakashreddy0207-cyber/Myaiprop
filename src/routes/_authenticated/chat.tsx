@@ -11,7 +11,8 @@ import { useServerFn } from "@tanstack/react-start";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { auth } from "@/lib/firebase";
-import { signOut } from "firebase/auth";
+import { withBasePath } from "@/lib/base-path";
+import { onAuthStateChanged, signOut } from "firebase/auth";
 import {
   listThreads,
   createThread,
@@ -32,6 +33,12 @@ import {
   type LocalThread,
 } from "@/lib/chat-store";
 import {
+  loadFirestoreThreads,
+  syncThreadToFirestore,
+  deleteFirestoreThread,
+  clearFirestoreThreadMessages,
+} from "@/lib/firestore-chat-sync";
+import {
   getActiveUserSession,
   clearActiveUserSession,
   type AppUserSession,
@@ -45,7 +52,6 @@ import {
 import {
   Plus,
   Menu,
-  LogOut,
   Trash2,
   X,
   Mic,
@@ -73,9 +79,16 @@ import {
   Check,
   Database,
   Film,
+  Settings,
+  Download,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
+import { getStandaloneAppOrigin } from "@/hooks/use-pwa-install";
+import { AppSettingsModal } from "@/components/app-settings-modal";
+import { EditMyAIModal } from "@/components/edit-my-ai-modal";
+import { DeviceInstallModal } from "@/components/device-install-modal";
+import { usePWAInstall } from "@/hooks/use-pwa-install";
 
 export const Route = createFileRoute("/_authenticated/chat")({
   component: ChatLayout,
@@ -115,6 +128,7 @@ function ChatLayout() {
   });
 
   const [localThreadsState, setLocalThreadsState] = useState<LocalThread[]>([]);
+  const [firestoreThreadsState, setFirestoreThreadsState] = useState<LocalThread[]>([]);
   const [activeUser, setActiveUser] = useState<AppUserSession | null>(null);
   const [mounted, setMounted] = useState(false);
 
@@ -128,10 +142,20 @@ function ChatLayout() {
   const [verifyPinInput, setVerifyPinInput] = useState("");
   const [shareModalThread, setShareModalThread] = useState<LocalThread | null>(null);
   const [shareAccountInput, setShareAccountInput] = useState("");
+  const [confirmDialog, setConfirmDialog] = useState<
+    | { type: "clear"; threadId: string }
+    | { type: "delete"; threadId: string; title?: string }
+    | null
+  >(null);
   const [sessionUnlocked, setSessionUnlocked] = useState<Record<string, boolean>>({});
-  const [autonomousTasks, setAutonomousTasks] = useState<Record<string, AutonomousProjectTask>>(() => getAllAutonomousTasks());
+  const [autonomousTasks, setAutonomousTasks] = useState<Record<string, AutonomousProjectTask>>({});
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [editMyAIOpen, setEditMyAIOpen] = useState(false);
+  const [deviceInstallOpen, setDeviceInstallOpen] = useState(false);
+  const { isInstalled } = usePWAInstall();
 
   useEffect(() => {
+    setAutonomousTasks(getAllAutonomousTasks());
     function handleTaskUpdate() {
       setAutonomousTasks(getAllAutonomousTasks());
     }
@@ -145,7 +169,7 @@ function ChatLayout() {
     };
   }, []);
 
-  // Load and sync local threads after mount and when user logs in/out
+  // Load and sync local + Firestore threads after mount and on thread/auth updates
   useEffect(() => {
     setMounted(true);
     // Clear all session unlocks on app open / mount
@@ -164,10 +188,32 @@ function ChatLayout() {
       setLocalThreadsState(stored);
       setAutonomousTasks(getAllAutonomousTasks());
     }
+    async function refreshFirestore() {
+      if (!auth.currentUser) {
+        setFirestoreThreadsState([]);
+        return;
+      }
+      const remote = await loadFirestoreThreads();
+      if (remote.length > 0) {
+        setFirestoreThreadsState(remote);
+      }
+    }
     syncForUser();
+    void refreshFirestore();
+    const unsubAuth = onAuthStateChanged(auth, (fbUser) => {
+      syncForUser();
+      if (fbUser) {
+        void refreshFirestore();
+      } else {
+        setFirestoreThreadsState([]);
+      }
+    });
     window.addEventListener("myaipro_auth_changed", syncForUser);
+    window.addEventListener("myaipro_threads_updated", syncForUser);
     return () => {
+      unsubAuth();
       window.removeEventListener("myaipro_auth_changed", syncForUser);
+      window.removeEventListener("myaipro_threads_updated", syncForUser);
       // Clear unlock session when leaving chat section
       if (typeof window !== "undefined") {
         for (let i = sessionStorage.length - 1; i >= 0; i--) {
@@ -196,7 +242,7 @@ function ChatLayout() {
     }
   }, [activeThreadId]);
 
-  // Merge server and local threads into a deduplicated list (only merge server threads for returning users)
+  // Merge Firestore, server, and local threads cleanly without dropping existing user conversations
   const allThreads = useMemo(() => {
     const map = new Map<string, LocalThread>();
 
@@ -207,30 +253,51 @@ function ChatLayout() {
       }
     }
 
-    // Only merge server threads if the user is NOT a brand-new user with empty history
-    if (!activeUser?.isNewUser) {
-      const safeServerThreads = Array.isArray(serverThreads) ? serverThreads : [];
-      for (const st of safeServerThreads) {
-        if (st.id && st.id !== "default") {
-          const existing = map.get(st.id);
-          if (existing || !activeUser) {
-            map.set(st.id, {
-              id: st.id,
-              title:
-                existing?.title && existing.title !== "New conversation"
-                  ? existing.title
-                  : st.title || "New conversation",
-              first_prompt: existing?.first_prompt || "",
-              last_message: st.last_message || existing?.last_message || "",
-              updated_at:
-                st.updated_at || existing?.updated_at || new Date().toISOString(),
-              created_at:
-                st.created_at || existing?.created_at || new Date().toISOString(),
-              message_count: existing?.message_count || 0,
-              isLocked: existing?.isLocked,
-              pin: existing?.pin,
-            });
-          }
+    // Merge remote Firebase Firestore threads
+    for (const ft of firestoreThreadsState) {
+      if (ft.id && ft.id !== "default") {
+        const existing = map.get(ft.id);
+        const remoteNewer =
+          !existing ||
+          new Date(ft.updated_at).getTime() > new Date(existing.updated_at).getTime();
+        map.set(ft.id, {
+          ...ft,
+          title:
+            existing?.title && existing.title !== "New conversation" && !remoteNewer
+              ? existing.title
+              : ft.title || existing?.title || "New conversation",
+          last_message: remoteNewer
+            ? ft.last_message || existing?.last_message || ""
+            : existing?.last_message || ft.last_message || "",
+          message_count: Math.max(ft.message_count || 0, existing?.message_count || 0),
+          isLocked: existing?.isLocked,
+          pin: existing?.pin,
+        });
+      }
+    }
+
+    // Merge server threads unless user explicitly cleared/new empty session without local data
+    const safeServerThreads = Array.isArray(serverThreads) ? serverThreads : [];
+    for (const st of safeServerThreads) {
+      if (st.id && st.id !== "default") {
+        const existing = map.get(st.id);
+        if (existing || (!activeUser?.isNewUser && !auth.currentUser)) {
+          map.set(st.id, {
+            id: st.id,
+            title:
+              existing?.title && existing.title !== "New conversation"
+                ? existing.title
+                : st.title || "New conversation",
+            first_prompt: existing?.first_prompt || "",
+            last_message: st.last_message || existing?.last_message || "",
+            updated_at:
+              st.updated_at || existing?.updated_at || new Date().toISOString(),
+            created_at:
+              st.created_at || existing?.created_at || new Date().toISOString(),
+            message_count: existing?.message_count || 0,
+            isLocked: existing?.isLocked,
+            pin: existing?.pin,
+          });
         }
       }
     }
@@ -238,14 +305,18 @@ function ChatLayout() {
     return Array.from(map.values()).sort(
       (a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime(),
     );
-  }, [serverThreads, localThreadsState, activeUser]);
+  }, [serverThreads, firestoreThreadsState, localThreadsState, activeUser]);
 
-  // Save merged threads
+  // Save merged threads cleanly without infinite update loops
   useEffect(() => {
-    if (allThreads.length > 0) {
-      saveLocalThreads(allThreads);
+    if (allThreads.length > 0 && firestoreThreadsState.length > 0) {
+      const currentRaw = JSON.stringify(getLocalThreads().map((t) => t.id));
+      const mergedRaw = JSON.stringify(allThreads.map((t) => t.id));
+      if (currentRaw !== mergedRaw) {
+        saveLocalThreads(allThreads);
+      }
     }
-  }, [allThreads]);
+  }, [allThreads, firestoreThreadsState]);
 
   // Close 3-dots menu on outside click
   useEffect(() => {
@@ -266,14 +337,17 @@ function ChatLayout() {
     isPending: false,
     mutate: (customTitle?: string) => {
       const newId = `local-${Date.now()}`;
+      const nowIso = new Date().toISOString();
       const newTh: LocalThread = {
         id: newId,
         title: customTitle || "New conversation",
-        updated_at: new Date().toISOString(),
-        created_at: new Date().toISOString(),
+        updated_at: nowIso,
+        created_at: nowIso,
       };
-      setLocalThreadsState((prev) => [newTh, ...prev]);
-      saveLocalThreads([newTh, ...localThreadsState]);
+      const updated = [newTh, ...getLocalThreads().filter((t) => t.id !== newId)];
+      setLocalThreadsState(updated);
+      saveLocalThreads(updated);
+      void syncThreadToFirestore(newTh);
       setDrawerOpen(false);
       setMenuOpen(false);
       toast.success("New chat started");
@@ -283,10 +357,16 @@ function ChatLayout() {
   };
 
   const deleteMut = useMutation({
-    mutationFn: (id: string) => deleteFn({ data: { id } }),
+    mutationFn: async (id: string) => {
+      await Promise.allSettled([
+        deleteFirestoreThread(id),
+        deleteFn({ data: { id } }),
+      ]);
+    },
     onSuccess: (_r, id) => {
       deleteLocalThread(id);
       setLocalThreadsState((prev) => prev.filter((t) => t.id !== id));
+      setFirestoreThreadsState((prev) => prev.filter((t) => t.id !== id));
       qc.invalidateQueries({ queryKey: ["threads"] });
       toast.success("Conversation deleted");
       if (activeThreadId === id) {
@@ -296,6 +376,7 @@ function ChatLayout() {
     onError: (_e, id) => {
       deleteLocalThread(id);
       setLocalThreadsState((prev) => prev.filter((t) => t.id !== id));
+      setFirestoreThreadsState((prev) => prev.filter((t) => t.id !== id));
       if (activeThreadId === id) {
         navigate({ to: "/chat/$threadId", params: { threadId: "default" } });
       }
@@ -305,11 +386,10 @@ function ChatLayout() {
   const clearMut = useMutation({
     mutationFn: async (id: string) => {
       saveLocalMessages(id, []);
-      try {
-        await clearFn({ data: { id } });
-      } catch {
-        // local clear still succeeds
-      }
+      await Promise.allSettled([
+        clearFirestoreThreadMessages(id),
+        clearFn({ data: { id } }),
+      ]);
       return id;
     },
     onSuccess: (_r, id) => {
@@ -394,16 +474,19 @@ function ChatLayout() {
     }
     toast.success("Signed out of your account");
     if (typeof window !== "undefined") {
-      window.location.href = "/auth";
+      window.location.href = withBasePath("/auth");
     } else {
       navigate({ to: "/auth", replace: true });
     }
   }
 
   function handleShareCurrent() {
+    const nowIso = new Date().toISOString();
     const thread = allThreads.find((t) => t.id === activeThreadId) || {
       id: activeThreadId,
       title: "Current Conversation",
+      created_at: nowIso,
+      updated_at: nowIso,
     };
     setShareModalThread(thread);
     setMenuOpen(false);
@@ -464,7 +547,7 @@ function ChatLayout() {
 
   function handleShareViaEmail() {
     if (!shareModalThread) return;
-    const shareUrl = `${typeof window !== "undefined" ? window.location.origin : ""}/chat/${shareModalThread.id}`;
+    const shareUrl = `${typeof window !== "undefined" ? getStandaloneAppOrigin() : ""}${withBasePath(`/chat/${shareModalThread.id}`)}`;
     const subject = encodeURIComponent(`Shared Chat: ${shareModalThread.title || "My AI Pro Conversation"}`);
     const body = encodeURIComponent(
       `Check out this conversation from My AI Pro:\n\nTitle: ${shareModalThread.title}\n\nLink: ${shareUrl}`,
@@ -487,7 +570,7 @@ function ChatLayout() {
 
   function handleCopyShareLink() {
     if (!shareModalThread) return;
-    const shareUrl = `${typeof window !== "undefined" ? window.location.origin : ""}/chat/${shareModalThread.id}`;
+    const shareUrl = `${typeof window !== "undefined" ? getStandaloneAppOrigin() : ""}${withBasePath(`/chat/${shareModalThread.id}`)}`;
     if (typeof window !== "undefined") {
       navigator.clipboard?.writeText(shareUrl);
       toast.success("Conversation link copied to clipboard");
@@ -518,7 +601,7 @@ function ChatLayout() {
         <div className="flex items-center justify-between p-4 border-b border-blue-500/20 bg-[#070e20]/60">
           <div className="flex items-center gap-2.5 min-w-0">
             <img
-              src="/logo.png"
+              src={withBasePath("/logo.png")}
               alt="My AI Pro Logo"
               className="size-10 shrink-0 object-cover rounded-xl shadow-md shadow-orange-500/30"
             />
@@ -609,7 +692,7 @@ function ChatLayout() {
                     activeMenuThreadId={activeMenuThreadId}
                     setActiveMenuThreadId={setActiveMenuThreadId}
                     onSelect={() => setDrawerOpen(false)}
-                    onDelete={() => deleteMut.mutate(t.id)}
+                    onDelete={() => setConfirmDialog({ type: "delete", threadId: t.id, title: t.title || "this conversation" })}
                     onOpenLock={() => {
                       setLockModalThread(t);
                       setPinInput("");
@@ -655,7 +738,7 @@ function ChatLayout() {
                     activeMenuThreadId={activeMenuThreadId}
                     setActiveMenuThreadId={setActiveMenuThreadId}
                     onSelect={() => setDrawerOpen(false)}
-                    onDelete={() => deleteMut.mutate(t.id)}
+                    onDelete={() => setConfirmDialog({ type: "delete", threadId: t.id, title: t.title || "this conversation" })}
                     onOpenLock={() => {
                       setLockModalThread(t);
                       setPinInput("");
@@ -701,7 +784,7 @@ function ChatLayout() {
                     activeMenuThreadId={activeMenuThreadId}
                     setActiveMenuThreadId={setActiveMenuThreadId}
                     onSelect={() => setDrawerOpen(false)}
-                    onDelete={() => deleteMut.mutate(t.id)}
+                    onDelete={() => setConfirmDialog({ type: "delete", threadId: t.id, title: t.title || "this conversation" })}
                     onOpenLock={() => {
                       setLockModalThread(t);
                       setPinInput("");
@@ -747,7 +830,7 @@ function ChatLayout() {
                     activeMenuThreadId={activeMenuThreadId}
                     setActiveMenuThreadId={setActiveMenuThreadId}
                     onSelect={() => setDrawerOpen(false)}
-                    onDelete={() => deleteMut.mutate(t.id)}
+                    onDelete={() => setConfirmDialog({ type: "delete", threadId: t.id, title: t.title || "this conversation" })}
                     onOpenLock={() => {
                       setLockModalThread(t);
                       setPinInput("");
@@ -792,14 +875,6 @@ function ChatLayout() {
           </Link>
 
           <Link
-            to="/cowork"
-            onClick={() => setDrawerOpen(false)}
-            className="flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs text-blue-200/80 hover:text-white hover:bg-blue-600/20 transition"
-          >
-            <Bot className="size-3.5 text-blue-400" /> My AI Co-worker
-          </Link>
-
-          <Link
             to="/build"
             onClick={() => setDrawerOpen(false)}
             className="flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs text-blue-200/80 hover:text-white hover:bg-blue-600/20 transition"
@@ -824,10 +899,23 @@ function ChatLayout() {
           </Link>
 
           <button
-            onClick={handleSignOut}
-            className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs text-red-400 hover:bg-red-500/10 transition"
+            type="button"
+            onClick={() => {
+              setDrawerOpen(false);
+              setSettingsOpen(true);
+            }}
+            className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs text-blue-200/90 hover:text-white hover:bg-blue-600/20 transition cursor-pointer"
           >
-            <LogOut className="size-3.5" /> Sign out
+            <span className="flex items-center gap-2.5">
+              <Settings className="size-3.5 text-blue-400" />
+              <span>Settings</span>
+            </span>
+            {!isInstalled && (
+              <span className="flex items-center gap-1 text-[10px] font-medium text-cyan-300">
+                <Download className="size-3" />
+                <span>Install app</span>
+              </span>
+            )}
           </button>
         </div>
       </aside>
@@ -1038,10 +1126,26 @@ function ChatLayout() {
                 <div className="my-1 border-t border-blue-500/20" />
 
                 <button
+                  type="button"
                   onClick={() => {
-                    if (confirm("Clear all messages in this conversation?")) {
-                      clearMut.mutate(activeThreadId);
-                    }
+                    setMenuOpen(false);
+                    setSettingsOpen(true);
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-white hover:bg-blue-600/20 transition text-left cursor-pointer"
+                >
+                  <Settings className="size-4 text-cyan-400 shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <div className="font-semibold">Settings</div>
+                    <div className="text-[10px] text-blue-300/60 font-normal">
+                      {!isInstalled ? "Download app & preferences" : "App, account & AI preferences"}
+                    </div>
+                  </div>
+                </button>
+
+                <button
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setConfirmDialog({ type: "clear", threadId: activeThreadId });
                   }}
                   className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-blue-200 hover:bg-blue-600/20 transition text-left cursor-pointer"
                 >
@@ -1053,9 +1157,11 @@ function ChatLayout() {
                   <button
                     onClick={() => {
                       setMenuOpen(false);
-                      if (confirm("Delete this conversation from history?")) {
-                        deleteMut.mutate(activeThreadId);
-                      }
+                      setConfirmDialog({
+                        type: "delete",
+                        threadId: activeThreadId,
+                        title: currentThread?.title,
+                      });
                     }}
                     className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-red-400 hover:bg-red-500/10 transition text-left cursor-pointer"
                   >
@@ -1350,6 +1456,64 @@ function ChatLayout() {
           </div>
         </div>
       )}
+
+      {confirmDialog && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm animate-in fade-in">
+          <div className="w-full max-w-sm rounded-2xl border border-blue-500/30 bg-[#0c1938] p-5 shadow-2xl text-white space-y-4">
+            <h3 className="text-sm font-semibold text-white">
+              {confirmDialog.type === "clear" ? "Clear Conversation" : "Delete Conversation"}
+            </h3>
+            <p className="text-xs text-blue-200/80 leading-relaxed">
+              {confirmDialog.type === "clear"
+                ? "Clear all messages in this conversation? This cannot be undone."
+                : `Delete "${confirmDialog.title || "this conversation"}" permanently from your history?`}
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setConfirmDialog(null)}
+                className="rounded-xl border border-blue-500/30 px-4 py-2 text-xs font-medium text-blue-200 hover:text-white cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = confirmDialog;
+                  setConfirmDialog(null);
+                  if (target.type === "clear") {
+                    clearMut.mutate(target.threadId);
+                  } else {
+                    deleteMut.mutate(target.threadId);
+                  }
+                }}
+                className="rounded-xl bg-red-600 hover:bg-red-500 px-4 py-2 text-xs font-semibold text-white cursor-pointer"
+              >
+                {confirmDialog.type === "clear" ? "Clear" : "Delete"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <AppSettingsModal
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        activeUser={activeUser}
+        onOpenCustomizeAI={() => setEditMyAIOpen(true)}
+        onOpenDeviceInstaller={() => setDeviceInstallOpen(true)}
+        onSignOut={handleSignOut}
+      />
+
+      <EditMyAIModal
+        open={editMyAIOpen}
+        onClose={() => setEditMyAIOpen(false)}
+      />
+
+      <DeviceInstallModal
+        open={deviceInstallOpen}
+        onClose={() => setDeviceInstallOpen(false)}
+      />
     </div>
   );
 }
@@ -1557,9 +1721,7 @@ function ThreadItem({
               type="button"
               onClick={() => {
                 setActiveMenuThreadId(null);
-                if (confirm("Delete this conversation from history?")) {
-                  onDelete();
-                }
+                onDelete();
               }}
               className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-red-400 hover:bg-red-500/10 transition text-left cursor-pointer"
             >

@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { withBasePath } from "@/lib/base-path";
 
 const DEFAULT_GITHUB_CLIENT_ID = "Ov23liXolqNCQRgbswLm";
 
@@ -32,7 +33,7 @@ function popupResultHtml(payload: Record<string, unknown>, statusText: string): 
         }
       } catch (e) {}
       if (data.type === "GITHUB_OAUTH_SUCCESS") {
-        window.location.href = "/auth";
+        window.location.href = ${JSON.stringify(withBasePath("/auth"))};
       }
     })();
   </script>

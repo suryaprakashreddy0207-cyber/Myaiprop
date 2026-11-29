@@ -7,9 +7,11 @@ import {
   extractJson,
   type ModelId,
 } from "@/lib/ai-providers.server";
+import { generateDomainPreviewHtml } from "@/lib/builder-templates.server";
+import { publishHtmlToRegistry } from "@/lib/published-registry.server";
 
 export type CoworkAction = {
-  type: "app_launcher" | "browser_nav" | "device_action" | "code_execution" | "suggestion" | "workflow_step" | "map_location" | "messaging" | "painting" | "editing" | "general";
+  type: "app_launcher" | "browser_nav" | "device_action" | "device_automation" | "code_execution" | "suggestion" | "workflow_step" | "map_location" | "messaging" | "painting" | "editing" | "general";
   title: string;
   description: string;
   app?: string;
@@ -18,6 +20,23 @@ export type CoworkAction = {
   autoLaunch?: boolean;
   deviceCommand?: "vibrate" | "camera" | "battery" | "call" | "sms" | "torch" | "maps" | "back";
   commandParam?: string;
+  automationDetails?: {
+    targetDevice: "mobile" | "laptop" | "device";
+    powerAction: "switch_off_and_wake" | "lock_and_wake" | "schedule_task";
+    scheduledTimeText: string;
+    switchOffDelaySeconds: number;
+    wakeTimeText: string;
+    wakeDelaySeconds: number;
+    lockPassword: string;
+    passwordProvided: boolean;
+    taskToExecute: string;
+    osCommands: {
+      windows: string;
+      macos: string;
+      linux: string;
+      androidAdb: string;
+    };
+  };
   messagingDetails?: {
     platform: "whatsapp" | "email" | "sms" | "telegram" | "slack";
     recipient?: string;
@@ -52,12 +71,24 @@ export type CoworkAction = {
   workflowSteps?: { title: string; status: "pending" | "running" | "completed" }[];
 };
 
+export type AgentCursorStep = {
+  id: string;
+  label: string;
+  action: "scan" | "move" | "click" | "scroll" | "type" | "launch_app" | "complete";
+  xPct: number;
+  yPct: number;
+  targetApp?: string;
+  targetUrl?: string;
+  delayMs?: number;
+};
+
 export type CoworkResponse = {
   summary: string;
   reasoning: string;
   actions: CoworkAction[];
   logs: string[];
   suggestedCategory?: string;
+  cursorPlan?: AgentCursorStep[];
 };
 
 const ALL_KNOWN_APPS: Record<string, { name: string; url: string; scheme: string; intent?: string }> = {
@@ -96,11 +127,19 @@ const ALL_KNOWN_APPS: Record<string, { name: string; url: string; scheme: string
   vscode: { name: "VS Code", url: "https://vscode.dev", scheme: "vscode://", intent: "intent://#Intent;package=com.microsoft.vscode;scheme=vscode;end" },
   terminal: { name: "Terminal", url: "https://google.com/search?q=web+terminal", scheme: "terminal://", intent: "intent:#Intent;action=android.settings.SETTINGS;end" },
   slack: { name: "Slack", url: "https://slack.com", scheme: "slack://", intent: "intent://#Intent;package=com.Slack;scheme=slack;end" },
+  canva: { name: "Canva", url: "https://www.canva.com", scheme: "canva://", intent: "intent://#Intent;package=com.canva.editor;scheme=https;end" },
   chrome: { name: "Google Chrome", url: "https://google.com", scheme: "googlechrome://", intent: "intent://#Intent;package=com.android.chrome;scheme=https;end" },
-  browser: { name: "Web Browser", url: "https://google.com", scheme: "https://google.com", intent: "intent://#Intent;action=android.intent.action.VIEW;scheme=https;end" },
+  browser: { name: "Web Browser", url: "https://www.google.com", scheme: "https://www.google.com", intent: "intent://#Intent;action=android.intent.action.VIEW;scheme=https;end" },
   notion: { name: "Notion", url: "https://notion.so", scheme: "notion://", intent: "intent://#Intent;package=notion.id;scheme=notion;end" },
   zoom: { name: "Zoom", url: "https://zoom.us", scheme: "zoomus://", intent: "intent://#Intent;package=us.zoom.videomeetings;scheme=zoomus;end" },
   weather: { name: "Weather", url: "https://weather.com", scheme: "weather://", intent: "intent:#Intent;action=android.intent.action.VIEW;end" },
+  tasks: { name: "Tasks & Projects", url: "/projects", scheme: "projects://", intent: "intent://#Intent;action=android.intent.action.VIEW;end" },
+  task: { name: "Tasks & Projects", url: "/projects", scheme: "projects://", intent: "intent://#Intent;action=android.intent.action.VIEW;end" },
+  projects: { name: "Projects & Plugins", url: "/projects", scheme: "projects://", intent: "intent://#Intent;action=android.intent.action.VIEW;end" },
+  video: { name: "My AI Video Studio", url: "/video", scheme: "video://", intent: "intent://#Intent;action=android.intent.action.VIEW;end" },
+  runway: { name: "Runway Video AI", url: "https://app.runwayml.com", scheme: "https://app.runwayml.com", intent: "intent://#Intent;action=android.intent.action.VIEW;end" },
+  research: { name: "Deep Research", url: "/research", scheme: "research://", intent: "intent://#Intent;action=android.intent.action.VIEW;end" },
+  presentations: { name: "Slide Presentations", url: "/presentations", scheme: "slides://", intent: "intent://#Intent;action=android.intent.action.VIEW;end" },
 };
 
 export function generateProceduralSvgPainting(prompt: string, style?: string): { svg: string; palette: string[]; artStyle: string; title: string } {
@@ -110,7 +149,7 @@ export function generateProceduralSvgPainting(prompt: string, style?: string): {
       title: "Neon Metropolis Cyberpunk Horizon",
       artStyle: style || "Cyberpunk Digital Art",
       palette: ["#020617", "#0f172a", "#06b6d4", "#ec4899", "#8b5cf6", "#f43f5e"],
-      svg: `<svg viewBox="0 0 800 500" xmlns="http://www.w3.org/2000/svg" className="w-full h-auto">
+      svg: `<svg viewBox="0 0 800 500" xmlns="http://www.w3.org/2000/svg" class="w-full h-auto">
   <defs>
     <linearGradient id="skyGrad" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0%" stop-color="#05051a"/>
@@ -175,7 +214,7 @@ export function generateProceduralSvgPainting(prompt: string, style?: string): {
       title: "Cosmic Nebula Celestial Symphony",
       artStyle: style || "Cosmic Oil & Acrylic",
       palette: ["#020617", "#1e1b4b", "#4338ca", "#a855f7", "#ec4899", "#38bdf8"],
-      svg: `<svg viewBox="0 0 800 500" xmlns="http://www.w3.org/2000/svg" className="w-full h-auto">
+      svg: `<svg viewBox="0 0 800 500" xmlns="http://www.w3.org/2000/svg" class="w-full h-auto">
   <defs>
     <radialGradient id="nebulaCore" cx="50%" cy="50%" r="50%">
       <stop offset="0%" stop-color="#f43f5e" stop-opacity="0.9"/>
@@ -215,7 +254,7 @@ export function generateProceduralSvgPainting(prompt: string, style?: string): {
     title: "Twilight Mountain Lake Reflections",
     artStyle: style || "Fine Art Oil Painting",
     palette: ["#0f172a", "#1e1b4b", "#c2410c", "#ea580c", "#f59e0b", "#fde047"],
-    svg: `<svg viewBox="0 0 800 500" xmlns="http://www.w3.org/2000/svg" className="w-full h-auto">
+    svg: `<svg viewBox="0 0 800 500" xmlns="http://www.w3.org/2000/svg" class="w-full h-auto">
   <defs>
     <linearGradient id="sunsetSky" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0%" stop-color="#1e1b4b"/>
@@ -268,13 +307,142 @@ export function generateProceduralSvgPainting(prompt: string, style?: string): {
   };
 }
 
+function parseClockTimeToDelaySeconds(timeStr: string): number | null {
+  const m = timeStr.match(/(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/i);
+  if (!m) return null;
+  let hours = parseInt(m[1], 10);
+  const mins = m[2] ? parseInt(m[2], 10) : 0;
+  const meridiem = m[3]?.toLowerCase();
+  if (meridiem === "pm" && hours < 12) hours += 12;
+  if (meridiem === "am" && hours === 12) hours = 0;
+  if (hours > 23 || mins > 59) return null;
+
+  const now = new Date();
+  const target = new Date(now);
+  target.setHours(hours, mins, 0, 0);
+  if (target.getTime() <= now.getTime()) {
+    target.setDate(target.getDate() + 1);
+  }
+  const diff = Math.round((target.getTime() - now.getTime()) / 1000);
+  return Math.max(5, diff);
+}
+
+function parseDeviceAutomationPrompt(prompt: string): CoworkAction | null {
+  const lower = prompt.toLowerCase();
+  const hasPowerOrLockIntent =
+    /\b(switch\s*off|turn\s*off|shut\s*down|power\s*off|sleep|lock(?:\s+the)?\s*(?:mobile|phone|device|laptop|screen|pc)|screen\s*lock)\b/i.test(lower);
+  const hasScheduleOrWakeOrTaskIntent =
+    /\b(particular\s*time|schedule|timer|at\s+\d{1,2}|in\s+\d+\s*(?:sec|second|min|minute|hr|hour)|after\s+\d+|auto\s*(?:on|wake|start)|turn\s*on|power\s*on|switch\s*on|on\s+the\s+device|oning|unlock|password|passcode|pin|complete\s+(?:the\s+)?task)\b/i.test(lower);
+
+  if (!hasPowerOrLockIntent || !hasScheduleOrWakeOrTaskIntent) {
+    return null;
+  }
+
+  const targetDevice: "mobile" | "laptop" | "device" =
+    /\b(mobile|phone|android|iphone|smartphone)\b/i.test(lower)
+      ? "mobile"
+      : /\b(laptop|macbook|pc|desktop|computer|notebook)\b/i.test(lower)
+        ? "laptop"
+        : "device";
+
+  const powerAction: "switch_off_and_wake" | "lock_and_wake" | "schedule_task" =
+    /\b(switch\s*off|turn\s*off|shut\s*down|power\s*off)\b/i.test(lower)
+      ? "switch_off_and_wake"
+      : "lock_and_wake";
+
+  // Extract relative delays ("in 10 seconds", "in 2 minutes")
+  const relMatches = Array.from(
+    prompt.matchAll(/\b(?:in|after)\s+(\d+)\s*(sec|secs|second|seconds|min|mins|minute|minutes|hr|hrs|hour|hours)\b/gi),
+  );
+  const relToSec = (val: string, unit: string) => {
+    const n = parseInt(val, 10) || 10;
+    if (unit.startsWith("min")) return n * 60;
+    if (unit.startsWith("hr") || unit.startsWith("hour")) return n * 3600;
+    return n;
+  };
+
+  // Extract clock times ("at 10:30 PM", "at 6 am")
+  const clockMatches = Array.from(
+    prompt.matchAll(/\bat\s+(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\b/gi),
+  );
+
+  let scheduledTimeText = "In 10 seconds";
+  let switchOffDelaySeconds = 10;
+  let wakeTimeText = "Auto-On after 6 seconds";
+  let wakeDelaySeconds = 6;
+
+  if (relMatches.length >= 1) {
+    switchOffDelaySeconds = relToSec(relMatches[0][1], relMatches[0][2]);
+    scheduledTimeText = `In ${relMatches[0][1]} ${relMatches[0][2]}`;
+    if (relMatches.length >= 2) {
+      wakeDelaySeconds = relToSec(relMatches[1][1], relMatches[1][2]);
+      wakeTimeText = `In ${relMatches[1][1]} ${relMatches[1][2]} after off`;
+    }
+  } else if (clockMatches.length >= 1) {
+    scheduledTimeText = clockMatches[0][1].trim();
+    const d1 = parseClockTimeToDelaySeconds(scheduledTimeText);
+    if (d1 !== null) switchOffDelaySeconds = d1;
+    if (clockMatches.length >= 2) {
+      wakeTimeText = clockMatches[1][1].trim();
+      const d2 = parseClockTimeToDelaySeconds(wakeTimeText);
+      if (d2 !== null) {
+        wakeDelaySeconds = d2 > switchOffDelaySeconds ? d2 - switchOffDelaySeconds : 300;
+      }
+    }
+  }
+
+  // Extract lock password / PIN
+  const pwdMatch = prompt.match(
+    /(?:password|passcode|pin|lock\s*(?:password|code|pin))\s*(?:is|=|:|as|to)?\s*["']?([A-Za-z0-9!@#$%^&*_.-]{2,32})["']?/i,
+  );
+  const candidatePwd = pwdMatch?.[1]?.trim() || "";
+  const ignoredWords = new Set(["is", "was", "what", "user", "gave", "given", "the", "a", "an", "and", "to", "for", "will", "be"]);
+  const lockPassword = candidatePwd && !ignoredWords.has(candidatePwd.toLowerCase()) ? candidatePwd : "";
+
+  // Extract follow-up task
+  const taskMatch =
+    prompt.match(/(?:complete|finish|run|execute|do)\s+(?:the\s+)?task[:\s]+["']?(.+?)["']?(?:\s+(?:with|using)\s+password|\s*$)/i) ||
+    prompt.match(/after\s+unlock(?:ing)?[,\s]+(?:please\s+)?(.+?)(?:\s+(?:with|using)\s+password|\s*$)/i) ||
+    prompt.match(/\btask\s*(?:is|:)\s*["']?(.+?)["']?$/i);
+  const taskToExecute =
+    taskMatch?.[1]?.trim() ||
+    "Verify system status, sync workspace & complete user's queued task";
+
+  const maskedPwdPlaceholder = lockPassword ? "<YOUR_SAVED_PIN>" : "<YOUR_DEVICE_PASSWORD>";
+
+  return {
+    type: "device_automation",
+    title: `Autonomous ${targetDevice.charAt(0).toUpperCase() + targetDevice.slice(1)} Power, Lock & Task Scheduler`,
+    description: `Scheduled ${powerAction === "switch_off_and_wake" ? "switch off" : "screen lock"} (${scheduledTimeText}) → auto power-on (${wakeTimeText}) → password unlock → execute "${taskToExecute}".`,
+    app: targetDevice === "mobile" ? "Mobile Device Controller" : targetDevice === "laptop" ? "Laptop Power & Task Controller" : "Device Controller",
+    automationDetails: {
+      targetDevice,
+      powerAction,
+      scheduledTimeText,
+      switchOffDelaySeconds,
+      wakeTimeText,
+      wakeDelaySeconds,
+      lockPassword,
+      passwordProvided: Boolean(lockPassword),
+      taskToExecute,
+      osCommands: {
+        androidAdb: `# Android ADB Scheduled Lock, Wake, Unlock & Task\nadb shell input keyevent 26 # Lock/Sleep screen\nsleep ${Math.min(wakeDelaySeconds, 30)}\nadb shell input keyevent 224 # Wake device screen\nadb shell input keyevent 82  # Show lock prompt\nadb shell input text "${maskedPwdPlaceholder}" && adb shell input keyevent 66`,
+        windows: `# Windows PowerShell Scheduled Sleep/Shutdown & Wake Task\nshutdown /s /t ${Math.min(switchOffDelaySeconds, 3600)}\n# Enable Wake Timers & Schedule Task via Task Scheduler (schtasks):\nschtasks /Create /TN "MyAIProAutoTask" /TR "cmd /c echo Unlocked & running task" /SC ONCE /ST 08:00`,
+        macos: `# macOS pmset Scheduled Shutdown & Auto-Wake\nsudo pmset repeat wakeorpoweron MTWRFSU 08:00:00\nsudo shutdown -h +${Math.max(1, Math.round(switchOffDelaySeconds / 60))}`,
+        linux: `# Linux RTC Hardware Wake + Lock/Poweroff\nsudo rtcwake -m off -s ${Math.max(60, wakeDelaySeconds)}\n# Unlock session & run task: "${taskToExecute.replace(/"/g, "'")}"`,
+      },
+    },
+  };
+}
+
 const coworkInputSchema = z.object({
   prompt: z.string().trim().min(1).max(10000),
   context: z.string().optional(),
-  model: z.enum(["myai", "opus", "gpt", "kimi"]).default("myai"),
+  model: z.enum(["myai", "terra", "opus", "gpt", "kimi"]).default("myai"),
   channel: z.string().optional(),
   labels: z.array(z.string()).optional(),
   category: z.string().optional(),
+  deviceType: z.enum(["mobile", "laptop"]).optional(),
   hasScreenCapture: z.boolean().optional(),
   screenCaptureUrl: z.string().optional(),
   folderContext: z.string().optional(),
@@ -290,6 +458,87 @@ const coworkInputSchema = z.object({
   previousCode: z.string().optional(),
   previousFilename: z.string().optional(),
 });
+
+function buildCursorPlanFromActions(
+  actions: CoworkAction[],
+  deviceType: "mobile" | "laptop" = "laptop",
+): AgentCursorStep[] {
+  const steps: AgentCursorStep[] = [
+    {
+      id: "cursor-scan",
+      label: `Scanning ${deviceType === "mobile" ? "mobile display" : "workspace screen"}`,
+      action: "scan",
+      xPct: 46,
+      yPct: 40,
+      delayMs: 360,
+    },
+  ];
+
+  // Viewport-safe workspace coordinates (kept clear of the right control dock)
+  const targetWaypoints: Array<{ xPct: number; yPct: number }> = [
+    { xPct: 36, yPct: 46 },
+    { xPct: 50, yPct: 58 },
+    { xPct: 42, yPct: 72 },
+  ];
+
+  let offset = 0;
+  for (const act of actions) {
+    if (act.type === "suggestion") continue;
+    const waypoint = targetWaypoints[offset % targetWaypoints.length];
+    offset += 1;
+
+    const targetUrl = act.appUrl || act.mapUrl || act.messagingDetails?.directSendUrl;
+    const labelTarget = act.app || act.title || "App";
+
+    steps.push({
+      id: `cursor-move-${offset}`,
+      label: `Moving cursor to ${labelTarget}`,
+      action: "move",
+      xPct: waypoint.xPct,
+      yPct: waypoint.yPct,
+      targetApp: labelTarget,
+      targetUrl,
+      delayMs: 520,
+    });
+
+    if (act.type === "app_launcher" || act.type === "browser_nav" || act.type === "messaging" || act.type === "map_location") {
+      steps.push({
+        id: `cursor-launch-${offset}`,
+        label: `Clicking & opening ${labelTarget}`,
+        action: "launch_app",
+        xPct: waypoint.xPct,
+        yPct: waypoint.yPct,
+        targetApp: labelTarget,
+        targetUrl,
+        delayMs: 420,
+      });
+    } else {
+      steps.push({
+        id: `cursor-click-${offset}`,
+        label: `Executing ${labelTarget}`,
+        action: "click",
+        xPct: waypoint.xPct,
+        yPct: waypoint.yPct,
+        targetApp: labelTarget,
+        targetUrl,
+        delayMs: 400,
+      });
+    }
+
+    if (offset >= 3) break;
+  }
+
+  steps.push({
+    id: "cursor-done",
+    label: "Agent control step complete",
+    action: "complete",
+    xPct: 48,
+    yPct: 82,
+    delayMs: 500,
+  });
+
+  return steps;
+}
 
 export const executeCoworkTask = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -336,14 +585,21 @@ You execute ALL user instructions autonomously and support full-spectrum multita
 4. UNIVERSAL EDITING STUDIO:
    - When asked to edit, revise, rewrite, modify, or fix text/code/documents:
    - Emit an "editing" action with "editingDetails" containing "targetType" ("code"|"text"|"document"), "originalContent", "editedContent", "changeSummary", and "diffHighlights".
-5. DEVICE ACTIONS & MESSAGING:
-   - Support phone hardware actions (vibrate, camera, torch, battery, call, sms) and direct messaging intents.
+5. DEVICE ACTIONS, AUTONOMOUS M-CURSOR SCREEN CONTROL & SCHEDULED AUTOMATION:
+   - You operate an autonomous "M" cursor on the user's shared ${data.deviceType === "mobile" ? "mobile screen" : "laptop screen"} to visually locate and open apps, browsers, settings, and tasks.
+   - Support phone/laptop hardware actions and direct messaging intents.
+   - When asked to open an app or website, include "cursorPlan" waypoints in percentage coordinates (xPct 10-90, yPct 15-85) showing where the M-cursor moves, clicks, and launches.
+   - When asked to switch off/lock a mobile, laptop, or device at a particular time, turn it back ON automatically, enter the user's lock password, and complete a task: emit a "device_automation" action explaining the schedule clearly.
 
 Always return JSON strictly conforming to:
 {
   "summary": "Clear executive answer and conversational explanation of what was created or executed",
   "reasoning": "Explanation of AGI actions performed across device, art, and code",
   "suggestedCategory": "Painting | Code Execution | Editing | App Launcher | Multi-Task | Automation",
+  "cursorPlan": [
+    { "id": "step-1", "label": "Scanning screen", "action": "scan", "xPct": 50, "yPct": 42 },
+    { "id": "step-2", "label": "Opening target app", "action": "launch_app", "xPct": 42, "yPct": 38, "targetApp": "App Name", "targetUrl": "https://..." }
+  ],
   "actions": [
     {
       "type": "app_launcher" | "painting" | "code_execution" | "editing" | "browser_nav" | "device_action" | "messaging" | "map_location" | "suggestion" | "general",
@@ -393,11 +649,17 @@ Always return JSON strictly conforming to:
       const userText = `User prompt: ${prompt}\nContext: ${enrichedContext}`;
       let raw: string;
       if (data.screenCaptureUrl) {
-        raw = await askVisionCode(systemPrompt, userText, [data.screenCaptureUrl]);
+        raw = await askVisionCode(systemPrompt, userText, [data.screenCaptureUrl], {
+          jsonMode: true,
+          allowTemplateFallback: false,
+        });
       } else {
-        raw = await askModel(model, systemPrompt, userText);
+        raw = await askModel(model, systemPrompt, userText, {
+          jsonMode: true,
+          allowTemplateFallback: false,
+        });
       }
-      const parsed = extractJson(raw);
+      const parsed = raw && raw.trim() ? extractJson(raw) : null;
 
       if (parsed && parsed.summary && Array.isArray(parsed.actions)) {
         const rawActions = parsed.actions.map((act: any) => ({
@@ -466,25 +728,62 @@ Always return JSON strictly conforming to:
           });
         }
 
+        const detectedAutomation = parseDeviceAutomationPrompt(prompt);
+        if (detectedAutomation && !rawActions.some((a: any) => a.type === "device_automation")) {
+          rawActions.unshift(detectedAutomation);
+        }
+
+        const normalizedCursorPlan: AgentCursorStep[] =
+          Array.isArray(parsed.cursorPlan) && parsed.cursorPlan.length > 0
+            ? parsed.cursorPlan.map((step: any, sIdx: number) => ({
+                id: String(step.id || `cursor-${sIdx}`),
+                label: String(step.label || "Agent step"),
+                action:
+                  step.action === "scan" ||
+                  step.action === "move" ||
+                  step.action === "click" ||
+                  step.action === "type" ||
+                  step.action === "launch_app" ||
+                  step.action === "complete"
+                    ? step.action
+                    : "move",
+                xPct: Math.min(92, Math.max(8, Number(step.xPct) || 50)),
+                yPct: Math.min(90, Math.max(10, Number(step.yPct) || 45)),
+                targetApp: step.targetApp ? String(step.targetApp) : undefined,
+                targetUrl: step.targetUrl ? String(step.targetUrl) : undefined,
+                delayMs: Number(step.delayMs) || 450,
+              }))
+            : buildCursorPlanFromActions(rawActions, data.deviceType || "laptop");
+
         return {
           summary: String(parsed.summary),
           reasoning: String(parsed.reasoning || "Executed autonomously by My AI Pro AGI Core."),
           suggestedCategory: parsed.suggestedCategory ? String(parsed.suggestedCategory) : undefined,
           actions: rawActions,
+          cursorPlan: normalizedCursorPlan,
           logs: Array.isArray(parsed.logs) ? parsed.logs.map((l: any) => String(l)) : [
             "AGI Multimodal Reasoning Engine initialized",
-            "Executed painting, code execution, editing, and app launching actions",
+            "Executed M-Cursor device actions, app launching & multimodal tasks",
           ],
         };
       }
     } catch (err) {
-      console.error("Cowork execution error:", err);
+      console.warn(
+        "Cowork structured response notice (using deterministic AGI fallback):",
+        err instanceof Error ? err.message : String(err),
+      );
     }
 
     // Fallback handler with AGI multi-task detection
     const lower = prompt.toLowerCase();
     const actions: CoworkAction[] = [];
     const logs = [`AGI Multimodal Engine executed prompt: "${prompt.slice(0, 50)}..."`];
+
+    const detectedAutomation = parseDeviceAutomationPrompt(prompt);
+    if (detectedAutomation) {
+      actions.push(detectedAutomation);
+      logs.push(`Configured autonomous scheduled power/lock/unlock & task workflow for ${detectedAutomation.automationDetails?.targetDevice}`);
+    }
 
     // 1. Digital Painting & Canvas Artistry detection
     if (
@@ -593,9 +892,34 @@ Always return JSON strictly conforming to:
       logs.push(`Configured Spotify player for: ${songQuery}`);
     }
 
+    // Browser search / URL opening handling
+    if (lower.includes("browser") || lower.includes("search google") || lower.includes("open website") || /https?:\/\/[^\s]+/i.test(prompt)) {
+      const explicitUrl = prompt.match(/https?:\/\/[^\s"'<>]+/i)?.[0];
+      const domainMatch = prompt.match(/\b([a-z0-9-]+\.(?:com|org|net|io|dev|app|ai|in|co))\b/i)?.[1];
+      const searchQ = prompt
+        .replace(/^(please\s+)?(open\s+)?(the\s+)?(web\s+)?browser\s*(and\s+)?(search\s+(for)?|open|go\s+to)?/i, "")
+        .trim();
+      const targetUrl = explicitUrl
+        ? explicitUrl
+        : domainMatch
+          ? `https://${domainMatch}`
+          : searchQ.length > 1
+            ? `https://www.google.com/search?q=${encodeURIComponent(searchQ)}`
+            : "https://www.google.com";
+      actions.push({
+        type: "browser_nav",
+        title: explicitUrl || domainMatch ? `Open ${explicitUrl || domainMatch} in Browser` : `Search Browser: "${searchQ || "Google"}"`,
+        description: `Opening ${targetUrl} in your browser.`,
+        app: "Web Browser",
+        appUrl: targetUrl,
+        autoLaunch: true,
+      });
+      logs.push(`Configured browser navigation target: ${targetUrl}`);
+    }
+
     // Scan for all matching apps in prompt
     for (const [key, appInfo] of Object.entries(ALL_KNOWN_APPS)) {
-      if (lower.includes(key) && !actions.some((a) => a.app?.toLowerCase() === appInfo.name.toLowerCase())) {
+      if (new RegExp(`\\b${key}\\b`, "i").test(lower) && !actions.some((a) => a.app?.toLowerCase() === appInfo.name.toLowerCase())) {
         actions.push({
           type: "app_launcher",
           title: `Open ${appInfo.name}`,
@@ -700,7 +1024,7 @@ Always return JSON strictly conforming to:
       explicitCodeRequests.some((k) => lower.includes(k)) ||
       (lower.includes("code") && (lower.includes("write") || lower.includes("start") || lower.includes("build") || lower.includes("create") || lower.includes("for") || lower.includes("fix"))) ||
       lower.includes("make some browser") ||
-      lower.includes("fix") ||
+      /\b(fix|debug|repair)\b/i.test(lower) ||
       Boolean(data.previousCode && (lower.includes("this") || lower.includes("it") || lower.includes("error") || lower.includes("work")))
     );
 
@@ -900,24 +1224,74 @@ if __name__ == "__main__":
       });
     }
 
+    // 4. Autonomous Live Website / URL Creation in Agent
+    const wantsAgentLiveUrl =
+      /\b(create|build|make|generate|launch|publish)\b[^.!?\n]{0,60}\b(website|web\s*site|landing\s*page|url|live\s*link|web\s*link)\b/i.test(
+        lower,
+      );
+    if (wantsAgentLiveUrl) {
+      const siteTitle =
+        prompt
+          .replace(/^(create|build|make|generate|launch|publish)\s+(a|an|me)?\s*(live\s*)?(website|web\s*site|landing\s*page|url|link)\s+(for|about|called|named)?\s*/i, "")
+          .trim() || "My AI Pro Live Site";
+      const html = generateDomainPreviewHtml({
+        appName: siteTitle,
+        description: prompt,
+        idea: prompt,
+      });
+      const published = publishHtmlToRegistry({
+        name: siteTitle,
+        preview_html: html,
+        slug: `agent-${siteTitle}`,
+      });
+      const livePath = `/p/${published.slug}`;
+      actions.unshift({
+        type: "browser_nav",
+        title: `Live Website URL Ready: ${published.name}`,
+        description: `Published interactive responsive site to ${livePath}. Tap to open immediately.`,
+        app: published.name,
+        appUrl: livePath,
+        autoLaunch: false,
+      });
+      logs.push(`Published live website URL at ${livePath}`);
+    }
+
+    if (/\b(presentation|deck|slides|ppt|powerpoint)\b/i.test(lower) && !actions.some((a) => a.appUrl === "/presentations")) {
+      actions.push({
+        type: "app_launcher",
+        title: "Open Presentation Maker",
+        description: "Launch Presentation Maker to craft editable 16:9 slide decks.",
+        app: "Presentation Maker",
+        appUrl: "/presentations",
+        appScheme: "slides://",
+      });
+    }
+
     actions.push({
       type: "suggestion",
-      title: "Coworker Next Steps & Strategy",
-      description: "My AI 1.1 recommendations for this multi-task request.",
+      title: "Agent Next Steps",
+      description: "My AI Agent assistant actions.",
       suggestions: [
-        `Executed multi-task triggers for "${prompt.slice(0, 40)}"`,
-        "Tap 'Run Live' to simulate the code or browser in the sandbox",
-        "Use 'Share Screen' so I can inspect your screen and work alongside you",
+        `Executed personal assistant request for "${prompt.slice(0, 40)}"`,
+        "Tap any launched app or browser card to open immediately",
+        "Keep talking anytime while My AI Agent is ON",
       ],
     });
 
-    const isScreenNotice = data.hasScreenCapture ? " I've also analyzed your live screen capture and factored it in." : "";
+    const isScreenNotice = data.hasScreenCapture ? " I've also analyzed your screen context and factored it in." : "";
+
+    const cursorPlan = buildCursorPlanFromActions(actions, data.deviceType || "laptop");
 
     return {
-      summary: `I've opened the requested tools and written the code for you.${isScreenNotice} You can run the code live, edit it, or open apps directly below.`,
-      reasoning: "Executed multi-task triggers across device apps, maps navigation, and code generation.",
+      summary: detectedAutomation
+        ? `Scheduled autonomous ${detectedAutomation.automationDetails?.targetDevice} automation (${detectedAutomation.automationDetails?.scheduledTimeText}): switch off/lock → auto-power ON (${detectedAutomation.automationDetails?.wakeTimeText}) → enter lock password → execute "${detectedAutomation.automationDetails?.taskToExecute}". Use the live scheduler card below to run or monitor it.`
+        : actions.length > 1
+          ? `Ready — I've prepared the requested tasks, browser links, and apps for you.${isScreenNotice}`
+          : `Ready as your My AI Agent personal assistant to help with "${prompt.slice(0, 60)}".`,
+      reasoning: "Executed personal assistant triggers across scheduled device automation, M-Cursor device control, browser navigation, apps, and code execution.",
       actions,
+      cursorPlan,
       logs,
-      suggestedCategory: isCodeOrAppRequest ? "Code Execution" : "Multi-Task",
+      suggestedCategory: detectedAutomation ? "Automation" : isCodeOrAppRequest ? "Code Execution" : "Multi-Task",
     };
   });

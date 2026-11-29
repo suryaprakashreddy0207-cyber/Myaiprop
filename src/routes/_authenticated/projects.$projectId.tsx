@@ -1,6 +1,7 @@
 import { createFileRoute, useNavigate, useParams } from "@tanstack/react-router";
 import { useEffect, useState, useRef, useMemo } from "react";
 import { useServerFn } from "@tanstack/react-start";
+import { withBasePath } from "@/lib/base-path";
 import {
   ArrowLeft,
   MoreVertical,
@@ -33,6 +34,8 @@ import {
 import {
   getProjectById,
   getLocalProjectMessages,
+  subscribeToProjectMessages,
+  deduplicateProjectMessages,
   addProjectChatMessage,
   removeSourceFromProject,
   deleteProject,
@@ -98,20 +101,27 @@ function ProjectDetailPage() {
   const preMicInputRef = useRef("");
   const askServerFn = useServerFn(sendProjectChatMessage);
 
-  // Load project & messages
+  // Load project & messages + subscribe to real-time shared messages
   useEffect(() => {
     getProjectById(projectId).then((p) => {
       if (p) setProject(p);
     });
     setMessages(getLocalProjectMessages(projectId));
     setAiEnabled(getProjectAiEnabled(projectId));
+
+    const unsubMsgs = subscribeToProjectMessages(projectId, (liveMsgs) => {
+      setMessages(liveMsgs);
+    });
+    return () => {
+      unsubMsgs();
+    };
   }, [projectId]);
 
   // Real-time synchronization across tabs & team events
   useEffect(() => {
     function handleMsgsUpdated(e: any) {
       if (!e.detail?.projectId || e.detail.projectId === projectId) {
-        setMessages(getLocalProjectMessages(projectId));
+        setMessages((prev) => deduplicateProjectMessages([...prev, ...getLocalProjectMessages(projectId)]));
       }
     }
     function handleAiToggled(e: any) {
@@ -183,21 +193,25 @@ function ProjectDetailPage() {
 
     setInput("");
 
+    const msgId = `usr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const senderMeta = {
+      id: msgId,
       senderName: currentUserName,
       senderEmail: currentUserEmail,
       senderId: currentUserId,
     };
 
-    // Optimistically add user message immediately
+    // Optimistically add user message immediately with shared ID so realtime snapshot deduplicates cleanly
     const userMsg: ProjectChatMessage = {
-      id: `usr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      id: msgId,
       role: "user",
       content: text,
       created_at: new Date().toISOString(),
-      ...senderMeta,
+      senderName: currentUserName,
+      senderEmail: currentUserEmail,
+      senderId: currentUserId,
     };
-    setMessages((prev) => [...prev, userMsg]);
+    setMessages((prev) => deduplicateProjectMessages([...prev, userMsg]));
 
     try {
       addProjectChatMessage(projectId, "user", text, senderMeta).catch(() => {});
@@ -238,7 +252,7 @@ function ProjectDetailPage() {
         const guestId = localStorage.getItem("myaipro_guest_id") || "guest-user";
         const promptWithProject = `[Project Context: "${project?.title || "Project"}"]\n${text}`;
 
-        const chatRes = await fetch("/api/chat", {
+        const chatRes = await fetch(withBasePath("/api/chat"), {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -379,7 +393,7 @@ function ProjectDetailPage() {
             reader.onload = async () => {
               const dataUrl = reader.result as string;
               try {
-                const res = await fetch("/api/transcribe", {
+                const res = await fetch(withBasePath("/api/transcribe"), {
                   method: "POST",
                   headers: { "Content-Type": "application/json" },
                   body: JSON.stringify({ audioDataUrl: dataUrl }),
@@ -630,7 +644,7 @@ function ProjectDetailPage() {
 
           <button
             onClick={() => setActiveTab("sources")}
-            className={`flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold transition cursor-pointer ${
+            className={`flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
               activeTab === "sources"
                 ? "bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-sm"
                 : "text-blue-300/70 hover:text-white"
@@ -638,7 +652,7 @@ function ProjectDetailPage() {
           >
             <span>Sources</span>
             {project?.sources && project.sources.length > 0 && (
-              <span className="flex size-4 items-center justify-center rounded-full bg-blue-500/30 text-[10px] text-cyan-300 font-medium">
+              <span className="flex size-4 items-center justify-center rounded-full bg-blue-500/30 text-[10px] text-cyan-300 font-medium tabular-nums">
                 {project.sources.length}
               </span>
             )}

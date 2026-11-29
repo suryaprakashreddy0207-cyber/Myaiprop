@@ -491,12 +491,10 @@ CRITICAL RULES:
         : "The CEO of My AI is Bhavyash.";
     }
 
-    // 4. Primary Reasoning Pipeline (Latest Gemini 4 & 3.x models only)
+    // 4. Primary Reasoning Pipeline (Active Gemini models only)
     const candidateModels = [
       "gemini-4-hydrogen",
-      "gemini-3.8-flash",
-      "gemini-3.5-flash",
-      "gemini-3.5-flash-lite",
+      "gemini-3.1-flash-lite",
     ];
 
     const promptText = prompt || (audioDataUrl ? "Please listen to my voice and respond conversationally." : "Hello, how can you help me today?");
@@ -564,15 +562,28 @@ CRITICAL RULES:
       ? `${VOICE_SYSTEM_INSTRUCTION}\n\n${memoryContext}`
       : VOICE_SYSTEM_INSTRUCTION;
 
+    const {
+      isGeminiTextOnCooldown,
+      isGeminiModelOnCooldown,
+      isGeminiSearchOnCooldown,
+      isGeminiQuotaOrRateLimitError,
+      markGeminiModelQuotaHit,
+      markGeminiSearchQuotaHit,
+      shouldUseGeminiGoogleSearch,
+    } = await import("@/lib/ai-providers.server");
+
     const genAI = getGenAI();
-    if (genAI && !assistantText) {
+    if (genAI && !assistantText && !isGeminiTextOnCooldown()) {
+      const preferSearch = shouldUseGeminiGoogleSearch(promptText) && !isGeminiSearchOnCooldown();
       for (const modelName of candidateModels) {
+        if (isGeminiModelOnCooldown(modelName)) continue;
         try {
           const res = await genAI.models.generateContent({
             model: modelName,
             contents: mergedContents,
             config: {
               systemInstruction: effectiveVoiceInstruction,
+              ...(preferSearch && !isGeminiSearchOnCooldown() ? { tools: [{ googleSearch: {} }] } : {}),
             },
           });
           const text = extractResponseText(res);
@@ -580,35 +591,43 @@ CRITICAL RULES:
             assistantText = text;
             agentTrace.push({
               step: "Synthesize",
-              tool: `neural.core (${modelName})`,
+              tool: preferSearch ? `neural.search (${modelName})` : `neural.core (${modelName})`,
               status: "completed",
-              detail: "Generated grounded voice response",
+              detail: preferSearch ? "Generated search-grounded voice response" : "Generated grounded voice response",
             });
             break;
           }
-        } catch {
-          try {
-            const res = await genAI.models.generateContent({
-              model: modelName,
-              contents: mergedContents,
-              config: {
-                systemInstruction: effectiveVoiceInstruction,
-                tools: [{ googleSearch: {} }],
-              },
-            });
-            const text = extractResponseText(res);
-            if (text) {
-              assistantText = text;
-              agentTrace.push({
-                step: "Synthesize",
-                tool: `neural.search (${modelName})`,
-                status: "completed",
-                detail: "Generated search-grounded voice response",
-              });
-              break;
+        } catch (err) {
+          if (preferSearch && !isGeminiModelOnCooldown(modelName)) {
+            if (isGeminiQuotaOrRateLimitError(err)) {
+              markGeminiSearchQuotaHit(err);
             }
-          } catch {
-            // try next model
+            try {
+              const res = await genAI.models.generateContent({
+                model: modelName,
+                contents: mergedContents,
+                config: { systemInstruction: effectiveVoiceInstruction },
+              });
+              const text = extractResponseText(res);
+              if (text) {
+                assistantText = text;
+                agentTrace.push({
+                  step: "Synthesize",
+                  tool: `neural.core (${modelName})`,
+                  status: "completed",
+                  detail: "Generated grounded voice response",
+                });
+                break;
+              }
+            } catch (retryErr) {
+              if (isGeminiQuotaOrRateLimitError(retryErr)) {
+                markGeminiModelQuotaHit(modelName, retryErr);
+                continue;
+              }
+            }
+          } else if (isGeminiQuotaOrRateLimitError(err)) {
+            markGeminiModelQuotaHit(modelName, err);
+            continue;
           }
         }
       }
@@ -616,10 +635,17 @@ CRITICAL RULES:
 
     if (!assistantText) {
       try {
-        assistantText = await askModel("myai", VOICE_SYSTEM_INSTRUCTION, prompt || "Hello!");
+        assistantText = await askModel("myai", VOICE_SYSTEM_INSTRUCTION, prompt || "Hello!", {
+          allowTemplateFallback: false,
+        });
       } catch {
+        // ignore
+      }
+      if (!assistantText) {
         if (mediaPlayer) {
           assistantText = `Playing ${mediaPlayer.title} for you right now!`;
+        } else if (isGeminiTextOnCooldown()) {
+          assistantText = "My AI is temporarily busy due to high request volume. Please wait a moment and try again.";
         } else {
           assistantText = "I'm listening and ready to help. What would you like me to handle?";
         }
@@ -836,15 +862,19 @@ Rules:
 
       let transcript = "";
 
+      const { isGeminiModelOnCooldown, isGeminiQuotaOrRateLimitError, markGeminiModelQuotaHit } =
+        await import("@/lib/ai-providers.server");
+
       const sttCandidates = [
         "gemini-3.5-transcribe",
         "gemini-4-hydrogen",
-        "gemini-3.8-flash",
+        "gemini-3.1-flash-lite",
       ];
 
       const genAI = getGenAI();
-      if (genAI) {
+      if (genAI && sttCandidates.some((m) => !isGeminiModelOnCooldown(m))) {
         for (const m of sttCandidates) {
+          if (isGeminiModelOnCooldown(m)) continue;
           try {
             const res = await genAI.models.generateContent({
               model: m,
@@ -868,8 +898,11 @@ Rules:
               transcript = txt.trim();
               break;
             }
-          } catch {
-            // try next candidate
+          } catch (err) {
+            if (isGeminiQuotaOrRateLimitError(err)) {
+              markGeminiModelQuotaHit(m, err);
+              continue;
+            }
           }
         }
       }

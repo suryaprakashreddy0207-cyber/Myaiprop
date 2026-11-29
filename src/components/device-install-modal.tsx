@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { getStandaloneAppOrigin } from "@/hooks/use-pwa-install";
 
 interface DeviceInstallModalProps {
   open: boolean;
@@ -49,7 +50,7 @@ export function DeviceInstallModal({
 
   const effectiveUrl =
     targetUrlOrRepo.trim() ||
-    (typeof window !== "undefined" ? window.location.origin : "https://myaipro.app");
+    (typeof window !== "undefined" ? getStandaloneAppOrigin() : "https://myaipro.app");
 
   if (!open) return null;
 

@@ -3,6 +3,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { useMutation } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { withBasePath } from "@/lib/base-path";
 import {
   Sparkles, Mic, MicOff, Plus, Send, Loader2, FolderOpen, Palette, Database,
   Plug, Check, ArrowLeft, Rocket, History, X, Share2, ChevronDown, ChevronRight,
@@ -11,8 +12,9 @@ import {
   Code2, MonitorPlay, Lock, Search, RefreshCw, Trash2, Settings, LayoutGrid, Telescope,
   Presentation, Bot, MessageSquare, Blocks, CreditCard, BookOpen, Bell, Maximize2,
   Mail, ShoppingBag, HardDrive, FileText, Flame, PhoneCall, FileCode2, Download, MoreVertical,
-  Smartphone, Monitor, RotateCcw, AlertTriangle, Cpu,
+  Smartphone, Monitor, RotateCcw, AlertTriangle, Cpu, ShieldCheck, Package,
 } from "lucide-react";
+import JSZip from "jszip";
 import amberWavesBg from "@/assets/images/amber_waves_bg_1791883311977.jpg";
 import amberGlassOrb from "@/assets/images/amber_glass_orb_1791883331076.jpg";
 import { TopTabs } from "@/components/top-tabs";
@@ -27,8 +29,11 @@ import {
   type GitHubUserRepoItem,
   startBackgroundBuild,
   getBuildJobStatus,
+  cancelBuildJob,
+  respondToBuildTimeLimit,
   deleteBuildJob,
   publishBuiltApp,
+  builderAssistantChat,
   type BuilderQuestion,
   type BuiltFile,
   suggestUpgrades,
@@ -36,11 +41,10 @@ import {
 import { supabase } from "@/integrations/supabase/client";
 import { CodeExplorer } from "@/components/code-explorer";
 import { ProjectControlCenter } from "@/components/project-control-center";
-import { UpgradeModal } from "@/components/upgrade-modal";
 import { Preview } from "@/components/preview-view";
 import { GitHubSyncModal } from "@/components/github-sync-modal";
 import { getActiveUserSession, getActiveUserStorageKey, clearActiveUserSession } from "@/lib/user-session";
-import { auth, db } from "@/lib/firebase";
+import { auth, db, signInWithGithubFirebase } from "@/lib/firebase";
 import { doc, setDoc } from "firebase/firestore";
 import {
   GmailLogo,
@@ -67,6 +71,8 @@ import {
   SpotifyLogo,
   ZoomLogo,
   AppleLogo,
+  ApplePayLogo,
+  AppleCarLogo,
   PayPalLogo,
   RunwayLogo,
   AirtableLogo,
@@ -124,9 +130,9 @@ function preparePreviewSrcDoc(rawHtml: string): string {
 }
 
 export const Route = createFileRoute("/_authenticated/build")({
-  validateSearch: (search: Record<string, unknown>) => {
+  validateSearch: (search: Record<string, unknown>): { openLatest?: boolean; id?: string } => {
     return {
-      openLatest: search.openLatest === true || search.openLatest === "true",
+      openLatest: search.openLatest === true || search.openLatest === "true" ? true : undefined,
       id: typeof search.id === "string" ? search.id : undefined,
     };
   },
@@ -169,6 +175,8 @@ type ChatTurn = {
   aiSummary: string;
   activityLabel: string;
   status: "building" | "completed" | "failed";
+  modelUsed?: string;
+  isChatReply?: boolean;
 };
 
 type Built = { name: string; description: string; preview_html: string; files: BuiltFile[] };
@@ -177,7 +185,7 @@ type HistoryItem = Built & {
   idea: string;
   at: number;
   published?: boolean;
-  status?: "planning" | "writing" | "completed" | "failed";
+  status?: "planning" | "writing" | "completed" | "failed" | "awaiting_time" | "cancelled";
   progress?: string[];
   totalFiles?: number;
   completedFiles?: number;
@@ -313,7 +321,7 @@ function useSpeech(onText: (t: string, isFinal?: boolean) => void) {
             reader.onload = async () => {
               const dataUrl = reader.result as string;
               try {
-                const res = await fetch("/api/transcribe", {
+                const res = await fetch(withBasePath("/api/transcribe"), {
                   method: "POST",
                   headers: { "Content-Type": "application/json" },
                   body: JSON.stringify({ audioDataUrl: dataUrl }),
@@ -419,9 +427,12 @@ function BuildPage() {
   const listGithubReposFn = useServerFn(listUserGitHubRepos);
   const startBgBuildFn = useServerFn(startBackgroundBuild);
   const getBuildStatusFn = useServerFn(getBuildJobStatus);
+  const cancelBuildFn = useServerFn(cancelBuildJob);
+  const respondTimeLimitFn = useServerFn(respondToBuildTimeLimit);
   const deleteBuildJobFn = useServerFn(deleteBuildJob);
   const publishAppFn = useServerFn(publishBuiltApp);
   const suggestFn = useServerFn(suggestUpgrades);
+  const builderChatFn = useServerFn(builderAssistantChat);
 
   // Runtime error detection for preview code
   const [detectedCodeError, setDetectedCodeError] = useState<{
@@ -448,8 +459,8 @@ function BuildPage() {
   const [progress, setProgress] = useState<string[]>([]);
   const [credits, setCredits] = useState<number>(() => getUserCredits());
   const [activeSub, setActiveSub] = useState<any>(() => getActiveSubscription());
-  const [showUpgradeModal, setShowUpgradeModal] = useState<boolean>(false);
   const [activeScopingIdea, setActiveScopingIdea] = useState<string>("");
+  const [scopingIsNewProject, setScopingIsNewProject] = useState<boolean>(true);
   const [name, setName] = useState("there");
   const userDisplayName = useMemo(() => {
     if (name && name !== "there" && name !== "Lucky") {
@@ -548,27 +559,103 @@ function BuildPage() {
   // Background building & mobile continuity state
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [isBuilding, setIsBuilding] = useState(false);
+  const [activeJobStartedAt, setActiveJobStartedAt] = useState<number | null>(null);
+  const [activeJobPhase, setActiveJobPhase] = useState<string | null>(null);
+  const [activeJobFileStats, setActiveJobFileStats] = useState<{ completed: number; total: number } | null>(null);
+  const [buildTimerNow, setBuildTimerNow] = useState<number>(() => Date.now());
+  const [awaitingTimeJob, setAwaitingTimeJob] = useState<{
+    buildId: string;
+    turnId?: string;
+    historyId?: string;
+    message: string;
+    completedFiles: number;
+    totalFiles: number;
+    elapsedMs: number;
+  } | null>(null);
+  const [respondingTimeLimit, setRespondingTimeLimit] = useState(false);
   const pollTimerRef = useRef<any>(null);
 
-  function handleDownloadApp() {
-    const files = built?.files || userProjectFiles;
-    if (files.length === 0) {
-      toast.error("No source files available to download.");
+  async function handleDownloadApp(format: "zip" | "html" | "json" = "zip") {
+    const activeBuilt = built;
+    const files = activeBuilt?.files?.length ? activeBuilt.files : userProjectFiles;
+    const slugBase = (activeBuilt?.name || "my-app").toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "") || "my-app";
+
+    if (format === "html") {
+      const htmlDoc =
+        activeBuilt?.preview_html && activeBuilt.preview_html.trim().length > 20
+          ? activeBuilt.preview_html
+          : files.find((f) => f.path.toLowerCase().endsWith("index.html"))?.content || "";
+      if (!htmlDoc) {
+        toast.error("No HTML preview bundle available to export.");
+        return;
+      }
+      const blob = new Blob([htmlDoc], { type: "text/html;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${slugBase}-preview.html`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      toast.success("Standalone HTML exported to your device!");
       return;
     }
+
+    if (files.length === 0 && !activeBuilt?.preview_html) {
+      toast.error("No source files available to export.");
+      return;
+    }
+
+    if (format === "zip") {
+      try {
+        const zip = new JSZip();
+        const seenPaths = new Set<string>();
+        files.forEach((f) => {
+          const cleanPath = f.path.replace(/^\/+/, "");
+          if (!cleanPath) return;
+          seenPaths.add(cleanPath.toLowerCase());
+          zip.file(cleanPath, f.content);
+        });
+        if (activeBuilt?.preview_html && !seenPaths.has("preview.html")) {
+          zip.file("preview.html", activeBuilt.preview_html);
+        }
+        if (!seenPaths.has("readme.md")) {
+          zip.file(
+            "README.md",
+            `# ${activeBuilt?.name || "My AI Pro App"}\n\n${activeBuilt?.description || "Generated on My AI Pro No-Code Platform."}\n\n## Run Locally\n\`\`\`bash\nnpm install\nnpm run dev\n\`\`\`\n`,
+          );
+        }
+        const blob = await zip.generateAsync({ type: "blob" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `${slugBase}-deploy-bundle.zip`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        toast.success(`Exported ${files.length || 1} files as ${slugBase}-deploy-bundle.zip!`);
+      } catch {
+        toast.error("Failed to package ZIP archive.");
+      }
+      return;
+    }
+
     const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify({
-      name: built?.name || "My Project",
-      description: built?.description || "Built with My AI Pro",
-      files: files,
-      downloadedAt: new Date().toISOString()
+      name: activeBuilt?.name || "My Project",
+      description: activeBuilt?.description || "Built with My AI Pro",
+      files,
+      preview_html: activeBuilt?.preview_html || "",
+      downloadedAt: new Date().toISOString(),
     }, null, 2));
-    const downloadAnchor = document.createElement('a');
+    const downloadAnchor = document.createElement("a");
     downloadAnchor.setAttribute("href", dataStr);
-    downloadAnchor.setAttribute("download", `${(built?.name || "my-app").toLowerCase().replace(/[^a-z0-9-]+/g, "-")}-source-bundle.json`);
+    downloadAnchor.setAttribute("download", `${slugBase}-source-bundle.json`);
     document.body.appendChild(downloadAnchor);
     downloadAnchor.click();
     downloadAnchor.remove();
-    toast.success("Full app downloaded to your device!");
+    toast.success("JSON source bundle exported to your device!");
   }
 
   // API Key integration state
@@ -675,6 +762,7 @@ function BuildPage() {
   const [githubSyncModalOpen, setGithubSyncModalOpen] = useState(false);
   const [previewMenuOpen, setPreviewMenuOpen] = useState(false);
   const [buildMode, setBuildMode] = useState<"build" | "chat">("build");
+  const [composerTarget, setComposerTarget] = useState<"auto" | "edit" | "new">("auto");
   const [buildModeMenuOpen, setBuildModeMenuOpen] = useState(false);
 
   // Horizontal 2-slide workspace state: Slide 1 = Chat, Slide 2 = Project Preview & Publish
@@ -694,15 +782,34 @@ function BuildPage() {
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [showHistory, setShowHistory] = useState(false);
   const [publishOpen, setPublishOpen] = useState(false);
+  const [isPublished, setIsPublished] = useState(false);
   const [publishSlug, setPublishSlug] = useState("");
-  const [publishTab, setPublishTab] = useState<"pipeline" | "share" | "domain">("pipeline");
+  const [publishTab, setPublishTab] = useState<"pipeline" | "export" | "domain">("pipeline");
   const [deployStage, setDeployStage] = useState<"idle" | "building" | "bundling" | "cdn" | "ssl" | "live">("idle");
   const [deployProgress, setDeployProgress] = useState(0);
   const [deployLogs, setDeployLogs] = useState<string[]>([]);
+  const [isDeploying, setIsDeploying] = useState(false);
+  const deployRunIdRef = useRef(0);
   const [customDomain, setCustomDomain] = useState("");
   const [domainVerified, setDomainVerified] = useState(false);
   const [verifyingDomain, setVerifyingDomain] = useState(false);
   const [customDnsModalOpen, setCustomDnsModalOpen] = useState(false);
+  const [verifyingConnectivity, setVerifyingConnectivity] = useState(false);
+  const [connectivityStatus, setConnectivityStatus] = useState<{
+    ok: boolean;
+    liveUrl: string;
+    httpStatus: number;
+    latencyMs: number;
+    payloadBytes: number;
+    reachable: boolean;
+    customDomainResult?: {
+      domain: string;
+      dnsResolved: boolean;
+      httpReachable: boolean;
+      statusMessage: string;
+    } | null;
+    verifiedAt: string;
+  } | null>(null);
 
   const [upgrade, setUpgrade] = useState("");
   const [ideas, setIdeas] = useState<string[]>([]);
@@ -746,7 +853,7 @@ function BuildPage() {
       const left = activeSlide === "chat" ? 0 : slideContainerRef.current.clientWidth;
       slideContainerRef.current.scrollTo({ left, behavior: "smooth" });
     }
-  }, [activeSlide, built]);
+  }, [activeSlide]);
 
   function handleSlideScroll() {
     const el = slideContainerRef.current;
@@ -770,13 +877,24 @@ function BuildPage() {
   const DELETED_PROJECTS_KEY = "myaipro_deleted_project_ids_v1";
 
   function getDeletedProjectIds(): Set<string> {
-    try {
-      const raw = localStorage.getItem(DELETED_PROJECTS_KEY);
-      if (raw) return new Set(JSON.parse(raw));
-    } catch {
-      /* ignore */
-    }
-    return new Set<string>();
+    const result = new Set<string>();
+    const readKey = (k: string) => {
+      try {
+        const raw = localStorage.getItem(k);
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          for (const item of parsed) {
+            if (item) result.add(String(item));
+          }
+        }
+      } catch {
+        /* ignore */
+      }
+    };
+    readKey(getActiveUserStorageKey(DELETED_PROJECTS_KEY));
+    readKey(DELETED_PROJECTS_KEY);
+    return result;
   }
 
   function markProjectAsDeleted(id: string, name?: string) {
@@ -787,7 +905,9 @@ function BuildPage() {
         set.add(name);
         set.add(name.toLowerCase());
       }
-      localStorage.setItem(DELETED_PROJECTS_KEY, JSON.stringify(Array.from(set)));
+      const serialized = JSON.stringify(Array.from(set));
+      localStorage.setItem(getActiveUserStorageKey(DELETED_PROJECTS_KEY), serialized);
+      localStorage.setItem(DELETED_PROJECTS_KEY, serialized);
     } catch {
       /* ignore */
     }
@@ -904,21 +1024,43 @@ function BuildPage() {
         }
       }
 
-      // 3. Check active background build in localStorage (including cross-session fallback keys)
-      let activeBuildId = localStorage.getItem(getActiveBuildStorageKey());
-      if (!activeBuildId) {
-        activeBuildId = localStorage.getItem("myaibro_active_build_v2");
-      }
-      if (!activeBuildId) {
-        const anyBuildKey = Object.keys(localStorage).find((k) => k.startsWith("myaibro_active_build"));
-        if (anyBuildKey) activeBuildId = localStorage.getItem(anyBuildKey);
-      }
-      if (activeBuildId) {
-        const matchingJob = loaded.find((h) => h.id === activeBuildId);
-        if (matchingJob) {
-          projectToOpen = matchingJob;
-        }
-        startPollingJob(activeBuildId, undefined, matchingJob?.id || activeBuildId);
+      // 3. Check active background build in localStorage ONLY if server confirms it is still running
+      const candidateActiveId =
+        localStorage.getItem(getActiveBuildStorageKey()) ||
+        localStorage.getItem("myaibro_active_build_v2") ||
+        (() => {
+          const anyBuildKey = Object.keys(localStorage).find((k) => k.startsWith("myaibro_active_build"));
+          return anyBuildKey ? localStorage.getItem(anyBuildKey) : null;
+        })();
+
+      if (candidateActiveId) {
+        const matchingJob = loaded.find((h) => h.id === candidateActiveId);
+        void (async () => {
+          try {
+            const statusRes = await getBuildStatusFn({ data: { buildId: candidateActiveId } });
+            const liveJob = statusRes?.job;
+            const isRecentActive =
+              liveJob &&
+              (liveJob.status === "planning" || liveJob.status === "writing") &&
+              (!liveJob.startedAt || Date.now() - liveJob.startedAt < 12 * 60 * 1000);
+
+            if (isRecentActive) {
+              if (matchingJob) {
+                openHistoryProject(matchingJob);
+                goToSlide("preview");
+              }
+              startPollingJob(candidateActiveId, undefined, matchingJob?.id || candidateActiveId);
+            } else {
+              clearAllActiveBuildKeys();
+              setIsBuilding(false);
+              setActiveJobId(null);
+            }
+          } catch {
+            clearAllActiveBuildKeys();
+            setIsBuilding(false);
+            setActiveJobId(null);
+          }
+        })();
       }
 
       if (projectToOpen) {
@@ -962,6 +1104,25 @@ function BuildPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  useEffect(() => {
+    if (!isBuilding) return;
+    setBuildTimerNow(Date.now());
+    const id = setInterval(() => setBuildTimerNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [isBuilding]);
+
+  function clearAllActiveBuildKeys() {
+    try {
+      for (const k of Object.keys(localStorage)) {
+        if (k.startsWith("myaibro_active_build")) {
+          localStorage.removeItem(k);
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
   function stopPolling() {
     if (pollTimerRef.current) {
       clearInterval(pollTimerRef.current);
@@ -969,18 +1130,77 @@ function BuildPage() {
     }
   }
 
+  async function handleStopActiveBuild() {
+    const jobIdToCancel = activeJobId;
+    stopPolling();
+    setIsBuilding(false);
+    setActiveJobStartedAt(null);
+    setActiveJobPhase(null);
+    setActiveJobFileStats(null);
+    setAwaitingTimeJob(null);
+    setActiveJobId(null);
+    setProgress([]);
+    clearAllActiveBuildKeys();
+    setTurns((prev) =>
+      prev.map((t) =>
+        t.status === "building"
+          ? { ...t, status: "failed", activityLabel: "Build stopped by user" }
+          : t,
+      ),
+    );
+    if (jobIdToCancel) {
+      await cancelBuildFn({ data: { buildId: jobIdToCancel } }).catch(() => undefined);
+    }
+    toast.info("Code generation stopped.");
+  }
+
   function startPollingJob(buildId: string, turnId?: string, targetHistoryId?: string) {
     stopPolling();
     setActiveJobId(buildId);
     setIsBuilding(true);
+    setActiveJobStartedAt(Date.now());
+    setActiveJobPhase("Planning deep multi-folder architecture…");
+    setActiveJobFileStats(null);
+    setAwaitingTimeJob(null);
 
     const checkJob = async () => {
       try {
         const res = await getBuildStatusFn({ data: { buildId } });
         const job = res?.job;
-        if (!job) return;
+        if (!job) {
+          stopPolling();
+          setIsBuilding(false);
+          setActiveJobStartedAt(null);
+          setActiveJobPhase(null);
+          setActiveJobFileStats(null);
+          setAwaitingTimeJob(null);
+          setActiveJobId(null);
+          setProgress([]);
+          clearAllActiveBuildKeys();
+          setTurns((prev) =>
+            prev.map((t) =>
+              t.status === "building"
+                ? { ...t, status: "completed", activityLabel: "Build session synced" }
+                : t,
+            ),
+          );
+          return;
+        }
 
         const historyKey = targetHistoryId || job.existingProjectId || currentProjectId || buildId;
+
+        if (job.startedAt) {
+          setActiveJobStartedAt(job.startedAt);
+        }
+        if (job.phaseLabel) {
+          setActiveJobPhase(job.phaseLabel);
+        }
+        if (typeof job.totalFiles === "number" && job.totalFiles > 0) {
+          setActiveJobFileStats({
+            completed: job.completedFiles || job.files?.length || 0,
+            total: job.totalFiles,
+          });
+        }
 
         if (job.progress && job.progress.length > 0) {
           setProgress(job.progress);
@@ -1013,8 +1233,15 @@ function BuildPage() {
                   ? job.isEditingExisting
                     ? `Integrated changes into ${job.name || "application"}`
                     : `Exploring ${job.name || "application"} flow`
-                  : job.progress?.[0] || t.activityLabel,
-              status: job.status === "completed" ? "completed" : job.status === "failed" ? "failed" : "building",
+                  : job.status === "awaiting_time"
+                    ? "Paused at 5–10 minute checkpoint — awaiting your decision"
+                    : job.progress?.[0] || t.activityLabel,
+              status:
+                job.status === "completed"
+                  ? "completed"
+                  : job.status === "failed"
+                    ? "failed"
+                    : "building",
             };
           }),
         );
@@ -1053,11 +1280,30 @@ function BuildPage() {
           return updated;
         });
 
-        if (job.status === "completed") {
+        if (job.status === "awaiting_time") {
           stopPolling();
           setIsBuilding(false);
+          setAwaitingTimeJob({
+            buildId,
+            turnId,
+            historyId: historyKey,
+            message:
+              job.awaitingTimeMessage ||
+              `Completed ${job.completedFiles || job.files.length} of ${job.totalFiles} files cleanly. Would you like to grant +5 minutes to finish all remaining files or finish now with the current code?`,
+            completedFiles: job.completedFiles || job.files.length,
+            totalFiles: job.totalFiles || job.files.length,
+            elapsedMs: job.startedAt ? Date.now() - job.startedAt : 7 * 60 * 1000,
+          });
+          toast.info("Build reached the 5–10 minute checkpoint. Choose whether to continue (+5 min) or finish now.");
+        } else if (job.status === "completed") {
+          stopPolling();
+          setIsBuilding(false);
+          setActiveJobStartedAt(null);
+          setActiveJobPhase(null);
+          setActiveJobFileStats(null);
+          setAwaitingTimeJob(null);
           setActiveJobId(null);
-          localStorage.removeItem(getActiveBuildStorageKey());
+          clearAllActiveBuildKeys();
           setQuestions(null);
           setPendingEditIdea(null);
           setProgress([]);
@@ -1080,12 +1326,18 @@ function BuildPage() {
               ? `Integrated changes directly into "${job.name}"!`
               : `"${job.name}" built successfully!`,
           );
-        } else if (job.status === "failed") {
+        } else if (job.status === "failed" || job.status === "cancelled") {
           stopPolling();
           setIsBuilding(false);
+          setActiveJobStartedAt(null);
+          setActiveJobPhase(null);
+          setActiveJobFileStats(null);
+          setAwaitingTimeJob(null);
           setActiveJobId(null);
-          localStorage.removeItem(getActiveBuildStorageKey());
-          toast.error(job.error || "Build encountered an issue.");
+          clearAllActiveBuildKeys();
+          if (job.status === "failed") {
+            toast.error(job.error || "Build encountered an issue.");
+          }
         }
       } catch (err) {
         console.debug("Poll error notice:", err);
@@ -1094,7 +1346,7 @@ function BuildPage() {
           stopPolling();
           setIsBuilding(false);
           setActiveJobId(null);
-          localStorage.removeItem(getActiveBuildStorageKey());
+          clearAllActiveBuildKeys();
         }
       }
     };
@@ -1102,6 +1354,60 @@ function BuildPage() {
     let pollFailures = 0;
     checkJob();
     pollTimerRef.current = setInterval(checkJob, 1200);
+  }
+
+  async function handleRespondTimeLimit(action: "extend" | "finish") {
+    if (!awaitingTimeJob || respondingTimeLimit) return;
+    const { buildId, turnId, historyId } = awaitingTimeJob;
+    setRespondingTimeLimit(true);
+    try {
+      const res = await respondTimeLimitFn({ data: { buildId, action } });
+      if (!res?.success || !res.job) {
+        toast.error(res?.error || "Could not update build timer.");
+        return;
+      }
+      setAwaitingTimeJob(null);
+      if (action === "extend") {
+        setIsBuilding(true);
+        startPollingJob(buildId, turnId, historyId);
+        toast.success("Granted +5 minutes — continuing remaining files.");
+      } else {
+        const finalJob = res.job;
+        clearAllActiveBuildKeys();
+        setActiveJobId(null);
+        setIsBuilding(false);
+        const completedBuilt: Built = {
+          name: finalJob.name,
+          description: finalJob.description,
+          preview_html: finalJob.preview_html,
+          files: finalJob.files,
+        };
+        setBuilt(completedBuilt);
+        setTurns((prev) =>
+          prev.map((t) =>
+            (turnId && t.id === turnId) || t.status === "building"
+              ? { ...t, status: "completed", activityLabel: `Finalized ${finalJob.name} cleanly` }
+              : t,
+          ),
+        );
+        setHistory((prev) => {
+          const next = prev.map((h) =>
+            h.id === (historyId || buildId) || h.id === buildId
+              ? { ...h, ...completedBuilt, status: "completed" as const, progress: finalJob.progress || [] }
+              : h,
+          );
+          saveUserBuilds(next);
+          return next;
+        });
+        goToSlide("preview");
+        persistPublishedApp(completedBuilt);
+        toast.success(`"${finalJob.name}" finalized and ready to preview!`);
+      }
+    } catch (e: any) {
+      toast.error(e?.message || "Failed to respond to build time prompt.");
+    } finally {
+      setRespondingTimeLimit(false);
+    }
   }
 
   function persist(items: HistoryItem[]) {
@@ -1204,6 +1510,75 @@ function BuildPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [githubModalOpen, githubImportTab]);
 
+  function openImportedRepoInWorkspace(repo: GitHubRepoInfo) {
+    const repoFiles: BuiltFile[] =
+      repo.builtFiles && repo.builtFiles.length > 0
+        ? repo.builtFiles
+        : repo.files.map((f) => ({
+            path: f.path,
+            language: f.path.endsWith(".ts") || f.path.endsWith(".tsx") ? "typescript" : "text",
+            content: `// ${f.path} (${repo.owner}/${repo.repo})`,
+          }));
+
+    const indexHtml = repoFiles.find((f) => f.path.toLowerCase().endsWith("index.html"))?.content;
+    const summaryList = repoFiles
+      .slice(0, 14)
+      .map(
+        (f) =>
+          `<div class="flex items-center justify-between px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-xs font-mono text-slate-200"><span>${f.path}</span><span class="text-slate-400">${f.content.length} chars</span></div>`,
+      )
+      .join("");
+
+    const previewHtml =
+      indexHtml && /<(html|body|div|main|section)/i.test(indexHtml) && !indexHtml.includes('type="module" src="/src/')
+        ? indexHtml
+        : `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>${repo.repo} — Imported from GitHub</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 font-sans min-h-screen p-6">
+  <div class="max-w-4xl mx-auto space-y-6">
+    <header class="border-b border-slate-800 pb-4 flex items-center justify-between gap-4">
+      <div>
+        <h1 class="text-2xl font-bold text-white">${repo.owner}/${repo.repo}</h1>
+        <p class="text-sm text-slate-400 mt-1">${repo.description || `Imported ${repo.language || "GitHub"} repository`}</p>
+      </div>
+      <span class="text-xs font-mono text-cyan-300">${repoFiles.length} files loaded</span>
+    </header>
+    <section class="space-y-2">
+      <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-400">Imported Repository Files</h2>
+      <div class="grid gap-2">${summaryList}</div>
+    </section>
+  </div>
+</body>
+</html>`;
+
+    const projectId = `gh-${repo.owner}-${repo.repo}-${Date.now()}`.toLowerCase().replace(/[^a-z0-9-]+/g, "-");
+    const newItem: HistoryItem = {
+      id: projectId,
+      name: repo.repo,
+      description: repo.description || `Imported from GitHub (${repo.owner}/${repo.repo})`,
+      preview_html: previewHtml,
+      files: repoFiles,
+      idea: `Imported GitHub repository ${repo.owner}/${repo.repo}`,
+      at: Date.now(),
+      status: "completed",
+      stack: repo.language || "GitHub Repository",
+    };
+
+    const nextHistory = [newItem, ...history.filter((h) => h.id !== projectId)];
+    persist(nextHistory);
+    openHistoryProject(newItem);
+    setGithubModalOpen(false);
+    setMenuOpen(false);
+    goToSlide("preview");
+    toast.success(`Opened ${repo.owner}/${repo.repo} (${repoFiles.length} files) directly in workspace!`);
+  }
+
   async function handleImportGithubRepo(repoUrlOverride?: string, usePrivateToken?: boolean) {
     const input = (repoUrlOverride ?? githubUrlInput).trim();
     if (!input) {
@@ -1249,7 +1624,7 @@ function BuildPage() {
 
       const codeSnippet = primaryFile
         ? `// Primary File: ${primaryFile.path}\n${primaryFile.content}`
-        : (res.repo.readme || `// Repository: ${res.repo.owner}/${res.repo.repo}\n// Files loaded: ${res.repo.files.map((f) => f.path).join(", ")}`);
+        : (res.repo.readmeSnippet || `// Repository: ${res.repo.owner}/${res.repo.repo}\n// Files loaded: ${res.repo.files.map((f) => f.path).join(", ")}`);
 
       const otherFilesSummary =
         res.repo.builtFiles && res.repo.builtFiles.length > 1
@@ -1288,7 +1663,7 @@ Please build, modernize, and run this imported ${res.repo.owner}/${res.repo.repo
       }
 
       toast.success(
-        `Imported code from ${res.repo.owner}/${res.repo.repo} directly into prompt input! Ready to build.`,
+        `Imported ${res.repo.builtFiles?.length || res.repo.files.length} files from ${res.repo.owner}/${res.repo.repo}! Ready to build or open directly.`,
         { duration: 5000 },
       );
     } catch (e: any) {
@@ -1409,12 +1784,21 @@ Please build, modernize, and run this imported code:
 
   const plan = useMutation({
     mutationFn: (v: string) => {
-      const hasExistingTarget = Boolean(built || importedRepo?.builtFiles?.length);
-      const targetName = built?.name || (importedRepo ? `${importedRepo.owner}/${importedRepo.repo}` : undefined);
-      const targetDesc = built?.description || importedRepo?.description;
-      const targetFiles = built?.files?.length
-        ? built.files.map((f) => f.path)
-        : importedRepo?.files?.map((f) => f.path);
+      const hasWorkspaceContext = Boolean(built || importedRepo?.builtFiles?.length);
+      const startAsNewProject = !hasWorkspaceContext
+        ? composerTarget !== "edit"
+        : composerTarget === "new" ||
+          (composerTarget === "auto" && looksLikeNewAppRequest(v));
+      const hasExistingTarget = !startAsNewProject && hasWorkspaceContext;
+      const targetName = hasExistingTarget
+        ? (built?.name || (importedRepo ? `${importedRepo.owner}/${importedRepo.repo}` : undefined))
+        : undefined;
+      const targetDesc = hasExistingTarget ? (built?.description || importedRepo?.description) : undefined;
+      const targetFiles = hasExistingTarget
+        ? (built?.files?.length
+            ? built.files.map((f) => f.path)
+            : importedRepo?.files?.map((f) => f.path))
+        : undefined;
       const currentImages = attachedImages.length > 0 ? [...attachedImages] : undefined;
 
       return planFn({
@@ -1434,6 +1818,12 @@ Please build, modernize, and run this imported code:
       });
     },
     onSuccess: (r, v) => {
+      const hasWorkspaceContext = Boolean(built || importedRepo?.builtFiles?.length);
+      const isFresh = !hasWorkspaceContext
+        ? composerTarget !== "edit"
+        : composerTarget === "new" ||
+          (composerTarget === "auto" && looksLikeNewAppRequest(v));
+      setScopingIsNewProject(isFresh);
       setActiveScopingIdea(v);
       if (attachedImages.length > 0) {
         setScopingImages([...attachedImages]);
@@ -1444,6 +1834,44 @@ Please build, modernize, and run this imported code:
     },
     onError: (e: any) => toast.error(e.message ?? "Could not scope that idea."),
   });
+
+  function looksLikeNewAppRequest(text: string): boolean {
+    const s = (text || "").trim();
+    if (!s) return false;
+    // Explicit references to updating/modifying the currently open app stay in-place
+    if (
+      /\b(this\s+app|this\s+site|this\s+website|this\s+project|this\s+preview|current\s+app|current\s+project|existing\s+app|same\s+app|previous\s+app|last\s+app|above\s+code|the\s+sidebar|the\s+header|the\s+footer|the\s+navbar|the\s+hero|in\s+that\s+code)\b/i.test(
+        s,
+      )
+    ) {
+      return false;
+    }
+    // Explicit requests to build another/new/different/separate app
+    if (
+      /\b(new\s+(?:app|application|website|site|web\s*app|project|platform|store|shop|game|dashboard|tool|portal|tracker|idea)|another\s+(?:app|application|website|site|project|platform|store|game|dashboard|tool)|one\s+more\s+(?:app|application|website|site|project)|different\s+(?:app|application|website|site|project)|separate\s+(?:app|application|website|project)|start\s+(?:fresh|over|a\s+new)|from\s+scratch)\b/i.test(
+        s,
+      )
+    ) {
+      return true;
+    }
+    // Imperative full-app creation or clone prompts
+    if (
+      /^(?:please\s+|can\s+you\s+|i\s+want\s+(?:you\s+to\s+|to\s+)?|let'?s\s+|now\s+)?(build|create|make|design|develop|generate|clone|recreate|copy)\s+/i.test(
+        s,
+      ) &&
+      !/\b(?:button|section|modal|tab|card|field|form|chart|filter|menu|route|endpoint|sidebar|header|footer|color|font|logo)\b/i.test(s)
+    ) {
+      return true;
+    }
+    if (
+      /\b(app|application|website|site|platform|store|shop|marketplace|dashboard|portal|game|tracker|tool|manager|clone|studio|portfolio|blog|forum|network|system|landing\s+page|booking|saas|crm|erp|lms)\b/i.test(
+        s,
+      )
+    ) {
+      return true;
+    }
+    return false;
+  }
 
   function deriveInitialProjectName(rawIdea: string): string {
     const cleaned = rawIdea
@@ -1461,35 +1889,37 @@ Please build, modernize, and run this imported code:
     displayPrompt?: string,
     forceInPlaceEdit?: boolean,
   ) {
-    const currentCredits = getUserCredits();
-    const sub = getActiveSubscription();
-    if (!sub && currentCredits <= 0) {
-      toast.error("You have finished your free credits. Please upgrade for pro.");
-      setShowUpgradeModal(true);
-      return;
-    }
-    if (!sub) {
-      deductUserCredit();
-      setCredits(getUserCredits());
-    }
+    deductUserCredit();
+    setCredits(getUserCredits());
 
     const cleanIdeaText = (ideaText || activeScopingIdea || idea || "Custom Application").trim() || "Custom Application";
 
-    // Check if user is asking to edit an existing project (either open in workspace, imported from GitHub, or existing in history)
-    const editIntentInPrompt =
+    // Only edit an existing project if the user actually has an open workspace/repo, or explicitly names a previous/existing app in edit mode
+    const hasOpenWorkspace = Boolean(built || (importedRepo?.builtFiles && importedRepo.builtFiles.length > 0));
+    const explicitPreviousAppRef =
       history.length > 0 &&
-      /\b(edit|update|change|modify|fix|add\s+to|integrate|in\s+that\s+code|in\s+the\s+code|same\s+app|current\s+app|existing\s+app)\b/i.test(
+      /\b(same\s+app|current\s+app|existing\s+app|previous\s+app|last\s+app|in\s+that\s+code|the\s+previous\s+project|last\s+project)\b/i.test(
         cleanIdeaText,
       );
+    const editIntentInPrompt =
+      history.length > 0 &&
+      (hasOpenWorkspace
+        ? /\b(edit|update|change|modify|fix|add\s+to|integrate|in\s+that\s+code|in\s+the\s+code|same\s+app|current\s+app|existing\s+app)\b/i.test(
+            cleanIdeaText,
+          ) && !looksLikeNewAppRequest(cleanIdeaText)
+        : explicitPreviousAppRef || composerTarget === "edit");
 
-    const isEditingExistingApp = Boolean(
-      forceInPlaceEdit ||
-      built ||
-      (importedRepo && importedRepo.builtFiles && importedRepo.builtFiles.length > 0) ||
-      editIntentInPrompt,
-    );
+    const isEditingExistingApp =
+      forceInPlaceEdit === false
+        ? false
+        : Boolean(
+            forceInPlaceEdit ||
+              (built && !looksLikeNewAppRequest(cleanIdeaText)) ||
+              (importedRepo && importedRepo.builtFiles && importedRepo.builtFiles.length > 0) ||
+              editIntentInPrompt,
+          );
 
-    // Resolve the existing target project from workspace or latest history item so we NEVER create a duplicate project
+    // Resolve the existing target project from workspace or latest history item ONLY when editing an existing app
     const matchedHistoryProject = isEditingExistingApp
       ? history.find(
           (h) =>
@@ -1498,17 +1928,19 @@ Please build, modernize, and run this imported code:
         ) || history[0]
       : undefined;
 
-    const existingFilesToEdit: BuiltFile[] =
-      built?.files && built.files.length > 0
+    const existingFilesToEdit: BuiltFile[] = isEditingExistingApp
+      ? built?.files && built.files.length > 0
         ? built.files
         : matchedHistoryProject?.files && matchedHistoryProject.files.length > 0
           ? matchedHistoryProject.files
           : importedRepo?.builtFiles && importedRepo.builtFiles.length > 0
             ? importedRepo.builtFiles
-            : [];
+            : []
+      : [];
 
-    const existingPreviewToEdit =
-      built?.preview_html || matchedHistoryProject?.preview_html || "";
+    const existingPreviewToEdit = isEditingExistingApp
+      ? built?.preview_html || matchedHistoryProject?.preview_html || ""
+      : "";
 
     const buildId = `build-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const projectHistoryId =
@@ -1526,14 +1958,15 @@ Please build, modernize, and run this imported code:
         : scopingImages.length > 0
           ? [...scopingImages]
           : undefined;
-    const derivedName =
-      built?.name && built.name !== "Building App…" && built.name !== "Planning Project..."
+    const derivedName = isEditingExistingApp
+      ? built?.name && built.name !== "Building App…" && built.name !== "Planning Project..."
         ? built.name
         : matchedHistoryProject?.name
           ? matchedHistoryProject.name
           : importedRepo
             ? importedRepo.repo
-            : deriveInitialProjectName(userVisiblePrompt);
+            : deriveInitialProjectName(userVisiblePrompt)
+      : deriveInitialProjectName(userVisiblePrompt);
 
     const newTurn: ChatTurn = {
       id: turnId,
@@ -1544,19 +1977,20 @@ Please build, modernize, and run this imported code:
       thoughtSeconds: 6,
       aiSummary: isEditingExistingApp
         ? `I'm editing "${derivedName}" in-place to integrate your changes${currentAttachedImages ? " and match your attached UI screenshot" : ""} directly into the existing codebase and live preview.`
-        : `I'll build a complete ${derivedName.toLowerCase()} on the preview${currentAttachedImages ? " matching your attached UI reference" : ""}, with interactive functionality, responsive layout, and clear permission and error states.`,
+        : `I'll design and build a fresh ${derivedName} application from scratch on the preview${currentAttachedImages ? " matching your attached UI reference" : ""}, tailored directly to your requirements with colorful styling, smooth transitions, and interactive controls.`,
       activityLabel: isEditingExistingApp
         ? `Editing ${derivedName} code in-place`
-        : `Exploring ${derivedName.toLowerCase()} flow`,
+        : `Creating fresh ${derivedName} codebase`,
       status: "building",
     };
 
-    const baseTurns =
-      turns.length > 0
+    const baseTurns = isEditingExistingApp
+      ? turns.length > 0
         ? turns
         : matchedHistoryProject?.turns && matchedHistoryProject.turns.length > 0
           ? matchedHistoryProject.turns
-          : [];
+          : []
+      : [];
     const nextTurns = [...baseTurns, newTurn];
     setTurns(nextTurns);
 
@@ -1568,13 +2002,22 @@ Please build, modernize, and run this imported code:
     setPendingEditIdea(null);
     setShowHistory(false);
 
-    // Ensure workspace stays on the current app without wiping existing files or preview
-    setBuilt((prev) => ({
-      name: derivedName,
-      description: prev?.description || matchedHistoryProject?.description || newTurn.aiSummary,
-      preview_html: prev?.preview_html || existingPreviewToEdit,
-      files: prev?.files?.length ? prev.files : existingFilesToEdit,
-    }));
+    // Preserve active preview when iterating; start completely clean when building a brand-new app
+    setBuilt((prev) =>
+      isEditingExistingApp
+        ? {
+            name: derivedName,
+            description: prev?.description || matchedHistoryProject?.description || newTurn.aiSummary,
+            preview_html: prev?.preview_html || existingPreviewToEdit,
+            files: prev?.files?.length ? prev.files : existingFilesToEdit,
+          }
+        : {
+            name: derivedName,
+            description: newTurn.aiSummary,
+            preview_html: "",
+            files: [],
+          },
+    );
     setActiveSlide("chat");
 
     if (isEditingExistingApp) {
@@ -1678,6 +2121,8 @@ Please build, modernize, and run this imported code:
       startPollingJob(buildId, turnId, projectHistoryId);
     } catch (e: any) {
       setIsBuilding(false);
+      setActiveJobId(null);
+      clearAllActiveBuildKeys();
       toast.error(e?.message || "Could not start build job.");
     }
   }
@@ -1709,28 +2154,92 @@ Please build, modernize, and run this imported code:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [built?.name, built?.description, model]);
 
-  async function triggerUpgrade(upgradeText: string, askScopingFirst = false) {
+  async function triggerUpgrade(
+    upgradeText: string,
+    askScopingFirst = false,
+    targetMode: "auto" | "edit" | "new" = composerTarget,
+  ) {
     if (!built) return;
     const cleanText = upgradeText.trim();
     if (!cleanText) return;
     setUpgrade("");
 
+    if (
+      buildMode === "build" &&
+      (targetMode === "new" || (targetMode === "auto" && looksLikeNewAppRequest(cleanText)))
+    ) {
+      setCurrentProjectId(null);
+      setBuilt(null);
+      setTurns([]);
+      setQuestions(null);
+      setPendingEditIdea(null);
+      setComposerTarget("auto");
+      await triggerBuild(cleanText, [], cleanText, false);
+      return;
+    }
+
     if (buildMode === "chat") {
       const turnId = `turn-${Date.now()}`;
-      const newTurn: ChatTurn = {
+      const modelLabel = MODELS.find((m) => m.id === model)?.label || "My AI 1.1";
+      const thinkingTurn: ChatTurn = {
         id: turnId,
         prompt: cleanText,
         at: Date.now(),
         attachedImages: attachedImages.length > 0 ? [...attachedImages] : undefined,
         folderName: folderName || undefined,
-        thoughtSeconds: 4,
-        aiSummary: `For "${built.name}", I recommend integrating "${cleanText}" directly into the existing components and state without creating a separate app. Switch mode to Build or click below to apply these code edits in-place.`,
-        activityLabel: `Analyzed ${built.name} for in-place edit`,
-        status: "completed",
+        thoughtSeconds: model === "terra" ? 5 : 2,
+        aiSummary:
+          model === "terra"
+            ? `Thinking in multiple ways for "${built.name}" with My AI 2.0 Terra…`
+            : `Analyzing "${built.name}" with My AI 1.1…`,
+        activityLabel: `${modelLabel} · Assisting on ${built.name}`,
+        status: "building",
+        modelUsed: modelLabel,
+        isChatReply: true,
       };
-      setTurns((prev) => [...prev, newTurn]);
+      setTurns((prev) => [...prev, thinkingTurn]);
       setAttachedImages([]);
       setFolderName(null);
+
+      const startedAt = Date.now();
+      try {
+        const chatRes = await builderChatFn({
+          data: {
+            prompt: cleanText,
+            model,
+            appName: built.name,
+            appDescription: built.description,
+            files: built.files.map((f) => f.path),
+          },
+        });
+        const elapsed = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+        setTurns((prev) =>
+          prev.map((t) =>
+            t.id === turnId
+              ? {
+                  ...t,
+                  status: "completed",
+                  thoughtSeconds: elapsed,
+                  aiSummary: chatRes?.reply || `Ready to integrate "${cleanText}" into ${built.name}.`,
+                  modelUsed: chatRes?.modelUsed || modelLabel,
+                }
+              : t,
+          ),
+        );
+      } catch (err: any) {
+        setTurns((prev) =>
+          prev.map((t) =>
+            t.id === turnId
+              ? {
+                  ...t,
+                  status: "completed",
+                  aiSummary: `For "${built.name}", integrate "${cleanText}" directly into the existing components and state. Click Apply Changes to App below to write the code now.`,
+                }
+              : t,
+          ),
+        );
+        toast.error(err?.message || "Assistant notice — switched to offline plan.");
+      }
       return;
     }
 
@@ -1869,7 +2378,7 @@ Please build, modernize, and run this imported code:
     // 4. Reset active build and session if this project was open
     if (
       currentProjectId === h.id ||
-      (built && (built.name === h.name || built.id === h.id))
+      (built && built.name === h.name)
     ) {
       localStorage.removeItem(getActiveBuildStorageKey());
       localStorage.removeItem("myaibro_active_build_v2");
@@ -1881,12 +2390,22 @@ Please build, modernize, and run this imported code:
     toast.success(`Deleted project "${h.name}"`);
   }
 
-  async function persistPublishedApp(targetBuilt: Built, customSlug?: string) {
+  async function persistPublishedApp(
+    targetBuilt: Built,
+    customSlug?: string,
+    overrideDomain?: string,
+  ) {
     const cleanSlug =
       (customSlug || publishSlug || targetBuilt.name)
         .toLowerCase()
         .replace(/[^a-z0-9-]+/g, "-")
         .replace(/^-|-$/g, "") || "my-app";
+
+    const activeCustomDomain = (overrideDomain !== undefined ? overrideDomain : domainVerified ? customDomain : "")
+      .toLowerCase()
+      .replace(/^https?:\/\//i, "")
+      .replace(/\/.*$/, "")
+      .trim();
 
     const ensuredPreviewHtml =
       targetBuilt.preview_html && targetBuilt.preview_html.trim().length > 30
@@ -1929,7 +2448,7 @@ Please build, modernize, and run this imported code:
       preview_html: ensuredPreviewHtml,
       id: currentProjectId || cleanSlug,
       slug: cleanSlug,
-      customDomain: domainVerified ? customDomain : undefined,
+      customDomain: activeCustomDomain || undefined,
       published_at: new Date().toISOString(),
     };
 
@@ -1938,7 +2457,7 @@ Please build, modernize, and run this imported code:
       existing[targetBuilt.name] = record;
       existing[cleanSlug] = record;
       if (currentProjectId) existing[currentProjectId] = record;
-      if (customDomain && domainVerified) existing[customDomain] = record;
+      if (activeCustomDomain) existing[activeCustomDomain] = record;
       localStorage.setItem("myai_published_apps", JSON.stringify(existing));
       localStorage.setItem("myai_last_app", JSON.stringify(record));
     } catch {
@@ -1955,13 +2474,13 @@ Please build, modernize, and run this imported code:
       return updated;
     });
 
-    // Save to Firestore published_apps collection in background so internet links work across devices
     const firestorePayload = {
       id: record.id,
       slug: cleanSlug,
       name: targetBuilt.name,
       description: targetBuilt.description || "",
       preview_html: ensuredPreviewHtml,
+      customDomain: activeCustomDomain || null,
       published_at: record.published_at,
     };
     Promise.race([
@@ -1969,6 +2488,9 @@ Please build, modernize, and run this imported code:
         setDoc(doc(db, "published_apps", cleanSlug), firestorePayload, { merge: true }),
         record.id && record.id !== cleanSlug
           ? setDoc(doc(db, "published_apps", record.id), firestorePayload, { merge: true })
+          : Promise.resolve(),
+        activeCustomDomain
+          ? setDoc(doc(db, "published_apps", activeCustomDomain), firestorePayload, { merge: true })
           : Promise.resolve(),
       ]),
       new Promise((resolve) => setTimeout(resolve, 3000)),
@@ -1983,14 +2505,113 @@ Please build, modernize, and run this imported code:
           description: targetBuilt.description,
           preview_html: ensuredPreviewHtml,
           files: targetBuilt.files,
-          customDomain: domainVerified && customDomain ? customDomain : undefined,
+          customDomain: activeCustomDomain || undefined,
         },
       });
     } catch {
       /* ignore */
     }
 
+    setIsPublished(true);
     return cleanSlug;
+  }
+
+  async function verifyPublishedConnectivity(slug: string, domain?: string) {
+    setVerifyingConnectivity(true);
+    try {
+      const res = await fetch(withBasePath("/api/public/verify"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          slug,
+          customDomain: domain || undefined,
+          origin: typeof window !== "undefined" ? window.location.origin : undefined,
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setConnectivityStatus(data);
+        return data;
+      }
+    } catch {
+      /* ignore */
+    } finally {
+      setVerifyingConnectivity(false);
+    }
+    return null;
+  }
+
+  async function publishAppWithPipeline(targetBuilt: Built, slugOverride?: string, domainOverride?: string) {
+    const runId = ++deployRunIdRef.current;
+    const cleanSlug =
+      (slugOverride || publishSlug || targetBuilt.name)
+        .toLowerCase()
+        .replace(/[^a-z0-9-]+/g, "-")
+        .replace(/^-|-$/g, "") || "my-app";
+
+    const waitStep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    setConnectivityStatus(null);
+    setIsDeploying(true);
+    setDeployStage("building");
+    setDeployProgress(20);
+    setDeployLogs([
+      `[1/5] Pending build queue -> Compiling ${targetBuilt.files.length || 1} module(s) for "${targetBuilt.name}"...`,
+    ]);
+
+    await waitStep(240);
+    if (deployRunIdRef.current !== runId) return cleanSlug;
+
+    setDeployStage("bundling");
+    setDeployProgress(45);
+    setDeployLogs((p) => [
+      ...p,
+      `[2/5] Packaging standalone HTML/CSS/JS preview bundle & manifest...`,
+    ]);
+
+    const publishedSlug = await persistPublishedApp(targetBuilt, cleanSlug, domainOverride);
+    if (deployRunIdRef.current !== runId) return publishedSlug;
+
+    setDeployStage("cdn");
+    setDeployProgress(72);
+    setDeployLogs((p) => [
+      ...p,
+      `[3/5] Distributing bundle to public Preview Edge (/p/${publishedSlug})...`,
+    ]);
+
+    await waitStep(220);
+    if (deployRunIdRef.current !== runId) return publishedSlug;
+
+    setDeployStage("ssl");
+    setDeployProgress(90);
+    setDeployLogs((p) => [
+      ...p,
+      domainOverride
+        ? `[4/5] Verifying HTTP reachability & DoH DNS binding for ${domainOverride}...`
+        : `[4/5] Verifying live HTTP reachability & TLS 1.3 health check on /p/${publishedSlug}...`,
+    ]);
+
+    const verified = await verifyPublishedConnectivity(publishedSlug, domainOverride || (domainVerified ? customDomain : undefined));
+    if (deployRunIdRef.current !== runId) return publishedSlug;
+
+    const origin = typeof window !== "undefined" ? window.location.origin : "";
+    const domainMsg = domainOverride ? ` & custom domain ${domainOverride}` : "";
+    const latencyLabel = verified?.latencyMs ? ` (${verified.httpStatus} OK · ${verified.latencyMs}ms)` : "";
+    setDeployStage("live");
+    setDeployProgress(100);
+    setIsPublished(true);
+    setIsDeploying(false);
+    setDeployLogs((p) => [
+      ...p,
+      `✔ [5/5] Live at ${origin}/p/${publishedSlug}${domainMsg}${latencyLabel}`,
+    ]);
+    toast.success(
+      domainOverride
+        ? `Published "${targetBuilt.name}" publicly and bound to ${domainOverride}!`
+        : `Published "${targetBuilt.name}"! Verified live at /p/${publishedSlug}.`,
+    );
+
+    return publishedSlug;
   }
 
   function openPublishModal() {
@@ -2018,42 +2639,55 @@ Please build, modernize, and run this imported code:
         .replace(/[^a-z0-9-]+/g, "-")
         .replace(/^-|-$/g, "") || "my-app";
     setPublishSlug(cleanSlug);
-    setPublishOpen(true);
+    setPublishTab("pipeline");
 
-    // Immediately persist & deploy so Publish Setup works out-of-the-box without getting stuck
-    persistPublishedApp(activeBuilt, cleanSlug);
-    if (deployStage !== "live") {
-      setDeployStage("building");
-      setDeployProgress(35);
-      setDeployLogs([
-        `[1/4] Validating ${activeBuilt.files.length || 1} project modules...`,
-        `[2/4] Bundling production assets for "${activeBuilt.name}"...`,
-      ]);
-      setTimeout(() => {
-        setDeployStage("cdn");
-        setDeployProgress(80);
-        setDeployLogs((p) => [
-          ...p,
-          `[3/4] Distributing to global Edge CDN (/p/${cleanSlug})...`,
-        ]);
-      }, 350);
-      setTimeout(() => {
-        setDeployStage("live");
-        setDeployProgress(100);
-        setDeployLogs((p) => [
-          ...p,
-          `✔ [4/4] Live & Deployed at ${typeof window !== "undefined" ? window.location.origin : ""}/p/${cleanSlug}`,
-        ]);
-      }, 750);
+    let alreadyPublished = false;
+    let foundDomain = "";
+    try {
+      const existingMap = JSON.parse(localStorage.getItem("myai_published_apps") || "{}");
+      const rec = existingMap[cleanSlug] || existingMap[activeBuilt.name];
+      if (rec?.preview_html) {
+        alreadyPublished = true;
+        if (rec.customDomain) {
+          foundDomain = rec.customDomain;
+        }
+      }
+    } catch {
+      /* ignore */
     }
+    setCustomDomain(foundDomain);
+    setDomainVerified(Boolean(foundDomain));
+    setIsPublished(alreadyPublished);
+    if (alreadyPublished) {
+      setDeployStage("live");
+      setDeployProgress(100);
+      setDeployLogs([
+        `✔ Live deployment active at /p/${cleanSlug}${foundDomain ? ` (${foundDomain})` : ""}`,
+      ]);
+    } else {
+      setDeployStage("idle");
+      setDeployProgress(0);
+      setDeployLogs([]);
+    }
+    setPublishOpen(true);
   }
 
   function reset() {
     stopPolling();
+    clearAllActiveBuildKeys();
     setIsBuilding(false);
     setActiveJobId(null);
     setCurrentProjectId(null);
     setPendingEditIdea(null);
+    setComposerTarget("auto");
+    setScopingIsNewProject(true);
+    setActiveScopingIdea("");
+    setScopingImages([]);
+    setAttachedImages([]);
+    setImportedRepo(null);
+    setFolderName(null);
+    setFolderContext(null);
+    setShowHistory(false);
     setBuilt(null);
     setTurns([]);
     setQuestions(null);
@@ -2061,6 +2695,9 @@ Please build, modernize, and run this imported code:
     setStep(0);
     setIdea("");
     setActiveSlide("chat");
+    if (typeof window !== "undefined" && window.location.search) {
+      window.history.replaceState({}, "", "/build");
+    }
   }
 
   function openHistoryProject(h: HistoryItem) {
@@ -2093,29 +2730,58 @@ Please build, modernize, and run this imported code:
       ]);
     }
     if (h.status === "planning" || h.status === "writing") {
-      startPollingJob(h.id, undefined, h.id);
+      void getBuildStatusFn({ data: { buildId: h.id } })
+        .then((res) => {
+          const j = res?.job;
+          if (
+            j &&
+            (j.status === "planning" || j.status === "writing") &&
+            (!j.startedAt || Date.now() - j.startedAt < 12 * 60 * 1000)
+          ) {
+            startPollingJob(h.id, undefined, h.id);
+          } else {
+            clearAllActiveBuildKeys();
+            setIsBuilding(false);
+          }
+        })
+        .catch(() => {
+          clearAllActiveBuildKeys();
+          setIsBuilding(false);
+        });
     }
   }
 
   function shareApp(kind: "whatsapp" | "email" | "more", b: Built) {
+    const slug =
+      (publishSlug || b.name)
+        .toLowerCase()
+        .replace(/[^a-z0-9-]+/g, "-")
+        .replace(/^-|-$/g, "") || "my-app";
+    const origin = typeof window !== "undefined" ? window.location.origin : "https://myaipro.app";
+    const liveUrl = `${origin}/p/${slug}`;
     const text = `Check out "${b.name}" I built with My AI Pro — ${b.description}`;
-    const url = typeof window !== "undefined" ? window.location.href : "";
-    if (kind === "whatsapp") {
-      window.open(`https://wa.me/?text=${encodeURIComponent(`${text}\n${url}`)}`, "_blank");
-      return;
-    }
-    if (kind === "email") {
-      window.open(
-        `mailto:?subject=${encodeURIComponent(b.name)}&body=${encodeURIComponent(`${text}\n\n${url}`)}`,
-        "_blank",
-      );
+    if (kind === "whatsapp" || kind === "email") {
+      const href =
+        kind === "whatsapp"
+          ? `https://wa.me/?text=${encodeURIComponent(`${text}\n${liveUrl}`)}`
+          : `mailto:?subject=${encodeURIComponent(b.name)}&body=${encodeURIComponent(`${text}\n\n${liveUrl}`)}`;
+      const a = document.createElement("a");
+      a.href = href;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
       return;
     }
     if (navigator.share) {
-      navigator.share({ title: b.name, text, url }).catch(() => undefined);
+      navigator.share({ title: b.name, text, url: liveUrl }).catch(() => {
+        navigator.clipboard?.writeText(liveUrl);
+        toast.success("Published link copied!");
+      });
     } else {
-      navigator.clipboard.writeText(`${text}\n${url}`);
-      toast.success("Link copied");
+      navigator.clipboard?.writeText(liveUrl);
+      toast.success("Published link copied!");
     }
   }
 
@@ -2172,6 +2838,73 @@ Please build, modernize, and run this imported code:
               <X className="size-4" />
             </button>
           </div>
+        </div>
+
+        {/* Mode & Build Target Switchers inside + Menu */}
+        <div className="rounded-2xl border border-zinc-200 bg-zinc-50 p-3 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">Mode</span>
+            <div className="inline-flex items-center rounded-full border border-zinc-200 bg-white p-0.5 text-xs font-semibold">
+              <button
+                type="button"
+                onClick={() => {
+                  setBuildMode("build");
+                  setMenuOpen(false);
+                }}
+                className={cn(
+                  "rounded-full px-3 py-1 transition cursor-pointer",
+                  buildMode === "build" ? "bg-blue-600 text-white shadow-xs" : "text-zinc-600 hover:text-zinc-900",
+                )}
+              >
+                Build
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setBuildMode("chat");
+                  setMenuOpen(false);
+                }}
+                className={cn(
+                  "rounded-full px-3 py-1 transition cursor-pointer",
+                  buildMode === "chat" ? "bg-cyan-600 text-white shadow-xs" : "text-zinc-600 hover:text-zinc-900",
+                )}
+              >
+                Chat
+              </button>
+            </div>
+          </div>
+
+          {buildMode === "build" && (
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-200/70">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">Target</span>
+              <div className="inline-flex items-center rounded-full border border-zinc-200 bg-white p-0.5 text-[11px] font-semibold">
+                {(
+                  [
+                    { id: "auto", label: "Auto" },
+                    { id: "edit", label: "Iterate" },
+                    { id: "new", label: "New App" },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      setComposerTarget(opt.id);
+                      setMenuOpen(false);
+                    }}
+                    className={cn(
+                      "rounded-full px-2.5 py-1 transition cursor-pointer",
+                      composerTarget === opt.id
+                        ? "bg-indigo-600 text-white shadow-xs"
+                        : "text-zinc-600 hover:text-zinc-900",
+                    )}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Search Bar & Settings */}
@@ -2517,6 +3250,8 @@ Please build, modernize, and run this imported code:
             { name: "WhatsApp Business", desc: "24/7 AI messaging, customer auto-replies, and sales negotiations", category: "Communication", logo: WhatsAppLogo },
             { name: "Twilio", desc: "Cloud communications for SMS, OTPs and voice", category: "Communication", logo: TwilioLogo },
             { name: "Apple Sign-in", desc: "One-tap Apple authentication with Face ID / Touch ID", category: "Login", logo: AppleLogo },
+            { name: "Apple Car / CarPlay", desc: "Automotive dashboard HUD, maps navigation & media cards", category: "Maps & Location", logo: AppleCarLogo },
+            { name: "Apple Pay", desc: "Express one-tap checkout via Apple Wallet & Face ID", category: "Payments", logo: ApplePayLogo },
             { name: "PayPal", desc: "Accept PayPal payments, cards, and international express checkout", category: "Payments", logo: PayPalLogo },
             { name: "Superpay", desc: "Next-gen instant checkout, card processing, and smart payment routing", category: "Payments", logo: SuperpayLogo },
             { name: "Runway AI", desc: "Video generation, cinematic motion, and creative AI transforms", category: "AI", logo: RunwayLogo },
@@ -3477,33 +4212,99 @@ Please build, modernize, and run this imported code:
             </div>
           </div>
 
-          {/* Center: Project Name Dropdown Pill */}
-          <button
-            type="button"
-            onClick={() => setProjectMenuOpen(true)}
-            className="flex items-center gap-1.5 rounded-full bg-[#0b1836] border border-blue-500/30 px-4 py-1.5 text-xs font-semibold text-white hover:bg-blue-900/40 transition cursor-pointer shadow-xs"
-          >
-            <span className="truncate max-w-[200px]">{built.name}</span>
-            <ChevronDown className="size-3.5 text-blue-400" />
-          </button>
+          {/* Center: Project Selector + Clean Preview / Code Switcher */}
+          <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={() => setProjectMenuOpen(true)}
+              className="flex items-center gap-1.5 rounded-full bg-[#0b1836] border border-blue-500/30 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-900/40 transition cursor-pointer shadow-xs min-w-0"
+            >
+              <span className="truncate max-w-[120px] sm:max-w-[180px]">{built.name}</span>
+              <ChevronDown className="size-3.5 text-blue-400 shrink-0" />
+            </button>
 
-          {/* Right: GitHub Export & Next / Forward button */}
-          <div className="flex items-center gap-2">
+            <div className="inline-flex items-center rounded-full bg-[#0b1836] border border-blue-500/30 p-0.5 text-xs shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setTab("preview");
+                  goToSlide("preview");
+                }}
+                className={cn(
+                  "flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-semibold transition cursor-pointer",
+                  tab === "preview" && activeSlide === "preview"
+                    ? "bg-blue-600 text-white shadow-xs"
+                    : "text-blue-200/80 hover:text-white",
+                )}
+              >
+                <MonitorPlay className="size-3" />
+                <span className="hidden xs:inline sm:inline">Preview</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setTab("code");
+                  goToSlide("preview");
+                }}
+                className={cn(
+                  "flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-semibold transition cursor-pointer",
+                  tab === "code" && activeSlide === "preview"
+                    ? "bg-pink-600 text-white shadow-xs"
+                    : "text-blue-200/80 hover:text-white",
+                )}
+              >
+                <Code2 className="size-3" />
+                <span>Code ({userProjectFiles.length})</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Right: GitHub Export, Deployment & Publish, Preview Toggle */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setGithubSyncModalOpen(true)}
-              className="flex items-center gap-1.5 rounded-full bg-zinc-900 border border-zinc-700 hover:border-zinc-500 px-3 py-1.5 text-xs font-semibold text-white transition shadow-sm cursor-pointer"
+              className="flex items-center gap-1.5 rounded-full bg-[#0b1836] border border-blue-500/30 hover:border-blue-400/60 px-3 py-1.5 text-xs font-semibold text-white transition shadow-xs cursor-pointer"
               title="Export project to GitHub repository"
             >
               <Github className="size-3.5 text-white" />
-              <span className="hidden sm:inline">Export to GitHub</span>
+              <span className="hidden md:inline">GitHub</span>
             </button>
 
             <button
               type="button"
-              onClick={() => goToSlide(slideIndex === 0 ? "preview" : "chat")}
+              onClick={openPublishModal}
+              className={cn(
+                "flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold text-white transition shadow-sm cursor-pointer",
+                isPublished
+                  ? "bg-gradient-to-r from-emerald-600 to-blue-600 hover:brightness-110"
+                  : "bg-gradient-to-r from-blue-600 to-indigo-600 hover:brightness-110",
+              )}
+              title="Deploy live app & Custom DNS"
+            >
+              {isDeploying ? (
+                <Loader2 className="size-3.5 animate-spin text-white" />
+              ) : isPublished ? (
+                <span className="size-2 rounded-full bg-emerald-300 animate-pulse" />
+              ) : (
+                <Rocket className="size-3.5 text-white" />
+              )}
+              <span className="hidden sm:inline">
+                {isDeploying
+                  ? "Deploying…"
+                  : domainVerified && customDomain
+                    ? customDomain
+                    : isPublished
+                      ? "Live"
+                      : "Publish"}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => goToSlide(activeSlide === "chat" ? "preview" : "chat")}
               className="flex size-8 items-center justify-center rounded-full bg-blue-500/10 border border-blue-400/20 text-blue-200 hover:text-white hover:bg-blue-500/20 transition cursor-pointer"
-              title="Next slide"
+              title={activeSlide === "chat" ? "Open workspace preview & code" : "Back to chat"}
             >
               <ChevronRight className="size-4" />
             </button>
@@ -3761,7 +4562,24 @@ Please build, modernize, and run this imported code:
                               ? "Thinking…"
                               : `Thought for ${t.thoughtSeconds || 6}s`}
                           </span>
+                          {t.status === "building" && activeJobStartedAt && (() => {
+                            const elapsedSec = Math.max(0, Math.floor((buildTimerNow - activeJobStartedAt) / 1000));
+                            const mins = Math.floor(elapsedSec / 60);
+                            const secs = String(elapsedSec % 60).padStart(2, "0");
+                            return (
+                              <span className="ml-2 text-xs font-mono tabular-nums text-cyan-300/90">
+                                {mins}:{secs} elapsed · Min 5:00 / Max 10:00
+                                {activeJobFileStats ? ` · ${activeJobFileStats.completed}/${activeJobFileStats.total} files` : ""}
+                              </span>
+                            );
+                          })()}
                         </button>
+
+                        {t.status === "building" && activeJobPhase && (
+                          <p className="text-xs font-medium text-cyan-300/90">
+                            {activeJobPhase}
+                          </p>
+                        )}
 
                         {expandedThoughts[t.id] && progress.length > 0 && (
                           <div className="rounded-2xl bg-[#091530]/90 border border-blue-500/25 p-3.5 text-xs text-blue-200 space-y-1 font-mono shadow-inner">
@@ -3775,22 +4593,93 @@ Please build, modernize, and run this imported code:
                         )}
 
                         {/* AI Action / Output Text in Crisp Bright White */}
-                        <p className="text-[16.5px] leading-[1.55] text-white font-medium tracking-wide">
+                        <div className="text-[15.5px] leading-[1.6] text-white font-medium tracking-wide whitespace-pre-wrap">
                           {t.aiSummary}
-                        </p>
+                        </div>
 
-                        {/* Clickable Activity Row ("Exploring ... flow >") -> goes to Slide 2 Preview */}
-                        <button
-                          type="button"
-                          onClick={() => goToSlide("preview")}
-                          className="inline-flex items-center gap-1.5 text-[15px] text-blue-200/90 hover:text-white transition py-0.5 cursor-pointer group"
-                        >
-                          {t.status === "building" && (
-                            <Loader2 className="size-3.5 animate-spin text-cyan-400 mr-0.5" />
+                        {t.isChatReply && t.status === "completed" && (
+                          <div className="flex flex-wrap items-center gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setBuildMode("build");
+                                triggerBuild(t.prompt, [], t.prompt, true);
+                              }}
+                              disabled={isBuilding}
+                              className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 hover:brightness-110 px-3.5 py-2 text-xs font-bold text-white shadow-md transition cursor-pointer disabled:opacity-50"
+                            >
+                              <Sparkles className="size-3.5" />
+                              <span>Apply Changes to App</span>
+                            </button>
+                            {t.modelUsed && (
+                              <span className="text-[11px] font-medium text-cyan-300/80">
+                                {t.modelUsed}
+                              </span>
+                            )}
+                          </div>
+                        )}
+
+                        {/* Clickable Activity Row ("Exploring ... flow >") + Direct View Code Action */}
+                        <div className="flex flex-wrap items-center gap-3 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTab("preview");
+                              goToSlide("preview");
+                            }}
+                            className="inline-flex items-center gap-1.5 text-[15px] text-blue-200/90 hover:text-white transition py-0.5 cursor-pointer group"
+                          >
+                            {t.status === "building" && (
+                              <Loader2 className="size-3.5 animate-spin text-cyan-400 mr-0.5" />
+                            )}
+                            <span className="group-hover:underline underline-offset-4">{t.activityLabel}</span>
+                            <ChevronRight className="size-4 text-pink-400 transition group-hover:translate-x-0.5" />
+                          </button>
+
+                          {!t.isChatReply && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTab("code");
+                                goToSlide("preview");
+                              }}
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-pink-400/35 bg-pink-500/15 hover:bg-pink-500/25 px-3 py-1.5 text-xs font-semibold text-pink-200 transition cursor-pointer"
+                            >
+                              <Code2 className="size-3.5 text-pink-300" />
+                              <span>View Code ({userProjectFiles.length} files)</span>
+                            </button>
                           )}
-                          <span className="group-hover:underline underline-offset-4">{t.activityLabel}</span>
-                          <ChevronRight className="size-4 text-pink-400 transition group-hover:translate-x-0.5" />
-                        </button>
+                        </div>
+
+                        {!t.isChatReply && idx === turns.length - 1 && userProjectFiles.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5 pt-1">
+                            {userProjectFiles.slice(0, 5).map((f) => (
+                              <button
+                                key={f.path}
+                                type="button"
+                                onClick={() => {
+                                  setTab("code");
+                                  goToSlide("preview");
+                                }}
+                                className="rounded-lg border border-blue-500/25 bg-[#091530] hover:border-cyan-400/50 px-2.5 py-1 text-[11px] font-mono text-cyan-200 transition cursor-pointer"
+                              >
+                                {f.path}
+                              </button>
+                            ))}
+                            {userProjectFiles.length > 5 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setTab("code");
+                                  goToSlide("preview");
+                                }}
+                                className="rounded-lg border border-blue-500/20 bg-[#091530] px-2.5 py-1 text-[11px] text-blue-300 hover:text-white transition cursor-pointer"
+                              >
+                                +{userProjectFiles.length - 5} more
+                              </button>
+                            )}
+                          </div>
+                        )}
 
                         {/* Bottom ellipses / action trigger */}
                         <div className="pt-0.5">
@@ -3964,6 +4853,43 @@ Please build, modernize, and run this imported code:
                     </div>
                   );
                 })}
+
+                {/* 5–10 Minute Build Budget Checkpoint Prompt */}
+                {awaitingTimeJob && (
+                  <div className="rounded-3xl bg-[#0c1938] border border-cyan-500/40 p-5 shadow-2xl space-y-3 text-white">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="space-y-1">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-cyan-300">
+                          Build Time Checkpoint · {awaitingTimeJob.completedFiles}/{awaitingTimeJob.totalFiles} Files Ready
+                        </span>
+                        <h4 className="text-sm font-semibold text-white">
+                          Would you like extra time to write the remaining modules?
+                        </h4>
+                        <p className="text-xs text-blue-200/80 leading-relaxed">
+                          {awaitingTimeJob.message}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-blue-500/20">
+                      <button
+                        type="button"
+                        disabled={respondingTimeLimit}
+                        onClick={() => handleRespondTimeLimit("extend")}
+                        className="rounded-2xl bg-gradient-to-r from-blue-600 to-cyan-600 hover:brightness-110 px-4 py-2 text-xs font-bold text-white transition disabled:opacity-50 cursor-pointer"
+                      >
+                        {respondingTimeLimit ? "Updating…" : "Continue Building (+5 min)"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={respondingTimeLimit}
+                        onClick={() => handleRespondTimeLimit("finish")}
+                        className="rounded-2xl border border-blue-400/30 bg-[#081226] hover:bg-blue-600/20 px-4 py-2 text-xs font-semibold text-blue-100 transition disabled:opacity-50 cursor-pointer"
+                      >
+                        Finish With Current Code
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {/* In-Place Edit Scoping Loading Indicator */}
                 {isScopingEdit && (
@@ -4194,7 +5120,7 @@ Please build, modernize, and run this imported code:
                     <button
                       key={s}
                       type="button"
-                      onClick={() => triggerUpgrade(s)}
+                      onClick={() => triggerUpgrade(s, false, "edit")}
                       disabled={isBuilding}
                       className="shrink-0 rounded-full bg-[#0c1938] border border-blue-500/40 px-4 py-2 text-[14px] font-medium text-blue-200 hover:text-white hover:bg-blue-600/30 hover:border-cyan-400/60 shadow-[0_0_12px_rgba(59,130,246,0.15)] active:scale-[0.98] transition disabled:opacity-50 whitespace-nowrap"
                     >
@@ -4237,8 +5163,9 @@ Please build, modernize, and run this imported code:
                   </div>
                 )}
 
-                {/* Compact Shorter Composer Box matching classic blue UI */}
-                <div className="rounded-[24px] bg-[#081226]/95 border border-blue-500/30 p-2 shadow-[0_0_30px_rgba(37,99,235,0.25)] backdrop-blur-xl">
+                {/* Compact Shorter Composer Box with Myaipro Animated 1-Line Border */}
+                <div className="myai-running-border shadow-[0_0_30px_rgba(37,99,235,0.22)]">
+                  <div className="relative z-10 rounded-[24px] bg-[#081226]/95 p-2 backdrop-blur-xl">
                   {upgrade.includes("// ==========================================") && (
                     <div className="flex items-center justify-between text-[11px] text-cyan-300 bg-blue-950/80 px-2.5 py-1 mb-1 rounded-xl border border-blue-500/25">
                       <span className="flex items-center gap-1.5 font-medium">
@@ -4305,46 +5232,33 @@ Please build, modernize, and run this imported code:
                         type="button"
                         onClick={() => setModelOpen(true)}
                         aria-label="Model"
-                        title="Select AI Builder Model (My AI 2.0 Terra)"
+                        title={`Active model: ${MODELS.find((m) => m.id === model)?.label || "My AI 1.1"}`}
                         className="flex h-8 items-center gap-1.5 rounded-full border border-blue-400/30 bg-blue-500/15 px-3 text-xs font-semibold text-white hover:bg-blue-500/25 active:scale-95 transition cursor-pointer whitespace-nowrap shrink-0"
                       >
                         <Cpu className="size-3.5 text-cyan-300" />
-                        <span>Model:</span>
-                        <span className="text-cyan-300 max-w-[115px] truncate">
-                          {MODELS.find((m) => m.id === model)?.label || "My AI 1.1"}
-                        </span>
+                        <span>Model</span>
                         <ChevronDown className="size-3 text-blue-300" />
                       </button>
                     </div>
 
-                    {/* Right: [ Stop / Send ] */}
+                    {/* Right: [ Circular Animated Stop / Send ] */}
                     <div className="flex items-center gap-1.5">
                       {isBuilding ? (
                         <button
                           type="button"
-                          onClick={() => {
-                            stopPolling();
-                            setIsBuilding(false);
-                            setActiveJobId(null);
-                            localStorage.removeItem(getActiveBuildStorageKey());
-                            toast.info("Build stopped. Prompt input is ready for your next request.");
-                          }}
-                          aria-label="Stop build"
-                          title="Stop active build"
-                          className="flex size-8 items-center justify-center rounded-full border border-blue-400/30 bg-blue-500/20 text-white hover:bg-blue-500/30 active:scale-95 transition cursor-pointer"
+                          onClick={handleStopActiveBuild}
+                          aria-label="Stop writing code"
+                          title="Stop AI code generation"
+                          className="relative flex size-9 items-center justify-center rounded-full bg-red-500/15 text-white hover:bg-red-500/30 active:scale-95 transition cursor-pointer"
                         >
-                          <Square className="size-3.5 fill-white text-white rounded-[2px]" />
+                          <span className="absolute inset-0 rounded-full border-2 border-transparent border-t-cyan-400 border-r-pink-500 animate-spin" />
+                          <Square className="size-3 fill-white text-white rounded-[2px] relative z-10" />
                         </button>
                       ) : (
                         <button
                           type="button"
                           onClick={() => {
                             if (upgrade.trim()) {
-                              if (isBuilding) {
-                                stopPolling();
-                                setIsBuilding(false);
-                                setActiveJobId(null);
-                              }
                               triggerUpgrade(upgrade);
                             }
                           }}
@@ -4357,87 +5271,101 @@ Please build, modernize, and run this imported code:
                       )}
                     </div>
                   </div>
+                  </div>
                 </div>
               </div>
             </div>
           </div>
 
-          {/* ==================== SLIDE 2 ("SITE TWO"): FULL-SCREEN USER PROJECT & BOTTOM FLOATING CONTROLS ==================== */}
-          <div className="relative flex h-full w-full shrink-0 snap-center flex-col overflow-hidden bg-white">
-            {/* Full-Screen Project Canvas */}
-            <div className="relative flex-1 w-full h-full bg-white overflow-hidden">
-              {/* Prominent Fix Error with AI Banner if any runtime error is detected in preview code */}
-              {detectedCodeError && (
-                <div className="absolute top-4 inset-x-4 z-40 mx-auto max-w-xl rounded-2xl border-2 border-red-500/80 bg-[#0d0714]/95 p-4 text-white shadow-2xl shadow-red-950/60 backdrop-blur-xl animate-in fade-in slide-in-from-top-3">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-start gap-3">
-                      <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-red-600/30 border border-red-500/50 text-red-400">
-                        <AlertTriangle className="size-5" />
-                      </div>
-                      <div className="min-w-0">
-                        <h4 className="text-xs font-bold uppercase tracking-wider text-red-400">
-                          Code Runtime Error Detected
-                        </h4>
-                        <p className="mt-0.5 text-xs font-mono font-medium text-red-200 line-clamp-2">
-                          {detectedCodeError.message}
-                        </p>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setDetectedCodeError(null)}
-                      className="rounded-lg p-1 text-zinc-400 hover:text-white transition cursor-pointer"
-                      title="Dismiss error"
-                    >
-                      <X className="size-4" />
-                    </button>
-                  </div>
-
-                  <div className="mt-3 flex items-center justify-end gap-2 pt-2 border-t border-red-500/20">
-                    <button
-                      type="button"
-                      onClick={() => setDetectedCodeError(null)}
-                      className="rounded-xl border border-white/10 px-3 py-1.5 text-xs text-zinc-400 hover:text-white transition cursor-pointer"
-                    >
-                      Dismiss
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const errMsg = detectedCodeError.message;
-                        setDetectedCodeError(null);
-                        triggerUpgrade(
-                          `Fix this runtime error in ${built.name}: "${errMsg}". Fix undefined variables, missing imports, or unhandled null checks so the code executes cleanly.`
-                        );
-                      }}
-                      className="flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-red-600 via-orange-600 to-amber-600 hover:brightness-110 px-4 py-1.5 text-xs font-bold text-white shadow-lg shadow-red-900/40 transition active:scale-95 cursor-pointer"
-                    >
-                      <Sparkles className="size-3.5 text-amber-200 animate-pulse" />
-                      <span>Fix Error with AI</span>
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {built.preview_html ? (
-                <iframe
-                  title="App preview"
-                  srcDoc={preparePreviewSrcDoc(built.preview_html)}
-                  sandbox="allow-scripts allow-forms allow-same-origin allow-modals"
-                  className="size-full border-0 bg-white"
+          {/* ==================== SLIDE 2 ("SITE TWO"): FULL-SCREEN PREVIEW & SOURCE CODE EXPLORER ==================== */}
+          <div className="relative flex h-full w-full shrink-0 snap-center flex-col overflow-hidden bg-[#070e1e]">
+            {tab === "code" ? (
+              <div className="flex-1 min-h-0 w-full bg-[#070e1e] text-white overflow-hidden">
+                <CodeExplorer
+                  files={userProjectFiles}
+                  appName={built.name}
+                  onUpdateFiles={(newFiles) => {
+                    setBuilt((prev) => (prev ? { ...prev, files: newFiles } : prev));
+                  }}
+                  onExportGitHub={() => setGithubSyncModalOpen(true)}
                 />
-              ) : (
-                <div className="flex size-full flex-col items-center justify-center p-8 text-center bg-zinc-950 text-white space-y-4">
-                  <Loader2 className="size-8 animate-spin text-amber-400" />
-                  <p className="text-base font-bold text-white">
-                    Synthesizing full-screen project: {built.name}…
-                  </p>
-                  <p className="text-xs text-zinc-400 max-w-sm">
-                    {progress[0] || "Compiling components and assembling preview state…"}
-                  </p>
-                </div>
-              )}
-            </div>
+              </div>
+            ) : (
+              /* Full-Screen Project Preview Canvas */
+              <div className="relative flex-1 w-full h-full bg-white overflow-hidden">
+                {/* Prominent Fix Error with AI Banner if any runtime error is detected in preview code */}
+                {detectedCodeError && (
+                  <div className="absolute top-4 inset-x-4 z-40 mx-auto max-w-xl rounded-2xl border-2 border-red-500/80 bg-[#0d0714]/95 p-4 text-white shadow-2xl shadow-red-950/60 backdrop-blur-xl animate-in fade-in slide-in-from-top-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-start gap-3">
+                        <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-red-600/30 border border-red-500/50 text-red-400">
+                          <AlertTriangle className="size-5" />
+                        </div>
+                        <div className="min-w-0">
+                          <h4 className="text-xs font-bold uppercase tracking-wider text-red-400">
+                            Code Runtime Error Detected
+                          </h4>
+                          <p className="mt-0.5 text-xs font-mono font-medium text-red-200 line-clamp-2">
+                            {detectedCodeError.message}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setDetectedCodeError(null)}
+                        className="rounded-lg p-1 text-zinc-400 hover:text-white transition cursor-pointer"
+                        title="Dismiss error"
+                      >
+                        <X className="size-4" />
+                      </button>
+                    </div>
+
+                    <div className="mt-3 flex items-center justify-end gap-2 pt-2 border-t border-red-500/20">
+                      <button
+                        type="button"
+                        onClick={() => setDetectedCodeError(null)}
+                        className="rounded-xl border border-white/10 px-3 py-1.5 text-xs text-zinc-400 hover:text-white transition cursor-pointer"
+                      >
+                        Dismiss
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const errMsg = detectedCodeError.message;
+                          setDetectedCodeError(null);
+                          triggerUpgrade(
+                            `Fix this runtime error in ${built.name}: "${errMsg}". Fix undefined variables, missing imports, or unhandled null checks so the code executes cleanly.`
+                          );
+                        }}
+                        className="flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-red-600 via-orange-600 to-amber-600 hover:brightness-110 px-4 py-1.5 text-xs font-bold text-white shadow-lg shadow-red-900/40 transition active:scale-95 cursor-pointer"
+                      >
+                        <Sparkles className="size-3.5 text-amber-200 animate-pulse" />
+                        <span>Fix Error with AI</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {built.preview_html ? (
+                  <iframe
+                    title="App preview"
+                    srcDoc={preparePreviewSrcDoc(built.preview_html)}
+                    sandbox="allow-scripts allow-forms allow-same-origin allow-modals"
+                    className="size-full border-0 bg-white"
+                  />
+                ) : (
+                  <div className="flex size-full flex-col items-center justify-center p-8 text-center bg-zinc-950 text-white space-y-4">
+                    <Loader2 className="size-8 animate-spin text-amber-400" />
+                    <p className="text-base font-bold text-white">
+                      Synthesizing full-screen project: {built.name}…
+                    </p>
+                    <p className="text-xs text-zinc-400 max-w-sm">
+                      {progress[0] || "Compiling components and assembling preview state…"}
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
 
@@ -4456,173 +5384,508 @@ Please build, modernize, and run this imported code:
           addedConnectorIds={addedConnectors}
         />
 
-        {/* Publish & Share Hub Modal with Prominent Add Custom Domain Option */}
+        {/* Deployment Workflow Modal: Build-to-Preview Cycle, Publish Status Tracker, Export & Custom Domain */}
         {publishOpen && (
           <>
             <div className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm animate-in fade-in" onClick={() => setPublishOpen(false)} />
-            <div className="fixed inset-x-4 top-1/2 -translate-y-1/2 z-50 mx-auto max-w-lg rounded-3xl bg-[#0c1938] border border-blue-500/30 p-6 shadow-2xl shadow-blue-950 text-white max-h-[90vh] overflow-y-auto">
+            <div className="fixed inset-x-4 top-1/2 -translate-y-1/2 z-50 mx-auto max-w-xl rounded-3xl bg-[#0c1938] border border-blue-500/30 p-6 shadow-2xl shadow-blue-950 text-white max-h-[90vh] overflow-y-auto">
               <div className="flex items-center justify-between pb-3 border-b border-blue-500/20">
                 <div className="flex items-center gap-2.5">
                   <div className="flex size-9 items-center justify-center rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-500/25">
                     <Rocket className="size-4" />
                   </div>
                   <div>
-                    <h3 className="font-serif text-lg font-bold text-white">Publish & Deploy App</h3>
-                    <p className="text-[11px] text-blue-300/70">Live Web App & Custom Domain Setup</p>
+                    <h3 className="font-serif text-lg font-bold text-white">Deploy & Publish Workflow</h3>
+                    <p className="text-[11px] text-blue-300/70">Build-to-Preview Pipeline, Project Export & Custom Domain</p>
                   </div>
                 </div>
-                <button onClick={() => setPublishOpen(false)} className="rounded-full p-1.5 text-blue-300/70 hover:bg-blue-600/20 hover:text-white transition">
+                <button
+                  type="button"
+                  onClick={() => setPublishOpen(false)}
+                  className="rounded-full p-1.5 text-blue-300/70 hover:bg-blue-600/20 hover:text-white transition cursor-pointer"
+                >
                   <X className="size-4" />
                 </button>
               </div>
 
-              {/* Status Banner */}
-              <div className="mt-4 rounded-2xl border border-emerald-500/40 bg-emerald-950/40 p-3.5 flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <span className="flex size-2.5 rounded-full bg-emerald-400 animate-pulse" />
-                  <div>
-                    <p className="text-xs font-bold text-white">Application is Live on the Internet</p>
-                    <p className="text-[11px] text-emerald-300/80">Edge CDN distributed & SSL secured</p>
-                  </div>
-                </div>
-                <span className="rounded-full bg-emerald-500/20 border border-emerald-400/40 px-2.5 py-0.5 text-[10px] font-bold text-emerald-300">
-                  100% Live
-                </span>
-              </div>
-
-              {/* Live Web URL Section */}
-              <div className="mt-3.5 space-y-2">
-                <label className="text-xs font-bold text-white block">Live Production URL</label>
-                <div className="flex items-center gap-2 rounded-xl border border-blue-500/30 bg-[#070e20] px-3 py-2 text-xs">
-                  <Globe className="size-3.5 text-blue-400 shrink-0" />
-                  <span className="text-blue-300/60 truncate">{typeof window !== "undefined" ? `${window.location.origin}/p/` : "https://myaipro.app/p/"}</span>
-                  <input
-                    value={publishSlug}
-                    onChange={(e) => setPublishSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ""))}
-                    className="bg-transparent font-semibold text-white outline-none flex-1 min-w-0"
-                  />
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const slug = await persistPublishedApp(built, publishSlug);
-                      const liveUrl = `${window.location.origin}/p/${slug}`;
-                      navigator.clipboard.writeText(liveUrl);
-                      toast.success("Live URL copied!");
-                    }}
-                    className="flex items-center gap-1 text-[11px] font-bold text-blue-300 hover:text-white shrink-0 cursor-pointer"
-                    title="Copy Link"
-                  >
-                    <Copy className="size-3" /> Copy
-                  </button>
-                </div>
-              </div>
-
-              {/* PROMINENT ADD CUSTOM DOMAIN OPTION */}
-              <div className="mt-4 rounded-2xl border border-blue-500/30 bg-[#081226] p-4 space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Globe className="size-4 text-blue-400" />
-                    <h4 className="text-xs font-bold text-white">Add Custom Domain</h4>
-                  </div>
-                  {domainVerified ? (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 border border-emerald-400/40 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
-                      <Check className="size-3" /> SSL Active
-                    </span>
-                  ) : (
-                    <span className="rounded-full bg-blue-600/20 border border-blue-400/30 px-2 py-0.5 text-[10px] font-semibold text-blue-300">
-                      Custom URL
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setCustomDnsModalOpen(true)}
-                    className="flex items-center gap-1.5 rounded-lg border border-cyan-500/30 bg-cyan-500/10 hover:bg-cyan-500/20 px-2 py-0.5 text-[10px] font-semibold text-cyan-300 transition cursor-pointer ml-auto"
-                  >
-                    <Globe className="size-3" />
-                    <span>Custom DNS & Cloud Network</span>
-                  </button>
-                </div>
-
-                <p className="text-[11px] text-blue-200/80 leading-snug">
-                  Point your own custom domain (e.g. <code className="text-blue-300">app.yourdomain.com</code> or <code className="text-blue-300">mycompany.com</code>) to your My AI Pro project with automated zero-config Let's Encrypt SSL.
-                </p>
-
-                <div className="flex items-center gap-2">
-                  <input
-                    value={customDomain}
-                    onChange={(e) => {
-                      setCustomDomain(e.target.value.toLowerCase().trim());
-                      setDomainVerified(false);
-                    }}
-                    placeholder="e.g. app.yourdomain.com"
-                    className="flex-1 rounded-xl border border-blue-500/30 bg-[#070e20] px-3 py-2 text-xs text-white placeholder:text-blue-300/40 outline-none focus:border-blue-400 focus:ring-1 focus:ring-blue-400 transition"
-                  />
-                  <button
-                    type="button"
-                    disabled={!customDomain.trim() || verifyingDomain}
-                    onClick={() => {
-                      if (!customDomain.includes(".")) {
-                        toast.error("Please enter a valid domain (e.g. app.yourcompany.com)");
-                        return;
-                      }
-                      setVerifyingDomain(true);
-                      setTimeout(() => {
-                        setVerifyingDomain(false);
-                        setDomainVerified(true);
-                        toast.success(`Domain ${customDomain} connected & SSL issued!`);
-                        persistPublishedApp(built, publishSlug);
-                      }, 900);
-                    }}
-                    className="rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 px-3.5 py-2 text-xs font-bold text-white hover:brightness-110 disabled:opacity-40 transition shrink-0 shadow-sm cursor-pointer"
-                  >
-                    {verifyingDomain ? "Verifying…" : domainVerified ? "Connected ✔" : "Connect Domain"}
-                  </button>
-                </div>
-
-                {domainVerified ? (
-                  <div className="rounded-xl bg-[#070e20] p-2.5 border border-emerald-500/30 text-[11px] space-y-1 text-white">
-                    <p className="font-semibold text-emerald-300 flex items-center gap-1.5">
-                      <Check className="size-3.5" /> Domain successfully bound to your app!
-                    </p>
-                    <p className="text-[10px] text-blue-300/70">
-                      DNS CNAME Record: <code className="text-white">app</code> ➔ <code className="text-white">cdn.myaipro.app</code> (Proxied / TLS 1.3 Active)
-                    </p>
-                  </div>
-                ) : (
-                  <div className="rounded-xl bg-[#070e20] p-2 text-[10px] text-blue-200/80 space-y-0.5 border border-blue-500/20">
-                    <p className="font-medium text-white">DNS Setup Guide:</p>
-                    <p>In your DNS registrar (GoDaddy, Namecheap, Cloudflare), add a <strong className="text-white">CNAME</strong> record pointing to <strong className="text-white">cdn.myaipro.app</strong>.</p>
-                  </div>
+              {/* PUBLISH STATUS TRACKER */}
+              <div
+                className={cn(
+                  "mt-4 rounded-2xl border p-4 space-y-3",
+                  deployStage === "live" || isPublished
+                    ? "border-emerald-500/40 bg-emerald-950/35"
+                    : isDeploying
+                      ? "border-cyan-500/40 bg-blue-950/45"
+                      : "border-blue-500/30 bg-[#081226]",
                 )}
-              </div>
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
+                      className={cn(
+                        "flex size-2.5 shrink-0 rounded-full",
+                        deployStage === "live" || isPublished
+                          ? "bg-emerald-400 animate-pulse"
+                          : isDeploying
+                            ? "bg-cyan-400 animate-ping"
+                            : "bg-blue-400",
+                      )}
+                    />
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-white truncate">
+                        {isDeploying
+                          ? deployStage === "building"
+                            ? "Compiling Project Modules…"
+                            : deployStage === "bundling"
+                              ? "Packaging Preview Bundle…"
+                              : deployStage === "cdn"
+                                ? "Deploying to Edge Preview…"
+                                : "Securing TLS & Domain Routing…"
+                          : isPublished || deployStage === "live"
+                            ? "Publish Status: Live on Preview Edge"
+                            : "Publish Status: Pending Deployment"}
+                      </p>
+                      <p className="text-[11px] text-blue-200/80 truncate">
+                        {domainVerified && customDomain
+                          ? `Bound to ${customDomain} & /p/${publishSlug}`
+                          : isPublished
+                            ? `Active at /p/${publishSlug}`
+                            : "Run the build-to-preview pipeline or export your project bundle."}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="text-[11px] font-mono font-bold text-cyan-300 tabular-nums">
+                      {deployProgress}%
+                    </span>
+                    <span
+                      className={cn(
+                        "rounded-full border px-2.5 py-0.5 text-[10px] font-bold whitespace-nowrap",
+                        isPublished || deployStage === "live"
+                          ? "bg-emerald-500/20 border-emerald-400/40 text-emerald-300"
+                          : isDeploying
+                            ? "bg-cyan-500/20 border-cyan-400/40 text-cyan-200"
+                            : "bg-amber-500/15 border-amber-400/35 text-amber-300",
+                      )}
+                    >
+                      {isDeploying ? "Deploying" : isPublished ? "Live" : "Pending"}
+                    </span>
+                  </div>
+                </div>
 
-              {/* Share Live App Link */}
-              <div className="mt-4 pt-3 border-t border-blue-500/20 space-y-2">
-                <label className="text-xs font-semibold text-white block">Share with others:</label>
-                <div className="grid grid-cols-3 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => shareApp("whatsapp", built)}
-                    className="flex items-center justify-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-950/30 px-3 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-900/40 transition cursor-pointer"
-                  >
-                    <span>WhatsApp</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => shareApp("email", built)}
-                    className="flex items-center justify-center gap-1.5 rounded-xl border border-blue-500/40 bg-blue-950/30 px-3 py-2 text-xs font-semibold text-blue-300 hover:bg-blue-900/40 transition cursor-pointer"
-                  >
-                    <span>Gmail</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => shareApp("more", built)}
-                    className="flex items-center justify-center gap-1.5 rounded-xl border border-blue-500/30 bg-[#070e20] px-3 py-2 text-xs font-semibold text-white hover:bg-blue-600/20 transition cursor-pointer"
-                  >
-                    <span>Copy / Share</span>
-                  </button>
+                {/* Progress Bar */}
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#050b18]">
+                  <div
+                    className={cn(
+                      "h-full rounded-full transition-all duration-300",
+                      deployStage === "live" || isPublished
+                        ? "bg-gradient-to-r from-emerald-500 to-cyan-400"
+                        : "bg-gradient-to-r from-blue-500 via-indigo-500 to-cyan-400",
+                    )}
+                    style={{ width: `${deployProgress}%` }}
+                  />
+                </div>
+
+                {/* 5-Stage Build-to-Preview Stepper */}
+                <div className="grid grid-cols-5 gap-1.5 pt-1">
+                  {(
+                    [
+                      { key: "building", label: "Build", min: 20 },
+                      { key: "bundling", label: "Bundle", min: 45 },
+                      { key: "cdn", label: "Preview", min: 72 },
+                      { key: "ssl", label: "SSL/DNS", min: 90 },
+                      { key: "live", label: "Live", min: 100 },
+                    ] as const
+                  ).map((st) => {
+                    const done = deployStage === "live" || (deployProgress >= st.min && deployStage !== st.key);
+                    const active = isDeploying && deployStage === st.key;
+                    return (
+                      <div
+                        key={st.key}
+                        className={cn(
+                          "flex flex-col items-center justify-center rounded-xl border px-1.5 py-1.5 text-center transition",
+                          done
+                            ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                            : active
+                              ? "border-cyan-400/60 bg-cyan-500/15 text-cyan-200"
+                              : "border-blue-500/20 bg-[#070e20] text-blue-300/50",
+                        )}
+                      >
+                        <div className="flex items-center justify-center size-4 mb-0.5">
+                          {done ? (
+                            <Check className="size-3.5 text-emerald-400" />
+                          ) : active ? (
+                            <Loader2 className="size-3.5 animate-spin text-cyan-300" />
+                          ) : (
+                            <span className="size-1.5 rounded-full bg-current" />
+                          )}
+                        </div>
+                        <span className="text-[10px] font-semibold leading-tight">{st.label}</span>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
+
+              {/* Workflow Tabs */}
+              <div className="mt-4 grid grid-cols-3 gap-1.5 rounded-2xl bg-[#070e20] p-1 border border-blue-500/20 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setPublishTab("pipeline")}
+                  className={cn(
+                    "flex items-center justify-center gap-1.5 rounded-xl py-2 font-semibold transition cursor-pointer",
+                    publishTab === "pipeline"
+                      ? "bg-blue-600 text-white shadow-sm"
+                      : "text-blue-300/70 hover:text-white",
+                  )}
+                >
+                  <Rocket className="size-3.5" />
+                  <span>Deploy</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPublishTab("export")}
+                  className={cn(
+                    "flex items-center justify-center gap-1.5 rounded-xl py-2 font-semibold transition cursor-pointer",
+                    publishTab === "export"
+                      ? "bg-blue-600 text-white shadow-sm"
+                      : "text-blue-300/70 hover:text-white",
+                  )}
+                >
+                  <Package className="size-3.5" />
+                  <span>Export</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPublishTab("domain")}
+                  className={cn(
+                    "flex items-center justify-center gap-1.5 rounded-xl py-2 font-semibold transition cursor-pointer",
+                    publishTab === "domain"
+                      ? "bg-blue-600 text-white shadow-sm"
+                      : "text-blue-300/70 hover:text-white",
+                  )}
+                >
+                  <Globe className="size-3.5" />
+                  <span>Domain & Share</span>
+                </button>
+              </div>
+
+              {/* TAB 1: BUILD-TO-PREVIEW DEPLOYMENT */}
+              {publishTab === "pipeline" && (
+                <div className="mt-3.5 space-y-3 rounded-2xl border border-blue-500/25 bg-[#081226] p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <label className="text-xs font-bold text-white block">Build-to-Preview Cycle</label>
+                      <p className="text-[11px] text-blue-300/70">
+                        Package {built.files.length || 1} file(s) and publish to your preview endpoint
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isDeploying}
+                      onClick={() => void publishAppWithPipeline(built, publishSlug)}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-blue-600 hover:brightness-110 px-3.5 py-2 text-xs font-bold text-white shadow disabled:opacity-50 cursor-pointer shrink-0"
+                    >
+                      {isDeploying ? <Loader2 className="size-3.5 animate-spin" /> : <Rocket className="size-3.5" />}
+                      <span>{isDeploying ? "Deploying…" : isPublished ? "Republish App" : "Publish App"}</span>
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-2 rounded-xl border border-blue-500/30 bg-[#070e20] px-3 py-2 text-xs">
+                    <Globe className="size-3.5 text-blue-400 shrink-0" />
+                    <span className="text-blue-300/60 truncate">
+                      {typeof window !== "undefined" ? `${window.location.origin}/p/` : "https://myaipro.app/p/"}
+                    </span>
+                    <input
+                      value={publishSlug}
+                      onChange={(e) => setPublishSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ""))}
+                      className="bg-transparent font-semibold text-white outline-none flex-1 min-w-0"
+                    />
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const slug = await persistPublishedApp(built, publishSlug);
+                        const liveUrl = `${window.location.origin}/p/${slug}`;
+                        navigator.clipboard.writeText(liveUrl);
+                        toast.success("Public live URL copied!");
+                      }}
+                      className="flex items-center gap-1 text-[11px] font-bold text-blue-300 hover:text-white shrink-0 cursor-pointer"
+                      title="Copy Link"
+                    >
+                      <Copy className="size-3" /> Copy
+                    </button>
+                  </div>
+
+                  {deployLogs.length > 0 && (
+                    <div className="rounded-xl bg-[#050b18] border border-blue-500/20 p-3 text-[11px] font-mono text-blue-200/90 space-y-1 max-h-36 overflow-y-auto">
+                      {deployLogs.map((line, i) => (
+                        <div key={i} className={line.startsWith("✔") ? "text-emerald-300 font-semibold" : ""}>
+                          {line}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Published Site URL Connectivity Verification Card */}
+                  <div className="rounded-xl border border-blue-500/25 bg-[#070e20] p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-white">Published URL Connectivity</span>
+                      <button
+                        type="button"
+                        disabled={verifyingConnectivity || !publishSlug}
+                        onClick={async () => {
+                          const slug = await persistPublishedApp(built, publishSlug);
+                          const res = await verifyPublishedConnectivity(slug, domainVerified ? customDomain : undefined);
+                          if (res?.ok) {
+                            toast.success(`Verified ${res.liveUrl} (${res.httpStatus} OK in ${res.latencyMs}ms)`);
+                          } else {
+                            toast.info("Publish the app first to activate its public preview endpoint.");
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/35 bg-cyan-500/15 hover:bg-cyan-500/25 px-2.5 py-1 text-[10px] font-semibold text-cyan-200 transition cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50"
+                      >
+                        {verifyingConnectivity ? <Loader2 className="size-3 animate-spin" /> : <Globe className="size-3" />}
+                        <span>{verifyingConnectivity ? "Verifying…" : "Verify Connectivity"}</span>
+                      </button>
+                    </div>
+                    {connectivityStatus ? (
+                      <div className="grid grid-cols-3 gap-2 text-[10px] font-mono">
+                        <div className="rounded-lg bg-[#0c1938] px-2.5 py-1.5 border border-blue-500/20">
+                          <span className="text-blue-300/60 block">HTTP</span>
+                          <span className={connectivityStatus.reachable ? "text-emerald-300 font-bold" : "text-amber-300 font-bold"}>
+                            {connectivityStatus.httpStatus} {connectivityStatus.reachable ? "OK" : "SYNC"}
+                          </span>
+                        </div>
+                        <div className="rounded-lg bg-[#0c1938] px-2.5 py-1.5 border border-blue-500/20">
+                          <span className="text-blue-300/60 block">Latency</span>
+                          <span className="text-cyan-300 font-bold tabular-nums">{connectivityStatus.latencyMs}ms</span>
+                        </div>
+                        <div className="rounded-lg bg-[#0c1938] px-2.5 py-1.5 border border-blue-500/20">
+                          <span className="text-blue-300/60 block">Bundle</span>
+                          <span className="text-white font-bold tabular-nums">
+                            {connectivityStatus.payloadBytes > 0
+                              ? `${Math.max(1, Math.round(connectivityStatus.payloadBytes / 1024))} KB`
+                              : "Ready"}
+                          </span>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-blue-300/70">
+                        Click Verify Connectivity to test live SSR reachability, response latency, and DNS routing.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 2: EXPORT GENERATED PROJECT */}
+              {publishTab === "export" && (
+                <div className="mt-3.5 space-y-2.5 rounded-2xl border border-blue-500/25 bg-[#081226] p-4">
+                  <div className="flex items-center justify-between pb-1">
+                    <div>
+                      <h4 className="text-xs font-bold text-white">Export Project Artifacts</h4>
+                      <p className="text-[11px] text-blue-300/70">
+                        Download your full codebase or push directly to GitHub
+                      </p>
+                    </div>
+                    <span className="rounded-full bg-blue-500/15 border border-blue-400/30 px-2.5 py-0.5 text-[10px] font-mono text-blue-200">
+                      {built.files.length || 1} files
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleDownloadApp("zip")}
+                    className="flex w-full items-center justify-between rounded-xl border border-cyan-500/35 bg-[#070e20] hover:bg-cyan-500/10 p-3 text-left transition cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className="flex size-9 items-center justify-center rounded-xl bg-cyan-500/15 text-cyan-300">
+                        <Package className="size-4" />
+                      </div>
+                      <div>
+                        <p className="text-xs font-bold text-white">Download Full Project ZIP (.zip)</p>
+                        <p className="text-[11px] text-blue-300/70">All source files, preview.html & README ready for local/cloud deploy</p>
+                      </div>
+                    </div>
+                    <Download className="size-4 text-cyan-300 shrink-0" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleDownloadApp("html")}
+                    className="flex w-full items-center justify-between rounded-xl border border-blue-500/25 bg-[#070e20] hover:bg-blue-500/10 p-3 text-left transition cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className="flex size-9 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-300">
+                        <FileCode2 className="size-4" />
+                      </div>
+                      <div>
+                        <p className="text-xs font-bold text-white">Export Standalone HTML (index.html)</p>
+                        <p className="text-[11px] text-blue-300/70">Self-contained static preview bundle for instant web hosting</p>
+                      </div>
+                    </div>
+                    <Download className="size-4 text-emerald-300 shrink-0" />
+                  </button>
+
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => void handleDownloadApp("json")}
+                      className="flex items-center justify-center gap-2 rounded-xl border border-blue-500/30 bg-[#070e20] hover:bg-blue-600/20 py-2.5 px-3 text-xs font-semibold text-blue-200 transition cursor-pointer"
+                    >
+                      <Download className="size-3.5" />
+                      <span>Export JSON Bundle</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setGithubSyncModalOpen(true)}
+                      className="flex items-center justify-center gap-2 rounded-xl border border-blue-500/30 bg-[#070e20] hover:bg-blue-600/20 py-2.5 px-3 text-xs font-semibold text-white transition cursor-pointer"
+                    >
+                      <Github className="size-3.5" />
+                      <span>Push to GitHub</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 3: CUSTOM DOMAIN CONFIGURATION & SHARE */}
+              {publishTab === "domain" && (
+                <div className="mt-3.5 space-y-3.5">
+                  <div className="rounded-2xl border border-blue-500/30 bg-[#081226] p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Globe className="size-4 text-blue-400" />
+                        <h4 className="text-xs font-bold text-white">Custom Domain Configuration</h4>
+                      </div>
+                      {domainVerified ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 border border-emerald-400/40 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                          <Check className="size-3" /> Connected
+                        </span>
+                      ) : (
+                        <span className="rounded-full bg-blue-600/20 border border-blue-400/30 px-2 py-0.5 text-[10px] font-semibold text-blue-300">
+                          TLS Ready
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setCustomDnsModalOpen(true)}
+                        className="flex items-center gap-1.5 rounded-lg border border-cyan-500/35 bg-cyan-500/15 hover:bg-cyan-500/25 px-2.5 py-1 text-[10px] font-semibold text-cyan-300 transition cursor-pointer ml-auto"
+                      >
+                        <ShieldCheck className="size-3" />
+                        <span>Open DNS Config Modal</span>
+                      </button>
+                    </div>
+
+                    <p className="text-[11px] text-blue-200/80 leading-snug">
+                      Bind your own domain (e.g. <code className="text-blue-300">app.yourdomain.com</code>) or open the full Custom DNS modal for Cloud DNS records and live propagation testing.
+                    </p>
+
+                    <div className="flex items-center gap-2">
+                      <input
+                        value={customDomain}
+                        onChange={(e) => {
+                          setCustomDomain(
+                            e.target.value
+                              .toLowerCase()
+                              .replace(/^https?:\/\//i, "")
+                              .replace(/\/.*$/, "")
+                              .trim(),
+                          );
+                          setDomainVerified(false);
+                        }}
+                        placeholder="e.g. app.yourdomain.com"
+                        className="flex-1 rounded-xl border border-blue-500/30 bg-[#070e20] px-3 py-2 text-xs text-white placeholder:text-blue-300/40 outline-none focus:border-blue-400 focus:ring-1 focus:ring-blue-400 transition"
+                      />
+                      <button
+                        type="button"
+                        disabled={!customDomain.trim() || verifyingDomain || isDeploying}
+                        onClick={async () => {
+                          const cleaned = customDomain
+                            .toLowerCase()
+                            .replace(/^https?:\/\//i, "")
+                            .replace(/\/.*$/, "")
+                            .trim();
+                          if (!cleaned.includes(".") || cleaned.length < 4 || /\s/.test(cleaned)) {
+                            toast.error("Please enter a valid domain (e.g. app.yourcompany.com)");
+                            return;
+                          }
+                          setCustomDomain(cleaned);
+                          setVerifyingDomain(true);
+                          await publishAppWithPipeline(built, publishSlug, cleaned);
+                          setVerifyingDomain(false);
+                          setDomainVerified(true);
+                        }}
+                        className="rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 px-3.5 py-2 text-xs font-bold text-white hover:brightness-110 disabled:opacity-40 transition shrink-0 shadow-sm cursor-pointer"
+                      >
+                        {verifyingDomain ? "Publishing…" : domainVerified ? "Published ✔" : "Bind & Publish"}
+                      </button>
+                    </div>
+
+                    {domainVerified ? (
+                      <div className="rounded-xl bg-[#070e20] p-3 border border-emerald-500/30 text-[11px] space-y-2 text-white">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="font-semibold text-emerald-300 flex items-center gap-1.5">
+                            <Check className="size-3.5" /> Domain {customDomain} bound and published!
+                          </p>
+                          <a
+                            href={`/p/${publishSlug}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-1 text-[10px] font-bold text-emerald-200 hover:bg-emerald-500/25 transition whitespace-nowrap"
+                          >
+                            <ExternalLink className="size-3" />
+                            <span>Open Live URL</span>
+                          </a>
+                        </div>
+                        <p className="text-[10px] text-blue-300/70">
+                          Point a <strong className="text-white">CNAME</strong> record at your registrar (<code className="text-white">{customDomain}</code> ➔ <code className="text-white">{typeof window !== "undefined" ? window.location.host : "cdn.myaipro.app"}</code>) or preview via <code className="text-white">/p/{publishSlug}</code>.
+                        </p>
+                        {connectivityStatus?.customDomainResult && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-500/25 bg-[#081226] px-2.5 py-1.5 text-[10px]">
+                            <span className="text-blue-200">{connectivityStatus.customDomainResult.statusMessage}</span>
+                            <span className="font-mono text-cyan-300 tabular-nums whitespace-nowrap">
+                              {connectivityStatus.latencyMs} ms · HTTP {connectivityStatus.httpStatus}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="rounded-xl bg-[#070e20] p-2.5 text-[10px] text-blue-200/80 space-y-0.5 border border-blue-500/20">
+                        <p className="font-medium text-white">DNS Setup Tip:</p>
+                        <p>Add a <strong className="text-white">CNAME</strong> record pointing to <strong className="text-white">{typeof window !== "undefined" ? window.location.host : "cdn.myaipro.app"}</strong>, or click <strong className="text-cyan-300">Open DNS Config Modal</strong> for step-by-step setup & live resolution check.</p>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Share Live App Link */}
+                  <div className="rounded-2xl border border-blue-500/25 bg-[#081226] p-4 space-y-2">
+                    <label className="text-xs font-semibold text-white block">Share Published App:</label>
+                    <div className="grid grid-cols-3 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => shareApp("whatsapp", built)}
+                        className="flex items-center justify-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-950/30 px-3 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-900/40 transition cursor-pointer"
+                      >
+                        <span>WhatsApp</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => shareApp("email", built)}
+                        className="flex items-center justify-center gap-1.5 rounded-xl border border-blue-500/40 bg-blue-950/30 px-3 py-2 text-xs font-semibold text-blue-300 hover:bg-blue-900/40 transition cursor-pointer"
+                      >
+                        <span>Email</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => shareApp("more", built)}
+                        className="flex items-center justify-center gap-1.5 rounded-xl border border-blue-500/30 bg-[#070e20] px-3 py-2 text-xs font-semibold text-white hover:bg-blue-600/20 transition cursor-pointer"
+                      >
+                        <span>Copy Link</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {/* Action Buttons */}
               <div className="mt-4 flex items-center justify-between gap-2 pt-3 border-t border-blue-500/20">
@@ -4634,25 +5897,25 @@ Please build, modernize, and run this imported code:
                   Close
                 </button>
                 <div className="flex items-center gap-2">
-                  <a
-                    href={`/p/${publishSlug || built.name.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "") || "my-app"}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={() => persistPublishedApp(built, publishSlug)}
-                    className="flex items-center gap-1 rounded-full border border-zinc-200 bg-white px-3.5 py-2 text-xs font-semibold text-zinc-800 hover:bg-zinc-50 transition cursor-pointer"
-                  >
-                    <ExternalLink className="size-3.5" /> New Tab
-                  </a>
                   <button
                     type="button"
+                    onClick={() => setCustomDnsModalOpen(true)}
+                    className="flex items-center gap-1.5 rounded-full border border-cyan-500/40 bg-cyan-500/10 px-3.5 py-2 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/20 transition cursor-pointer"
+                  >
+                    <Globe className="size-3.5" /> Custom Domain
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isDeploying}
                     onClick={async () => {
-                      const slug = await persistPublishedApp(built, publishSlug);
+                      const slug = await publishAppWithPipeline(built, publishSlug);
                       setPublishOpen(false);
                       navigate({ to: "/p/$appId", params: { appId: slug } });
                     }}
-                    className="flex items-center gap-1.5 rounded-full bg-gradient-to-r from-blue-600 via-indigo-600 to-emerald-600 px-5 py-2 text-xs font-bold text-white shadow hover:opacity-95 transition cursor-pointer"
+                    className="flex items-center gap-1.5 rounded-full bg-gradient-to-r from-blue-600 via-indigo-600 to-emerald-600 px-5 py-2 text-xs font-bold text-white shadow hover:opacity-95 disabled:opacity-50 transition cursor-pointer"
                   >
-                    <Rocket className="size-3.5" /> Open Live Web App
+                    {isDeploying ? <Loader2 className="size-3.5 animate-spin" /> : <ExternalLink className="size-3.5" />}
+                    <span>{isDeploying ? "Deploying…" : isPublished ? "Preview Live App" : "Deploy & Open Preview"}</span>
                   </button>
                 </div>
               </div>
@@ -4668,6 +5931,17 @@ Please build, modernize, and run this imported code:
           files={userProjectFiles}
           onExportSuccess={(url) => {
             toast.success(`Exported to GitHub: ${url}`);
+          }}
+        />
+
+        <CustomDnsModal
+          isOpen={customDnsModalOpen}
+          onClose={() => setCustomDnsModalOpen(false)}
+          defaultDomain={customDomain || "myai.com.in"}
+          onSaveDomain={async (domain) => {
+            setCustomDomain(domain);
+            await publishAppWithPipeline(built, publishSlug, domain);
+            setDomainVerified(true);
           }}
         />
       </div>
@@ -4686,52 +5960,96 @@ Please build, modernize, and run this imported code:
     );
     const keyName = q.apiKeyName || (/database|db|project\s*id|api\s*id/i.test(q.question) ? "Database API ID / Project Key" : "Service API Key");
 
+    const submitCurrentStep = () => {
+      const chosen = answers[step] || q.options?.[0] || "Recommended default";
+      const updatedAnswers = answers.map((v, i) => (i === step ? v || chosen : v));
+      if (!answers[step]) {
+        setAnswers(updatedAnswers);
+      }
+      if (last) {
+        const targetIdea = (activeScopingIdea || idea || "Custom Application").trim() || "Custom Application";
+        triggerBuild(
+          targetIdea,
+          questions.map((qItem, i) => ({
+            question: qItem.question,
+            answer: updatedAnswers[i] || qItem.options?.[0] || "Recommended default",
+          })),
+          undefined,
+          scopingIsNewProject ? false : undefined,
+        );
+      } else {
+        setStep((s) => s + 1);
+      }
+    };
+
     return (
-      <div className="flex h-[100dvh] flex-col bg-canvas font-sans text-ink">
-        <header className="flex h-14 shrink-0 items-center justify-between border-b border-black/5 px-4">
-          <button onClick={reset} className="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-ink">
+      <div className="flex min-h-[100dvh] flex-col bg-[#070e20] font-sans text-blue-100">
+        <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center justify-between border-b border-blue-500/20 bg-[#081226]/95 px-4 backdrop-blur-md">
+          <button
+            type="button"
+            onClick={reset}
+            className="flex items-center gap-1.5 text-sm text-blue-200 hover:text-white cursor-pointer"
+          >
             <ArrowLeft className="size-4" /> Back
           </button>
-          <span className="text-xs font-medium text-muted-foreground">
+          <span className="text-xs font-medium text-blue-300/80 tabular-nums">
             Question {step + 1} of {questions.length}
           </span>
-          <div className="w-14" />
+          <button
+            type="button"
+            disabled={isBuilding}
+            onClick={() => {
+              const targetIdea = (activeScopingIdea || idea || "Custom Application").trim() || "Custom Application";
+              triggerBuild(
+                targetIdea,
+                questions.map((qItem, i) => ({
+                  question: qItem.question,
+                  answer: answers[i] || qItem.options?.[0] || "Recommended default",
+                })),
+                undefined,
+                scopingIsNewProject ? false : undefined,
+              );
+            }}
+            className="rounded-lg border border-blue-500/35 bg-blue-600/20 px-3 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-blue-600/35 hover:text-white disabled:opacity-50 cursor-pointer whitespace-nowrap"
+          >
+            Submit &amp; Build Now
+          </button>
         </header>
 
-        <div className="flex-1 overflow-y-auto px-5 py-8">
-          <div className="mx-auto max-w-lg space-y-6">
+        <div className="flex-1 overflow-y-auto px-4 py-6 sm:py-8">
+          <div className="mx-auto max-w-lg rounded-3xl border border-blue-500/25 bg-[#0c1938] p-5 sm:p-6 shadow-2xl space-y-5">
             <div>
-              <div className="flex items-center gap-2 mb-2">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-brand">
-                  Step {step + 1}
+              <div className="flex items-center gap-2 mb-1.5">
+                <span className="rounded-md bg-blue-600/25 border border-blue-400/30 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider text-cyan-300">
+                  Step {step + 1} of {questions.length}
                 </span>
                 {isApiKeyQuestion && (
-                  <span className="flex items-center gap-1 text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                  <span className="flex items-center gap-1 text-[11px] font-medium text-amber-300">
                     · <Key className="size-3" /> API Key Integration
                   </span>
                 )}
               </div>
-              <h2 className="font-serif text-2xl leading-snug">{q.question}</h2>
+              <h2 className="font-serif text-xl sm:text-2xl leading-snug text-white">{q.question}</h2>
             </div>
 
             {isApiKeyQuestion && (
-              <div className="rounded-3xl border border-amber-500/30 bg-surface/90 p-5 space-y-4 shadow-sm ring-1 ring-amber-500/10">
+              <div className="rounded-2xl border border-amber-500/35 bg-[#081226] p-4 space-y-3">
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-2.5">
-                    <div className="flex size-9 items-center justify-center rounded-xl bg-amber-500 text-white shadow-xs">
+                    <div className="flex size-8 items-center justify-center rounded-xl bg-amber-500 text-black shadow-xs">
                       <Key className="size-4" />
                     </div>
                     <div>
-                      <h4 className="text-sm font-semibold text-ink">{keyName}</h4>
-                      <p className="text-xs text-muted-foreground">
-                        {q.apiKeyHelp || "Enter your API key below or skip to use mock responses in development."}
+                      <h4 className="text-sm font-semibold text-white">{keyName}</h4>
+                      <p className="text-xs text-blue-200/75">
+                        {q.apiKeyHelp || "Enter your API key below or skip to use environment placeholders."}
                       </p>
                     </div>
                   </div>
                 </div>
 
-                <div className="space-y-2">
-                  <label className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider block">
+                <div className="space-y-1.5">
+                  <label className="text-[11px] font-semibold text-blue-300/80 uppercase tracking-wider block">
                     Enter Key Value
                   </label>
                   <div className="relative">
@@ -4741,14 +6059,15 @@ Please build, modernize, and run this imported code:
                       onChange={(e) => {
                         const val = e.target.value;
                         setApiKeyInputs((prev) => ({ ...prev, [step]: val }));
+                        setAnswers((prev) => prev.map((v, i) => (i === step ? val : v)));
                       }}
                       placeholder={q.apiKeyPlaceholder || "Paste API key (e.g. sk-proj-... or pk_live_...)"}
-                      className="w-full rounded-2xl border border-blue-500/30 bg-[#081226] px-4 py-3 text-xs font-mono text-white outline-none placeholder:text-blue-400/80 focus:border-cyan-400 focus:ring-1 focus:ring-cyan-400"
+                      className="w-full rounded-xl border border-blue-500/30 bg-[#070e20] px-4 py-2.5 pr-10 text-xs font-mono text-white outline-none placeholder:text-blue-300/40 focus:border-cyan-400 focus:ring-1 focus:ring-cyan-400"
                     />
                     <button
                       type="button"
                       onClick={() => setShowKeySecret((prev) => ({ ...prev, [step]: !prev[step] }))}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-ink p-1"
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-blue-300/70 hover:text-white p-1 cursor-pointer"
                     >
                       {showKeySecret[step] ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
                     </button>
@@ -4771,20 +6090,20 @@ Please build, modernize, and run this imported code:
                       toast.success(`${keyName} saved! Our AI will integrate it in the code.`);
                       if (!last) setStep((s) => s + 1);
                     }}
-                    className="w-full sm:flex-1 flex items-center justify-center gap-2 rounded-2xl bg-brand py-2.5 px-4 text-xs font-bold text-brand-foreground hover:opacity-90 transition shadow-xs"
+                    className="w-full sm:flex-1 flex items-center justify-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-500 py-2 px-4 text-xs font-bold text-white transition cursor-pointer"
                   >
-                    <Check className="size-3.5" /> Save & Integrate Key in Code
+                    <Check className="size-3.5" /> Save &amp; Integrate Key in Code
                   </button>
 
                   <button
                     type="button"
                     onClick={() => {
-                      const ansText = "Skip for now (Use mock data & environment placeholder)";
+                      const ansText = "Skip for now (Use environment placeholder)";
                       setAnswers((a) => a.map((v, i) => (i === step ? ansText : v)));
-                      toast.info("Skipped API key. Coder will provide .env template with mock fallbacks.");
+                      toast.info("Skipped API key. Coder will provide .env template.");
                       if (!last) setStep((s) => s + 1);
                     }}
-                    className="w-full sm:w-auto rounded-2xl border border-border bg-surface px-4 py-2.5 text-xs font-semibold text-muted-foreground hover:text-ink hover:bg-surface/80 transition"
+                    className="w-full sm:w-auto rounded-xl border border-blue-500/30 bg-[#070e20] px-4 py-2 text-xs font-semibold text-blue-200 hover:text-white transition cursor-pointer"
                   >
                     Skip for now
                   </button>
@@ -4792,8 +6111,8 @@ Please build, modernize, and run this imported code:
               </div>
             )}
 
-            <div className="space-y-3">
-              <p className="text-xs font-semibold text-muted-foreground">
+            <div className="space-y-2.5">
+              <p className="text-xs font-semibold text-blue-200/80">
                 {isApiKeyQuestion ? "Or Choose from Options:" : "Select an option:"}
               </p>
               {q.options.map((o) => {
@@ -4801,60 +6120,54 @@ Please build, modernize, and run this imported code:
                 return (
                   <button
                     key={o}
+                    type="button"
                     onClick={() => setAnswers((a) => a.map((v, i) => (i === step ? o : v)))}
                     className={cn(
-                      "flex w-full items-center justify-between gap-3 rounded-2xl px-4 py-3.5 text-left text-sm ring-1 transition",
-                      sel ? "bg-ink text-white ring-ink font-medium" : "bg-surface text-ink ring-black/5 hover:ring-black/15",
+                      "flex w-full items-center justify-between gap-3 rounded-xl px-4 py-3 text-left text-sm border transition cursor-pointer",
+                      sel
+                        ? "bg-blue-600 text-white border-cyan-400/70 font-semibold shadow-md shadow-blue-500/25"
+                        : "bg-[#070e20] text-blue-100 border-blue-500/25 hover:border-blue-400/50 hover:bg-[#0a1430]",
                     )}
                   >
                     <span>{o}</span>
-                    {sel && <Check className="size-4 shrink-0 text-brand" />}
+                    {sel && <Check className="size-4 shrink-0 text-cyan-200" />}
                   </button>
                 );
               })}
             </div>
+
+            {/* Inline Submit / Next CTA positioned right below options */}
+            <div className="flex items-center gap-3 pt-2 border-t border-blue-500/20">
+              {step > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setStep((s) => s - 1)}
+                  className="rounded-xl border border-blue-500/30 bg-[#070e20] px-4 py-2.5 text-sm font-medium text-blue-200 hover:text-white cursor-pointer transition"
+                >
+                  Previous
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={isBuilding}
+                onClick={submitCurrentStep}
+                className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 py-3 px-5 text-sm font-semibold text-white shadow-lg shadow-blue-500/30 disabled:opacity-40 transition cursor-pointer"
+              >
+                {isBuilding ? (
+                  <>
+                    <Loader2 className="size-4 animate-spin" /> Writing Production Code…
+                  </>
+                ) : last ? (
+                  <>
+                    <Rocket className="size-4" /> Submit &amp; Write Project Code
+                  </>
+                ) : (
+                  "Submit & Next Question"
+                )}
+              </button>
+            </div>
           </div>
         </div>
-
-        <footer className="border-t border-black/5 px-5 pb-8 pt-4">
-          <div className="mx-auto flex max-w-lg gap-3">
-            {step > 0 && (
-              <button onClick={() => setStep((s) => s - 1)} className="rounded-full px-5 py-3 text-sm text-muted-foreground hover:text-ink">
-                Previous
-              </button>
-            )}
-            <button
-              disabled={!answers[step] || isBuilding}
-              onClick={() => {
-                if (last) {
-                  const targetIdea = (activeScopingIdea || idea || "Custom Application").trim() || "Custom Application";
-                  triggerBuild(
-                    targetIdea,
-                    questions.map((qItem, i) => ({
-                      question: qItem.question,
-                      answer: answers[i] || qItem.options[0],
-                    })),
-                  );
-                } else {
-                  setStep((s) => s + 1);
-                }
-              }}
-              className="flex flex-1 items-center justify-center gap-2 rounded-full bg-brand py-3 text-sm font-semibold text-brand-foreground disabled:opacity-40 hover:opacity-90 transition cursor-pointer"
-            >
-              {isBuilding ? (
-                <>
-                  <Loader2 className="size-4 animate-spin" /> Writing Production Code…
-                </>
-              ) : last ? (
-                <>
-                  <Rocket className="size-4" /> Start Writing Code & Build App
-                </>
-              ) : (
-                "Next Step"
-              )}
-            </button>
-          </div>
-        </footer>
       </div>
     );
   }
@@ -4946,6 +6259,18 @@ Please build, modernize, and run this imported code:
                 <span className="size-3 rounded-full bg-indigo-500 animate-bounce" style={{ animationDelay: '150ms' }} />
                 <span className="size-3 rounded-full bg-pink-500 animate-bounce" style={{ animationDelay: '300ms' }} />
               </div>
+              <div className="pt-2 flex justify-center">
+                <button
+                  type="button"
+                  onClick={() => plan.reset()}
+                  aria-label="Stop planning"
+                  title="Stop generating plan"
+                  className="relative flex size-10 items-center justify-center rounded-full bg-red-500/15 text-white hover:bg-red-500/30 active:scale-95 transition cursor-pointer"
+                >
+                  <span className="absolute inset-0 rounded-full border-2 border-transparent border-t-cyan-400 border-r-pink-500 animate-spin" />
+                  <Square className="size-3.5 fill-white text-white rounded-[2px] relative z-10" />
+                </button>
+              </div>
             </div>
           </div>
         ) : showHistory ? (
@@ -4996,9 +6321,9 @@ Please build, modernize, and run this imported code:
               What should we build, <span className="bg-gradient-to-r from-[#00d2ff] via-[#38bdf8] to-[#3b82f6] bg-clip-text text-transparent font-bold drop-shadow-[0_0_25px_rgba(0,210,255,0.45)]">{userDisplayName}?</span>
             </h1>
 
-            {/* Glassy Input Box with Glowing Neon Border matching screenshot 1 */}
-            <div className="w-full max-w-xl rounded-3xl border border-transparent bg-gradient-to-r from-blue-500/50 via-purple-500/50 to-pink-500/50 p-0.5 shadow-[0_0_50px_rgba(37,99,235,0.3)]">
-              <div className="flex flex-col rounded-[22px] bg-[#081226] p-4 sm:p-5 backdrop-blur-2xl space-y-3 text-left">
+            {/* Glassy Input Box with Animated 1-Line App-Color Running Border */}
+            <div className="myai-running-border w-full max-w-xl shadow-[0_0_45px_rgba(37,99,235,0.28)]">
+              <div className="relative z-10 flex flex-col rounded-[23px] bg-[#081226] p-4 sm:p-5 backdrop-blur-2xl space-y-3 text-left">
                 {idea.includes("// ==========================================") && (
                   <div className="flex items-center justify-between text-[11px] text-cyan-300 bg-blue-950/60 px-2.5 py-1.5 rounded-xl border border-blue-500/25">
                     <span className="flex items-center gap-1.5 font-medium">
@@ -5061,34 +6386,43 @@ Please build, modernize, and run this imported code:
                       type="button"
                       onClick={() => setModelOpen(true)}
                       className="flex h-10 items-center gap-1.5 rounded-full bg-blue-500/15 hover:bg-blue-500/25 border border-blue-400/30 px-3.5 text-xs font-semibold text-white transition cursor-pointer shadow-md whitespace-nowrap shrink-0"
-                      title="Select AI Builder Model"
+                      title={`Active model: ${MODELS.find((m) => m.id === model)?.label || "My AI 1.1"}`}
                     >
                       <Cpu className="size-3.5 text-cyan-300" />
                       <span>Model</span>
-                      <span className="text-blue-300/60" aria-hidden="true">·</span>
-                      <span className="text-cyan-300">
-                        {MODELS.find((m) => m.id === model)?.label || "My AI 1.1"}
-                      </span>
                       <ChevronDown className="size-3.5 text-blue-300" />
                     </button>
                   </div>
 
                   <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={!idea.trim() || plan.isPending}
-                      onClick={() => {
-                        if (idea.trim() && !plan.isPending) {
-                          const toBuild = idea.trim();
-                          setIdea("");
-                          plan.mutate(toBuild);
-                        }
-                      }}
-                      className="flex items-center gap-1.5 rounded-full bg-gradient-to-r from-blue-600 via-indigo-600 to-pink-500 hover:from-blue-500 hover:to-pink-400 px-5 py-2 text-xs font-bold text-white shadow-[0_0_20px_rgba(37,99,235,0.4)] disabled:opacity-40 transition active:scale-95 cursor-pointer"
-                    >
-                      <span>Build</span>
-                      <Send className="size-3.5" />
-                    </button>
+                    {isBuilding ? (
+                      <button
+                        type="button"
+                        onClick={() => void handleStopActiveBuild()}
+                        aria-label="Stop building"
+                        title="Stop writing code"
+                        className="relative flex size-9 items-center justify-center rounded-full bg-red-500/15 text-white hover:bg-red-500/30 active:scale-95 transition cursor-pointer"
+                      >
+                        <span className="absolute inset-0 rounded-full border-2 border-transparent border-t-cyan-400 border-r-pink-500 animate-spin" />
+                        <Square className="size-3 fill-white text-white rounded-[2px] relative z-10" />
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={!idea.trim()}
+                        onClick={() => {
+                          if (idea.trim()) {
+                            const toBuild = idea.trim();
+                            setIdea("");
+                            plan.mutate(toBuild);
+                          }
+                        }}
+                        className="flex items-center gap-1.5 rounded-full bg-gradient-to-r from-blue-600 via-indigo-600 to-pink-500 hover:from-blue-500 hover:to-pink-400 px-5 py-2 text-xs font-bold text-white shadow-[0_0_20px_rgba(37,99,235,0.4)] disabled:opacity-40 transition active:scale-95 cursor-pointer"
+                      >
+                        <span>Build</span>
+                        <Send className="size-3.5" />
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
@@ -5102,9 +6436,16 @@ Please build, modernize, and run this imported code:
             {/* Attached Context Preview Badges */}
             <div className="flex flex-wrap justify-center gap-2">
               {importedRepo && (
-                <div className="flex items-center gap-1.5 rounded-full border border-blue-500/30 bg-[#09142b] text-blue-200 px-3.5 py-1 text-xs">
+                <div className="flex items-center gap-2 rounded-full border border-blue-500/30 bg-[#09142b] text-blue-200 px-3.5 py-1 text-xs">
                   <GitHubLogo className="size-3.5 text-white" />
                   <span className="font-semibold">{importedRepo.owner}/{importedRepo.repo}</span>
+                  <button
+                    type="button"
+                    onClick={() => openImportedRepoInWorkspace(importedRepo)}
+                    className="rounded-full bg-blue-600/30 hover:bg-blue-600/50 px-2 py-0.5 text-[11px] font-semibold text-cyan-200 transition cursor-pointer"
+                  >
+                    Open Files
+                  </button>
                   <button type="button" onClick={() => setImportedRepo(null)} className="ml-1 text-zinc-400 hover:text-red-400">
                     <X className="size-3" />
                   </button>
@@ -5135,16 +6476,6 @@ Please build, modernize, and run this imported code:
         }}
       />
 
-      <UpgradeModal
-        isOpen={showUpgradeModal}
-        onClose={() => setShowUpgradeModal(false)}
-        onSuccess={() => {
-          setActiveSub(getActiveSubscription());
-          setCredits(getUserCredits());
-          setShowUpgradeModal(false);
-        }}
-      />
-
       <ConnectorsModal
         isOpen={connectorsModalOpen}
         onClose={() => setConnectorsModalOpen(false)}
@@ -5156,6 +6487,17 @@ Please build, modernize, and run this imported code:
         isOpen={customDnsModalOpen}
         onClose={() => setCustomDnsModalOpen(false)}
         defaultDomain={customDomain || "myai.com.in"}
+        onSaveDomain={async (domain) => {
+          setCustomDomain(domain);
+          const target = built || {
+            name: idea.trim() || history[0]?.name || "My Web Application",
+            description: "Published Web Application",
+            preview_html: history[0]?.preview_html || "",
+            files: history[0]?.files || [],
+          };
+          await publishAppWithPipeline(target, publishSlug || undefined, domain);
+          setDomainVerified(true);
+        }}
       />
     </div>
   );

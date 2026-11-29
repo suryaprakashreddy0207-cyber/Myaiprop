@@ -222,3 +222,72 @@
     margin: 0;
   }
 }
+
+@property --myai-beam-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes myai-beam-spin {
+  from {
+    --myai-beam-angle: 0deg;
+  }
+  to {
+    --myai-beam-angle: 360deg;
+  }
+}
+
+.myai-running-border {
+  position: relative;
+  border-radius: 20px;
+  isolation: isolate;
+}
+
+.myai-running-border::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  padding: 1.5px;
+  border-radius: inherit;
+  background: conic-gradient(
+    from var(--myai-beam-angle),
+    rgba(59, 130, 246, 0.14) 0deg,
+    rgba(59, 130, 246, 0.14) 210deg,
+    #38bdf8 255deg,
+    #3b82f6 290deg,
+    #6366f1 322deg,
+    #ec4899 348deg,
+    #38bdf8 360deg
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  animation: myai-beam-spin 3.8s linear infinite;
+  z-index: 2;
+}
+
+.myai-running-border::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  background: conic-gradient(
+    from var(--myai-beam-angle),
+    transparent 0deg,
+    transparent 230deg,
+    rgba(56, 189, 248, 0.35) 280deg,
+    rgba(99, 102, 241, 0.32) 325deg,
+    rgba(236, 72, 153, 0.32) 352deg,
+    transparent 360deg
+  );
+  filter: blur(10px);
+  opacity: 0.65;
+  pointer-events: none;
+  animation: myai-beam-spin 3.8s linear infinite;
+  z-index: -1;
+}
+

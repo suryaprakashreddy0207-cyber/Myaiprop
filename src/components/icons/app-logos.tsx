@@ -49,24 +49,37 @@ export function GoogleDriveLogo({ className = "size-8" }: { className?: string }
   );
 }
 
-/** 2. Official Google Sheets Logo */
+/** 2. Official Google Sheets Logo (High-contrast white card + sharp emerald sheet & crisp grid) */
 export function GoogleSheetsLogo({ className = "size-8" }: { className?: string }) {
   return (
     <div
       className={cn(
-        "relative flex shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-[#0F9D58] shadow-md border border-emerald-400/40 select-none p-1.5",
+        "relative flex shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-white shadow-sm border border-emerald-200/80 select-none p-1.5",
         className,
       )}
     >
       <svg className="size-full" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
-        {/* Document body with folded corner */}
-        <path d="M14 6C11.7909 6 10 7.79086 10 10V54C10 56.2091 11.7909 58 14 58H50C52.2091 58 54 56.2091 54 54V20L40 6H14Z" fill="#0F9D58" />
-        <path d="M40 6L54 20H42C40.8954 20 40 19.1046 40 18V6Z" fill="#0B8043" />
-        {/* White Spreadsheet Table Grid */}
-        <rect x="18" y="26" width="28" height="24" rx="2" fill="white" />
-        <line x1="18" y1="34" x2="46" y2="34" stroke="#0F9D58" strokeWidth="2.2" strokeLinecap="round" />
-        <line x1="18" y1="42" x2="46" y2="42" stroke="#0F9D58" strokeWidth="2.2" strokeLinecap="round" />
-        <line x1="30" y1="26" x2="30" y2="50" stroke="#0F9D58" strokeWidth="2.2" strokeLinecap="round" />
+        <defs>
+          <linearGradient id="gsheets_doc" x1="14" y1="8" x2="50" y2="56" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#34A853" />
+            <stop offset="100%" stopColor="#0F9D58" />
+          </linearGradient>
+        </defs>
+        <path
+          d="M17 7C14.2386 7 12 9.23858 12 12V52C12 54.7614 14.2386 57 17 57H47C49.7614 57 52 54.7614 52 52V21L38 7H17Z"
+          fill="url(#gsheets_doc)"
+        />
+        <path
+          d="M38 7L52 21H41.5C39.567 21 38 19.433 38 17.5V7Z"
+          fill="#137333"
+        />
+        <path
+          d="M38 21L52 21L52 25L38 21Z"
+          fill="#0B5724"
+          fillOpacity="0.28"
+        />
+        <rect x="19" y="28" width="26" height="20" rx="2.5" stroke="#FFFFFF" strokeWidth="2.6" fill="#FFFFFF" fillOpacity="0.12" />
+        <path d="M19 34.5H45M19 41.2H45M29.5 28V48" stroke="#FFFFFF" strokeWidth="2.4" strokeLinecap="round" />
       </svg>
     </div>
   );
@@ -156,104 +169,78 @@ export function StripeLogo({ className = "size-8" }: { className?: string }) {
   );
 }
 
-/** 9. Official Supabase Logo (High-definition emerald lightning bolt filling the box) */
+/** 9. Official Supabase Logo (Crisp emerald lightning bolt on deep obsidian card) */
 export function SupabaseLogo({ className = "size-8" }: { className?: string }) {
   return (
-    <div className={cn("relative flex shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-[#1C1C1C] p-1.5 shadow-md border border-[#3ECF8E]/30 select-none", className)}>
-      <svg className="size-full" viewBox="0 0 109 113" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <path d="M63.7076 110.284C60.848 113.885 55.0822 111.914 55.0004 107.314L53.5137 23.6366C53.4831 21.9056 54.8966 20.4852 56.6276 20.5065L97.5501 21.0116C102.766 21.076 105.589 27.2023 102.193 31.157L63.7076 110.284Z" fill="url(#paint0_linear_supabase)" />
-        <path d="M45.317 2.71601C48.1766 -0.885068 53.9424 1.08581 54.0242 5.68597L55.5109 89.3634C55.5415 91.0944 54.128 92.5148 52.397 92.4935L11.4745 91.9884C6.2587 91.924 3.43542 85.7977 6.83155 81.843L45.317 2.71601Z" fill="#3ECF8E" />
+    <div className={cn("relative flex shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-[#11181C] p-1.5 shadow-md border border-[#3ECF8E]/35 select-none", className)}>
+      <svg className="size-full drop-shadow-xs" viewBox="0 0 109 113" fill="none" xmlns="http://www.w3.org/2000/svg">
         <defs>
-          <linearGradient id="paint0_linear_supabase" x1="53.5" y1="20.5" x2="89.5" y2="113.5" gradientUnits="userSpaceOnUse">
+          <linearGradient id="sb_grad_1" x1="53.9738" y1="54.974" x2="94.1635" y2="71.8295" gradientUnits="userSpaceOnUse">
             <stop stopColor="#249361" />
             <stop offset="1" stopColor="#3ECF8E" />
           </linearGradient>
+          <linearGradient id="sb_grad_2" x1="36.1558" y1="30.578" x2="54.4844" y2="65.0806" gradientUnits="userSpaceOnUse">
+            <stop stopColor="#000000" stopOpacity="0.4" />
+            <stop offset="1" stopColor="#000000" stopOpacity="0" />
+          </linearGradient>
         </defs>
+        <path d="M63.7076 110.284C60.8481 113.885 55.0502 111.912 54.9813 107.314L53.9738 40.0627L99.1935 40.0627C107.384 40.0627 111.952 49.5228 106.859 55.9374L63.7076 110.284Z" fill="url(#sb_grad_1)" />
+        <path d="M63.7076 110.284C60.8481 113.885 55.0502 111.912 54.9813 107.314L53.9738 40.0627L99.1935 40.0627C107.384 40.0627 111.952 49.5228 106.859 55.9374L63.7076 110.284Z" fill="url(#sb_grad_2)" />
+        <path d="M45.317 2.07103C48.1765 -1.53037 53.9745 0.442937 54.0434 5.041L54.4849 72.2922H9.83113C1.64038 72.2922 -2.92775 62.8321 2.1655 56.4175L45.317 2.07103Z" fill="#3ECF8E" />
       </svg>
     </div>
   );
 }
 
-/** 10. Official Razorpay Logo (Authentic folded blade mark from user attachment) */
+/** 10. Official Razorpay Logo (Crisp angled razor blades & deep navy brand badge) */
 export function RazorpayLogo({ className = "size-8" }: { className?: string }) {
   return (
     <div
       className={cn(
-        "relative flex shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-white shadow-md border border-slate-200 p-1 select-none",
+        "relative flex shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-gradient-to-br from-[#072654] via-[#0A326E] to-[#020B1F] shadow-md border border-[#3395FF]/35 p-1.5 select-none",
         className,
       )}
     >
-      <svg
-        className="size-full"
-        viewBox="0 0 100 100"
-        fill="none"
-        xmlns="http://www.w3.org/2000/svg"
-      >
-        {/* Dark Midnight Navy Lower-Left Wedge */}
-        <path
-          d="M8 72L22 96H48L64 42H42L8 72Z"
-          fill="#0C2340"
-        />
-        {/* Vivid Electric Blue Upper-Right Folded Blade Arrow */}
-        <path
-          d="M42 32L92 4L66 96H48L66 42L42 32Z"
-          fill="#0A85EA"
-        />
+      <svg className="size-full" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="rzp_blue" x1="20" y1="52" x2="52" y2="12" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#1D7AFC" />
+            <stop offset="100%" stopColor="#5BB8FF" />
+          </linearGradient>
+        </defs>
+        {/* Main sharp upward diagonal Razorpay blade */}
+        <path d="M37.5 11L53 11L39.5 53H28.5L36.5 27.5L26.5 34.5L37.5 11Z" fill="url(#rzp_blue)" />
+        {/* Crisp white inner slash / base leg */}
+        <path d="M13 53L22.5 32.5L33 25.5L24 53H13Z" fill="#FFFFFF" />
+        {/* Subtle geometric highlight edge */}
+        <path d="M37.5 11L53 11L46.2 21.8L35 24.5L37.5 11Z" fill="#93D2FF" fillOpacity="0.45" />
       </svg>
     </div>
   );
 }
 
-/** Official Superpay / Silver Sliced Emblem Logo (Matching user attachment 1) */
+/** Official Pay / Superpay Geometric Card-Shield Emblem */
 export function SuperpayLogo({ className = "size-8" }: { className?: string }) {
   return (
     <div
       className={cn(
-        "relative flex shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-[#0b0d10] shadow-md border border-zinc-700/60 p-1.5 select-none",
+        "relative flex shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-gradient-to-br from-[#0F172A] via-[#1E293B] to-[#0B1120] shadow-md border border-cyan-400/35 p-1.5 select-none",
         className,
       )}
     >
-      <svg
-        className="size-full drop-shadow-md"
-        viewBox="0 0 200 200"
-        fill="none"
-        xmlns="http://www.w3.org/2000/svg"
-      >
+      <svg className="size-full drop-shadow-xs" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
         <defs>
-          <linearGradient id="silver_grad_superpay" x1="40" y1="40" x2="160" y2="160" gradientUnits="userSpaceOnUse">
+          <linearGradient id="pay_metal_grad" x1="12" y1="10" x2="52" y2="54" gradientUnits="userSpaceOnUse">
             <stop offset="0%" stopColor="#FFFFFF" />
-            <stop offset="20%" stopColor="#E5E7EB" />
-            <stop offset="55%" stopColor="#D1D5DB" />
-            <stop offset="85%" stopColor="#9CA3AF" />
-            <stop offset="100%" stopColor="#6B7280" />
+            <stop offset="55%" stopColor="#BAE6FD" />
+            <stop offset="100%" stopColor="#38BDF8" />
           </linearGradient>
-          <filter id="silver_emboss" x="-10%" y="-10%" width="120%" height="120%">
-            <feDropShadow dx="1" dy="2" stdDeviation="2" floodColor="#000000" floodOpacity="0.5" />
-          </filter>
         </defs>
-
-        <g filter="url(#silver_emboss)">
-          {/* 1. Large Top-Right Dome Cap */}
-          <path
-            d="M48 52 C78 22 122 22 152 52 C178 78 178 122 152 148 L146 154 C144 156 141 156 139 154 L46 61 C44 59 44 56 46 54 Z"
-            fill="url(#silver_grad_superpay)"
-          />
-          {/* 2. Upper Middle Diagonal Slat */}
-          <path
-            d="M36 66 L134 164 C136 166 135 170 131 172 L121 176 C119 177 117 176 115 174 L25 84 C23 82 24 78 28 76 L34 68 C35 66 37 66 39 68 Z"
-            fill="url(#silver_grad_superpay)"
-          />
-          {/* 3. Lower Middle Diagonal Slat */}
-          <path
-            d="M30 98 L102 170 C104 172 103 175 100 177 L90 181 C88 182 86 181 84 179 L20 115 C18 113 19 110 22 108 L28 100 C29 98 31 98 33 100 Z"
-            fill="url(#silver_grad_superpay)"
-          />
-          {/* 4. Bottom-Left Crescent Cap */}
-          <path
-            d="M32 134 L66 168 C68 170 67 174 64 176 C52 182 38 176 28 166 C18 156 14 144 18 132 C20 128 24 126 27 129 Z"
-            fill="url(#silver_grad_superpay)"
-          />
-        </g>
+        <rect x="8" y="14" width="48" height="36" rx="8" fill="#1E293B" stroke="url(#pay_metal_grad)" strokeWidth="2.5" />
+        <rect x="8" y="22" width="48" height="7" fill="#38BDF8" fillOpacity="0.85" />
+        <path d="M17 41V33H22C24.2 33 25.5 34.1 25.5 35.8C25.5 37.5 24.2 38.6 22 38.6H19.4V41H17ZM19.4 36.7H21.7C22.6 36.7 23.1 36.3 23.1 35.8C23.1 35.2 22.6 34.9 21.7 34.9H19.4V36.7Z" fill="white" />
+        <circle cx="44" cy="37.5" r="4" fill="#38BDF8" />
+        <circle cx="48.5" cy="37.5" r="4" fill="#A5F3FC" fillOpacity="0.75" />
       </svg>
     </div>
   );
@@ -280,39 +267,21 @@ export function RuPayLogo({ className = "size-8" }: { className?: string }) {
   );
 }
 
-/** 12. Official PayU Logo (Indian & Global payment gateway) */
+/** 12. Official PayU Logo (Geometric vector badge without bitmap/system fonts) */
 export function PayULogo({ className = "size-8" }: { className?: string }) {
   return (
     <div
       className={cn(
-        "relative flex shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-[#002D38] text-white shadow-md border border-[#A6C307]/40 p-1.5 select-none",
+        "relative flex shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-[#002B36] shadow-md border border-[#A6C307]/45 p-1.5 select-none",
         className,
       )}
     >
-      <svg className="size-full" viewBox="0 0 100 50" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <text
-          x="10"
-          y="35"
-          fontFamily="system-ui, -apple-system, sans-serif"
-          fontWeight="900"
-          fontSize="32"
-          fill="#A6C307"
-          letterSpacing="-1.2"
-        >
-          Pay
-        </text>
-        <text
-          x="66"
-          y="35"
-          fontFamily="system-ui, -apple-system, sans-serif"
-          fontWeight="900"
-          fontSize="33"
-          fill="#00BFA5"
-          letterSpacing="-0.5"
-        >
-          U
-        </text>
-        <circle cx="89" cy="18" r="3.5" fill="#A6C307" />
+      <svg className="size-full" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+        {/* Stylized geometric P */}
+        <path d="M12 46V18H23C28.8 18 32.5 21.3 32.5 26.5C32.5 31.7 28.8 35 23 35H18V46H12ZM18 29.8H22.4C24.9 29.8 26.5 28.5 26.5 26.5C26.5 24.5 24.9 23.2 22.4 23.2H18V29.8Z" fill="#A6C307" />
+        {/* Stylized geometric U ribbon */}
+        <path d="M35 20V35.5C35 41.8 39.2 46.5 45.5 46.5C51.8 46.5 56 41.8 56 35.5V20H49.8V35.2C49.8 38.4 48 40.6 45.5 40.6C43 40.6 41.2 38.4 41.2 35.2V20H35Z" fill="#00D1B2" />
+        <circle cx="52.5" cy="14" r="3.5" fill="#A6C307" />
       </svg>
     </div>
   );
@@ -511,51 +480,101 @@ export function ZoomLogo({ className = "size-6" }: { className?: string }) {
   );
 }
 
-/** 28. Official Apple Logo (Authentic monochrome vector) */
+/** 28. Official Apple Sign-In Logo (Crisp centered silhouette with balanced margins) */
 export function AppleLogo({ className = "size-8" }: { className?: string }) {
   return (
     <div
       className={cn(
-        "relative flex shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-black text-white shadow-md border border-zinc-800 p-2 select-none",
+        "relative flex shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-gradient-to-b from-[#1C1C1E] to-[#000000] text-white shadow-md border border-zinc-700/70 p-2 select-none",
         className,
       )}
     >
-      <svg className="size-full fill-white" viewBox="0 0 170 170" xmlns="http://www.w3.org/2000/svg">
-        <path d="M150.37 130.25c-2.45 5.66-5.35 10.87-8.71 15.66-4.58 6.53-8.33 11.05-11.22 13.56-4.48 4.12-9.28 6.23-14.42 6.35-3.69 0-8.14-1.05-13.32-3.18-5.19-2.12-9.97-3.17-14.34-3.17-4.58 0-9.49 1.05-14.75 3.17-5.26 2.13-9.5 3.24-12.74 3.35-4.35.13-9.16-1.9-14.42-6.08-3.69-3.08-7.7-7.85-12.04-14.3-6.02-8.98-10.74-19.16-14.16-30.54-3.41-11.39-5.12-22.38-5.12-32.97 0-14.76 3.65-27.18 10.95-37.26 7.3-10.08 16.73-15.22 28.3-15.42 4.9 0 10.45 1.34 16.65 4.02 6.2 2.68 10.15 4.07 11.85 4.17 1.83 0 5.95-1.48 12.37-4.43 6.42-2.95 12.18-4.24 17.27-3.87 13.12.87 23.36 5.86 30.72 14.97-11.51 6.96-17.13 16.63-16.85 29.01.27 10.23 4.13 18.66 11.58 25.29 7.45 6.63 16.27 10.49 26.47 11.58-2.31 7.27-5.18 14.73-8.61 22.39zM119.22 33.15c0-7.39 2.68-14.38 8.04-20.97 5.36-6.59 12-10.77 19.92-12.54.43 2.12.65 4.13.65 6.03 0 7.42-2.82 14.61-8.46 21.57-5.64 6.96-12.4 11.13-20.28 12.51-.21-2.12-.32-4.13-.32-6.03z" />
+      <svg className="size-full fill-white" viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
+        <path d="M40.3 33.4c-.1-5.6 4.6-8.4 4.8-8.5-2.6-3.8-6.7-4.4-8.1-4.5-3.4-.3-6.7 2-8.5 2-1.8 0-4.5-2-7.4-1.9-3.8.1-7.3 2.2-9.2 5.6-4 6.9-1 17.1 2.8 22.7 1.9 2.7 4.1 5.8 7 5.7 2.8-.1 3.9-1.8 7.3-1.8 3.4 0 4.4 1.8 7.4 1.7 3.1-.1 5-2.8 6.9-5.5 2.2-3.2 3-6.2 3.1-6.4-.1-.1-5.9-2.3-6.1-9.1zM34.8 16.9c1.6-1.9 2.6-4.5 2.3-7.1-2.2.1-4.9 1.5-6.5 3.3-1.4 1.6-2.7 4.3-2.3 6.9 2.5.2 5-1.2 6.5-3.1z" />
       </svg>
     </div>
   );
 }
 
-/** 29. Official PayPal Logo (Authentic double 'P' monogram matching user attachment 2) */
+/** 28b. Official Apple Pay Logo */
+export function ApplePayLogo({ className = "size-8" }: { className?: string }) {
+  return (
+    <div
+      className={cn(
+        "relative flex shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-gradient-to-br from-zinc-950 to-zinc-800 text-white shadow-md border border-zinc-700 p-1.5 select-none",
+        className,
+      )}
+    >
+      <svg className="size-full" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <rect x="4" y="12" width="56" height="40" rx="8" stroke="white" strokeOpacity="0.22" strokeWidth="2" />
+        <path d="M22.5 27.3c.9-1.1 1.5-2.6 1.3-4.1-1.3.1-2.9.9-3.8 2-.8.9-1.5 2.4-1.3 3.9 1.4.1 2.9-.7 3.8-1.8zm1.4 2.2c-2.1-.1-3.9 1.2-4.9 1.2s-2.5-1.1-4.2-1.1c-2.1 0-4.1 1.2-5.2 3.1-2.2 3.8-.6 9.5 1.6 12.6 1 1.5 2.3 3.2 4 3.1 1.6-.1 2.2-1 4.1-1s2.4 1 4.1 1c1.7 0 2.8-1.5 3.8-3 1.2-1.8 1.7-3.5 1.7-3.6-.1 0-3.3-1.3-3.3-5.1 0-3.2 2.6-4.7 2.7-4.8-1.5-2.2-3.8-2.4-4.4-2.4z" fill="white" />
+        <path d="M35.5 41V27.5H40.6C43.5 27.5 45.4 29.2 45.4 31.8C45.4 34.4 43.5 36.1 40.6 36.1H37.8V41H35.5ZM37.8 34.1H40.3C41.9 34.1 42.9 33.2 42.9 31.8C42.9 30.4 41.9 29.5 40.3 29.5H37.8V34.1Z" fill="white" />
+        <path d="M51 30.8C53.6 30.8 55.2 32.1 55.2 34.6V41H53.1V39.6C52.5 40.6 51.3 41.2 49.9 41.2C47.9 41.2 46.6 40 46.6 38.2C46.6 36.3 48 35.3 50.4 35.1L53 34.9V34.4C53 33.1 52.2 32.5 50.8 32.5C49.6 32.5 48.8 33 48.5 33.8H46.6C46.9 31.9 48.6 30.8 51 30.8ZM53 36.4L50.8 36.6C49.4 36.7 48.7 37.3 48.7 38.2C48.7 39.1 49.4 39.6 50.5 39.6C51.9 39.6 53 38.6 53 37.2V36.4Z" fill="#38BDF8" />
+      </svg>
+    </div>
+  );
+}
+
+/** 28c. Official Apple Car / CarPlay Logo (Authentic CarPlay HUD badge with gradient navigation play triangle & sidebar dock) */
+export function AppleCarLogo({ className = "size-8" }: { className?: string }) {
+  return (
+    <div
+      className={cn(
+        "relative flex shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-gradient-to-br from-[#0A1020] via-[#111C33] to-[#090F1D] text-white shadow-md border border-sky-400/35 p-1.5 select-none",
+        className,
+      )}
+    >
+      <svg className="size-full" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="carplay_badge" x1="18" y1="10" x2="54" y2="54" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#38BDF8" />
+            <stop offset="50%" stopColor="#0EA5E9" />
+            <stop offset="100%" stopColor="#2563EB" />
+          </linearGradient>
+        </defs>
+        {/* Left CarPlay Status Dock Strip */}
+        <rect x="6" y="10" width="10" height="44" rx="4" fill="#1E293B" stroke="#334155" strokeWidth="1.2" />
+        <rect x="8.5" y="15" width="5" height="5" rx="1.5" fill="#22C55E" />
+        <rect x="8.5" y="24" width="5" height="5" rx="1.5" fill="#38BDF8" />
+        <rect x="8.5" y="33" width="5" height="5" rx="1.5" fill="#F43F5E" />
+        <circle cx="11" cy="47" r="2.2" fill="#94A3B8" />
+        {/* Main CarPlay Rounded Emblem with Iconic Play / Direction Arrow */}
+        <rect x="19" y="10" width="39" height="44" rx="11" fill="url(#carplay_badge)" />
+        <path
+          d="M32.2 21.8C32.2 20.4 33.7 19.6 34.9 20.3L48.3 29.5C49.4 30.2 49.4 31.8 48.3 32.5L34.9 41.7C33.7 42.4 32.2 41.6 32.2 40.2V21.8Z"
+          fill="#FFFFFF"
+        />
+        <circle cx="27" cy="44.5" r="2" fill="#BAE6FD" fillOpacity="0.85" />
+        <rect x="31" y="43.3" width="15" height="2.4" rx="1.2" fill="#FFFFFF" fillOpacity="0.65" />
+      </svg>
+    </div>
+  );
+}
+
+/** 29. Official PayPal Logo (Crisp centered layered double 'P' monogram with balanced padding) */
 export function PayPalLogo({ className = "size-8" }: { className?: string }) {
   return (
     <div
       className={cn(
-        "relative flex shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-white shadow-md border border-slate-200 select-none p-1",
+        "relative flex shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-white shadow-sm border border-slate-200 select-none p-1.5",
         className,
       )}
     >
-      <svg
-        className="size-full"
-        viewBox="0 0 100 100"
-        fill="none"
-        xmlns="http://www.w3.org/2000/svg"
-      >
-        {/* Back dark-blue P (#003087) */}
+      <svg className="size-full" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+        {/* Back Dark Navy 'P' */}
         <path
-          d="M24 86L34.5 14H61.2C72.8 14 80.8 19.6 79.4 30.2C77.8 42.4 67.8 49.5 55 49.5H39.5L34.5 86H24Z"
+          d="M21.4 10H36.8C43.6 10 48.2 13.1 47.2 20.6C46.2 28.4 40.4 32.8 32.4 32.8H26.4L23.5 50H15.2L21.4 10Z"
           fill="#003087"
         />
-        {/* Front bright-cyan P (#0079C1) */}
+        {/* Front Cerulean 'P' shifted right & down */}
         <path
-          d="M38.5 86L46.2 33H72.6C82.8 33 89.8 38.2 88.6 47.5C87.2 58.2 78.4 64.5 67.2 64.5H54L49.4 86H38.5Z"
+          d="M26.8 18.8H42.2C48.8 18.8 53.1 22.1 52.1 29.2C51.1 36.8 45.3 41.2 37.3 41.2H31.5L28.7 54H20.6L26.8 18.8Z"
           fill="#0079C1"
         />
-        {/* Deep navy intersection overlap (#002060) */}
+        {/* Crisp Dark Indigo Overlap Intersection */}
         <path
-          d="M55 49.5H39.5L38.5 56.2H48.5C49.6 56.2 50.6 55.5 50.8 54.4L51.4 50.5C51.9 49.8 52.4 49.5 53 49.5ZM67.2 64.5H54L56.2 49.5C66 49.5 76 42.4 77.6 30.2C77.8 28.8 77.7 27.5 77.3 26.3C75.6 32.6 71 37.5 63.7 39.8C61.4 40.5 58.7 40.8 55.7 40.8H48.4L46.4 53.5C46 56 47.9 58.2 50.4 58.2H59.7C66.7 58.2 72.2 54.5 73.4 47.5C74 44.2 73.2 41.5 71.4 39.5C75.7 42 78.4 46.5 77.4 52.5C76.2 61 69.7 64.5 65.4 64.5Z"
-          fill="#002060"
+          d="M26.8 18.8H42.2C44.1 18.8 45.8 19.2 47.2 19.9C47.2 20.1 47.2 20.4 47.2 20.6C46.2 28.4 40.4 32.8 32.4 32.8H26.4L24.6 41.2H22.8L26.8 18.8Z"
+          fill="#001C64"
         />
       </svg>
     </div>

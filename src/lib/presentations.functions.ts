@@ -2,7 +2,19 @@ import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { z } from "zod";
 import crypto from "crypto";
-import { generateImage } from "@/lib/ai-providers.server";
+import fs from "node:fs";
+import {
+  generateImageWithQwen21,
+  editImageWithQwen21,
+} from "@/lib/ai-providers.server";
+import { fetchLiveWebGrounding } from "@/lib/live-search";
+import { publishHtmlToRegistry } from "@/lib/published-registry.server";
+import {
+  PRESENTATION_TRAINING_SYSTEM,
+  detectPresentationFramework,
+  PRESENTATION_DECK_EDIT_TRAINING,
+  IMAGE_TO_PRESENTATION_TRAINING,
+} from "@/lib/presentation-training.server";
 
 export type Slide = {
   title: string;
@@ -35,73 +47,340 @@ type DeckRecord = {
   updated_at: string;
 };
 
+const DECKS_DISK_PATH = "/tmp/myaibro_presentations.json";
 const memoryDecks = new Map<string, DeckRecord>();
+let diskLoaded = false;
 
-function createStructuredSlides(topic: string, count: number): Slide[] {
-  const result: Slide[] = [
-    {
-      title: topic,
-      bullets: [
-        "Strategic Vision & Blueprint for 2026",
-        "Executive Summary & Market Opportunities",
-        "Key Deliverables & Actionable Milestones",
-      ],
-      notes: "Welcome everyone to our presentation on " + topic,
-    },
-    {
-      title: "Executive Summary & Context",
-      bullets: [
-        "Rapidly evolving market dynamics and technological shifts",
-        "Addressing customer pain points with differentiated solutions",
-        "Capitalizing on high-growth opportunities",
-      ],
-      notes: "Contextualizing the modern landscape and strategic need.",
-    },
-    {
-      title: "Core Architecture & Value Drivers",
-      bullets: [
-        "Modular, resilient, and scalable execution framework",
-        "Delivering unmatched efficiency and speed to market",
-        "User-centric design optimized for intuitive adoption",
-      ],
-      notes: "Exploring our primary value propositions and operational pillars.",
-    },
-    {
-      title: "Market Analysis & Industry Benchmarks",
-      bullets: [
-        "Comprehensive competitive advantage and moat",
-        "Targeting underserved market segments with precision",
-        "Outperforming legacy alternatives across key performance metrics",
-      ],
-      notes: "Evaluating the broader market landscape and comparative strengths.",
-    },
+function ensureDecksLoadedFromDisk(): void {
+  if (diskLoaded) return;
+  diskLoaded = true;
+  try {
+    if (!fs.existsSync(DECKS_DISK_PATH)) return;
+    const raw = fs.readFileSync(DECKS_DISK_PATH, "utf8");
+    const parsed = JSON.parse(raw) as Record<string, DeckRecord>;
+    if (parsed && typeof parsed === "object") {
+      for (const [key, val] of Object.entries(parsed)) {
+        if (val && typeof val === "object" && val.id) {
+          memoryDecks.set(key, val);
+        }
+      }
+    }
+  } catch {
+    // ignore corrupt/unavailable disk cache
+  }
+}
+
+function persistDecksToDisk(): void {
+  try {
+    const obj: Record<string, DeckRecord> = {};
+    for (const [k, v] of memoryDecks.entries()) {
+      obj[k] = v;
+    }
+    fs.writeFileSync(DECKS_DISK_PATH, JSON.stringify(obj), "utf8");
+  } catch {
+    // ignore disk write errors in read-only environments
+  }
+}
+
+function getDeckFromStore(id: string): DeckRecord | undefined {
+  ensureDecksLoadedFromDisk();
+  return memoryDecks.get(id);
+}
+
+function saveDeckToStore(deck: DeckRecord): void {
+  ensureDecksLoadedFromDisk();
+  memoryDecks.set(deck.id, deck);
+  persistDecksToDisk();
+}
+
+function removeDeckFromStore(id: string): void {
+  ensureDecksLoadedFromDisk();
+  memoryDecks.delete(id);
+  persistDecksToDisk();
+}
+
+async function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((resolve) => {
+        timer = setTimeout(() => resolve(fallback), ms);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+function generateEditorialSlideSvg(_title: string, _subtitle = "", variant = 0): string {
+  const palettes = [
+    { bg1: "#070e20", bg2: "#102552", a1: "#38bdf8", a2: "#6366f1" },
+    { bg1: "#042f2e", bg2: "#0a4f4d", a1: "#2dd4bf", a2: "#38bdf8" },
+    { bg1: "#160c2e", bg2: "#2e1065", a1: "#c084fc", a2: "#f472b6" },
+    { bg1: "#0f172a", bg2: "#1e293b", a1: "#60a5fa", a2: "#34d399" },
   ];
+  const p = palettes[Math.abs(variant) % palettes.length];
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="960" height="540">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="${p.bg1}"/>
+      <stop offset="100%" stop-color="${p.bg2}"/>
+    </linearGradient>
+    <radialGradient id="g1" cx="76%" cy="28%" r="54%">
+      <stop offset="0%" stop-color="${p.a1}" stop-opacity="0.48"/>
+      <stop offset="100%" stop-color="${p.a1}" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="g2" cx="20%" cy="82%" r="54%">
+      <stop offset="0%" stop-color="${p.a2}" stop-opacity="0.38"/>
+      <stop offset="100%" stop-color="${p.a2}" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="48" height="48" patternUnits="userSpaceOnUse">
+      <path d="M 48 0 L 0 0 0 48" fill="none" stroke="${p.a1}" stroke-opacity="0.09" stroke-width="1"/>
+    </pattern>
+  </defs>
+  <rect width="960" height="540" fill="url(#bg)"/>
+  <rect width="960" height="540" fill="url(#grid)"/>
+  <rect width="960" height="540" fill="url(#g1)"/>
+  <rect width="960" height="540" fill="url(#g2)"/>
+  <g opacity="0.32" stroke="${p.a1}" stroke-width="1.5" fill="none">
+    <circle cx="710" cy="210" r="165"/>
+    <circle cx="710" cy="210" r="112" stroke="${p.a2}"/>
+    <circle cx="710" cy="210" r="62"/>
+    <path d="M40 430 Q280 290 520 370 T920 245" stroke-width="2.4"/>
+    <path d="M40 465 Q300 340 540 410 T920 295" stroke="${p.a2}" stroke-width="1.4" stroke-opacity="0.7"/>
+  </g>
+</svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
 
-  while (result.length < count) {
-    const idx = result.length + 1;
-    result.push({
-      title: `Pillar ${idx}: Execution & Scaling`,
-      bullets: [
-        `Operational excellence and milestone tracking for Phase ${idx}`,
-        "Cross-functional alignment and resource allocation",
-        "Mitigating risks through automated feedback loops",
-      ],
-      notes: `Focusing on execution details for strategic phase ${idx}.`,
+function parseJsonObjectFromRaw(raw: string): any | null {
+  if (!raw) return null;
+  const cleaned = raw
+    .replace(/```json\s*/gi, "")
+    .replace(/```\s*/g, "")
+    .replace(/[\u201c\u201d]/g, '"')
+    .replace(/,\s*([}\]])/g, "$1")
+    .trim();
+  const objStart = cleaned.indexOf("{");
+  const objEnd = cleaned.lastIndexOf("}");
+  if (objStart !== -1 && objEnd > objStart) {
+    try {
+      return JSON.parse(cleaned.slice(objStart, objEnd + 1));
+    } catch {
+      // fall through to array check
+    }
+  }
+  const arrStart = cleaned.indexOf("[");
+  const arrEnd = cleaned.lastIndexOf("]");
+  if (arrStart !== -1 && arrEnd > arrStart) {
+    try {
+      const arr = JSON.parse(cleaned.slice(arrStart, arrEnd + 1));
+      if (Array.isArray(arr)) return { slides: arr };
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function cleanTopicLabel(topic: string): string {
+  return topic
+    .replace(/^(create|make|generate|build|prepare|design)\s+(a|an)?\s*(presentation|ppt|powerpoint|deck|slides?)\s+(on|about|for)?\s*/i, "")
+    .trim() || topic.trim();
+}
+
+function extractSentencesFromWebContext(webContext: string | null): string[] {
+  if (!webContext) return [];
+  return webContext
+    .replace(/\*\*/g, "")
+    .split(/(?<=[.!?])\s+|\n+/)
+    .map((s) => s.replace(/^[•\-*\s]+/, "").trim())
+    .filter((s) => s.length > 28 && s.length < 220 && !/^Live Web Search Results/i.test(s));
+}
+
+function createStructuredSlides(
+  topic: string,
+  count: number,
+  webContext: string | null = null,
+  confirmedOutline?: Array<{ title: string; bullets?: string[]; notes?: string; layout?: string }>,
+): Slide[] {
+  const cleanTopic = cleanTopicLabel(topic);
+  const facts = extractSentencesFromWebContext(webContext);
+  const takeFact = (idx: number, fallback: string) => facts[idx] || fallback;
+
+  if (confirmedOutline && confirmedOutline.length > 0) {
+    return confirmedOutline.slice(0, count).map((item, idx) => {
+      const lay = (item.layout as Slide["slide_layout"]) || (idx === 0 ? "hero" : idx === 1 ? "split" : idx === 2 ? "cards" : idx === 3 ? "stats" : "standard");
+      const slideBullets =
+        item.bullets && item.bullets.length > 0
+          ? item.bullets
+          : [
+              `Core insight on ${item.title} (${cleanTopic})`,
+              takeFact(idx, `Practical applications and measurable outcomes within ${cleanTopic}`),
+              `Key takeaways and action items for ${item.title}`,
+            ];
+      const base: Slide = {
+        title: item.title,
+        subtitle: idx === 0 ? `Comprehensive Overview of ${cleanTopic}` : cleanTopic,
+        bullets: slideBullets,
+        notes: item.notes || `${item.title} — ${slideBullets[0]}. Exploring key details in ${cleanTopic}.`,
+        slide_layout: lay,
+        visual_prompt: `High-detail editorial scene specifically illustrating "${item.title}" for "${cleanTopic}", crisp lighting, no text`,
+      };
+      if (lay === "stats") {
+        base.stat_number = `${82 + ((idx * 7) % 15)}%`;
+        base.stat_label = `Impact & Adoption Benchmark in ${cleanTopic}`;
+      }
+      if (lay === "timeline") {
+        base.timeline_steps = [
+          { date: "Phase 1", label: "Foundation", text: slideBullets[0] || `Initial ${cleanTopic} assessment` },
+          { date: "Phase 2", label: "Implementation", text: slideBullets[1] || `Active ${cleanTopic} rollout` },
+          { date: "Phase 3", label: "Scale & Review", text: slideBullets[2] || `Long-term optimization for ${cleanTopic}` },
+        ];
+      }
+      if (lay === "comparison") {
+        base.comparison_columns = [
+          { title: `Traditional ${cleanTopic}`, points: ["Manual workflows", "Fragmented visibility", "Slower turnaround"] },
+          { title: `Modern ${cleanTopic}`, points: slideBullets.slice(0, 3), accent: "#38bdf8" },
+        ];
+      }
+      return base;
     });
   }
 
-  // Ensure last slide is conclusion
-  result[result.length - 1] = {
-    title: "Conclusion & Next Steps",
-    bullets: [
-      "Summary of core findings and strategic recommendations",
-      "Immediate next steps for team mobilization and kickoff",
-      "Questions, discussion, and collaborative feedback",
-    ],
-    notes: "Concluding our presentation and opening the floor for discussion.",
-  };
+  const baseSlides: Slide[] = [
+    {
+      title: cleanTopic,
+      subtitle: `Deep-Dive Guide, Key Insights & Visual Blueprint`,
+      bullets: [
+        takeFact(0, `What defines ${cleanTopic} and why it matters right now`),
+        `Core components, architecture, and real-world applications of ${cleanTopic}`,
+        `Step-by-step action plan and measurable outcomes`,
+      ],
+      notes: `Welcome to this presentation on ${cleanTopic}. Let's walk through its core fundamentals, real-world impact, and roadmap.`,
+      slide_layout: "hero",
+      visual_prompt: `Wide editorial hero illustration capturing "${cleanTopic}", vivid lighting, depth of field, zero text`,
+    },
+    {
+      title: `Understanding ${cleanTopic}`,
+      subtitle: "Fundamentals & Real-World Context",
+      bullets: [
+        takeFact(1, `Essential foundations powering modern ${cleanTopic}`),
+        takeFact(2, `How practitioners and organizations apply ${cleanTopic} daily`),
+        `Key challenges solved directly by focused ${cleanTopic} adoption`,
+      ],
+      notes: `This slide establishes the background and practical definition of ${cleanTopic}.`,
+      slide_layout: "split",
+      visual_prompt: `Editorial conceptual photography depicting ${cleanTopic} in action, natural illumination, clean composition, no letters`,
+    },
+    {
+      title: `Core Pillars of ${cleanTopic}`,
+      subtitle: "Three Essential Building Blocks",
+      bullets: [
+        `**Clarity & Structure**: Clear principles governing how ${cleanTopic} operates end-to-end`,
+        `**Execution Quality**: Repeatable techniques that improve outcomes in ${cleanTopic}`,
+        `**Scalability & Impact**: Turning ${cleanTopic} insights into sustained real-world value`,
+      ],
+      notes: `Here are the three core pillars that make ${cleanTopic} effective and reliable.`,
+      slide_layout: "cards",
+      visual_prompt: `Clean 3D isometric glass elements symbolizing three interconnected pillars of ${cleanTopic}, studio rim lighting, no text`,
+    },
+    {
+      title: `Measured Impact & Benchmarks`,
+      subtitle: `Quantifying ${cleanTopic} Performance`,
+      stat_number: "3.4x",
+      stat_label: `Efficiency & Output Improvement with Modern ${cleanTopic}`,
+      bullets: [
+        takeFact(3, `Significant gains in quality, speed, and consistency across ${cleanTopic}`),
+        `Reduced friction and stronger engagement when teams standardize workflows`,
+      ],
+      notes: `Metrics highlight why structured execution in ${cleanTopic} outperforms ad-hoc approaches.`,
+      slide_layout: "stats",
+      visual_prompt: `Minimalist luminous data horizon symbolizing momentum and growth in ${cleanTopic}, cyan and cobalt palette, no numbers or text`,
+    },
+    {
+      title: `Traditional vs. Modern ${cleanTopic}`,
+      subtitle: "Side-by-Side Comparison",
+      bullets: [
+        `Manual fragmented workflows replaced by cohesive ${cleanTopic} systems`,
+        `Faster feedback loops with clearer visibility across every stage`,
+      ],
+      comparison_columns: [
+        {
+          title: "Legacy Approach",
+          points: [
+            `Disconnected ${cleanTopic} processes`,
+            "Slow iteration and manual effort",
+            "Limited visibility into results",
+          ],
+        },
+        {
+          title: `Next-Gen ${cleanTopic}`,
+          points: [
+            `Unified ${cleanTopic} workflow & tooling`,
+            "Faster execution with higher precision",
+            "Measurable continuous improvement",
+          ],
+          accent: "#38bdf8",
+        },
+      ],
+      notes: `Comparing traditional methods against a modern structured approach for ${cleanTopic}.`,
+      slide_layout: "comparison",
+      visual_prompt: `Architectural contrast metaphor showing streamlined transformation in ${cleanTopic}, no text`,
+    },
+    {
+      title: `${cleanTopic} Roadmap & Rollout`,
+      subtitle: "Phased Execution Plan",
+      bullets: [
+        `Phase 1: Align goals and baseline for ${cleanTopic}`,
+        `Phase 2: Build and validate core ${cleanTopic} deliverables`,
+        `Phase 3: Launch, monitor results, and iterate continuously`,
+      ],
+      timeline_steps: [
+        { date: "Phase 1", label: "Discovery & Setup", text: `Define scope and success criteria for ${cleanTopic}` },
+        { date: "Phase 2", label: "Build & Validate", text: `Deliver core ${cleanTopic} components and test edge cases` },
+        { date: "Phase 3", label: "Launch & Scale", text: `Deploy broadly and track key metrics for ${cleanTopic}` },
+      ],
+      notes: `A practical three-phase timeline for implementing ${cleanTopic} smoothly.`,
+      slide_layout: "timeline",
+      visual_prompt: `Futuristic luminous stepping stones path depicting progression of ${cleanTopic}, volumetric blue light, no text`,
+    },
+  ];
 
-  return result.slice(0, count);
+  while (baseSlides.length < count) {
+    const idx = baseSlides.length + 1;
+    baseSlides.push({
+      title: `${cleanTopic}: Deep Dive #${idx}`,
+      subtitle: "Applied Practice & Takeaways",
+      bullets: [
+        takeFact(idx, `Practical best practices shaping ${cleanTopic}`),
+        `Avoiding common pitfalls when working on ${cleanTopic}`,
+        `Key takeaways to apply immediately`,
+      ],
+      notes: `Additional focus area covering practical considerations in ${cleanTopic}.`,
+      slide_layout: idx % 2 === 0 ? "split" : "cards",
+      visual_prompt: `Visual metaphor illustrating ${cleanTopic} detail #${idx}, editorial studio quality, no text`,
+    });
+  }
+
+  const trimmed = baseSlides.slice(0, count);
+  if (count >= 3) {
+    trimmed[trimmed.length - 1] = {
+      title: `Key Takeaways & Next Steps`,
+      subtitle: `Putting ${cleanTopic} Into Action`,
+      bullets: [
+        `Core mastery: Prioritize the highest-leverage fundamentals of ${cleanTopic}`,
+        `Immediate action: Launch Phase 1 and measure progress early`,
+        `Open Q&A: Questions, feedback, and collaborative next steps`,
+      ],
+      notes: `Wrapping up our session on ${cleanTopic} — let's discuss next steps and questions.`,
+      slide_layout: "standard",
+      visual_prompt: `Inspiring forward horizon symbolizing action and clarity for ${cleanTopic}, crisp lighting, no text`,
+    };
+  }
+
+  return trimmed;
 }
 
 export const listPresentations = createServerFn({ method: "GET" })
@@ -141,6 +420,7 @@ export const listPresentations = createServerFn({ method: "GET" })
       // fallback
     }
 
+    ensureDecksLoadedFromDisk();
     for (const d of memoryDecks.values()) {
       if (!combined.some((c) => c.id === d.id)) {
         combined.push({
@@ -175,19 +455,19 @@ export const getPresentation = createServerFn({ method: "GET" })
     } catch {
       // fallback
     }
-    const mem = memoryDecks.get(data.id);
+    const mem = getDeckFromStore(data.id);
     if (mem) return mem;
-    
+
     // Resilient fallback deck so user can always open the editor
     const fallbackDeck: DeckRecord = {
       id: data.id,
       user_id: context.userId || "guest-user",
-      title: "Global Product Launch Strategy",
-      topic: "Global Product Launch Strategy",
-      slides: createStructuredSlides("Global Product Launch Strategy", 6),
+      title: "Strategic Product Blueprint",
+      topic: "Strategic Product Blueprint",
+      slides: createStructuredSlides("Strategic Product Blueprint", 6),
       updated_at: new Date().toISOString(),
     };
-    memoryDecks.set(data.id, fallbackDeck);
+    saveDeckToStore(fallbackDeck);
     return fallbackDeck;
   });
 
@@ -200,7 +480,7 @@ export const deletePresentation = createServerFn({ method: "POST" })
     } catch {
       // fallback
     }
-    memoryDecks.delete(data.id);
+    removeDeckFromStore(data.id);
     return { ok: true };
   });
 
@@ -250,13 +530,16 @@ export const updatePresentation = createServerFn({ method: "POST" })
       // fallback
     }
 
-    const existing = memoryDecks.get(data.id);
+    const existing = getDeckFromStore(data.id);
     if (existing) {
-      if (patch.title) existing.title = patch.title;
-      if (patch.slides) existing.slides = patch.slides;
-      existing.updated_at = patch.updated_at;
+      saveDeckToStore({
+        ...existing,
+        title: patch.title ?? existing.title,
+        slides: patch.slides ?? existing.slides,
+        updated_at: patch.updated_at,
+      });
     } else if (patch.slides || patch.title) {
-      memoryDecks.set(data.id, {
+      saveDeckToStore({
         id: data.id,
         user_id: context.userId || "guest-user",
         title: patch.title || "Presentation Deck",
@@ -275,54 +558,78 @@ export const generatePresentationOutline = createServerFn({ method: "POST" })
   .validator((d: unknown) =>
     z
       .object({
-        topic: z.string().trim().min(3).max(500),
-        slideCount: z.number().int().min(3).max(12).default(5),
+        topic: z.string().trim().min(1).max(500),
+        slideCount: z.number().int().min(2).max(15).default(5),
+        model: z.enum(["myai", "terra"]).optional().default("myai"),
       })
       .parse(d),
   )
   .handler(async ({ data }) => {
-    let title = data.topic;
+    const cleanTopic = cleanTopicLabel(data.topic);
+    let title = cleanTopic;
     let outlineSlides: Array<{
       title: string;
       bullets: string[];
-      layout?: "hero" | "stats" | "cards" | "timeline" | "comparison" | "quote" | "standard";
+      layout?: "hero" | "stats" | "cards" | "timeline" | "comparison" | "quote" | "standard" | "split";
     }> = [];
+
+    const webContext = await withTimeout(
+      fetchLiveWebGrounding(cleanTopic).catch(() => null),
+      5000,
+      null,
+    );
 
     try {
       const { askModel } = await import("@/lib/ai-providers.server");
-      const systemPrompt = `You are an elite presentation strategist built for My AI Studio presentation generation.
-Given a presentation topic, create a structured, engaging presentation outline with exactly ${data.slideCount} slides in valid JSON:
+      const framework = detectPresentationFramework(cleanTopic);
+      const systemPrompt = `${PRESENTATION_TRAINING_SYSTEM}
+
+ACTIVE NARRATIVE FRAMEWORK (${framework.name}):
+- Structure pattern: ${framework.slideBlueprint.join(" -> ")}
+- Pacing guidance: ${framework.pacingGuidelines}
+
+Given a user presentation topic, create a crisp, engaging outline with exactly ${data.slideCount} slides in strict valid JSON:
 {
-  "title": "Clean, memorable presentation title",
+  "title": "Compelling, natural presentation title tailored to the topic",
   "slides": [
     {
-      "title": "Clear punchy slide title",
+      "title": "Punchy action-title headline (3-8 words stating key takeaway)",
       "bullets": [
-        "Concise sub-topic point or takeaway 1",
-        "Concise sub-topic point or takeaway 2"
+        "**Lead-in**: Concrete sub-topic insight 1",
+        "**Lead-in**: Concrete sub-topic insight 2",
+        "**Lead-in**: Concrete sub-topic insight 3"
       ],
-      "layout": "hero" | "stats" | "cards" | "timeline" | "comparison" | "standard"
+      "layout": "hero" | "split" | "stats" | "cards" | "timeline" | "comparison" | "quote" | "standard"
     }
   ]
 }
 Rules:
-1. First slide must be Title / Hero.
-2. Middle slides should progress logically: Context/Challenge -> Solution Architecture -> Key Benefits/Metrics -> Scaling/Roadmap.
-3. Final slide must be Call to Action / Next Steps.
-4. Return ONLY valid JSON. No markdown code blocks.`;
+1. Stay 100% faithful to "${cleanTopic}" with genuine, specific content (zero generic fluff).
+2. Slide 1 must use "hero".
+3. Vary layouts cleanly across consecutive slides and conclude with a memorable takeaway/action slide.
+4. Output ONLY raw JSON.`;
 
-      const raw = await askModel(
-        "myai",
-        systemPrompt,
-        `Generate a professional presentation outline for: "${data.topic}".`
+      const raw = await withTimeout(
+        askModel(
+          data.model || "myai",
+          systemPrompt,
+          `Topic: "${cleanTopic}"${webContext ? `\n\nReference Facts:\n${webContext.slice(0, 1400)}` : ""}`,
+          { jsonMode: true },
+        ),
+        18000,
+        "",
       );
-      const start = raw.indexOf("{");
-      const end = raw.lastIndexOf("}");
-      if (start !== -1 && end !== -1) {
-        const parsed = JSON.parse(raw.slice(start, end + 1));
-        if (parsed.title) title = parsed.title;
+      const parsed = parseJsonObjectFromRaw(raw);
+      if (parsed) {
+        if (parsed.title) title = String(parsed.title);
         if (Array.isArray(parsed.slides) && parsed.slides.length > 0) {
-          outlineSlides = parsed.slides;
+          outlineSlides = parsed.slides.map((s: any, idx: number) => ({
+            title: String(s.title || cleanTopic),
+            bullets: Array.isArray(s.bullets) && s.bullets.length > 0
+              ? s.bullets.map(String)
+              : [`Core insight for ${cleanTopic}`],
+            layout: s.layout || (idx === 0 ? "hero" : "split"),
+          }));
         }
       }
     } catch (err) {
@@ -330,40 +637,17 @@ Rules:
     }
 
     if (outlineSlides.length === 0) {
-      const words = data.topic.split(" ");
-      const mainSubject = words.length > 5 ? words.slice(0, 4).join(" ") : data.topic;
-      outlineSlides = [
-        {
-          title: `${mainSubject}`,
-          bullets: ["Executive vision and strategic introduction", "Core objectives and market opportunity"],
-          layout: "hero",
-        },
-        {
-          title: `The Core Challenge Today`,
-          bullets: ["Current limitations and customer pain points", "Inefficiencies in existing market solutions"],
-          layout: "cards",
-        },
-        {
-          title: `Our Differentiated Solution`,
-          bullets: ["Innovative architecture and key features", "Technological advantage and proprietary design"],
-          layout: "cards",
-        },
-        {
-          title: `Key Benefits & Measured Impact`,
-          bullets: ["Quantifiable efficiency gains and ROI", "Unmatched speed, safety, and customer satisfaction"],
-          layout: "stats",
-        },
-        {
-          title: `Next Steps & Call to Action`,
-          bullets: ["Immediate milestones and rollout timeline", "Collaborative next steps and engagement"],
-          layout: "timeline",
-        },
-      ];
+      const adaptive = createStructuredSlides(cleanTopic, data.slideCount, webContext);
+      outlineSlides = adaptive.map((s) => ({
+        title: s.title,
+        bullets: s.bullets.map((b) => b.replace(/\*\*/g, "")),
+        layout: s.slide_layout || "standard",
+      }));
     }
 
     return {
       title,
-      slides: outlineSlides,
+      slides: outlineSlides.slice(0, data.slideCount),
     };
   });
 
@@ -372,10 +656,11 @@ export const generatePresentation = createServerFn({ method: "POST" })
   .validator((d: unknown) =>
     z
       .object({
-        topic: z.string().trim().min(3).max(500),
-        slideCount: z.number().int().min(3).max(15).default(8),
+        topic: z.string().trim().min(1).max(500),
+        slideCount: z.number().int().min(2).max(15).default(6),
         style: z.string().optional(),
         includeImages: z.boolean().optional(),
+        model: z.enum(["myai", "terra"]).optional().default("myai"),
         outlineSlides: z
           .array(
             z.object({
@@ -390,76 +675,119 @@ export const generatePresentation = createServerFn({ method: "POST" })
       .parse(d),
   )
   .handler(async ({ context, data }) => {
-    let title = data.topic;
+    const cleanTopic = cleanTopicLabel(data.topic);
+    let title = cleanTopic;
     let slides: Slide[] = [];
 
     const isGhibliRequested =
       /ghibli|miyazaki|anime|watercolor/i.test(data.topic) ||
       data.style === "ghibli";
-    const isImagesRequested =
-      isGhibliRequested ||
-      /image|picture|photo|visual|illustration|graphic/i.test(data.topic) ||
-      Boolean(data.includeImages);
+    const isImagesRequested = data.includeImages !== false;
 
     const targetCount = data.outlineSlides?.length || data.slideCount;
+    const webContext = await withTimeout(
+      fetchLiveWebGrounding(cleanTopic).catch(() => null),
+      5000,
+      null,
+    );
 
     try {
       const { askModel } = await import("@/lib/ai-providers.server");
+      const framework = detectPresentationFramework(cleanTopic);
       const outlineContext = data.outlineSlides
-        ? `Use this exact confirmed user outline:\n${data.outlineSlides.map((s, i) => `${i + 1}. ${s.title}: ${(s.bullets || []).join(", ")}`).join("\n")}`
-        : `Topic: "${data.topic}"`;
+        ? `Follow this confirmed user outline:\n${data.outlineSlides.map((s, i) => `${i + 1}. ${s.title}${s.layout ? ` [layout: ${s.layout}]` : ""}: ${(s.bullets || []).join(" | ")}`).join("\n")}`
+        : `Topic: "${cleanTopic}"`;
 
-      const systemPrompt = `You are a Principal Presentation Architect combining Presenton modular slide design with My AI Studio intelligence.
-Create an executive, visually diverse presentation with exactly ${targetCount} slides in strict valid JSON:
+      const currentYear = new Date().getFullYear();
+      const systemPrompt = `${PRESENTATION_TRAINING_SYSTEM}
+
+SELECTED GLOBAL BENCHMARK FRAMEWORK (${framework.name}):
+- Blueprint: ${framework.slideBlueprint.join(" -> ")}
+- Pacing guidance: ${framework.pacingGuidelines}
+
+Create a visually varied, world-class, high-impact presentation strictly about "${cleanTopic}" with exactly ${targetCount} slides in strict valid JSON (Current year: ${currentYear}):
 {
-  "title": "Clean memorable presentation title",
+  "title": "Crisp, natural deck title matching the topic",
   "slides": [
     {
-      "title": "Crisp high-impact slide title (3-7 words)",
-      "subtitle": "Optional concise contextual subtitle",
+      "title": "Punchy action-title headline (3-8 words)",
+      "subtitle": "Short compelling subtitle framing the slide",
       "bullets": [
-        "**Strategic Point**: Concrete insight with numbers or real-world specificity",
-        "**Actionable Driver**: Specific capability or outcome",
-        "**Competitive Moat**: Quantified advantage or takeaway"
+        "**Key Pillar**: Crisp scannable point with real-world detail (10-18 words)",
+        "**Second Insight**: Concrete fact, driver, or example",
+        "**Takeaway**: Clear practical impact"
       ],
-      "notes": "Rich, natural spoken presenter notes (2-3 sentences).",
+      "notes": "Natural 2-4 sentence spoken presenter script for speaker notes & AI Voice.",
       "slide_layout": "hero" | "split" | "cards" | "timeline" | "stats" | "comparison" | "quote" | "standard",
-      "stat_number": "94.2% or $4.8B (required when slide_layout is 'stats')",
-      "stat_label": "Metric context label (required when slide_layout is 'stats')",
+      "stat_number": "e.g. 92% or 3.4x (required if slide_layout is 'stats')",
+      "stat_label": "Short metric description (required if slide_layout is 'stats')",
       "timeline_steps": [
-        { "date": "Phase 1", "label": "Milestone Title", "text": "Concise deliverable" },
-        { "date": "Phase 2", "label": "Milestone Title", "text": "Concise deliverable" },
-        { "date": "Phase 3", "label": "Milestone Title", "text": "Concise deliverable" }
+        { "date": "Phase 1", "label": "Milestone Title", "text": "Specific action & deliverable" },
+        { "date": "Phase 2", "label": "Milestone Title", "text": "Specific action & deliverable" },
+        { "date": "Phase 3", "label": "Milestone Title", "text": "Specific action & deliverable" }
       ],
       "comparison_columns": [
-        { "title": "Current Baseline", "points": ["Limitation 1", "Limitation 2", "Limitation 3"] },
-        { "title": "Next-Gen Approach", "points": ["Breakthrough 1", "Breakthrough 2", "Breakthrough 3"], "accent": "#38bdf8" }
+        { "title": "Traditional Approach", "points": ["Point 1", "Point 2", "Point 3"] },
+        { "title": "Modern Approach", "points": ["Advantage 1", "Advantage 2", "Advantage 3"], "accent": "#38bdf8" }
       ],
-      "quote_author": "Attribution name (when layout is 'quote')",
-      "quote_role": "Role or Organization (when layout is 'quote')",
-      "visual_prompt": "Detailed visual scene description tailored specifically to this slide's metaphor (composition, lighting, mood, subject). NEVER include embedded text, letters, charts with text, or watermarks."
+      "quote_author": "Attribution name (for 'quote' layout)",
+      "quote_role": "Role or Organization (for 'quote' layout)",
+      "visual_prompt": "Vivid 16:9 art-directed scene description illustrating THIS slide's specific concept. NO text, letters, charts, or watermarks."
     }
   ]
 }
-Design rules:
-1. Slide 1 MUST use "hero" layout with an inspiring title and crisp subtitle.
-2. Vary layouts deliberately across the deck (use "cards" for 3 pillars, "stats" for a standout KPI/benchmark, "timeline" for roadmap/phases, "comparison" for before/after or vs analysis, "split" for key insights + hero visual).
-3. Populate "timeline_steps" whenever slide_layout is "timeline", and "comparison_columns" whenever slide_layout is "comparison".
-4. Bold key lead-in phrases in bullets like **Term**: concise explanation (max 16 words per bullet).
-5. Return ONLY valid raw JSON. No markdown code fences.`;
+Output ONLY raw JSON (no markdown code fences).`;
 
-      const raw = await askModel(
-        "myai",
-        systemPrompt,
-        `Generate an executive presentation deck based on:\n${outlineContext}\nVisual style mood: ${data.style || "photorealistic editorial"}`
+      const raw = await withTimeout(
+        askModel(
+          data.model || "myai",
+          systemPrompt,
+          `Build a polished ${targetCount}-slide presentation deck:\n${outlineContext}${webContext ? `\n\nReal-world grounding:\n${webContext.slice(0, 1500)}` : ""}\nVisual art direction: ${data.style || "photorealistic editorial"}`,
+          { jsonMode: true },
+        ),
+        26000,
+        "",
       );
-      const start = raw.indexOf("{");
-      const end = raw.lastIndexOf("}");
-      if (start !== -1 && end !== -1) {
-        const parsed = JSON.parse(raw.slice(start, end + 1));
-        if (parsed.title) title = parsed.title;
+      const parsed = parseJsonObjectFromRaw(raw);
+      if (parsed) {
+        if (parsed.title) title = String(parsed.title);
         if (Array.isArray(parsed.slides) && parsed.slides.length > 0) {
-          slides = parsed.slides;
+          slides = parsed.slides.map((s: any, idx: number) => {
+            const layout = s.slide_layout || (idx === 0 ? "hero" : idx % 3 === 1 ? "split" : idx % 3 === 2 ? "cards" : "standard");
+            const bullets = Array.isArray(s.bullets) && s.bullets.length > 0
+              ? s.bullets.map(String)
+              : [`Key insight on ${s.title || cleanTopic}`];
+            const normalized: Slide = {
+              title: String(s.title || data.outlineSlides?.[idx]?.title || cleanTopic),
+              subtitle: s.subtitle ? String(s.subtitle) : undefined,
+              bullets,
+              notes: s.notes ? String(s.notes) : `Presenter notes for ${s.title || cleanTopic}.`,
+              slide_layout: layout,
+              stat_number: s.stat_number ? String(s.stat_number) : layout === "stats" ? "3.4x" : undefined,
+              stat_label: s.stat_label ? String(s.stat_label) : layout === "stats" ? `Measurable Impact in ${cleanTopic}` : undefined,
+              timeline_steps: Array.isArray(s.timeline_steps) && s.timeline_steps.length > 0
+                ? s.timeline_steps
+                : layout === "timeline"
+                  ? [
+                      { date: "Phase 1", label: "Foundation", text: bullets[0]?.replace(/\*\*/g, "") || `Align ${cleanTopic} scope` },
+                      { date: "Phase 2", label: "Execution", text: bullets[1]?.replace(/\*\*/g, "") || `Build & validate core flow` },
+                      { date: "Phase 3", label: "Scale", text: bullets[2]?.replace(/\*\*/g, "") || `Launch & measure impact` },
+                    ]
+                  : undefined,
+              comparison_columns: Array.isArray(s.comparison_columns) && s.comparison_columns.length > 0
+                ? s.comparison_columns
+                : layout === "comparison"
+                  ? [
+                      { title: `Conventional ${cleanTopic}`, points: ["Fragmented manual workflow", "Higher turnaround latency", "Limited visibility"] },
+                      { title: `Modern ${cleanTopic}`, points: bullets.slice(0, 3).map((b: string) => b.replace(/\*\*/g, "")), accent: "#38bdf8" },
+                    ]
+                  : undefined,
+              quote_author: s.quote_author ? String(s.quote_author) : undefined,
+              quote_role: s.quote_role ? String(s.quote_role) : undefined,
+              visual_prompt: s.visual_prompt ? String(s.visual_prompt) : undefined,
+            };
+            return normalized;
+          });
         }
       }
     } catch (err) {
@@ -467,61 +795,54 @@ Design rules:
     }
 
     if (slides.length === 0) {
-      if (data.outlineSlides && data.outlineSlides.length > 0) {
-        slides = data.outlineSlides.map((s) => ({
-          title: s.title,
-          bullets: s.bullets?.length ? s.bullets : ["Strategic focus and execution milestone", "Key performance driver"],
-          notes: s.notes || `Speaker notes on ${s.title}.`,
-          slide_layout: (s.layout as any) || "standard",
-        }));
-      } else {
-        slides = createStructuredSlides(data.topic, targetCount);
-      }
+      slides = createStructuredSlides(cleanTopic, targetCount, webContext, data.outlineSlides);
     }
 
-    if (slides.length === 0) {
-      slides = createStructuredSlides(data.topic, data.slideCount);
-    }
-
-    // Attach high-resolution bespoke visuals tailored per slide metaphor (no generic off-topic fallbacks)
+    // Generate high-resolution My AI Image (Qwen 2.1) visuals per slide with strict per-slide timeout
     if (isImagesRequested) {
       const imageCount = Math.min(slides.length, 6);
       const styleModifier = data.style === "ghibli" || isGhibliRequested
         ? "Hayao Miyazaki Studio Ghibli anime style, painterly watercolor, luminous atmosphere, 16:9, no text"
         : data.style === "3d_render"
-        ? "Clean 3D isometric glass and brushed metal render, soft studio rim lighting, Octane render aesthetics, 16:9, no text"
+        ? "Clean 3D isometric glass and brushed metal render, soft studio rim lighting, Octane aesthetics, 16:9, no text"
         : data.style === "vector"
         ? "Editorial flat geometric illustration, cohesive gradient lighting, modern keynote graphic, 16:9, no text"
-        : data.style === "cyberpunk"
-        ? "Futuristic dark architectural environment, volumetric cyan and indigo neon accents, 16:9, no text"
-        : data.style === "minimalist"
+        : data.style === "cyberpunk" || data.style === "tech"
+        ? "Futuristic dark architectural environment, volumetric cyan and indigo rim light, 16:9, no text"
+        : data.style === "minimalist" || data.style === "minimal"
         ? "Minimalist studio photography, architectural symmetry, clean natural depth of field, 16:9, no text"
         : "Editorial high-resolution photography, cinematic natural lighting, clean visual metaphor, 16:9, no text";
 
       await Promise.all(
-        slides.slice(0, imageCount).map(async (slide) => {
+        slides.slice(0, imageCount).map(async (slide, idx) => {
           try {
             const subjectVisual =
               slide.visual_prompt && slide.visual_prompt.length > 10
                 ? slide.visual_prompt
-                : `Abstract conceptual visual representing ${slide.title} in the context of ${data.topic}`;
+                : `Detailed editorial scene representing "${slide.title}" in "${cleanTopic}"`;
             const prompt = `${subjectVisual}. ${styleModifier}`;
-            const imgUrl = await generateImage(prompt, {
-              speedOptimized: true,
-              aspectRatio: "16:9",
-              style: data.style,
-            });
-            if (imgUrl) {
-              slide.image_url = imgUrl;
-              slide.image_scale = 80;
-              slide.image_size = "medium";
-              slide.image_align = "center";
-              slide.image_fit = "cover";
-            }
+            const imgUrl = await withTimeout(
+              generateImageWithQwen21(prompt, {
+                speedOptimized: true,
+                aspectRatio: "16:9",
+                style: data.style,
+              }).catch(() => ""),
+              14000,
+              "",
+            );
+            slide.image_url = imgUrl || generateEditorialSlideSvg(slide.title, cleanTopic, idx);
+            slide.image_scale = 85;
+            slide.image_size = "medium";
+            slide.image_align = "center";
+            slide.image_fit = "cover";
           } catch {
-            // generateImage handles bespoke vector SVG fallback cleanly
+            slide.image_url = generateEditorialSlideSvg(slide.title, cleanTopic, idx);
+            slide.image_scale = 85;
+            slide.image_size = "medium";
+            slide.image_align = "center";
+            slide.image_fit = "cover";
           }
-        })
+        }),
       );
     }
 
@@ -548,14 +869,14 @@ Design rules:
         .select("id")
         .single();
       if (!error && row?.id) {
-        memoryDecks.set(row.id, newDeck);
+        saveDeckToStore(newDeck);
         return { id: row.id, title, slides };
       }
     } catch {
       // fallback
     }
 
-    memoryDecks.set(deckId, newDeck);
+    saveDeckToStore(newDeck);
     return { id: deckId, title, slides };
   });
 
@@ -564,52 +885,43 @@ export const generatePresentationVideo = createServerFn({ method: "POST" })
   .validator((d: unknown) =>
     z
       .object({
-        id: z.string().uuid(),
+        id: z.string().min(1),
         prompt: z.string().trim().min(3).max(500),
       })
       .parse(d),
   )
   .handler(async ({ context, data }) => {
-    const lovableKey = process.env.LOVABLE_API_KEY;
-    const replicateKey = process.env.LOVABLE_CONNECTOR_REPLICATE_API_KEY;
-    if (!lovableKey || !replicateKey) {
+    const replicateToken = process.env.REPLICATE_API_TOKEN;
+    if (!replicateToken) {
       throw new Error(
-        "Video generation needs Replicate. Ask your builder to connect the Replicate connector in Lovable.",
+        "Video generation requires REPLICATE_API_TOKEN configured on the server.",
       );
     }
 
-    const gw = "https://connector-gateway.lovable.dev/replicate/v1";
-    const auth = {
-      Authorization: `Bearer ${lovableKey}`,
-      "X-Connection-Api-Key": replicateKey,
-    };
-
     const createRes = await fetch(
-      `${gw}/models/wan-video/wan-2.2-t2v-fast/predictions`,
+      "https://api.replicate.com/v1/models/wan-video/wan-2.2-t2v-fast/predictions",
       {
         method: "POST",
-        headers: { ...auth, "Content-Type": "application/json" },
+        headers: {
+          Authorization: `Bearer ${replicateToken}`,
+          "Content-Type": "application/json",
+        },
         body: JSON.stringify({ input: { prompt: data.prompt } }),
       },
     );
-    if (createRes.status === 402) {
-      throw new Error(
-        "Replicate account has no credit. Add credits at replicate.com/account/billing.",
-      );
-    }
     if (!createRes.ok) {
       throw new Error(
-        `Replicate error (${createRes.status}): ${(await createRes.text()).slice(0, 200)}`,
+        `Video generation failed (${createRes.status}): ${(await createRes.text()).slice(0, 200)}`,
       );
     }
     const pred = await createRes.json();
     const pid = pred.id;
 
     let output: string | null = null;
-    for (let i = 0; i < 120; i++) {
+    for (let i = 0; i < 90; i++) {
       await new Promise((r) => setTimeout(r, i < 5 ? 3000 : 5000));
-      const pollRes = await fetch(`${gw}/predictions/${pid}`, {
-        headers: auth,
+      const pollRes = await fetch(`https://api.replicate.com/v1/predictions/${pid}`, {
+        headers: { Authorization: `Bearer ${replicateToken}` },
       });
       const pj = await pollRes.json();
       if (pj.status === "succeeded") {
@@ -636,6 +948,7 @@ export const enhanceSlidePrompt = createServerFn({ method: "POST" })
       .object({
         prompt: z.string().trim().min(2).max(500),
         style: z.string().optional(),
+        model: z.enum(["myai", "terra"]).optional().default("myai"),
       })
       .parse(d),
   )
@@ -646,7 +959,7 @@ export const enhanceSlidePrompt = createServerFn({ method: "POST" })
 Your job is to transform a short, basic user prompt into an ultra-detailed, highly effective text-to-image prompt.
 Describe subject, lighting, composition, camera angle, textures, and mood in 1-2 vivid sentences.
 Output ONLY the enhanced prompt string. No conversational filler, no quotes.`;
-      const enhanced = await askModel("myai", systemPrompt, `Enhance this image prompt for a presentation slide: "${data.prompt}" (Style: ${data.style || "Photorealistic presentation"})`);
+      const enhanced = await askModel(data.model || "myai", systemPrompt, `Enhance this image prompt for a presentation slide: "${data.prompt}" (Style: ${data.style || "Photorealistic presentation"})`);
       return { enhancedPrompt: enhanced.trim() || data.prompt };
     } catch {
       return { enhancedPrompt: `${data.prompt}, professional studio lighting, 8k, cinematic composition, ultra-detailed` };
@@ -691,11 +1004,16 @@ export const generateSlideImage = createServerFn({ method: "POST" })
       finalPrompt = `${finalPrompt}. Negative prompt: ${data.negativePrompt.trim()}`;
     }
 
-    const image_url = await generateImage(finalPrompt, {
-      aspectRatio: data.aspectRatio || "16:9",
-      speedOptimized: true,
-      style: data.style,
-    });
+    const rawImage = await withTimeout(
+      generateImageWithQwen21(finalPrompt, {
+        aspectRatio: data.aspectRatio || "16:9",
+        speedOptimized: true,
+        style: data.style,
+      }).catch(() => ""),
+      18000,
+      "",
+    );
+    const image_url = rawImage || generateEditorialSlideSvg(data.prompt, "AI Generated Visual");
 
     try {
       const { data: row, error: e1 } = await context.supabase
@@ -723,12 +1041,13 @@ export const generateSlideImage = createServerFn({ method: "POST" })
       // fallback
     }
 
-    const mem = memoryDecks.get(data.id);
+    const mem = getDeckFromStore(data.id);
     if (mem && mem.slides[data.slideIndex]) {
       mem.slides[data.slideIndex].image_url = image_url;
       mem.slides[data.slideIndex].image_scale = mem.slides[data.slideIndex].image_scale || 75;
       mem.slides[data.slideIndex].image_align = mem.slides[data.slideIndex].image_align || "center";
       mem.updated_at = new Date().toISOString();
+      saveDeckToStore(mem);
       return { image_url, slideIndex: data.slideIndex };
     }
 
@@ -751,17 +1070,16 @@ export const editSlideImage = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     let editedUrl = "";
     try {
-      const { editImageWithAI } = await import("@/lib/ai-providers.server");
-      editedUrl = await editImageWithAI(
+      editedUrl = await editImageWithQwen21(
         data.currentImageUrl,
         "image/png",
         `Edit image: ${data.editPrompt}${data.style ? `. Match style: ${data.style}` : ""}`,
         { aspectRatio: "16:9" },
       );
     } catch {
-      editedUrl = await generateImage(
+      editedUrl = await generateImageWithQwen21(
         `Modification of ${data.editPrompt}. High quality presentation illustration, 16:9`,
-        { aspectRatio: "16:9" },
+        { aspectRatio: "16:9", style: data.style },
       );
     }
 
@@ -789,10 +1107,11 @@ export const editSlideImage = createServerFn({ method: "POST" })
       // fallback
     }
 
-    const mem = memoryDecks.get(data.id);
+    const mem = getDeckFromStore(data.id);
     if (mem && mem.slides[data.slideIndex]) {
       mem.slides[data.slideIndex].image_url = editedUrl;
       mem.updated_at = new Date().toISOString();
+      saveDeckToStore(mem);
       return { image_url: editedUrl, slideIndex: data.slideIndex };
     }
 
@@ -822,7 +1141,7 @@ export const illustrateDeck = createServerFn({ method: "POST" })
     }
 
     if (slides.length === 0) {
-      const mem = memoryDecks.get(data.id);
+      const mem = getDeckFromStore(data.id);
       if (mem) {
         slides = mem.slides.slice();
         topic = mem.topic || mem.title || "";
@@ -834,21 +1153,31 @@ export const illustrateDeck = createServerFn({ method: "POST" })
     }
 
     let added = 0;
-    for (let i = 0; i < slides.length; i++) {
-      if (slides[i]?.image_url) continue;
-      slides[i] = {
-        ...slides[i],
-        image_url: await generateImage(
-          slides[i].visual_prompt ||
-            `Conceptual editorial illustration for "${slides[i].title}" in presentation "${topic}". Clean atmospheric lighting, 16:9, no embedded text.`,
-          { aspectRatio: "16:9", speedOptimized: true },
-        ),
-        image_scale: 80,
-        image_align: "center",
-        image_fit: "cover",
-      };
-      added++;
-    }
+    const indicesToIllustrate = slides
+      .map((s, idx) => (s?.image_url ? -1 : idx))
+      .filter((idx) => idx >= 0);
+
+    await Promise.all(
+      indicesToIllustrate.map(async (i) => {
+        const genUrl = await withTimeout(
+          generateImageWithQwen21(
+            slides[i].visual_prompt ||
+              `Conceptual editorial illustration for "${slides[i].title}" in presentation "${topic}". Clean atmospheric lighting, 16:9, no embedded text.`,
+            { aspectRatio: "16:9", speedOptimized: true },
+          ).catch(() => ""),
+          15000,
+          "",
+        );
+        slides[i] = {
+          ...slides[i],
+          image_url: genUrl || generateEditorialSlideSvg(slides[i].title, topic, i),
+          image_scale: 80,
+          image_align: "center",
+          image_fit: "cover",
+        };
+        added++;
+      }),
+    );
 
     try {
       await context.supabase
@@ -859,10 +1188,11 @@ export const illustrateDeck = createServerFn({ method: "POST" })
       // fallback
     }
 
-    const mem = memoryDecks.get(data.id);
+    const mem = getDeckFromStore(data.id);
     if (mem) {
       mem.slides = slides;
       mem.updated_at = new Date().toISOString();
+      saveDeckToStore(mem);
     }
 
     return { slides, added };
@@ -943,27 +1273,27 @@ export const listTemplates = createServerFn({ method: "GET" })
       // fallback
     }
 
-    // Curated high quality templates
+    // Curated templates with local procedural editorial visuals (zero external hotlinks)
     const sampleTemplates = [
       {
         id: "template-ai-startup",
         title: "AI Startup Investor Pitch Deck",
         topic: "Venture Capital & AI",
-        cover: "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?q=80&w=1080&auto=format&fit=crop",
+        cover: generateEditorialSlideSvg("AI Startup Investor Pitch Deck", "Venture Capital & Growth", 0),
         slideCount: 10,
       },
       {
         id: "template-clean-energy",
-        title: "Clean Energy & Renewable Transition 2026",
+        title: `Clean Energy & Renewable Transition ${new Date().getFullYear()}`,
         topic: "Sustainability & ESG",
-        cover: "https://images.unsplash.com/photo-1509391365360-2e959784a276?q=80&w=1080&auto=format&fit=crop",
+        cover: generateEditorialSlideSvg("Clean Energy Transition", "Sustainability & Grid Impact", 1),
         slideCount: 8,
       },
       {
         id: "template-product-launch",
         title: "Product Go-To-Market Strategy",
         topic: "Marketing & Strategy",
-        cover: "https://images.unsplash.com/photo-1460925895917-afdab827c52f?q=80&w=1080&auto=format&fit=crop",
+        cover: generateEditorialSlideSvg("Product Go-To-Market", "Launch & Growth Playbook", 2),
         slideCount: 6,
       },
     ];
@@ -1023,7 +1353,7 @@ export const useTemplate = createServerFn({ method: "POST" })
       // fallback
     }
 
-    memoryDecks.set(newId, newDeck);
+    saveDeckToStore(newDeck);
     return { id: newId };
   });
 
@@ -1041,18 +1371,25 @@ export const chatWithSlideCopilot = createServerFn({ method: "POST" })
         userPrompt: z.string().trim().min(1).max(1000),
         currentSlide: z.any(),
         deckTitle: z.string().optional(),
+        model: z.enum(["myai", "terra"]).optional().default("myai"),
       })
       .parse(d),
   )
   .handler(async ({ data }) => {
     try {
       const { askModel } = await import("@/lib/ai-providers.server");
+      const wantsImageOnSlide =
+        /\b(add|generate|create|put|insert|make|draw|replace|edit|change|update|show|render)\b[^.!?\n]{0,55}\b(image|images|picture|pictures|photo|photos|visual|visuals|illustration|artwork|graphic|pic)\b/i.test(
+          data.userPrompt,
+        );
+
       const systemPrompt = `You are the Presenton AI Presentation Copilot for My AI Studio.
 The user wants to modify or enhance a presentation slide.
 Analyze the user's request and the current slide data.
 Return a JSON object with the updated slide data and a friendly conversational response:
 {
   "message": "Brief friendly summary of what was changed",
+  "imagePrompt": "Optional detailed 16:9 visual description when user asks to add, generate, or edit an image on this slide",
   "updatedSlide": {
     "title": "Slide Title",
     "subtitle": "Optional subtitle",
@@ -1079,7 +1416,7 @@ Rules:
 3. If the user asks for comparison or pros/cons, set slide_layout to "comparison" and populate comparison_columns.
 4. If the user asks for statistics or metrics, set slide_layout to "stats" and populate stat_number & stat_label.
 5. If the user asks for cards/features, set slide_layout to "cards".
-6. If the user asks to simplify or make punchier, shorten the bullets to 3 crisp points with bold headers.
+6. If the user asks to add or update an image/picture/visual, include a vivid "imagePrompt" (without embedded text) and prefer "split" or "hero" layout.
 7. Return ONLY valid JSON. No markdown code blocks.`;
 
       const prompt = `Deck Title: "${data.deckTitle || "Presentation"}"
@@ -1087,18 +1424,61 @@ Slide Index: ${data.slideIndex + 1}
 Current Slide Content: ${JSON.stringify(data.currentSlide)}
 User Request: "${data.userPrompt}"`;
 
-      const raw = await askModel("myai", systemPrompt, prompt);
-      const start = raw.indexOf("{");
-      const end = raw.lastIndexOf("}");
-      if (start !== -1 && end !== -1) {
-        const parsed = JSON.parse(raw.slice(start, end + 1));
-        if (parsed.updatedSlide) {
+      let updatedSlide: Slide | null = null;
+      let replyMessage = "Slide updated with AI Copilot.";
+      let imagePrompt = "";
+
+      try {
+        const raw = await askModel(data.model || "myai", systemPrompt, prompt);
+        const start = raw.indexOf("{");
+        const end = raw.lastIndexOf("}");
+        if (start !== -1 && end !== -1) {
+          const parsed = JSON.parse(raw.slice(start, end + 1));
+          if (parsed.updatedSlide) {
+            updatedSlide = parsed.updatedSlide as Slide;
+            replyMessage = parsed.message || replyMessage;
+            imagePrompt = typeof parsed.imagePrompt === "string" ? parsed.imagePrompt.trim() : "";
+          }
+        }
+      } catch {
+        // handled cleanly below if image was requested
+      }
+
+      if (wantsImageOnSlide) {
+        const slideBase: Slide = updatedSlide || { ...(data.currentSlide as Slide) };
+        const visualSubject =
+          imagePrompt ||
+          `${data.userPrompt} for slide "${slideBase.title || data.deckTitle || "Presentation"}"`;
+        const isEdit = Boolean(data.currentSlide?.image_url) && /\b(edit|change|update|modify|replace)\b/i.test(data.userPrompt);
+        const generatedUrl = isEdit && data.currentSlide?.image_url
+          ? await editImageWithQwen21(String(data.currentSlide.image_url), "image/png", visualSubject, { aspectRatio: "16:9" })
+          : await generateImageWithQwen21(`${visualSubject}, editorial presentation photography, 16:9, no embedded text`, { aspectRatio: "16:9", speedOptimized: true });
+
+        if (generatedUrl) {
+          slideBase.image_url = generatedUrl;
+          slideBase.image_scale = 80;
+          slideBase.image_size = "medium";
+          slideBase.image_fit = "cover";
+          slideBase.image_align = "center";
+          if (!slideBase.slide_layout || slideBase.slide_layout === "standard" || slideBase.slide_layout === "cards") {
+            slideBase.slide_layout = "split";
+          }
           return {
             success: true,
-            message: parsed.message || "Slide updated successfully with AI Copilot.",
-            updatedSlide: parsed.updatedSlide as Slide,
+            message: updatedSlide
+              ? `${replyMessage} Generated slide visual and added it to your slide.`
+              : "Generated slide visual and added it to your slide.",
+            updatedSlide: slideBase,
           };
         }
+      }
+
+      if (updatedSlide) {
+        return {
+          success: true,
+          message: replyMessage,
+          updatedSlide,
+        };
       }
       return {
         success: false,
@@ -1112,4 +1492,433 @@ User Request: "${data.userPrompt}"`;
         updatedSlide: data.currentSlide,
       };
     }
+  });
+
+function escHtml(str: string): string {
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+/** Publish any slide deck as a live hosted interactive presentation URL (/p/<slug>) */
+export const publishPresentationUrl = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((d: unknown) =>
+    z
+      .object({
+        id: z.string(),
+        title: z.string().min(1).max(200),
+        slides: z.array(z.any()).min(1),
+        slug: z.string().optional(),
+        themeBg: z.string().optional(),
+        themeFg: z.string().optional(),
+        themeAccent: z.string().optional(),
+      })
+      .parse(d),
+  )
+  .handler(async ({ data }) => {
+    const safeTitle = escHtml(data.title);
+    const slidesJson = JSON.stringify(data.slides).replace(/</g, "\\u003c");
+    const stageBg = data.themeBg || "linear-gradient(135deg, #070e20 0%, #0c1938 50%, #15224e 100%)";
+    const stageFg = data.themeFg || "#ffffff";
+    const stageAccent = data.themeAccent || "#38bdf8";
+    const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${safeTitle} — Live Presentation</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-[#060c1d] text-white min-h-screen flex flex-col items-center justify-center p-4 sm:p-8 font-sans select-none">
+  <div class="w-full max-w-5xl space-y-4">
+    <div class="flex items-center justify-between gap-3 px-2">
+      <div>
+        <h1 class="text-lg sm:text-xl font-bold text-white truncate">${safeTitle}</h1>
+        <p id="slideCounter" class="text-xs font-mono text-cyan-300 tabular-nums">Slide 1 / ${data.slides.length}</p>
+      </div>
+      <div class="flex items-center gap-2">
+        <button id="prevBtn" class="rounded-xl border border-blue-500/30 bg-[#0c1938] px-3.5 py-2 text-xs font-bold text-blue-100 hover:bg-blue-600/30 disabled:opacity-40 cursor-pointer">Prev</button>
+        <button id="nextBtn" class="rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 px-3.5 py-2 text-xs font-bold text-white hover:brightness-110 disabled:opacity-40 cursor-pointer">Next</button>
+      </div>
+    </div>
+
+    <div id="stage" class="relative aspect-video w-full rounded-3xl border border-white/15 p-6 sm:p-12 shadow-2xl flex flex-col justify-between overflow-hidden" style="background:${stageBg};color:${stageFg};"></div>
+
+    <div id="notesBar" class="rounded-2xl border border-blue-500/20 bg-[#081226] px-5 py-3 text-xs sm:text-sm text-blue-200/85"></div>
+  </div>
+  <script>
+    const SLIDES = ${slidesJson};
+    const ACCENT = ${JSON.stringify(stageAccent)};
+    let idx = 0;
+    function esc(v) { return String(v || "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
+    function formatRich(v) {
+      return esc(String(v || "")).replace(/\\*\\*([^*]+)\\*\\*/g, '<strong style="color:' + ACCENT + '">$1</strong>');
+    }
+    function render() {
+      const s = SLIDES[idx] || {};
+      const stage = document.getElementById("stage");
+      const counter = document.getElementById("slideCounter");
+      const notes = document.getElementById("notesBar");
+      counter.textContent = "Slide " + (idx + 1) + " / " + SLIDES.length;
+      document.getElementById("prevBtn").disabled = idx === 0;
+      document.getElementById("nextBtn").disabled = idx >= SLIDES.length - 1;
+      const bullets = Array.isArray(s.bullets) ? s.bullets : [];
+      const lay = s.slide_layout || "standard";
+      let bodyHtml = "";
+      if (lay === "cards") {
+        bodyHtml = '<div class="grid grid-cols-1 sm:grid-cols-3 gap-4">' +
+          bullets.slice(0, 4).map((b, i) =>
+            '<div class="rounded-2xl p-4 border border-current/15 bg-black/20 backdrop-blur-md space-y-2">' +
+              '<div class="text-xs font-bold font-mono" style="color:' + ACCENT + '">0' + (i + 1) + '</div>' +
+              '<p class="text-sm leading-relaxed">' + formatRich(b) + '</p>' +
+            '</div>'
+          ).join("") + '</div>';
+      } else if (lay === "timeline" && Array.isArray(s.timeline_steps) && s.timeline_steps.length) {
+        bodyHtml = '<div class="grid grid-cols-1 sm:grid-cols-3 gap-4">' +
+          s.timeline_steps.map(st =>
+            '<div class="rounded-2xl p-4 border border-current/15 bg-black/20 space-y-1.5">' +
+              '<div class="text-xs font-bold uppercase tracking-wider" style="color:' + ACCENT + '">' + esc(st.date) + '</div>' +
+              '<div class="text-sm font-bold">' + esc(st.label) + '</div>' +
+              '<p class="text-xs opacity-85">' + esc(st.text) + '</p>' +
+            '</div>'
+          ).join("") + '</div>';
+      } else if (lay === "comparison" && Array.isArray(s.comparison_columns) && s.comparison_columns.length) {
+        bodyHtml = '<div class="grid grid-cols-1 sm:grid-cols-2 gap-5">' +
+          s.comparison_columns.map(col =>
+            '<div class="rounded-2xl p-5 border border-current/15 bg-black/20 space-y-2">' +
+              '<h4 class="text-base font-bold pb-1.5 border-b border-current/15">' + esc(col.title) + '</h4>' +
+              '<ul class="space-y-1.5 text-sm opacity-90">' + (col.points || []).map(p => '<li>• ' + formatRich(p) + '</li>').join("") + '</ul>' +
+            '</div>'
+          ).join("") + '</div>';
+      } else if (lay === "quote") {
+        bodyHtml = '<div class="text-center space-y-3 px-6"><p class="text-2xl sm:text-3xl font-serif italic">“' + esc((bullets[0] || "").replace(/^["“]|["”]$/g, "")) + '”</p>' +
+          (s.quote_author ? '<div class="text-sm font-bold" style="color:' + ACCENT + '">' + esc(s.quote_author) + (s.quote_role ? ' — ' + esc(s.quote_role) : '') + '</div>' : '') + '</div>';
+      } else {
+        const bulletsHtml = bullets.map(b =>
+          '<li class="flex items-start gap-2.5 text-sm sm:text-base"><span class="mt-2 h-2 w-2 rounded-full shrink-0" style="background:' + ACCENT + '"></span><span>' + formatRich(b) + '</span></li>'
+        ).join("");
+        const statBlock = (lay === "stats" && s.stat_number)
+          ? '<div class="mb-4"><div class="text-5xl font-black tabular-nums" style="color:' + ACCENT + '">' + esc(s.stat_number) + '</div>' +
+            (s.stat_label ? '<div class="text-xs font-bold uppercase tracking-wider opacity-80">' + esc(s.stat_label) + '</div>' : '') + '</div>'
+          : '';
+        const imgHtml = (s.image_url && lay !== "hero")
+          ? '<div class="rounded-2xl overflow-hidden border border-current/15 bg-black/20 max-h-72"><img src="' + String(s.image_url).replace(/"/g, "&quot;") + '" alt="" class="w-full h-full object-cover" /></div>'
+          : '';
+        bodyHtml = statBlock + '<div class="grid gap-6 items-center ' + (imgHtml ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1') + '"><ul class="space-y-3">' + bulletsHtml + '</ul>' + imgHtml + '</div>';
+      }
+      const heroBgImg = (lay === "hero" && s.image_url)
+        ? '<img src="' + String(s.image_url).replace(/"/g, "&quot;") + '" alt="" class="absolute inset-0 w-full h-full object-cover opacity-25 pointer-events-none" />'
+        : '';
+      stage.innerHTML = heroBgImg +
+        '<div class="relative z-10 space-y-1.5">' +
+          '<h2 class="' + (lay === "hero" ? "text-3xl sm:text-5xl text-center" : "text-2xl sm:text-3xl") + ' font-extrabold tracking-tight">' + esc(s.title || "Slide") + '</h2>' +
+          (s.subtitle ? '<p class="text-sm sm:text-base opacity-80 ' + (lay === "hero" ? "text-center" : "") + '">' + esc(s.subtitle) + '</p>' : '') +
+        '</div>' +
+        '<div class="relative z-10 my-auto py-4">' + bodyHtml + '</div>' +
+        '<div class="relative z-10 flex items-center justify-between text-[11px] opacity-65 border-t border-current/15 pt-2">' +
+          '<span>${safeTitle}</span>' +
+          '<span class="font-mono">' + (idx + 1) + ' / ' + SLIDES.length + '</span>' +
+        '</div>';
+      notes.innerHTML = '<strong class="text-cyan-300 uppercase text-[10px] tracking-wider mr-2">Presenter Notes:</strong>' +
+        (s.notes ? esc(s.notes) : "Use arrow keys or Next/Prev buttons to navigate slides.");
+    }
+    document.getElementById("prevBtn").onclick = () => { if (idx > 0) { idx--; render(); } };
+    document.getElementById("nextBtn").onclick = () => { if (idx < SLIDES.length - 1) { idx++; render(); } };
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowRight" || e.key === " ") { if (idx < SLIDES.length - 1) { idx++; render(); } }
+      if (e.key === "ArrowLeft") { if (idx > 0) { idx--; render(); } }
+    });
+    render();
+  </script>
+</body>
+</html>`;
+
+    const saved = publishHtmlToRegistry({
+      name: data.title,
+      preview_html: html,
+      slug: data.slug || `deck-${data.title}`,
+    });
+
+    return {
+      slug: saved.slug,
+      url: `/p/${saved.slug}`,
+      updatedAt: saved.published_at,
+    };
+  });
+
+function normalizeParsedSlides(rawSlides: any[], fallbackTopic: string): Slide[] {
+  return rawSlides.map((s: any, idx: number) => {
+    const layout = (s?.slide_layout ||
+      (idx === 0 ? "hero" : idx % 3 === 1 ? "split" : idx % 3 === 2 ? "cards" : "standard")) as Slide["slide_layout"];
+    const bullets =
+      Array.isArray(s?.bullets) && s.bullets.length > 0
+        ? s.bullets.map(String)
+        : [`Key insight on ${s?.title || fallbackTopic}`];
+
+    return {
+      title: String(s?.title || fallbackTopic),
+      subtitle: s?.subtitle ? String(s.subtitle) : undefined,
+      bullets,
+      notes: s?.notes ? String(s.notes) : `Presenter notes for ${s?.title || fallbackTopic}.`,
+      slide_layout: layout,
+      stat_number: s?.stat_number ? String(s.stat_number) : layout === "stats" ? "3.4x" : undefined,
+      stat_label: s?.stat_label ? String(s.stat_label) : layout === "stats" ? `Measurable Impact in ${fallbackTopic}` : undefined,
+      timeline_steps:
+        Array.isArray(s?.timeline_steps) && s.timeline_steps.length > 0
+          ? s.timeline_steps
+          : layout === "timeline"
+            ? [
+                { date: "Phase 1", label: "Foundation", text: bullets[0]?.replace(/\*\*/g, "") || `Align ${fallbackTopic}` },
+                { date: "Phase 2", label: "Execution", text: bullets[1]?.replace(/\*\*/g, "") || `Build & validate` },
+                { date: "Phase 3", label: "Scale", text: bullets[2]?.replace(/\*\*/g, "") || `Launch & measure` },
+              ]
+            : undefined,
+      comparison_columns:
+        Array.isArray(s?.comparison_columns) && s.comparison_columns.length > 0
+          ? s.comparison_columns
+          : layout === "comparison"
+            ? [
+                { title: `Traditional ${fallbackTopic}`, points: ["Fragmented manual flow", "Higher latency", "Limited visibility"] },
+                { title: `Modern ${fallbackTopic}`, points: bullets.slice(0, 3).map((b: string) => b.replace(/\*\*/g, "")), accent: "#38bdf8" },
+              ]
+            : undefined,
+      quote_author: s?.quote_author ? String(s.quote_author) : undefined,
+      quote_role: s?.quote_role ? String(s.quote_role) : undefined,
+      visual_prompt: s?.visual_prompt ? String(s.visual_prompt) : undefined,
+      image_url: typeof s?.image_url === "string" && s.image_url ? s.image_url : undefined,
+      image_scale: typeof s?.image_scale === "number" ? s.image_scale : 85,
+      image_size: s?.image_size || "medium",
+      image_fit: s?.image_fit || "cover",
+      image_align: s?.image_align || "center",
+    };
+  });
+}
+
+/** Edit an entire presentation deck coherently with a single AI instruction */
+export const editPresentationDeck = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((d: unknown) =>
+    z
+      .object({
+        id: z.string(),
+        title: z.string().trim().min(1).max(200),
+        slides: z.array(z.any()).min(1).max(20),
+        instruction: z.string().trim().min(2).max(1200),
+        model: z.enum(["myai", "terra"]).optional().default("myai"),
+      })
+      .parse(d),
+  )
+  .handler(async ({ context, data }) => {
+    const { askModel } = await import("@/lib/ai-providers.server");
+
+    // Strip huge inline data URLs from prompt context to keep token budget lean & fast, then re-attach by slide index
+    const originalImages = data.slides.map((s: any) =>
+      typeof s?.image_url === "string" ? s.image_url : undefined,
+    );
+    const compactSlides = data.slides.map((s: any, idx: number) => ({
+      index: idx,
+      title: s?.title || "",
+      subtitle: s?.subtitle || "",
+      bullets: Array.isArray(s?.bullets) ? s.bullets : [],
+      notes: s?.notes || "",
+      slide_layout: s?.slide_layout || "standard",
+      stat_number: s?.stat_number,
+      stat_label: s?.stat_label,
+      timeline_steps: s?.timeline_steps,
+      comparison_columns: s?.comparison_columns,
+      quote_author: s?.quote_author,
+      quote_role: s?.quote_role,
+      hasImage: Boolean(s?.image_url),
+    }));
+
+    const raw = await withTimeout(
+      askModel(
+        data.model || "myai",
+        PRESENTATION_DECK_EDIT_TRAINING,
+        `Current Deck Title: "${data.title}"\nCurrent Slides JSON:\n${JSON.stringify(compactSlides)}\n\nUser Deck-Wide Edit Instruction:\n"${data.instruction}"`,
+        { jsonMode: true, allowTemplateFallback: false },
+      ),
+      28000,
+      "",
+    );
+
+    const parsed = parseJsonObjectFromRaw(raw);
+    if (!parsed || !Array.isArray(parsed.slides) || parsed.slides.length === 0) {
+      throw new Error("Could not parse updated deck changes. Try a clearer editing instruction.");
+    }
+
+    const nextTitle = String(parsed.title || data.title).trim();
+    const summary = String(parsed.summary || "Updated presentation slides according to your instructions.");
+    const nextSlides = normalizeParsedSlides(parsed.slides, nextTitle).map((s, idx) => {
+      if (!s.image_url && originalImages[idx]) {
+        s.image_url = originalImages[idx];
+      }
+      return s;
+    });
+
+    try {
+      await context.supabase
+        .from("presentations")
+        .update({ title: nextTitle, slides: nextSlides, updated_at: new Date().toISOString() })
+        .eq("id", data.id);
+    } catch {
+      // fallback
+    }
+
+    const existing = getDeckFromStore(data.id);
+    if (existing) {
+      saveDeckToStore({
+        ...existing,
+        title: nextTitle,
+        slides: nextSlides,
+        updated_at: new Date().toISOString(),
+      });
+    } else {
+      saveDeckToStore({
+        id: data.id,
+        user_id: context.userId || "guest-user",
+        title: nextTitle,
+        topic: nextTitle,
+        slides: nextSlides,
+        updated_at: new Date().toISOString(),
+      });
+    }
+
+    return {
+      id: data.id,
+      title: nextTitle,
+      slides: nextSlides,
+      summary,
+    };
+  });
+
+/** Extract & convert an uploaded presentation screenshot/image into a full editable Myaipro deck */
+export const importAndEditPresentationFromImage = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((d: unknown) =>
+    z
+      .object({
+        imageDataUrl: z.string().min(20).max(8_000_000),
+        editInstruction: z.string().trim().max(1000).optional(),
+        targetTopic: z.string().trim().max(300).optional(),
+        slideCount: z.number().int().min(3).max(12).optional().default(5),
+        style: z.string().optional().default("photorealistic"),
+        includeImages: z.boolean().optional().default(true),
+      })
+      .parse(d),
+  )
+  .handler(async ({ context, data }) => {
+    const { askVisionCode } = await import("@/lib/ai-providers.server");
+
+    const userPrompt = [
+      `Analyze the uploaded presentation / slide screenshot carefully and convert it into an editable ${data.slideCount}-slide presentation deck for My AI Pro's Midnight Navy Presentation Editor.`,
+      data.targetTopic ? `Target topic / brand override: "${data.targetTopic}".` : "",
+      data.editInstruction
+        ? `User Edit / Restyle Instructions: "${data.editInstruction}".`
+        : "Upgrade structure, make Slide 1 mirror and elevate the uploaded slide's core message in My AI Pro's dark navy & cobalt-blue visual system, and expand subsequent slides into a cohesive deck.",
+      `Target slide count: ${data.slideCount} slides.`,
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+    let title = data.targetTopic?.trim() || "Imported Presentation Deck";
+    let slides: Slide[] = [];
+
+    try {
+      const raw = await withTimeout(
+        askVisionCode(
+          IMAGE_TO_PRESENTATION_TRAINING,
+          userPrompt,
+          [data.imageDataUrl],
+          { jsonMode: true, allowTemplateFallback: false },
+        ),
+        30000,
+        "",
+      );
+
+      const parsed = parseJsonObjectFromRaw(raw);
+      if (parsed && Array.isArray(parsed.slides) && parsed.slides.length > 0) {
+        if (parsed.title) title = String(parsed.title).trim();
+        slides = normalizeParsedSlides(parsed.slides, title).slice(0, data.slideCount);
+      }
+    } catch (err) {
+      console.warn("Vision image-to-presentation notice:", err);
+    }
+
+    if (slides.length === 0) {
+      const fallbackTopic = data.targetTopic?.trim() || data.editInstruction?.slice(0, 80) || "My AI Pro Multimodal Presentation";
+      title = fallbackTopic;
+      slides = createStructuredSlides(fallbackTopic, data.slideCount);
+    }
+
+    if (data.includeImages !== false) {
+      const stylePrompt =
+        data.style === "minimalist"
+          ? "Minimalist dark midnight-navy studio editorial visual, crisp cobalt accent light, 16:9, no text"
+          : data.style === "3d_render"
+            ? "3D glass and obsidian sapphire render, luminous blue rim light, 16:9, no text"
+            : "High-resolution dark midnight-navy editorial visual, glowing cobalt blue depth, 16:9, no text";
+
+      await Promise.all(
+        slides.slice(0, 6).map(async (slide, idx) => {
+          try {
+            const imgUrl = await withTimeout(
+              generateImageWithQwen21(
+                `${slide.visual_prompt || `Editorial illustration for "${slide.title}"`}. ${stylePrompt}`,
+                { aspectRatio: "16:9", speedOptimized: true, style: data.style },
+              ).catch(() => ""),
+              14000,
+              "",
+            );
+            slide.image_url = imgUrl || generateEditorialSlideSvg(slide.title, title, idx);
+            slide.image_scale = 85;
+            slide.image_size = "medium";
+            slide.image_fit = "cover";
+            slide.image_align = "center";
+          } catch {
+            slide.image_url = generateEditorialSlideSvg(slide.title, title, idx);
+            slide.image_scale = 85;
+            slide.image_size = "medium";
+            slide.image_fit = "cover";
+            slide.image_align = "center";
+          }
+        }),
+      );
+    }
+
+    const deckId = crypto.randomUUID();
+    const newDeck: DeckRecord = {
+      id: deckId,
+      user_id: context.userId || "guest-user",
+      title,
+      topic: data.targetTopic || data.editInstruction || title,
+      slides,
+      updated_at: new Date().toISOString(),
+    };
+
+    try {
+      const { data: row, error } = await context.supabase
+        .from("presentations")
+        .insert({
+          id: deckId,
+          user_id: context.userId,
+          title,
+          topic: newDeck.topic,
+          slides,
+        })
+        .select("id")
+        .single();
+      if (!error && row?.id) {
+        saveDeckToStore(newDeck);
+        return { id: row.id, title, slides };
+      }
+    } catch {
+      // fallback
+    }
+
+    saveDeckToStore(newDeck);
+    return { id: deckId, title, slides };
   });
