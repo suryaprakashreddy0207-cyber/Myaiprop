@@ -8,6 +8,13 @@ export interface BeforeInstallPromptEvent extends Event {
 
 type InstallListener = () => void;
 
+declare global {
+  interface Window {
+    __deferredPWAInstallPrompt?: BeforeInstallPromptEvent | null;
+    __pwaInstalled?: boolean;
+  }
+}
+
 let globalDeferredPrompt: BeforeInstallPromptEvent | null = null;
 let globalSessionInstalled = false;
 let listenerInitialized = false;
@@ -23,19 +30,41 @@ function notifySubscribers() {
   }
 }
 
+function syncFromWindowGlobals() {
+  if (typeof window === "undefined") return;
+  if (window.__deferredPWAInstallPrompt) {
+    globalDeferredPrompt = window.__deferredPWAInstallPrompt;
+  }
+  if (window.__pwaInstalled) {
+    globalSessionInstalled = true;
+    globalDeferredPrompt = null;
+  }
+}
+
 export function initPWAInstallListener(): void {
-  if (typeof window === "undefined" || listenerInitialized) return;
+  if (typeof window === "undefined") return;
+  syncFromWindowGlobals();
+  if (listenerInitialized) return;
   listenerInitialized = true;
 
   window.addEventListener("beforeinstallprompt", (e: Event) => {
     e.preventDefault();
-    globalDeferredPrompt = e as BeforeInstallPromptEvent;
+    const promptEvt = e as BeforeInstallPromptEvent;
+    window.__deferredPWAInstallPrompt = promptEvt;
+    globalDeferredPrompt = promptEvt;
     notifySubscribers();
   });
 
   window.addEventListener("appinstalled", () => {
+    window.__pwaInstalled = true;
+    window.__deferredPWAInstallPrompt = null;
     globalSessionInstalled = true;
     globalDeferredPrompt = null;
+    notifySubscribers();
+  });
+
+  window.addEventListener("myaipro:pwa-ready", () => {
+    syncFromWindowGlobals();
     notifySubscribers();
   });
 
@@ -516,6 +545,7 @@ export function usePWAInstall() {
    * Directly triggers the captured PWA `beforeinstallprompt` event for native device install.
    */
   const promptNativeInstall = useCallback(async (): Promise<PWANativeInstallOutcome> => {
+    syncFromWindowGlobals();
     const promptEvt = globalDeferredPrompt || deferredPrompt;
     if (promptEvt) {
       try {
@@ -524,6 +554,10 @@ export function usePWAInstall() {
         if (outcome === "accepted") {
           globalSessionInstalled = true;
           globalDeferredPrompt = null;
+          if (typeof window !== "undefined") {
+            window.__pwaInstalled = true;
+            window.__deferredPWAInstallPrompt = null;
+          }
           setDeferredPrompt(null);
           setIsInstalled(true);
           notifySubscribers();

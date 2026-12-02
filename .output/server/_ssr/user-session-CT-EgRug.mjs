@@ -1,7 +1,8 @@
 import { r as __exportAll } from "../_runtime.mjs";
 import { t as __exportAll$1 } from "./rolldown-runtime-D8jQpDG7.mjs";
-// node_modules/.nitro/vite/services/ssr/assets/user-session-CVrw_XxZ.js
-var user_session_CVrw_XxZ_exports = /* @__PURE__ */ __exportAll({ o: () => user_session_exports });
+import { n as stripBasePath } from "./ssr.mjs";
+// node_modules/.nitro/vite/services/ssr/assets/user-session-CT-EgRug.js
+var user_session_CT_EgRug_exports = /* @__PURE__ */ __exportAll({ o: () => user_session_exports });
 var user_session_exports = /* @__PURE__ */ __exportAll$1({ setActiveUserSession: () => setActiveUserSession });
 var ACTIVE_SESSION_KEY = "myaipro_active_user_session_v1";
 var REGISTERED_USERS_KEY = "myaipro_registered_users_v1";
@@ -33,7 +34,7 @@ function getActiveUserSession() {
 	if (typeof window === "undefined") return null;
 	try {
 		if (localStorage.getItem("myaipro_user_logged_out") === "true") return null;
-		if (typeof window !== "undefined" && window.location?.pathname?.startsWith("/auth")) return null;
+		if (typeof window !== "undefined" && stripBasePath(window.location?.pathname || "").startsWith("/auth")) return null;
 		const raw = localStorage.getItem(ACTIVE_SESSION_KEY);
 		if (raw) {
 			const parsed = JSON.parse(raw);
@@ -167,4 +168,4 @@ function clearActiveUserSession() {
 		window.dispatchEvent(new CustomEvent("myaipro_auth_changed", { detail: null }));
 	} catch {}
 }
-export { normalizeEmailKey as a, getActiveUserStorageKey as i, establishUserSession as n, user_session_CVrw_XxZ_exports as o, getActiveUserSession as r, clearActiveUserSession as t };
+export { normalizeEmailKey as a, getActiveUserStorageKey as i, establishUserSession as n, user_session_CT_EgRug_exports as o, getActiveUserSession as r, clearActiveUserSession as t };

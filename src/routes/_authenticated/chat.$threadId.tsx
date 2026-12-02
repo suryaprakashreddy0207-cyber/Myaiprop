@@ -1,7 +1,7 @@
 import { createFileRoute, useNavigate, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState, useCallback, type ChangeEvent, type ClipboardEvent } from "react";
+import { useEffect, useRef, useState, useCallback, type ChangeEvent, type ClipboardEvent, type DragEvent } from "react";
 import { getMessages, deleteMessage, saveChatMessage, clearThread } from "@/lib/chat.functions";
 import {
   getLocalMessages,
@@ -18,6 +18,12 @@ import { getActiveUserSession, type AppUserSession } from "@/lib/user-session";
 import { getMemoryContextPrompt, recordUserMemory } from "@/lib/memory-store";
 import { extractTextFromPdfBuffer } from "@/lib/pdf-generator";
 import { compressImageToDataUrl } from "@/lib/image-compressor";
+import {
+  processVideoAttachment,
+  processFolderFiles,
+  processZipArchive,
+  extractFilesFromDataTransfer,
+} from "@/lib/chat-attachments";
 import { supabase } from "@/integrations/supabase/client";
 import { auth } from "@/lib/firebase";
 import { withBasePath } from "@/lib/base-path";
@@ -45,6 +51,9 @@ import { BlankWorkspaceModal } from "@/components/blank-workspace-modal";
 import { EditMyAIModal } from "@/components/edit-my-ai-modal";
 import { ChatVideoStudio } from "@/components/chat-video-studio";
 import { ImageEditorStudio } from "@/components/image-editor-studio";
+import { ImageModelTrainerModal } from "@/components/image-model-trainer-modal";
+import { useImageModelsCatalog } from "@/lib/image-model-store";
+import { usePWAInstall } from "@/hooks/use-pwa-install";
 import { DeviceInstallModal } from "@/components/device-install-modal";
 import {
   ChatComposer,
@@ -81,7 +90,14 @@ function deduplicateMessages(list: Msg[]): Msg[] {
   const byFingerprint = new Map<string, number>();
 
   const isValidImage = (url?: string | null) =>
-    Boolean(url && (url.startsWith("http") || (url.startsWith("data:image/") && url.length > 200)));
+    Boolean(
+      url &&
+        (url.startsWith("http") ||
+          url.startsWith("blob:") ||
+          url.startsWith("folder://") ||
+          (url.startsWith("data:image/") && url.length > 100) ||
+          (url.startsWith("data:video/") && url.length > 100)),
+    );
 
   const mergeImages = (existing: Msg, incoming: Msg): Msg => {
     const validExistingImgs = (existing.images || []).filter(isValidImage);
@@ -219,6 +235,17 @@ function ChatThread() {
   const [imageTextStudioOpen, setImageTextStudioOpen] = useState(false);
   const [imageTextStudioSrc, setImageTextStudioSrc] = useState("");
   const [imageTextStudioName, setImageTextStudioName] = useState("");
+  const [imageTrainerOpen, setImageTrainerOpen] = useState(false);
+  const [imageTrainerSeed, setImageTrainerSeed] = useState<string | undefined>(undefined);
+  const {
+    allSelectableModels: imageSelectableModels,
+    trainedModels: trainedImageModels,
+    activeModelId: activeImageModelId,
+    selectModel: selectActiveImageModel,
+  } = useImageModelsCatalog();
+  const activeImageModelLabel =
+    imageSelectableModels.find((m) => m.id === activeImageModelId)?.name || "Image Studio";
+  const { promptNativeInstall } = usePWAInstall();
 
   // WhatsApp Connect & Messaging State (SSR-safe initialization)
   const [whatsAppModalOpen, setWhatsAppModalOpen] = useState(false);
@@ -319,33 +346,33 @@ function ChatThread() {
         nextPhase = "researching";
         newLogText = `Deep research completed. Selected high-performance architecture and validated external API protocols.`;
         newFile = {
-          path: "src/types/schema.ts",
-          language: "typescript",
-          content: `export interface ${task.projectName.replace(/[^a-zA-Z0-9]/g, "")}Config {\n  id: string;\n  name: string;\n  active: boolean;\n  version: string;\n  status: 'active' | 'synced';\n  updatedAt: string;\n}\n`,
+          path: "src/schema.js",
+          language: "javascript",
+          content: `export function createProjectConfig() {\n  return {\n    id: '${task.threadId}',\n    name: '${task.projectName.replace(/'/g, "")}',\n    active: true,\n    version: '1.0.0',\n    status: 'synced',\n    updatedAt: new Date().toISOString(),\n  };\n}\n`,
         };
       } else if (nextIteration === 3) {
         nextPhase = "coding";
         newLogText = `Writing core system engine and reactive state pipeline for ${task.projectName}.`;
         newFile = {
-          path: "src/core/engine.ts",
-          language: "typescript",
-          content: `// Core engine for ${task.projectName}\nexport class EngineController {\n  private state: Map<string, unknown> = new Map();\n  public async execute(action: string, payload?: unknown) {\n    return { success: true, timestamp: Date.now() };\n  }\n}\n`,
+          path: "src/core/engine.js",
+          language: "javascript",
+          content: `// Core engine for ${task.projectName}\nexport class EngineController {\n  constructor() {\n    this.state = new Map();\n  }\n  async execute(action, payload) {\n    return { success: true, action, payload, timestamp: Date.now() };\n  }\n}\n`,
         };
       } else if (nextIteration === 4) {
         nextPhase = "coding";
-        newLogText = `Created backend API controllers and persistence layer in server/routes/api.ts.`;
+        newLogText = `Created backend API controllers and persistence layer in server/routes/api.js.`;
         newFile = {
-          path: "server/routes/api.ts",
-          language: "typescript",
-          content: `// Backend API routes for ${task.projectName}\nexport async function handleRequest(req: Request) {\n  return new Response(JSON.stringify({ status: 'ok', project: '${task.projectName}' }));\n}\n`,
+          path: "server/routes/api.js",
+          language: "javascript",
+          content: `// Backend API routes for ${task.projectName}\nexport async function handleRequest(req) {\n  return new Response(JSON.stringify({ status: 'ok', project: '${task.projectName.replace(/'/g, "")}' }), {\n    headers: { 'content-type': 'application/json' },\n  });\n}\n`,
         };
       } else if (nextIteration === 5) {
         nextPhase = "optimizing";
         newLogText = `Automated security audit and performance profiling passed. Running regression test suite.`;
         newFile = {
-          path: "tests/suite.spec.ts",
-          language: "typescript",
-          content: `// Test suite for ${task.projectName}\ndescribe('${task.projectName}', () => {\n  it('verifies system integrity', () => {\n    expect(true).toBe(true);\n  });\n});\n`,
+          path: "tests/suite.py",
+          language: "python",
+          content: `# Test suite for ${task.projectName}\ndef test_system_integrity():\n    assert True\n\nif __name__ == "__main__":\n    test_system_integrity()\n    print("All checks passed!")\n`,
         };
       } else {
         nextPhase = "monitoring";
@@ -596,16 +623,28 @@ function ChatThread() {
     }
 
     let nextMessages = baseMessages;
+    const toPersistableUrl = (a: AttachedMedia): string | null => {
+      if (a.kind === "folder") return a.dataUrl;
+      if (a.dataUrl.startsWith("blob:")) return a.posterDataUrl || null;
+      return a.dataUrl;
+    };
     if (!options?.skipUserBubble) {
+      const uiMediaList = currentAttachments
+        .map((a) => (a.isVideo || a.kind === "video" ? a.previewUrl || a.dataUrl || a.posterDataUrl || "" : a.dataUrl))
+        .filter(Boolean);
+      const persistableMediaList = currentAttachments
+        .map(toPersistableUrl)
+        .filter((u): u is string => Boolean(u));
+
       const userMsg: Msg = {
         id: `usr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         role: "user",
         content: options?.isImageEdit
           ? `[Image Edit Request]: ${text}`
           : text,
-        image_url: options?.originalImageUrl || currentAttachments[0]?.dataUrl || null,
-        images: currentAttachments.length > 0
-          ? currentAttachments.map((a) => a.dataUrl)
+        image_url: options?.originalImageUrl || uiMediaList[0] || null,
+        images: uiMediaList.length > 0
+          ? uiMediaList
           : options?.originalImageUrl
             ? [options.originalImageUrl]
             : undefined,
@@ -616,9 +655,24 @@ function ChatThread() {
       composerRef.current?.clear();
       setAttachments([]);
 
-      const generatedTitle = generateThreadTitle(text);
-      saveLocalMessages(effectiveThreadId, nextMessages as LocalMessage[]);
-      void syncMessagesToFirestore(effectiveThreadId, nextMessages as LocalMessage[], {
+      const persistMessages = nextMessages.map((m) =>
+        m.id === userMsg.id
+          ? {
+              ...m,
+              image_url: options?.originalImageUrl || persistableMediaList[0] || null,
+              images:
+                persistableMediaList.length > 0
+                  ? persistableMediaList
+                  : options?.originalImageUrl
+                    ? [options.originalImageUrl]
+                    : undefined,
+            }
+          : m,
+      );
+
+      const generatedTitle = generateThreadTitle(text || currentAttachments[0]?.name || "Chat");
+      saveLocalMessages(effectiveThreadId, persistMessages as LocalMessage[]);
+      void syncMessagesToFirestore(effectiveThreadId, persistMessages as LocalMessage[], {
         title: generatedTitle,
       });
       recordUserMemory({
@@ -632,8 +686,8 @@ function ChatThread() {
           threadId: effectiveThreadId,
           role: "user",
           content: userMsg.content,
-          imageUrl: currentAttachments[0]?.dataUrl || options?.originalImageUrl || null,
-          images: userMsg.images,
+          imageUrl: persistableMediaList[0] || options?.originalImageUrl || null,
+          images: persistableMediaList.length > 0 ? persistableMediaList : userMsg.images,
           threadTitle: generatedTitle,
         },
       }).catch(() => {});
@@ -891,9 +945,21 @@ function ChatThread() {
       (lowerText.includes("add") || lowerText.includes("put") || lowerText.includes("write") || lowerText.includes("edit")) &&
       (lowerText.includes("text in the video") || lowerText.includes("text to the video") || lowerText.includes("text in video") || lowerText.includes("subtitles in the video") || lowerText.includes("edit the video"));
 
+    const attachedVideoItem = currentAttachments.find(
+      (a) => a.isVideo || a.kind === "video" || a.mime?.startsWith("video/"),
+    );
     const recentVideoUrl =
-      currentAttachments.find((a) => a.isVideo || a.mime?.startsWith("video/"))?.dataUrl ||
-      messages.slice().reverse().find((m) => m.image_url?.startsWith("data:video/") || m.images?.some((img) => img.startsWith("data:video/")))?.image_url;
+      attachedVideoItem?.previewUrl ||
+      attachedVideoItem?.dataUrl ||
+      messages
+        .slice()
+        .reverse()
+        .find(
+          (m) =>
+            m.image_url?.startsWith("data:video/") ||
+            m.image_url?.startsWith("blob:") ||
+            m.images?.some((img) => img.startsWith("data:video/") || img.startsWith("blob:")),
+        )?.image_url;
 
     if (isVideoTextRequest && recentVideoUrl) {
       const quoteMatch = text.match(/["'“]([^"'“”]+)["'”]/);
@@ -1011,6 +1077,35 @@ function ChatThread() {
       return;
     }
 
+    const folderAttachments = currentAttachments.filter((a) => a.kind === "folder" && a.folderMeta);
+    const folderContext = folderAttachments
+      .map(
+        (a) =>
+          `=== UPLOADED FOLDER: ${a.folderMeta!.folderName} (${a.folderMeta!.fileCount} files, ${a.folderMeta!.includedFiles} readable source files) ===\nDIRECTORY TREE:\n${a.folderMeta!.tree}\n\nSOURCE & FILE CONTENTS:\n${a.folderMeta!.digest || "(No readable text/code files detected; see directory tree and attached media.)"}`,
+      )
+      .join("\n\n");
+    const hasFolderAttachment = folderAttachments.length > 0;
+    const hasVideoAttachment = currentAttachments.some(
+      (a) => a.isVideo || a.kind === "video" || a.mime?.startsWith("video/"),
+    );
+    const hasStandaloneImageAttachment = currentAttachments.some(
+      (a) =>
+        !a.isVideo &&
+        a.kind !== "video" &&
+        a.kind !== "folder" &&
+        a.mime?.startsWith("image/"),
+    );
+
+    const serializedAttachments = currentAttachments.map((a) => ({
+      dataUrl: a.dataUrl.startsWith("blob:") ? a.posterDataUrl || "" : a.dataUrl,
+      mime: a.mime,
+      name: a.name,
+      kind: a.kind || (a.isVideo || a.mime?.startsWith("video/") ? "video" : "image"),
+      isVideo: Boolean(a.isVideo || a.kind === "video" || a.mime?.startsWith("video/")),
+      durationSec: a.durationSec,
+      keyframes: a.keyframes,
+    }));
+
     // Classify request type on client so UI displays the right animation / self-managed timer
     const wantsInternetImages =
       /\b(from\s+the\s+internet|on\s+the\s+internet|in\s+the\s+internet|off\s+the\s+internet|via\s+the\s+internet|from\s+internet|on\s+internet|from\s+the\s+web|on\s+the\s+web|from\s+web|from\s+google|on\s+google|in\s+google|google\s+(?:image|photo|picture)s?|internet\s+(?:image|picture|photo|pic)s?|web\s+(?:image|picture|photo|pic)s?|online\s+(?:image|picture|photo|pic)s?|from\s+somewhere\s+online)\b/i.test(
@@ -1022,6 +1117,8 @@ function ChatThread() {
     const wantsClientImage =
       Boolean(options?.isImageEdit) ||
       (!wantsInternetImages &&
+        !hasVideoAttachment &&
+        !hasFolderAttachment &&
         !/\b(youtube|video|in python|python|typescript|javascript|html\s+code|css\s+code|write\s+code|build\s+an?\s+app|react\s+component|sql|c\+\+|algorithm|program|script|spreadsheet|excel|xlsx|csv|presentation|slide\s+deck)\b/i.test(
           lowerText,
         ) &&
@@ -1051,7 +1148,9 @@ function ChatThread() {
 
     const shouldAssessHardProject =
       wantsClientCode &&
-      currentAttachments.length === 0 &&
+      !hasStandaloneImageAttachment &&
+      !hasVideoAttachment &&
+      !hasFolderAttachment &&
       !options?.skipClarifications &&
       !options?.clarifications &&
       !options?.replaceErrorId &&
@@ -1061,7 +1160,7 @@ function ChatThread() {
       setSendingKind("image");
       setGeneratingPrompt(text);
       setGeneratingAspectRatio(options?.aspectRatio || "1:1");
-      setGeneratingIsEdit(Boolean(options?.isImageEdit || currentAttachments.length > 0));
+      setGeneratingIsEdit(Boolean(options?.isImageEdit || hasStandaloneImageAttachment));
       setCodingProgress(null);
     } else if (wantsClientCode && !shouldAssessHardProject) {
       const isGamePrompt = codeIntent.isGame;
@@ -1214,12 +1313,12 @@ function ChatThread() {
 
       let data: any;
 
-      if ((agentMode || wantsDeviceAutomation) && !wantsClientImage && !wantsClientCode) {
+      if ((agentMode || wantsDeviceAutomation) && !wantsClientImage && !wantsClientCode && !hasVideoAttachment && !hasFolderAttachment) {
         const capturedScreenUrl = captureLiveScreenFrame();
         const agentRes = await agentTaskFn({
           data: {
             prompt: text,
-            context: `Integrated My AI Agent with M-Cursor device control on ${agentDeviceType}. Open apps, browsers, and execute tasks visually.`,
+            context: `Maya Task universal assistant with M-Cursor device control on ${agentDeviceType}. Always require explicit user confirmation before installing apps, walking to/opening apps, downloading files, running Python/JS code, or painting.`,
             model: "myai",
             deviceType: agentDeviceType,
             hasScreenCapture: Boolean(capturedScreenUrl || screenShareMode !== "idle"),
@@ -1239,9 +1338,10 @@ function ChatThread() {
           created_at: new Date().toISOString(),
         };
       } else if (wantsClientCode) {
-        const isTimedWorkflow = Boolean(requestedDurationMs && requestedDurationMs >= 10000 && currentAttachments.length === 0);
+        const isTimedWorkflow = Boolean(requestedDurationMs && requestedDurationMs >= 10000 && !hasStandaloneImageAttachment && !hasVideoAttachment);
         const isHeavyCodeBuild =
-          currentAttachments.length === 0 &&
+          !hasStandaloneImageAttachment &&
+          !hasVideoAttachment &&
           (codeIntent.isGame ||
             text.length > 360 ||
             Boolean(options?.clarifications) ||
@@ -1301,6 +1401,8 @@ function ChatThread() {
                 questions: options?.clarificationQuestions,
                 customNote: options?.customNote,
                 memoryContext,
+                folderContext: folderContext || undefined,
+                attachments: serializedAttachments,
                 messages: simplifiedMessages,
               }),
             });
@@ -1441,6 +1543,8 @@ function ChatThread() {
                 questions: options?.clarificationQuestions,
                 customNote: options?.customNote,
                 memoryContext,
+                folderContext: folderContext || undefined,
+                attachments: serializedAttachments,
                 isRetry: Boolean(options?.replaceErrorId),
                 messages: simplifiedMessages,
               }),
@@ -1473,6 +1577,7 @@ function ChatThread() {
               body: JSON.stringify({
                 threadId: effectiveThreadId,
                 memoryContext,
+                folderContext: folderContext || undefined,
                 isRetry: Boolean(options?.replaceErrorId),
                 messages: nextMessages
                   .filter((m) => !m.isError)
@@ -1481,7 +1586,14 @@ function ChatThread() {
                     const isRecent = idx >= arr.length - 2;
                     const keepMediaUrl = (url?: string | null) => {
                       if (!url) return null;
-                      if (url.startsWith("data:video/") || url.startsWith("data:image/svg+xml")) return null;
+                      if (
+                        url.startsWith("data:video/") ||
+                        url.startsWith("data:image/svg+xml") ||
+                        url.startsWith("blob:") ||
+                        url.startsWith("folder://")
+                      ) {
+                        return null;
+                      }
                       if (url.startsWith("data:") && url.length > 1_500_000) return null;
                       return url;
                     };
@@ -1496,17 +1608,8 @@ function ChatThread() {
                       images: safeImgs && safeImgs.length > 0 ? safeImgs : undefined,
                     };
                   }),
-                attachment: currentAttachments[0]
-                  ? {
-                      dataUrl: currentAttachments[0].dataUrl,
-                      mime: currentAttachments[0].mime,
-                    }
-                  : null,
-                attachments: currentAttachments.map((a) => ({
-                  dataUrl: a.dataUrl,
-                  mime: a.mime,
-                  name: a.name,
-                })),
+                attachment: serializedAttachments[0] || null,
+                attachments: serializedAttachments,
               }),
             });
 
@@ -1552,6 +1655,7 @@ function ChatThread() {
             body: JSON.stringify({
               threadId: effectiveThreadId,
               memoryContext,
+              folderContext: folderContext || undefined,
               messages: nextMessages
                 .filter((m) => !m.isError)
                 .slice(-16)
@@ -1559,7 +1663,14 @@ function ChatThread() {
                   const isRecent = idx >= arr.length - 2;
                   const keepMediaUrl = (url?: string | null) => {
                     if (!url) return null;
-                    if (url.startsWith("data:video/") || url.startsWith("data:image/svg+xml")) return null;
+                    if (
+                      url.startsWith("data:video/") ||
+                      url.startsWith("data:image/svg+xml") ||
+                      url.startsWith("blob:") ||
+                      url.startsWith("folder://")
+                    ) {
+                      return null;
+                    }
                     if (url.startsWith("data:") && url.length > 1_500_000) return null;
                     return url;
                   };
@@ -1578,21 +1689,21 @@ function ChatThread() {
               originalImageUrl: options?.originalImageUrl,
               aspectRatio: options?.aspectRatio || "1:1",
               imageStyle: options?.imageStyle,
-              imageModel: options?.imageModel,
+              imageModel:
+                options?.imageModel ||
+                (activeImageModelId && activeImageModelId !== "auto" ? activeImageModelId : undefined),
               imageSize: options?.imageSize,
+              trainedStyleProfile: (() => {
+                const chosenId = options?.imageModel || activeImageModelId || "";
+                const matched = trainedImageModels.find(
+                  (m) => `trained:${m.id}` === chosenId || m.id === chosenId,
+                );
+                return matched?.styleProfile;
+              })(),
               researchMode: false,
               isRetry: Boolean(options?.replaceErrorId),
-              attachment: currentAttachments[0]
-                ? {
-                    dataUrl: currentAttachments[0].dataUrl,
-                    mime: currentAttachments[0].mime,
-                  }
-                : null,
-              attachments: currentAttachments.map((a) => ({
-                dataUrl: a.dataUrl,
-                mime: a.mime,
-                name: a.name,
-              })),
+              attachment: serializedAttachments[0] || null,
+              attachments: serializedAttachments,
             }),
           });
 
@@ -1662,14 +1773,14 @@ function ChatThread() {
       setMessages(finalMessages);
 
       if ((agentMode || wantsDeviceAutomation) && (Array.isArray(data.cursorPlan) || (assistantMsg.actions && assistantMsg.actions.length > 0))) {
-        const autoLaunchAction = assistantMsg.actions?.find(
-          (act) => act.autoLaunch && (act.type === "app_launcher" || act.type === "browser_nav"),
-        );
+        // Preview cursor scan on screen, but wait for explicit user confirmation on Maya Task cards before installing, downloading, or launching apps
         if (Array.isArray(data.cursorPlan) && data.cursorPlan.length > 0) {
-          void runAgentCursorPlan(data.cursorPlan, autoLaunchAction);
-        } else if (autoLaunchAction) {
-          launchAgentAction(autoLaunchAction);
+          void runAgentCursorPlan(
+            data.cursorPlan.filter((s: AgentCursorStep) => s.action !== "launch_app"),
+            undefined,
+          );
         }
+        toast.info("Maya Task prepared actions — review & click Confirm to execute.");
       }
 
       // Save to local cache & Firebase Firestore immediately before route transition
@@ -1745,144 +1856,242 @@ function ChatThread() {
     }
   }
 
-  const handleAttach = useCallback(async (e: ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files || []);
-    if (files.length === 0) return;
+  const attachFolderResult = useCallback(
+    async (result: Awaited<ReturnType<typeof processFolderFiles>>) => {
+      const { folderMeta, mediaFiles } = result;
+      const folderAttachment: AttachedMedia = {
+        id: `att-folder-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        dataUrl: `folder://${encodeURIComponent(folderMeta.folderName)}?files=${folderMeta.fileCount}&read=${folderMeta.includedFiles}`,
+        mime: "inode/directory",
+        name: folderMeta.folderName,
+        kind: "folder",
+        folderMeta,
+      };
+      setAttachments((prev) => [...prev, folderAttachment]);
 
-    for (const file of files) {
-      if (
-        file.type === "application/pdf" ||
-        file.name.toLowerCase().endsWith(".pdf")
-      ) {
+      for (const m of mediaFiles) {
         try {
-          const buf = await file.arrayBuffer();
-          const extracted = extractTextFromPdfBuffer(buf, file.name);
-          composerRef.current?.setValue((prev) =>
-            `${prev ? prev + "\n\n" : ""}[Attached PDF: ${file.name}]\n\`\`\`text\n${extracted.slice(0, 6000)}\n\`\`\`\nPlease edit, analyze, or update this PDF document:`,
-          );
-          toast.success(`Loaded PDF "${file.name}" for editing/analysis`);
+          if (
+            m.file.type.startsWith("video/") ||
+            /\.(mp4|webm|mov|mkv|avi|3gp)$/i.test(m.file.name)
+          ) {
+            const vid = await processVideoAttachment(m.file);
+            setAttachments((prev) => [
+              ...prev,
+              {
+                id: `att-fvid-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                dataUrl: vid.dataUrl,
+                previewUrl: vid.previewUrl,
+                posterDataUrl: vid.posterDataUrl,
+                durationSec: vid.durationSec,
+                sizeBytes: vid.sizeBytes,
+                keyframes: vid.keyframes,
+                mime: vid.mime,
+                name: m.relativePath || m.file.name,
+                kind: "video",
+                isVideo: true,
+              },
+            ]);
+          } else {
+            const compressed = await compressImageToDataUrl(m.file, 1280, 0.82);
+            setAttachments((prev) => [
+              ...prev,
+              {
+                id: `att-fimg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                dataUrl: compressed.dataUrl,
+                mime: compressed.mime,
+                name: m.relativePath || m.file.name,
+                kind: "image",
+              },
+            ]);
+          }
         } catch {
-          toast.error(`Could not read ${file.name}`);
+          // skip unreadable nested media
         }
-        continue;
       }
 
-      if (
-        file.type === "text/csv" ||
-        file.name.toLowerCase().endsWith(".csv") ||
-        file.name.toLowerCase().endsWith(".tsv") ||
-        file.name.toLowerCase().endsWith(".txt")
-      ) {
-        try {
-          const text = await file.text();
-          composerRef.current?.setValue((prev) =>
-            `${prev ? prev + "\n\n" : ""}[Attached Spreadsheet / File: ${file.name}]\n\`\`\`csv\n${text.slice(0, 8000)}\n\`\`\`\nPlease edit, analyze, or format this spreadsheet:`,
-          );
-          toast.success(`Loaded Spreadsheet "${file.name}" for editing`);
-        } catch {
-          toast.error(`Could not read ${file.name}`);
-        }
-        continue;
-      }
+      toast.success(
+        `Attached folder "${folderMeta.folderName}" (${folderMeta.fileCount} files, ${folderMeta.includedFiles} readable)`,
+      );
+    },
+    [],
+  );
 
-      // Video files (MP4, WebM, QuickTime MOV)
-      if (
-        file.type.startsWith("video/") ||
-        file.name.toLowerCase().match(/\.(mp4|webm|mov|mkv|avi|3gp)$/i)
-      ) {
-        try {
-          const reader = new FileReader();
-          reader.onloadend = () => {
-            if (typeof reader.result === "string") {
-              const vidDataUrl = reader.result;
-              setAttachments((prev) => [
-                ...prev,
-                {
-                  id: `att-vid-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-                  dataUrl: vidDataUrl,
-                  mime: file.type || "video/mp4",
-                  name: file.name,
-                  isVideo: true,
-                },
-              ]);
-              toast.success(`Attached video "${file.name}" for analysis & editing`);
+  const processLooseFiles = useCallback(
+    async (files: File[]) => {
+      for (const file of files) {
+        const lowerName = file.name.toLowerCase();
+
+        if (
+          file.type === "application/zip" ||
+          file.type === "application/x-zip-compressed" ||
+          lowerName.endsWith(".zip")
+        ) {
+          try {
+            toast.info(`Extracting archive "${file.name}"...`);
+            const result = await processZipArchive(file);
+            await attachFolderResult(result);
+          } catch {
+            toast.error(`Could not unpack archive ${file.name}`);
+          }
+          continue;
+        }
+
+        if (file.type === "application/pdf" || lowerName.endsWith(".pdf")) {
+          try {
+            const buf = await file.arrayBuffer();
+            const extracted = extractTextFromPdfBuffer(buf, file.name);
+            composerRef.current?.setValue((prev) =>
+              `${prev ? prev + "\n\n" : ""}[Attached PDF: ${file.name}]\n\`\`\`text\n${extracted.slice(0, 6000)}\n\`\`\`\nPlease edit, analyze, or update this PDF document:`,
+            );
+            toast.success(`Loaded PDF "${file.name}" for editing/analysis`);
+          } catch {
+            toast.error(`Could not read ${file.name}`);
+          }
+          continue;
+        }
+
+        if (
+          file.type === "text/csv" ||
+          lowerName.endsWith(".csv") ||
+          lowerName.endsWith(".tsv") ||
+          lowerName.endsWith(".txt")
+        ) {
+          try {
+            const text = await file.text();
+            composerRef.current?.setValue((prev) =>
+              `${prev ? prev + "\n\n" : ""}[Attached Spreadsheet / File: ${file.name}]\n\`\`\`csv\n${text.slice(0, 8000)}\n\`\`\`\nPlease edit, analyze, or format this spreadsheet:`,
+            );
+            toast.success(`Loaded "${file.name}" into composer`);
+          } catch {
+            toast.error(`Could not read ${file.name}`);
+          }
+          continue;
+        }
+
+        if (
+          file.type.startsWith("video/") ||
+          /\.(mp4|webm|mov|mkv|avi|3gp|m4v)$/i.test(lowerName)
+        ) {
+          try {
+            toast.info(`Processing video "${file.name}" for AI vision...`);
+            const processed = await processVideoAttachment(file);
+            setAttachments((prev) => [
+              ...prev,
+              {
+                id: `att-vid-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                dataUrl: processed.dataUrl,
+                previewUrl: processed.previewUrl,
+                posterDataUrl: processed.posterDataUrl,
+                durationSec: processed.durationSec,
+                sizeBytes: processed.sizeBytes,
+                keyframes: processed.keyframes,
+                mime: processed.mime,
+                name: processed.name,
+                kind: "video",
+                isVideo: true,
+              },
+            ]);
+            toast.success(
+              `Attached video "${file.name}" (${processed.keyframes.length} AI frames extracted)`,
+            );
+          } catch {
+            toast.error(`Could not process video ${file.name}`);
+          }
+          continue;
+        }
+
+        if (file.type.startsWith("image/") || /\.(png|jpe?g|webp|gif|heic|heif)$/i.test(lowerName)) {
+          try {
+            const compressed = await compressImageToDataUrl(file, 1280, 0.82);
+            setAttachments((prev) => [
+              ...prev,
+              {
+                id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                dataUrl: compressed.dataUrl,
+                mime: compressed.mime,
+                name: compressed.name || file.name,
+                kind: "image",
+              },
+            ]);
+          } catch {
+            toast.error(`Could not read ${file.name}`);
+          }
+          continue;
+        }
+
+        // Fallback: if user picked code/config files directly, pack them cleanly as a folder snippet
+        if (file.size <= 512 * 1024) {
+          try {
+            const result = await processFolderFiles(
+              [{ file, relativePath: file.name }],
+              "uploaded-files",
+            );
+            if (result.folderMeta.includedFiles > 0) {
+              await attachFolderResult(result);
+              continue;
             }
-          };
-          reader.readAsDataURL(file);
-        } catch {
-          toast.error(`Could not read video ${file.name}`);
+          } catch {
+            // fall through to error
+          }
         }
-        continue;
-      }
 
-      if (!file.type.startsWith("image/")) {
-        toast.error(`${file.name} is not a supported image, video, PDF, or CSV.`);
-        continue;
+        toast.error(`${file.name} is not a supported image, video, folder/.zip, PDF, or text file.`);
       }
+    },
+    [attachFolderResult],
+  );
+
+  const handleAttach = useCallback(
+    async (e: ChangeEvent<HTMLInputElement>) => {
+      const files = Array.from(e.target.files || []);
+      e.target.value = "";
+      if (files.length === 0) return;
+      await processLooseFiles(files);
+    },
+    [processLooseFiles],
+  );
+
+  const handleFolderAttach = useCallback(
+    async (e: ChangeEvent<HTMLInputElement>) => {
+      const files = Array.from(e.target.files || []);
+      e.target.value = "";
+      if (files.length === 0) return;
+      const folderName = files[0]?.webkitRelativePath?.split("/")[0] || "project-folder";
+      toast.info(`Reading folder "${folderName}" (${files.length} files)...`);
       try {
-        const compressed = await compressImageToDataUrl(file, 1280, 0.82);
-        setAttachments((prev) => [
-          ...prev,
-          {
-            id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            dataUrl: compressed.dataUrl,
-            mime: compressed.mime,
-            name: compressed.name || file.name,
-          },
-        ]);
+        const result = await processFolderFiles(
+          files.map((file) => ({
+            file,
+            relativePath: file.webkitRelativePath || file.name,
+          })),
+          folderName,
+        );
+        await attachFolderResult(result);
       } catch {
-        toast.error(`Could not read ${file.name}`);
+        toast.error(`Could not read folder "${folderName}"`);
       }
-    }
-    e.target.value = "";
-  }, []);
+    },
+    [attachFolderResult],
+  );
 
-  const handleFolderAttach = useCallback(async (e: ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files || []);
-    if (files.length === 0) return;
-    const folderName = files[0]?.webkitRelativePath?.split("/")[0] || "project-folder";
-    toast.info(`Reading folder "${folderName}" (${files.length} files)...`);
-
-    let count = 0;
-    for (const file of files) {
-      if (file.name.startsWith(".") || file.webkitRelativePath?.includes("node_modules")) continue;
-      if (count >= 12) break;
-
+  const handleDropFiles = useCallback(
+    async (dataTransfer: DataTransfer) => {
       try {
-        if (file.type.startsWith("image/")) {
-          const compressed = await compressImageToDataUrl(file, 1280, 0.82);
-          setAttachments((prev) => [
-            ...prev,
-            {
-              id: `att-fld-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-              dataUrl: compressed.dataUrl,
-              mime: compressed.mime,
-              name: file.webkitRelativePath || file.name,
-            },
-          ]);
-          count++;
-        } else {
-          const text = await file.text();
-          const previewText = text.slice(0, 1500);
-          const encoded = `data:text/plain;charset=utf-8;base64,${btoa(unescape(encodeURIComponent(previewText)))}`;
-          setAttachments((prev) => [
-            ...prev,
-            {
-              id: `att-fld-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-              dataUrl: encoded,
-              mime: "text/plain",
-              name: file.webkitRelativePath || file.name,
-            },
-          ]);
-          count++;
+        const { folderBatches, looseFiles } = await extractFilesFromDataTransfer(dataTransfer);
+        for (const batch of folderBatches) {
+          const result = await processFolderFiles(batch.entries, batch.rootName);
+          await attachFolderResult(result);
+        }
+        if (looseFiles.length > 0) {
+          await processLooseFiles(looseFiles);
         }
       } catch {
-        // skip unreadable
+        toast.error("Could not process dropped files or folder.");
       }
-    }
-    toast.success(`Attached ${count} files from folder "${folderName}"`);
-    e.target.value = "";
-  }, []);
+    },
+    [attachFolderResult, processLooseFiles],
+  );
 
   function handlePaste(e: ClipboardEvent) {
     const items = Array.from(e.clipboardData?.items || []);
@@ -2145,11 +2354,11 @@ function ChatThread() {
       }
       setScreenStream(stream);
       setScreenShareMode("live_display");
-      toast.success("Screen shared with My AI Agent · M-Cursor active");
+      toast.success("Screen shared with Maya Task · M-Cursor active");
     } catch {
       setScreenShareMode("mobile_mirror");
       if (showFallbackToast) {
-        toast.info("Interactive Device Mirror ready — M-Cursor can steer & open apps.");
+        toast.info("Interactive Device Mirror ready — Maya Task cursor can walk & open apps.");
       }
     }
   }
@@ -2378,10 +2587,10 @@ function ChatThread() {
     const next = !agentMode;
     setAgentMode(next);
     if (next) {
-      toast.success("My AI Agent activated — M-Cursor & automatic screen share initializing");
+      toast.success("Maya Task activated — confirmation-gated execution & M-Cursor ready");
       setActiveCursorStep({
         id: "cursor-init",
-        label: "M-Cursor ready on your screen",
+        label: "Maya Task · M-Cursor ready",
         action: "scan",
         xPct: 48,
         yPct: 45,
@@ -2400,7 +2609,7 @@ function ChatThread() {
         setScreenStream(null);
       }
       setScreenShareMode("idle");
-      toast.info("My AI Agent turned off");
+      toast.info("Maya Task turned off");
     }
   }
 
@@ -2496,14 +2705,14 @@ function ChatThread() {
     (
       editPrompt: string,
       originalImageUrl: string,
-      aspectRatio: "1:1" | "16:9" | "9:16" | "4:3",
+      aspectRatio?: "1:1" | "16:9" | "9:16" | "4:3",
       imageModel?: string,
       imageSize?: "1K" | "2K" | "4K",
     ) => {
       void sendWithOptionsRef.current(editPrompt, {
         isImageEdit: true,
         originalImageUrl,
-        aspectRatio,
+        aspectRatio: aspectRatio || "1:1",
         imageModel,
         imageSize,
       });
@@ -2546,9 +2755,40 @@ function ChatThread() {
   }, []);
 
   const handleLaunchAgentAction = useCallback((act: CoworkAction) => {
-    launchAgentAction(act);
+    const appLabel = act.app || act.title || "App";
+    void runAgentCursorPlan(
+      [
+        { id: "walk-1", label: "Maya Task walking to app menu", action: "scan", xPct: 45, yPct: 42, delayMs: 260 },
+        { id: "walk-2", label: `Locating ${appLabel}`, action: "move", xPct: 36, yPct: 58, targetApp: appLabel, delayMs: 360 },
+        { id: "walk-3", label: `Opening ${appLabel}`, action: "launch_app", xPct: 52, yPct: 48, targetApp: appLabel, targetUrl: act.appUrl, delayMs: 300 },
+      ],
+      act,
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const handleConfirmInstall = useCallback(
+    (act: CoworkAction) => {
+      const targetType = act.installDetails?.targetType || "pwa";
+      if (targetType === "pwa") {
+        void (async () => {
+          const outcome = await promptNativeInstall();
+          if (outcome === "installed") {
+            toast.success("App installed on your device!");
+          } else if (outcome !== "dismissed") {
+            setDeviceInstallUrl(act.installDetails?.packageOrUrl || "");
+            setDeviceInstallType("mobile");
+            setDeviceInstallOpen(true);
+          }
+        })();
+      } else {
+        setDeviceInstallUrl(act.installDetails?.packageOrUrl || "");
+        setDeviceInstallType(targetType === "mobile" ? "mobile" : "tv");
+        setDeviceInstallOpen(true);
+      }
+    },
+    [promptNativeInstall],
+  );
 
   const handleSubmitClarification = useCallback(
     (msgId: string, clar: ClarificationPromptState, status: "submitted" | "skipped") => {
@@ -2616,6 +2856,15 @@ function ChatThread() {
       <div
         ref={scrollRef}
         onPaste={handlePaste}
+        onDragOver={(e: DragEvent<HTMLDivElement>) => {
+          e.preventDefault();
+        }}
+        onDrop={(e: DragEvent<HTMLDivElement>) => {
+          e.preventDefault();
+          if (e.dataTransfer) {
+            void handleDropFiles(e.dataTransfer);
+          }
+        }}
         className="flex-1 overflow-y-auto px-4 py-6 bg-[#070e20] text-blue-100"
       >
         <div className="mx-auto flex max-w-2xl flex-col gap-6">
@@ -2643,6 +2892,7 @@ function ChatThread() {
               onOpenWhatsApp={handleOpenWhatsApp}
               onOpenDeviceInstall={handleOpenDeviceInstall}
               onLaunchAgentAction={handleLaunchAgentAction}
+              onConfirmInstall={handleConfirmInstall}
               onToggleClarificationOption={toggleClarificationOption}
               onUpdateClarificationNote={updateClarificationNote}
               onSubmitClarification={handleSubmitClarification}
@@ -2718,7 +2968,7 @@ function ChatThread() {
             <div className="flex items-center gap-3 text-sm text-blue-300">
               <div className="flex items-center gap-2">
                 <Sparkles className="size-4 text-cyan-400 animate-spin shrink-0" />
-                <span>Thinking with live search &amp; vision…</span>
+                <span>Thinking with live search, links &amp; vision…</span>
               </div>
               <button
                 type="button"
@@ -2746,12 +2996,18 @@ function ChatThread() {
         onSend={handleComposerSend}
         onAttach={handleAttach}
         onFolderAttach={handleFolderAttach}
+        onDropFiles={handleDropFiles}
         onRemoveAttachment={removeAttachment}
         onToggleMic={toggleMic}
         onToggleAgentMode={handleToggleAgentModeStable}
         onOpenWhatsApp={handleOpenWhatsApp}
         onOpenNotes={handleOpenNotes}
         onOpenDeviceInstall={handleOpenDeviceInstallFromUrl}
+        onOpenImageTrainer={() => {
+          setImageTrainerSeed(undefined);
+          setImageTrainerOpen(true);
+        }}
+        activeImageModelLabel={activeImageModelLabel}
       />
 
       {/* Quick Notes & Scratchpad Modal */}
@@ -2886,6 +3142,11 @@ function ChatThread() {
         imageSrc={imageTextStudioSrc}
         imageName={imageTextStudioName}
         onClose={() => setImageTextStudioOpen(false)}
+        onTrainWithImage={(canvasDataUrl) => {
+          setImageTextStudioOpen(false);
+          setImageTrainerSeed(canvasDataUrl);
+          setImageTrainerOpen(true);
+        }}
         onSaveProcessed={(newUrl) => {
           setAttachments((prev) => [
             ...prev,
@@ -2897,6 +3158,17 @@ function ChatThread() {
             },
           ]);
           toast.success("Edited image added to chat composer!");
+        }}
+      />
+
+      {/* Open-Source & Custom Image Model Studio & Trainer */}
+      <ImageModelTrainerModal
+        open={imageTrainerOpen}
+        onClose={() => setImageTrainerOpen(false)}
+        initialSampleImage={imageTrainerSeed}
+        onSelectModelForChat={(modelId, label) => {
+          selectActiveImageModel(modelId);
+          toast.success(`Active image engine set to ${label}`);
         }}
       />
 

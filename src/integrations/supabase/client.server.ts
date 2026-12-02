@@ -29,11 +29,27 @@ function createSupabaseFetch(supabaseKey: string): typeof fetch {
   };
 }
 
+function resolveServerSupabaseUrl(raw?: string): string {
+  if (typeof raw === "string") {
+    const trimmed = raw.trim().replace(/^['"]|['"]$/g, "");
+    if (trimmed && trimmed !== "undefined" && trimmed !== "null") {
+      try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+          return parsed.origin;
+        }
+      } catch {
+        // invalid URL
+      }
+    }
+  }
+  return "https://placeholder-myaipro.supabase.co";
+}
+
 function createSupabaseAdminClient() {
-  const SUPABASE_URL =
-    process.env.SUPABASE_URL || "https://placeholder-myaipro.supabase.co";
+  const SUPABASE_URL = resolveServerSupabaseUrl(process.env.SUPABASE_URL);
   const SUPABASE_SERVICE_ROLE_KEY =
-    process.env.SUPABASE_SERVICE_ROLE_KEY || "sb_secret_placeholder";
+    (process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim() || "sb_secret_placeholder";
 
   return createClient<Database>(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
     global: {

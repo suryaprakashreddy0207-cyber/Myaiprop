@@ -81,6 +81,7 @@ import {
   Film,
   Settings,
   Download,
+  Smartphone,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
@@ -152,7 +153,20 @@ function ChatLayout() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [editMyAIOpen, setEditMyAIOpen] = useState(false);
   const [deviceInstallOpen, setDeviceInstallOpen] = useState(false);
-  const { isInstalled } = usePWAInstall();
+  const [showInstallBanner, setShowInstallBanner] = useState(false);
+  const [installBannerDismissed, setInstallBannerDismissed] = useState(false);
+  const [installingFromBanner, setInstallingFromBanner] = useState(false);
+  const { isInstalled, isInstallable, isInIframe, promptNativeInstall, downloadApp } =
+    usePWAInstall();
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("install") === "1") {
+        setShowInstallBanner(true);
+      }
+    }
+  }, []);
 
   useEffect(() => {
     setAutonomousTasks(getAllAutonomousTasks());
@@ -1174,6 +1188,74 @@ function ChatLayout() {
           </div>
         </div>
       </header>
+
+      {showInstallBanner && !installBannerDismissed && !isInstalled && !isInIframe && (
+        <div className="mx-auto mt-2 w-full max-w-4xl px-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-blue-500/30 bg-[#0c1a3a] px-3.5 py-2.5 text-white shadow-lg shadow-blue-950/40">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <img
+                src={withBasePath("/logo.png")}
+                alt="My AI Pro"
+                className="size-8 shrink-0 rounded-lg object-cover ring-1 ring-white/15"
+              />
+              <div className="min-w-0">
+                <p className="truncate text-xs font-semibold text-white">
+                  Install My AI Pro on your device
+                </p>
+                <p className="truncate text-[11px] text-blue-200/80">
+                  {isInstallable
+                    ? "Ready for direct device install with the official app icon."
+                    : "Install from your browser menu or download the portable app."}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={installingFromBanner}
+                onClick={async () => {
+                  setInstallingFromBanner(true);
+                  try {
+                    const outcome = await promptNativeInstall();
+                    if (outcome === "installed") {
+                      toast.success("My AI Pro is installing onto your device.");
+                      setInstallBannerDismissed(true);
+                    } else if (outcome === "dismissed") {
+                      toast.info("Install cancelled. You can install anytime from Settings.");
+                    } else if (outcome === "ios-instructions") {
+                      toast.info("In Safari, tap Share then Add to Home Screen.");
+                    } else {
+                      setDeviceInstallOpen(true);
+                    }
+                  } finally {
+                    setInstallingFromBanner(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-blue-500 cursor-pointer disabled:opacity-60"
+              >
+                <Smartphone className="size-3.5" />
+                <span>{installingFromBanner ? "Installing..." : "Install App Now"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void downloadApp()}
+                className="inline-flex items-center gap-1 rounded-xl border border-blue-400/25 bg-[#070e20] px-2.5 py-1.5 text-xs font-medium text-blue-100 transition hover:bg-blue-950/60 cursor-pointer"
+              >
+                <Download className="size-3.5" />
+                <span>Download</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setInstallBannerDismissed(true)}
+                aria-label="Dismiss install banner"
+                className="rounded-lg p-1 text-blue-300/70 hover:text-white transition cursor-pointer"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Main Chat Screen Outlet */}
       <Outlet />

@@ -26,17 +26,63 @@ function createSupabaseFetch(supabaseKey: string): typeof fetch {
   };
 }
 
-function createSupabaseClient() {
-  // Use import.meta.env for client-side (Vite build-time replacement)
-  // Fall back to process.env for SSR (server-side rendering)
-  const SUPABASE_URL =
-    import.meta.env.VITE_SUPABASE_URL ||
-    process.env.SUPABASE_URL ||
-    "https://placeholder-myaipro.supabase.co";
-  const SUPABASE_PUBLISHABLE_KEY =
-    import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
-    process.env.SUPABASE_PUBLISHABLE_KEY ||
+const FALLBACK_SUPABASE_URL = "https://placeholder-myaipro.supabase.co";
+
+function resolveValidSupabaseUrl(...candidates: Array<string | undefined>): {
+  url: string;
+  isConfigured: boolean;
+} {
+  for (const raw of candidates) {
+    if (typeof raw !== "string") continue;
+    const trimmed = raw.trim().replace(/^['"]|['"]$/g, "");
+    if (!trimmed || trimmed === "undefined" || trimmed === "null") continue;
+    try {
+      const parsed = new URL(trimmed);
+      if (
+        (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+        parsed.hostname &&
+        parsed.hostname !== "placeholder-myaipro.supabase.co" &&
+        !trimmed.includes("<") &&
+        !trimmed.includes(">")
+      ) {
+        return { url: parsed.origin, isConfigured: true };
+      }
+    } catch {
+      // invalid candidate URL — ignore and check next
+    }
+  }
+  return { url: FALLBACK_SUPABASE_URL, isConfigured: false };
+}
+
+function getClientSupabaseConfig() {
+  const viteEnv =
+    typeof import.meta !== "undefined" && import.meta.env
+      ? import.meta.env
+      : ({} as Record<string, string | undefined>);
+  const nodeEnv =
+    typeof process !== "undefined" && process.env
+      ? process.env
+      : ({} as Record<string, string | undefined>);
+
+  const { url, isConfigured } = resolveValidSupabaseUrl(
+    viteEnv.VITE_SUPABASE_URL,
+    nodeEnv.SUPABASE_URL,
+  );
+  const key =
+    (typeof viteEnv.VITE_SUPABASE_PUBLISHABLE_KEY === "string" &&
+      viteEnv.VITE_SUPABASE_PUBLISHABLE_KEY.trim()) ||
+    (typeof nodeEnv.SUPABASE_PUBLISHABLE_KEY === "string" &&
+      nodeEnv.SUPABASE_PUBLISHABLE_KEY.trim()) ||
     "sb_publishable_placeholder";
+
+  return { url, key, isConfigured };
+}
+
+export const isSupabaseConfigured = getClientSupabaseConfig().isConfigured;
+
+function createSupabaseClient() {
+  const { url: SUPABASE_URL, key: SUPABASE_PUBLISHABLE_KEY, isConfigured } =
+    getClientSupabaseConfig();
 
   return createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
     global: {
@@ -44,8 +90,8 @@ function createSupabaseClient() {
     },
     auth: {
       storage: typeof window !== 'undefined' ? localStorage : undefined,
-      persistSession: true,
-      autoRefreshToken: true,
+      persistSession: isConfigured,
+      autoRefreshToken: isConfigured,
     }
   });
 }

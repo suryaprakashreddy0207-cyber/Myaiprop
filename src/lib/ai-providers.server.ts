@@ -6,6 +6,8 @@ import {
   renderMyAIArtworkSvgDataUrl,
   applyProprietaryImageEditOverlay,
 } from "@/lib/myai-image-engine.server";
+import { getTrainedImageModelServer } from "@/lib/image-models.server";
+import type { TrainedStyleProfile } from "@/lib/image-model-store";
 
 export type ModelId = "myai" | "terra" | "opus" | "gpt" | "kimi";
 
@@ -1031,6 +1033,8 @@ export type ImageModelPreference =
   | "gemini-3-pro-image"
   | "qwen-2.1"
   | "flux-schnell"
+  | "myai-imagine-v2"
+  | "myai-edit-v2"
   | "gpt-image-1";
 
 export interface ImageGenOptions {
@@ -1040,6 +1044,8 @@ export interface ImageGenOptions {
   skipHfRouter?: boolean;
   imageModel?: string;
   imageSize?: "1K" | "2K" | "4K";
+  trainedModelId?: string;
+  styleProfile?: TrainedStyleProfile;
 }
 
 export interface ImageGenResult {
@@ -1058,22 +1064,26 @@ const GEMINI_IMAGE_MODELS = [
 const unavailableGeminiImageModels = new Set<string>();
 
 export function getImageEngineDisplayName(modelId: string): string {
+  if (modelId.startsWith("trained:")) {
+    const trained = getTrainedImageModelServer(modelId);
+    return trained ? `Trained: ${trained.name}` : "Custom Trained Model";
+  }
   switch (modelId) {
-    case "myai-imagine-v1":
-    case "gemini-nano-banana-2.1":
-    case "gemini-3-pro-image":
-    case "gemini-3.1-flash-lite-image":
-    case "qwen-2.1":
     case "flux-schnell":
-    case "gpt-image-1":
     case "pollinations-flux":
-      return "My AI Imagine";
+      return "FLUX.1 Schnell (Open-Source)";
+    case "qwen-2.1":
+      return "Qwen 2.1 Open-Source";
+    case "myai-imagine-v1":
+    case "myai-imagine-v2":
+      return "Maya Imagine v2";
     case "myai-edit-v1":
-      return "My AI Edit";
+    case "myai-edit-v2":
+      return "Maya Edit v2";
     case "editorial-svg":
-      return "My AI Studio";
+      return "Maya Studio";
     default:
-      return "My AI Image";
+      return "Maya Vision";
   }
 }
 
@@ -1101,6 +1111,12 @@ export function resolveRequestedImageEngine(
 
   const checkToken = (src: string): ImageModelPreference | null => {
     if (!src || src === "auto") return null;
+    if (/myai-edit-v[12]|maya[\s-]*edit/i.test(src)) {
+      return "myai-edit-v2";
+    }
+    if (/myai-imagine-v[12]|maya[\s-]*imagine/i.test(src)) {
+      return "myai-imagine-v2";
+    }
     if (
       /gemini-nano-banana-2\.1|nano[\s-]*banana[\s-]*2\.1|nanobanana[\s-]*2\.1|\bnb\s*2\.1\b/i.test(src)
     ) {
@@ -1137,7 +1153,7 @@ export function resolveRequestedImageEngine(
   // Strip explicit "using model X" instructions so the visual generator renders the subject cleanly
   const cleanedPrompt = raw
     .replace(
-      /\b(?:using|with|via|on|in|use|model)\s+(?:the\s+)?(?:gemini-nano-banana-2\.1|gemini-3\.1-flash-lite-image|gemini-3-pro-image|nano[\s-]*banana(?:\s*2\.1|\s*pro|\s*lite|\s*2\s*lite)?|qwen[\s-]*2\.1(?:\s*image)?|flux[\s.-]*1?(?:\s*schnell)?|gpt-image-1|dall-?e(?:\s*3)?)\b/gi,
+      /\b(?:using|with|via|on|in|use|model)\s+(?:the\s+)?(?:gemini-nano-banana-2\.1|gemini-3\.1-flash-lite-image|gemini-3-pro-image|nano[\s-]*banana(?:\s*2\.1|\s*pro|\s*lite|\s*2\s*lite)?|qwen[\s-]*2\.1(?:\s*image)?|flux[\s.-]*1?(?:\s*schnell)?|maya[\s-]*(?:imagine|edit)(?:\s*v[12])?|gpt-image-1|dall-?e(?:\s*3)?)\b/gi,
       "",
     )
     .replace(/\s{2,}/g, " ")
@@ -1613,15 +1629,63 @@ export async function generateImageDetailed(
 ): Promise<ImageGenResult> {
   const targetRatio = options?.aspectRatio || "1:1";
   const [width, height] = aspectRatioToDimensions(targetRatio);
+  const trainedModel =
+    getTrainedImageModelServer(options?.trainedModelId) ||
+    getTrainedImageModelServer(options?.imageModel) ||
+    getTrainedImageModelServer(prompt);
+  const activeStyleProfile = options?.styleProfile || trainedModel?.styleProfile;
+  const resolvedModelHint = trainedModel ? trainedModel.baseModel : options?.imageModel;
+
   const { preferred, resolvedSize, cleanedPrompt } = resolveRequestedImageEngine(
     prompt,
-    options?.imageModel,
+    resolvedModelHint,
     options?.imageSize,
   );
-  const distilled = await distillVisualPrompt(cleanedPrompt);
-  const stylePrompt = options?.style ? `${distilled}, in ${options.style} style` : distilled;
+  const cleanWithoutTrigger = trainedModel
+    ? cleanedPrompt.replace(new RegExp(`\\b${trainedModel.triggerToken}\\b`, "gi"), "").trim() || cleanedPrompt
+    : cleanedPrompt;
+  const distilled = await distillVisualPrompt(cleanWithoutTrigger);
+  const adapterSuffix = activeStyleProfile?.promptAdapter
+    ? `, ${activeStyleProfile.promptAdapter}`
+    : "";
+  const stylePrompt = `${options?.style ? `${distilled}, in ${options.style} style` : distilled}${adapterSuffix}`;
   const fullVisualPrompt = `${stylePrompt}, crisp lighting, sharp focus, ultra high detail, no watermark`;
   const hfToken = getHuggingFaceToken();
+
+  const tagTrained = (res: ImageGenResult): ImageGenResult =>
+    trainedModel
+      ? {
+          ...res,
+          modelUsed: `trained:${trainedModel.id}`,
+          engineLabel: `Trained: ${trainedModel.name}`,
+        }
+      : res;
+
+  // Custom user-hosted Gradio / HuggingFace Space on a trained model
+  if (trainedModel?.hfSpaceUrl) {
+    const customImg = await callGradioInferSpace({
+      spaceBase: trainedModel.hfSpaceUrl,
+      dataArgs: [fullVisualPrompt, 0, true, targetRatio, 4.5, 24],
+      token: getUsableHfTokenForSpace(),
+      timeoutMs: 22000,
+    });
+    if (customImg) {
+      return tagTrained({
+        imageUrl: customImg,
+        modelUsed: `trained:${trainedModel.id}`,
+        engineLabel: `Trained: ${trainedModel.name}`,
+      });
+    }
+  }
+
+  // Honor local proprietary Maya Imagine v2 directly when selected or configured as trained base
+  if (preferred === "myai-imagine-v2" || preferred === "myai-edit-v2") {
+    return tagTrained({
+      imageUrl: renderMyAIArtworkSvgDataUrl(cleanWithoutTrigger, targetRatio, options?.style, activeStyleProfile),
+      modelUsed: "myai-imagine-v2",
+      engineLabel: "Maya Imagine v2",
+    });
+  }
 
   const tryGeminiOrder = async (modelOrder: string[]): Promise<ImageGenResult | null> => {
     const res = await callGeminiImageModel(
@@ -1763,22 +1827,22 @@ export async function generateImageDetailed(
     return null;
   };
 
-  // Honor explicit non-Gemini model choice first
+  // Honor explicit open-source / non-Gemini model choice first
   if (preferred === "qwen-2.1") {
     const q = await tryQwenAndHf();
-    if (q) return q;
+    if (q) return tagTrained(q);
   } else if (preferred === "flux-schnell") {
     const activeToken = getUsableHfTokenForSpace();
     const fx = await callFreeFluxSchnellSpace(fullVisualPrompt, width, height, activeToken);
-    if (fx) return { imageUrl: fx, modelUsed: "flux-schnell", engineLabel: "FLUX.1 Schnell" };
+    if (fx) return tagTrained({ imageUrl: fx, modelUsed: "flux-schnell", engineLabel: "FLUX.1 Schnell (Open-Source)" });
     const pol = await callPollinationsImage(stylePrompt, width, height, 15000);
-    if (pol) return { imageUrl: pol, modelUsed: "pollinations-flux", engineLabel: "Flux Visual" };
+    if (pol) return tagTrained({ imageUrl: pol, modelUsed: "pollinations-flux", engineLabel: "FLUX.1 Schnell (Open-Source)" });
   } else if (preferred === "gpt-image-1") {
     const oai = await tryOpenAiImage();
-    if (oai) return oai;
+    if (oai) return tagTrained(oai);
   }
 
-  // Native @google/genai image generation FIRST (putting the user's requested Gemini model at index 0)
+  // Try neural generation, then open-source Qwen 2.1 / FLUX.1 Schnell, then local Maya Imagine v2
   const geminiOrder =
     preferred === "gemini-nano-banana-2.1"
       ? ["gemini-nano-banana-2.1", "gemini-3-pro-image", "gemini-3.1-flash-lite-image"]
@@ -1787,11 +1851,10 @@ export async function generateImageDetailed(
         : ["gemini-3.1-flash-lite-image", "gemini-nano-banana-2.1", "gemini-3-pro-image"];
 
   const geminiRes = await tryGeminiOrder(geminiOrder);
-  if (geminiRes) return geminiRes;
+  if (geminiRes) return tagTrained(geminiRes);
 
-  // Fallback chain when @google/genai image models are unavailable / rate-limited
   const qwenOrHf = await tryQwenAndHf();
-  if (qwenOrHf) return qwenOrHf;
+  if (qwenOrHf) return tagTrained(qwenOrHf);
 
   const lk = process.env["LOVABLE_API_KEY"];
   if (lk) {
@@ -1818,11 +1881,11 @@ export async function generateImageDetailed(
           const url = j?.choices?.[0]?.message?.images?.[0]?.image_url?.url;
           if (url) {
             const cleanId = model.replace(/^google\//, "");
-            return {
+            return tagTrained({
               imageUrl: url as string,
               modelUsed: cleanId,
               engineLabel: getImageEngineDisplayName(cleanId),
-            };
+            });
           }
         }
       } catch {
@@ -1832,16 +1895,16 @@ export async function generateImageDetailed(
   }
 
   const oaiFallback = await tryOpenAiImage();
-  if (oaiFallback) return oaiFallback;
+  if (oaiFallback) return tagTrained(oaiFallback);
 
   const racedFallback = await tryFluxOrPollinations();
-  if (racedFallback) return racedFallback;
+  if (racedFallback) return tagTrained(racedFallback);
 
-  return {
-    imageUrl: renderMyAIArtworkSvgDataUrl(cleanedPrompt, targetRatio, options?.style),
-    modelUsed: "myai-imagine-v1",
-    engineLabel: "My AI Imagine",
-  };
+  return tagTrained({
+    imageUrl: renderMyAIArtworkSvgDataUrl(cleanWithoutTrigger, targetRatio, options?.style, activeStyleProfile),
+    modelUsed: "myai-imagine-v2",
+    engineLabel: "Maya Imagine v2",
+  });
 }
 
 export async function generateImageWithQwen21(
@@ -1866,12 +1929,22 @@ export async function editImageDetailed(
 ): Promise<ImageGenResult> {
   const targetRatio = options?.aspectRatio || "1:1";
   const [width, height] = aspectRatioToDimensions(targetRatio);
+  const trainedModel =
+    getTrainedImageModelServer(options?.trainedModelId) ||
+    getTrainedImageModelServer(options?.imageModel) ||
+    getTrainedImageModelServer(editInstruction);
+  const activeStyleProfile = options?.styleProfile || trainedModel?.styleProfile;
+  const resolvedModelHint = trainedModel ? trainedModel.baseModel : options?.imageModel;
+
   const { preferred, resolvedSize, cleanedPrompt } = resolveRequestedImageEngine(
     editInstruction,
-    options?.imageModel,
+    resolvedModelHint,
     options?.imageSize,
   );
-  const rawEdit = cleanedPrompt || editInstruction.trim() || "Enhance lighting and clarity cleanly";
+  const baseEdit = cleanedPrompt || editInstruction.trim() || "Enhance lighting and clarity cleanly";
+  const rawEdit = activeStyleProfile?.promptAdapter
+    ? `${baseEdit}, ${activeStyleProfile.promptAdapter}`
+    : baseEdit;
   const hfToken = getUsableHfTokenForSpace();
   const isSvgSource =
     base64OrUrl.startsWith("data:image/svg+xml") ||
@@ -1880,6 +1953,28 @@ export async function editImageDetailed(
   const resolvedSource = !isSvgSource
     ? await resolveImageBuffer(base64OrUrl, mimeType || "image/png")
     : null;
+
+  const tagTrained = (res: ImageGenResult): ImageGenResult =>
+    trainedModel
+      ? {
+          ...res,
+          modelUsed: `trained:${trainedModel.id}`,
+          engineLabel: `Trained: ${trainedModel.name}`,
+        }
+      : res;
+
+  if (preferred === "myai-edit-v2" || preferred === "myai-imagine-v2") {
+    const preserved = resolvedSource
+      ? `data:${resolvedSource.mime};base64,${resolvedSource.buffer.toString("base64")}`
+      : base64OrUrl;
+    if (preserved && (preserved.startsWith("data:image/") || /^https?:\/\//i.test(preserved))) {
+      return tagTrained({
+        imageUrl: applyProprietaryImageEditOverlay(preserved, baseEdit, targetRatio, activeStyleProfile),
+        modelUsed: "myai-edit-v2",
+        engineLabel: "Maya Edit v2",
+      });
+    }
+  }
 
   const tryGeminiEdit = async (): Promise<ImageGenResult | null> => {
     if (!resolvedSource || resolvedSource.mime.includes("svg")) return null;
@@ -1924,7 +2019,7 @@ export async function editImageDetailed(
       return {
         imageUrl: spaceImg,
         modelUsed: "qwen-2.1",
-        engineLabel: "Qwen 2.1 Edit",
+        engineLabel: "Qwen 2.1 Open-Source",
       };
     }
 
@@ -1953,7 +2048,7 @@ export async function editImageDetailed(
           return {
             imageUrl: result,
             modelUsed: "qwen-2.1",
-            engineLabel: "Qwen 2.1 Edit",
+            engineLabel: "Qwen 2.1 Open-Source",
           };
         }
       }
@@ -1961,36 +2056,35 @@ export async function editImageDetailed(
     return null;
   };
 
-  // If user explicitly asked for Qwen Edit, run Qwen Edit first; otherwise run native @google/genai multimodal editing FIRST!
-  if (preferred === "qwen-2.1") {
+  if (preferred === "qwen-2.1" || preferred === "flux-schnell") {
     const qEdit = await tryQwenEdit();
-    if (qEdit) return qEdit;
+    if (qEdit) return tagTrained(qEdit);
     const gEdit = await tryGeminiEdit();
-    if (gEdit) return gEdit;
+    if (gEdit) return tagTrained(gEdit);
   } else {
     const gEdit = await tryGeminiEdit();
-    if (gEdit) return gEdit;
+    if (gEdit) return tagTrained(gEdit);
     const qEdit = await tryQwenEdit();
-    if (qEdit) return qEdit;
+    if (qEdit) return tagTrained(qEdit);
   }
 
-  // Proprietary pixel-preserving My AI Edit v1 compositor fallback (keeps original photo intact!)
+  // Proprietary pixel-preserving Maya Edit v2 compositor fallback (keeps original photo intact!)
   const preservedSource = resolvedSource
     ? `data:${resolvedSource.mime};base64,${resolvedSource.buffer.toString("base64")}`
     : base64OrUrl;
   if (preservedSource && (preservedSource.startsWith("data:image/") || /^https?:\/\//i.test(preservedSource))) {
-    return {
-      imageUrl: applyProprietaryImageEditOverlay(preservedSource, rawEdit, targetRatio),
-      modelUsed: "myai-edit-v1",
-      engineLabel: "My AI Edit",
-    };
+    return tagTrained({
+      imageUrl: applyProprietaryImageEditOverlay(preservedSource, baseEdit, targetRatio, activeStyleProfile),
+      modelUsed: "myai-edit-v2",
+      engineLabel: "Maya Edit v2",
+    });
   }
 
-  return {
-    imageUrl: renderMyAIArtworkSvgDataUrl(rawEdit, targetRatio, options?.style),
-    modelUsed: "myai-imagine-v1",
-    engineLabel: "My AI Imagine",
-  };
+  return tagTrained({
+    imageUrl: renderMyAIArtworkSvgDataUrl(baseEdit, targetRatio, options?.style, activeStyleProfile),
+    modelUsed: "myai-imagine-v2",
+    engineLabel: "Maya Imagine v2",
+  });
 }
 
 export async function editImageWithQwen21(

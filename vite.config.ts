@@ -127,7 +127,7 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ["**/*.{js,css,html,ico,png,svg,woff,woff2}"],
+        globPatterns: [],
         navigateFallback: null,
         runtimeCaching: [
           {
@@ -171,8 +171,8 @@ export default defineConfig({
   },
   nitro: {
     preset: "node-server",
-    baseURL: appBase,
     ...({
+      baseURL: appBase,
       rolldownConfig: {
         onLog: handleNitroLog,
         onwarn: handleNitroWarn,

@@ -20,9 +20,12 @@ import {
   User,
   X,
   Loader2,
+  Download,
+  Info,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { withBasePath } from "@/lib/base-path";
 import { getPublishedApp } from "@/lib/builder.functions";
 import { getActiveUserStorageKey, getActiveUserSession } from "@/lib/user-session";
 import { db, ensureAuthReady } from "@/lib/firebase";
@@ -71,7 +74,12 @@ export function PublicLiveAppPage() {
     return session?.displayName || (session?.email ? session.email.split("@")[0] : "Friend");
   });
   const [sendingMessage, setSendingMessage] = useState(false);
+  const [dismissPreviewNotice, setDismissPreviewNotice] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  const isPrivatePreviewHost =
+    typeof window !== "undefined" &&
+    window.location.hostname.startsWith("ais-dev-");
 
   const cleanSlug = decodedName.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "");
 
@@ -396,6 +404,22 @@ export function PublicLiveAppPage() {
     anchor.remove();
   }
 
+  function handleDownloadHtml() {
+    if (!appData?.preview_html) return;
+    const blob = new Blob([appData.preview_html], {
+      type: "text/html;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${cleanSlug || "my-app"}.html`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    toast.success("Downloaded standalone HTML file to your device!");
+  }
+
   async function handleSendMessage(e: React.FormEvent) {
     e.preventDefault();
     const txt = newMessageText.trim();
@@ -502,6 +526,28 @@ export function PublicLiveAppPage() {
             )}
           </button>
 
+          <a
+            href={withBasePath(`/api/public/app/${encodeURIComponent(cleanSlug || appId)}`)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="hidden sm:flex items-center gap-1.5 rounded-full border border-emerald-500/35 bg-emerald-600/20 hover:bg-emerald-600/30 px-3 py-1.5 text-xs font-semibold text-emerald-200 transition cursor-pointer"
+            title="Open standalone live HTML page"
+          >
+            <ExternalLink className="size-3.5" />
+            <span>Open Standalone</span>
+          </a>
+
+          <button
+            type="button"
+            onClick={handleDownloadHtml}
+            disabled={!appData?.preview_html}
+            className="flex items-center gap-1.5 rounded-full border border-slate-700 bg-slate-800/90 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-700 transition cursor-pointer disabled:opacity-40"
+            title="Download portable standalone HTML"
+          >
+            <Download className="size-3.5 text-cyan-400" />
+            <span className="hidden sm:inline">Download HTML</span>
+          </button>
+
           <button
             onClick={handleCopy}
             className="flex items-center gap-1.5 rounded-full border border-slate-700 bg-slate-800/90 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-700 transition cursor-pointer"
@@ -519,6 +565,25 @@ export function PublicLiveAppPage() {
           </button>
         </div>
       </header>
+
+      {isPrivatePreviewHost && !dismissPreviewNotice && (
+        <div className="flex items-center justify-between gap-3 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-100">
+          <div className="flex items-center gap-2 min-w-0">
+            <Info className="size-4 shrink-0 text-amber-300" />
+            <p className="truncate sm:whitespace-normal">
+              Private dev preview (<span className="font-mono">ais-dev-*</span>): other accounts see a 403 here. Use <strong>Download HTML</strong> to share offline or publish via <strong>Share &rarr; Anyone with the link</strong> / Deploy.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setDismissPreviewNotice(true)}
+            className="rounded-lg p-1 text-amber-200 hover:bg-amber-500/20 shrink-0 cursor-pointer"
+            aria-label="Dismiss preview notice"
+          >
+            <X className="size-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Main Sandbox Interactive Viewer */}
       <main className="flex-1 overflow-hidden bg-slate-900/50 flex items-center justify-center p-2 sm:p-4">

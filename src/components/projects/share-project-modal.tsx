@@ -7,6 +7,7 @@ import {
   getCurrentUserEmail,
   type ProjectItem,
 } from "@/lib/projects-store";
+import { withBasePath } from "@/lib/base-path";
 import { toast } from "sonner";
 
 interface ShareProjectModalProps {
@@ -28,8 +29,8 @@ export function ShareProjectModal({
   const [linkCopied, setLinkCopied] = useState(false);
   const [shareUrl, setShareUrl] = useState(() =>
     typeof window !== "undefined"
-      ? `${window.location.origin}/projects/${encodeURIComponent(project.id)}?shared=1`
-      : `/projects/${encodeURIComponent(project.id)}?shared=1`,
+      ? `${window.location.origin}${withBasePath(`/shared/${encodeURIComponent(project.id)}`)}`
+      : withBasePath(`/shared/${encodeURIComponent(project.id)}`),
   );
   const [lastShareResult, setLastShareResult] = useState<{
     email: string;

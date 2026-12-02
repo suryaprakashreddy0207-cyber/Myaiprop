@@ -4,7 +4,7 @@ import { Readable } from "node:stream";
 import { finished as finished$1 } from "node:stream/promises";
 import { createWriteStream } from "fs";
 import * as path from "path";
-import * as fs$1 from "fs/promises";
+import * as fs from "fs/promises";
 import { writeFile } from "fs/promises";
 // node_modules/retry/lib/retry_operation.js
 var require_retry_operation = /* @__PURE__ */ __commonJSMin(((exports, module) => {
@@ -33263,7 +33263,7 @@ var NodeUploader = class {
 			type: void 0
 		};
 		if (typeof file === "string") {
-			fileStat.size = (await fs$1.stat(file)).size;
+			fileStat.size = (await fs.stat(file)).size;
 			fileStat.type = this.inferMimeType(file);
 			return fileStat;
 		} else return await getBlobStat(file);
@@ -33395,7 +33395,7 @@ var NodeUploader = class {
 		let fileHandle;
 		const fileName = path.basename(file);
 		try {
-			fileHandle = await fs$1.open(file, "r");
+			fileHandle = await fs.open(file, "r");
 			if (!fileHandle) throw new Error(`Failed to open file`);
 			fileSize = (await fileHandle.stat()).size;
 			while (offset < fileSize) {

@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { useImageModelsCatalog } from "@/lib/image-model-store";
 
 interface ChatImageCardProps {
   imageUrl: string;
@@ -42,13 +43,18 @@ export function ChatImageCard({
   imageUrl,
   alt = "My AI Image",
   imageEngine,
+  imageModel,
   onEdit,
   onOpenEditor,
   isEditing = false,
 }: ChatImageCardProps) {
+  const { allSelectableModels, activeModelId } = useImageModelsCatalog();
   const [showEditPanel, setShowEditPanel] = useState(false);
   const [editPrompt, setEditPrompt] = useState("");
   const [aspectRatio, setAspectRatio] = useState<"1:1" | "16:9" | "9:16" | "4:3">("1:1");
+  const [selectedEditModel, setSelectedEditModel] = useState<string>(
+    () => imageModel || activeModelId || "auto",
+  );
 
   function handleDownload() {
     try {
@@ -71,7 +77,7 @@ export function ChatImageCard({
       return;
     }
     if (onEdit) {
-      onEdit(text, imageUrl, aspectRatio, "myai-edit-v1", "1K");
+      onEdit(text, imageUrl, aspectRatio, selectedEditModel || "auto", "1K");
       setEditPrompt("");
       setShowEditPanel(false);
     }
@@ -180,10 +186,23 @@ export function ChatImageCard({
       {showEditPanel && (
         <div className="border-t border-white/10 bg-[#0b162f] p-3 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[11px] font-semibold text-white flex items-center gap-1">
-              <Sparkles className="size-3 text-cyan-400" />
-              My AI Edit
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] font-semibold text-white flex items-center gap-1">
+                <Sparkles className="size-3 text-cyan-400" />
+                Model:
+              </span>
+              <select
+                value={selectedEditModel}
+                onChange={(e) => setSelectedEditModel(e.target.value)}
+                className="rounded-lg border border-white/15 bg-[#060d1d] px-2 py-0.5 text-[10px] font-medium text-sky-200 outline-none max-w-[170px]"
+              >
+                {allSelectableModels.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.name}
+                  </option>
+                ))}
+              </select>
+            </div>
             <div className="flex items-center gap-1 text-[10px]">
               <span className="text-slate-400">Ratio:</span>
               {(["1:1", "16:9", "9:16", "4:3"] as const).map((r) => (

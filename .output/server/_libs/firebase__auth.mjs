@@ -4355,33 +4355,6 @@ async function updateProfile(user, profile) {
 * limitations under the License.
 */
 /**
-* Changes the type of persistence on the {@link Auth} instance for the currently saved
-* `Auth` session and applies this type of persistence for future sign-in requests, including
-* sign-in with redirect requests.
-*
-* @remarks
-* This makes it easy for a user signing in to specify whether their session should be
-* remembered or not. It also makes it easier to never persist the `Auth` state for applications
-* that are shared by other users or have sensitive data.
-*
-* This method does not work in a Node.js environment or with {@link Auth} instances created with a
-* {@link @firebase/app#FirebaseServerApp}.
-*
-* @example
-* ```javascript
-* setPersistence(auth, browserSessionPersistence);
-* ```
-*
-* @param auth - The {@link Auth} instance.
-* @param persistence - The {@link Persistence} to use.
-* @returns A `Promise` that resolves once the persistence change has completed
-*
-* @public
-*/
-function setPersistence(auth, persistence) {
-	return getModularInstance(auth).setPersistence(persistence);
-}
-/**
 * Adds an observer for changes to the user's sign-in state.
 *
 * @remarks
@@ -4612,6 +4585,8 @@ async function fail() {
 	throw NOT_AVAILABLE_ERROR;
 }
 var browserLocalPersistence = inMemoryPersistence;
+var indexedDBLocalPersistence = inMemoryPersistence;
+var browserPopupRedirectResolver = NOT_AVAILABLE_ERROR;
 var signInWithPopup = fail;
 var signInWithRedirect = fail;
 var getRedirectResult = fail;
@@ -4788,4 +4763,4 @@ var TotpSecret = class TotpSecret {
 function _isEmptyString(input) {
 	return typeof input === "undefined" || input?.length === 0;
 }
-export { signOut as _, getAuth as a, onAuthStateChanged as c, setPersistence as d, signInWithCustomToken as f, signInWithRedirect as g, signInWithPopup as h, createUserWithEmailAndPassword as i, sendEmailVerification as l, signInWithEmailLink as m, GoogleAuthProvider as n, getRedirectResult as o, signInWithEmailAndPassword as p, browserLocalPersistence as r, isSignInWithEmailLink as s, GithubAuthProvider as t, sendPasswordResetEmail as u, updateProfile as v };
+export { signInWithEmailLink as _, createUserWithEmailAndPassword as a, signOut as b, inMemoryPersistence as c, isSignInWithEmailLink as d, onAuthStateChanged as f, signInWithEmailAndPassword as g, signInWithCustomToken as h, browserPopupRedirectResolver as i, indexedDBLocalPersistence as l, sendPasswordResetEmail as m, GoogleAuthProvider as n, getAuth as o, sendEmailVerification as p, browserLocalPersistence as r, getRedirectResult as s, GithubAuthProvider as t, initializeAuth as u, signInWithPopup as v, updateProfile as x, signInWithRedirect as y };

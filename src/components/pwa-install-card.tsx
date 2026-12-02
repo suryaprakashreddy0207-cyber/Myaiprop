@@ -222,7 +222,7 @@ export function PWAInstallCard({ variant = "dark", className }: PWAInstallCardPr
 
         {isInIframe && typeof window !== "undefined" && (
           <a
-            href={getStandaloneLaunchUrl()}
+            href={getStandaloneLaunchUrl("/chat/default?install=1")}
             target="_blank"
             rel="noopener noreferrer"
             className={cn(

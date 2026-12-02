@@ -1,0 +1,611 @@
+import JSZip from "jszip";
+
+export type VideoKeyframe = {
+  timestampSec: number;
+  dataUrl: string;
+};
+
+export type ProcessedVideoAttachment = {
+  dataUrl: string;
+  previewUrl: string;
+  mime: string;
+  name: string;
+  durationSec: number;
+  width: number;
+  height: number;
+  sizeBytes: number;
+  posterDataUrl: string;
+  keyframes: VideoKeyframe[];
+};
+
+export type FolderMeta = {
+  folderName: string;
+  fileCount: number;
+  includedFiles: number;
+  tree: string;
+  digest: string;
+};
+
+export type ProcessedFolderResult = {
+  folderMeta: FolderMeta;
+  mediaFiles: Array<{ file: File; relativePath: string }>;
+};
+
+const MAX_INLINE_VIDEO_BYTES = 5.5 * 1024 * 1024;
+const MAX_FALLBACK_VIDEO_BYTES = 8 * 1024 * 1024;
+const MAX_FOLDER_TOTAL_CHARS = 52_000;
+const MAX_FOLDER_FILE_CHARS = 6_000;
+const MAX_FOLDER_READABLE_FILES = 40;
+const MAX_FOLDER_TREE_ENTRIES = 180;
+
+const IGNORED_PATH_SEGMENTS = new Set([
+  "node_modules",
+  ".git",
+  ".next",
+  ".nuxt",
+  ".output",
+  ".cache",
+  ".turbo",
+  ".vercel",
+  "dist",
+  "build",
+  "coverage",
+  "__pycache__",
+  ".venv",
+  "venv",
+  "vendor",
+]);
+
+const IGNORED_FILE_NAMES = new Set([
+  ".ds_store",
+  "thumbs.db",
+  "package-lock.json",
+  "yarn.lock",
+  "pnpm-lock.yaml",
+  "bun.lockb",
+]);
+
+const TEXT_READABLE_EXTENSIONS = new Set([
+  ".ts",
+  ".tsx",
+  ".js",
+  ".jsx",
+  ".mjs",
+  ".cjs",
+  ".json",
+  ".html",
+  ".htm",
+  ".css",
+  ".scss",
+  ".sass",
+  ".less",
+  ".md",
+  ".mdx",
+  ".txt",
+  ".csv",
+  ".tsv",
+  ".py",
+  ".go",
+  ".rs",
+  ".java",
+  ".kt",
+  ".kts",
+  ".swift",
+  ".c",
+  ".cc",
+  ".cpp",
+  ".h",
+  ".hpp",
+  ".cs",
+  ".rb",
+  ".php",
+  ".sql",
+  ".yaml",
+  ".yml",
+  ".toml",
+  ".ini",
+  ".cfg",
+  ".conf",
+  ".sh",
+  ".bash",
+  ".zsh",
+  ".ps1",
+  ".xml",
+  ".svg",
+  ".prisma",
+  ".graphql",
+  ".gql",
+  ".vue",
+  ".svelte",
+  ".astro",
+  ".env.example",
+]);
+
+const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif", ".heic", ".heif"]);
+const VIDEO_EXTENSIONS = new Set([".mp4", ".webm", ".mov", ".m4v", ".mkv", ".avi", ".3gp"]);
+
+export function inferVideoMime(file: { name: string; type?: string }): string {
+  const raw = (file.type || "").split(";")[0].trim().toLowerCase();
+  if (raw.startsWith("video/")) {
+    if (raw === "video/x-m4v") return "video/mp4";
+    if (raw === "video/x-matroska") return "video/webm";
+    return raw;
+  }
+  const lower = file.name.toLowerCase();
+  if (lower.endsWith(".webm")) return "video/webm";
+  if (lower.endsWith(".mov")) return "video/quicktime";
+  if (lower.endsWith(".avi")) return "video/x-msvideo";
+  if (lower.endsWith(".3gp")) return "video/3gpp";
+  if (lower.endsWith(".mkv")) return "video/webm";
+  return "video/mp4";
+}
+
+function readBlobAsDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      if (typeof reader.result === "string") {
+        resolve(reader.result);
+      } else {
+        reject(new Error("Unable to encode file"));
+      }
+    };
+    reader.onerror = () => reject(new Error("File read failed"));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function seekAndCaptureFrame(
+  video: HTMLVideoElement,
+  canvas: HTMLCanvasElement,
+  ctx: CanvasRenderingContext2D,
+  timestampSec: number,
+): Promise<VideoKeyframe | null> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (frame: VideoKeyframe | null) => {
+      if (settled) return;
+      settled = true;
+      video.removeEventListener("seeked", onSeeked);
+      video.removeEventListener("error", onError);
+      clearTimeout(timer);
+      resolve(frame);
+    };
+
+    const onSeeked = () => {
+      try {
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        const dataUrl = canvas.toDataURL("image/jpeg", 0.78);
+        finish({
+          timestampSec: Number(timestampSec.toFixed(1)),
+          dataUrl,
+        });
+      } catch {
+        finish(null);
+      }
+    };
+
+    const onError = () => finish(null);
+    const timer = setTimeout(() => finish(null), 2500);
+
+    video.addEventListener("seeked", onSeeked);
+    video.addEventListener("error", onError);
+    try {
+      video.currentTime = Math.max(0, timestampSec);
+    } catch {
+      finish(null);
+    }
+  });
+}
+
+/**
+ * Processes a video file for both local playback and reliable AI multimodal perception.
+ * Extracts evenly spaced JPEG keyframes so even 50MB+ videos are fully visible to AI.
+ */
+export async function processVideoAttachment(file: File): Promise<ProcessedVideoAttachment> {
+  const mime = inferVideoMime(file);
+  const previewUrl =
+    typeof URL !== "undefined" && typeof URL.createObjectURL === "function"
+      ? URL.createObjectURL(file)
+      : "";
+
+  let durationSec = 0;
+  let width = 0;
+  let height = 0;
+  const keyframes: VideoKeyframe[] = [];
+
+  if (typeof document !== "undefined" && previewUrl) {
+    try {
+      const video = document.createElement("video");
+      video.muted = true;
+      video.playsInline = true;
+      video.preload = "auto";
+      video.src = previewUrl;
+
+      const loaded = await new Promise<boolean>((resolve) => {
+        let done = false;
+        const finish = (ok: boolean) => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          resolve(ok);
+        };
+        const timer = setTimeout(() => finish(false), 7000);
+        video.onloadeddata = () => finish(true);
+        video.onloadedmetadata = () => {
+          if (video.readyState >= 2) finish(true);
+        };
+        video.onerror = () => finish(false);
+      });
+
+      if (loaded && video.videoWidth > 0 && video.videoHeight > 0) {
+        durationSec = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+        width = video.videoWidth;
+        height = video.videoHeight;
+
+        const targetW = Math.min(720, width);
+        const targetH = Math.max(1, Math.round((height * targetW) / width));
+        const canvas = document.createElement("canvas");
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext("2d");
+
+        if (ctx) {
+          const timestamps: number[] = [];
+          if (durationSec > 0.6) {
+            const count = durationSec >= 8 ? 6 : durationSec >= 3 ? 4 : 3;
+            const start = Math.min(0.2, durationSec * 0.05);
+            const end = Math.max(start, durationSec - Math.min(0.2, durationSec * 0.05));
+            for (let i = 0; i < count; i++) {
+              const t = start + ((end - start) * i) / (count - 1);
+              timestamps.push(t);
+            }
+          } else {
+            timestamps.push(0);
+          }
+
+          for (const ts of timestamps) {
+            const frame = await seekAndCaptureFrame(video, canvas, ctx, ts);
+            if (frame) {
+              keyframes.push(frame);
+            }
+          }
+
+          if (keyframes.length === 0) {
+            try {
+              ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+              keyframes.push({
+                timestampSec: 0,
+                dataUrl: canvas.toDataURL("image/jpeg", 0.78),
+              });
+            } catch {
+              // ignore frame capture failure
+            }
+          }
+        }
+      }
+    } catch {
+      // Fallback gracefully when codec is unsupported in browser decoder
+    }
+  }
+
+  let dataUrl = keyframes[0]?.dataUrl || "";
+  if (file.size <= MAX_INLINE_VIDEO_BYTES) {
+    try {
+      dataUrl = await readBlobAsDataUrl(file);
+    } catch {
+      // Keep poster/preview fallback
+    }
+  } else if (keyframes.length === 0 && file.size <= MAX_FALLBACK_VIDEO_BYTES) {
+    try {
+      dataUrl = await readBlobAsDataUrl(file);
+    } catch {
+      // ignore
+    }
+  }
+
+  const posterDataUrl = keyframes[0]?.dataUrl || (dataUrl.startsWith("data:image/") ? dataUrl : "");
+
+  return {
+    dataUrl: dataUrl || previewUrl,
+    previewUrl: previewUrl || dataUrl,
+    mime,
+    name: file.name,
+    durationSec: Number(durationSec.toFixed(1)),
+    width,
+    height,
+    sizeBytes: file.size,
+    posterDataUrl,
+    keyframes,
+  };
+}
+
+function shouldSkipRelativePath(relPath: string): boolean {
+  const clean = relPath.replace(/\\/g, "/");
+  const segments = clean.split("/").filter(Boolean);
+  if (segments.length === 0) return true;
+  for (let i = 0; i < segments.length - 1; i++) {
+    if (IGNORED_PATH_SEGMENTS.has(segments[i].toLowerCase())) {
+      return true;
+    }
+  }
+  const fileName = segments[segments.length - 1].toLowerCase();
+  if (IGNORED_FILE_NAMES.has(fileName)) return true;
+  if (fileName.endsWith(".map") || fileName.endsWith(".lock")) return true;
+  return false;
+}
+
+function getFileExtension(name: string): string {
+  const base = name.split("/").pop() || name;
+  const idx = base.lastIndexOf(".");
+  return idx >= 0 ? base.slice(idx).toLowerCase() : "";
+}
+
+function isReadableTextFile(file: File, relPath: string): boolean {
+  const lowerName = (relPath.split("/").pop() || file.name).toLowerCase();
+  if (
+    lowerName === "dockerfile" ||
+    lowerName === "makefile" ||
+    lowerName === "readme" ||
+    lowerName === ".gitignore" ||
+    lowerName === ".env.example"
+  ) {
+    return true;
+  }
+  const ext = getFileExtension(lowerName);
+  if (TEXT_READABLE_EXTENSIONS.has(ext)) return true;
+  if (file.type && (file.type.startsWith("text/") || file.type === "application/json" || file.type === "application/javascript")) {
+    return true;
+  }
+  return false;
+}
+
+function looksBinaryContent(text: string): boolean {
+  if (!text) return false;
+  let nullOrControl = 0;
+  const sampleLen = Math.min(text.length, 600);
+  for (let i = 0; i < sampleLen; i++) {
+    const code = text.charCodeAt(i);
+    if (code === 0 || (code < 9 && code !== 0) || (code > 13 && code < 32)) {
+      nullOrControl++;
+    }
+  }
+  return nullOrControl > 4;
+}
+
+/**
+ * Processes a list of files representing a folder into a structured directory tree,
+ * readable code/config/document digest, and extracted image/video files.
+ */
+export async function processFolderFiles(
+  entries: Array<{ file: File; relativePath: string }>,
+  explicitRootName?: string,
+): Promise<ProcessedFolderResult> {
+  const valid = entries
+    .map((e) => ({
+      file: e.file,
+      relativePath: (e.relativePath || e.file.name).replace(/\\/g, "/").replace(/^\/+/, ""),
+    }))
+    .filter((e) => !shouldSkipRelativePath(e.relativePath))
+    .sort((a, b) => a.relativePath.localeCompare(b.relativePath));
+
+  const firstParts = valid[0]?.relativePath.split("/").filter(Boolean) || [];
+  const folderName = explicitRootName || (firstParts.length > 1 ? firstParts[0] : "uploaded-folder");
+
+  const treePaths = valid.slice(0, MAX_FOLDER_TREE_ENTRIES).map((e) => e.relativePath);
+  const treeLines = treePaths.join("\n");
+  const treeOverflow =
+    valid.length > MAX_FOLDER_TREE_ENTRIES
+      ? `\n... and ${valid.length - MAX_FOLDER_TREE_ENTRIES} more files`
+      : "";
+  const tree = `${treeLines}${treeOverflow}`;
+
+  const mediaFiles: Array<{ file: File; relativePath: string }> = [];
+  const codeSections: string[] = [];
+  let totalChars = 0;
+  let includedFiles = 0;
+
+  // Prioritize root manifests/docs/src files first so AI gets the highest-signal files
+  const prioritized = [...valid].sort((a, b) => {
+    const score = (p: string) => {
+      const l = p.toLowerCase();
+      if (/package\.json$|readme\.md$|index\.html$|tsconfig\.json$/i.test(l)) return 0;
+      if (/\/src\/|^src\/|\/app\/|^app\/|main\.|app\./i.test(l)) return 1;
+      return 2;
+    };
+    return score(a.relativePath) - score(b.relativePath);
+  });
+
+  for (const item of prioritized) {
+    const ext = getFileExtension(item.relativePath);
+    if (item.file.type.startsWith("image/") || IMAGE_EXTENSIONS.has(ext)) {
+      if (mediaFiles.filter((m) => m.file.type.startsWith("image/") || IMAGE_EXTENSIONS.has(getFileExtension(m.relativePath))).length < 4) {
+        mediaFiles.push(item);
+      }
+      continue;
+    }
+    if (item.file.type.startsWith("video/") || VIDEO_EXTENSIONS.has(ext)) {
+      if (mediaFiles.filter((m) => m.file.type.startsWith("video/") || VIDEO_EXTENSIONS.has(getFileExtension(m.relativePath))).length < 1) {
+        mediaFiles.push(item);
+      }
+      continue;
+    }
+
+    if (includedFiles >= MAX_FOLDER_READABLE_FILES || totalChars >= MAX_FOLDER_TOTAL_CHARS) {
+      continue;
+    }
+    if (item.file.size > 512 * 1024) continue;
+    if (!isReadableTextFile(item.file, item.relativePath)) continue;
+
+    try {
+      const rawText = await item.file.text();
+      if (looksBinaryContent(rawText)) continue;
+      const clipped = rawText.slice(0, MAX_FOLDER_FILE_CHARS);
+      const remaining = MAX_FOLDER_TOTAL_CHARS - totalChars;
+      if (remaining <= 200) break;
+      const finalSlice = clipped.length > remaining ? clipped.slice(0, remaining) : clipped;
+      codeSections.push(
+        `// === FILE: ${item.relativePath} (${item.file.size} bytes) ===\n${finalSlice}${
+          rawText.length > finalSlice.length ? "\n// ... [truncated]" : ""
+        }`,
+      );
+      totalChars += finalSlice.length;
+      includedFiles++;
+    } catch {
+      // skip unreadable text
+    }
+  }
+
+  const digest = codeSections.join("\n\n");
+  return {
+    folderMeta: {
+      folderName,
+      fileCount: valid.length,
+      includedFiles,
+      tree,
+      digest,
+    },
+    mediaFiles,
+  };
+}
+
+/**
+ * Unpacks a .zip archive into folder entries and processes its directory tree & contents.
+ */
+export async function processZipArchive(file: File): Promise<ProcessedFolderResult> {
+  const buffer = await file.arrayBuffer();
+  const zip = await JSZip.loadAsync(buffer);
+  const entries: Array<{ file: File; relativePath: string }> = [];
+
+  const zipKeys = Object.keys(zip.files);
+  for (const key of zipKeys) {
+    const zipEntry = zip.files[key];
+    if (!zipEntry || zipEntry.dir) continue;
+    if (shouldSkipRelativePath(key)) continue;
+
+    const ext = getFileExtension(key);
+    const isMedia = IMAGE_EXTENSIONS.has(ext) || VIDEO_EXTENSIONS.has(ext);
+    if (!isMedia && !TEXT_READABLE_EXTENSIONS.has(ext)) {
+      const base = (key.split("/").pop() || "").toLowerCase();
+      if (!["dockerfile", "makefile", "readme", ".gitignore", ".env.example"].includes(base)) {
+        continue;
+      }
+    }
+
+    try {
+      const blob = await zipEntry.async("blob");
+      const fileName = key.split("/").pop() || key;
+      let mime = "text/plain";
+      if (IMAGE_EXTENSIONS.has(ext)) mime = ext === ".png" ? "image/png" : ext === ".webp" ? "image/webp" : "image/jpeg";
+      else if (VIDEO_EXTENSIONS.has(ext)) mime = inferVideoMime({ name: fileName });
+      const virtualFile = new File([blob], fileName, { type: mime });
+      entries.push({ file: virtualFile, relativePath: key });
+    } catch {
+      // skip corrupted zip entry
+    }
+  }
+
+  const rootName = file.name.replace(/\.zip$/i, "") || "archive-folder";
+  return processFolderFiles(entries, rootName);
+}
+
+type WebkitEntryLike = {
+  isFile: boolean;
+  isDirectory: boolean;
+  name: string;
+  fullPath?: string;
+  file?: (cb: (f: File) => void, err?: () => void) => void;
+  createReader?: () => {
+    readEntries: (cb: (entries: WebkitEntryLike[]) => void, err?: () => void) => void;
+  };
+};
+
+async function traverseWebkitEntry(
+  entry: WebkitEntryLike,
+  parentPath = "",
+): Promise<Array<{ file: File; relativePath: string }>> {
+  const currentPath = parentPath ? `${parentPath}/${entry.name}` : entry.name;
+  if (entry.isFile && typeof entry.file === "function") {
+    return await new Promise((resolve) => {
+      entry.file!(
+        (f) => resolve([{ file: f, relativePath: currentPath }]),
+        () => resolve([]),
+      );
+    });
+  }
+  if (entry.isDirectory && typeof entry.createReader === "function") {
+    if (IGNORED_PATH_SEGMENTS.has(entry.name.toLowerCase())) {
+      return [];
+    }
+    const reader = entry.createReader();
+    const allChildren: WebkitEntryLike[] = [];
+    // readEntries returns batches (often 100 items at a time) until empty array
+    while (true) {
+      const batch = await new Promise<WebkitEntryLike[]>((resolve) => {
+        reader.readEntries(
+          (res) => resolve(res || []),
+          () => resolve([]),
+        );
+      });
+      if (!batch.length) break;
+      allChildren.push(...batch);
+      if (allChildren.length > 1500) break;
+    }
+    const nested = await Promise.all(
+      allChildren.map((child) => traverseWebkitEntry(child, currentPath)),
+    );
+    return nested.flat();
+  }
+  return [];
+}
+
+/**
+ * Extracts files and dropped directories recursively from drag-and-drop DataTransfer.
+ */
+export async function extractFilesFromDataTransfer(dataTransfer: DataTransfer): Promise<{
+  folderBatches: Array<{ rootName: string; entries: Array<{ file: File; relativePath: string }> }>;
+  looseFiles: File[];
+}> {
+  const folderBatches: Array<{
+    rootName: string;
+    entries: Array<{ file: File; relativePath: string }>;
+  }> = [];
+  const looseFiles: File[] = [];
+
+  const items = Array.from(dataTransfer.items || []);
+  let usedWebkitEntries = false;
+
+  for (const item of items) {
+    const getEntry = (item as unknown as { webkitGetAsEntry?: () => WebkitEntryLike | null })
+      .webkitGetAsEntry;
+    if (typeof getEntry === "function") {
+      const entry = getEntry.call(item);
+      if (entry) {
+        usedWebkitEntries = true;
+        if (entry.isDirectory) {
+          const entries = await traverseWebkitEntry(entry);
+          if (entries.length > 0) {
+            folderBatches.push({ rootName: entry.name, entries });
+          }
+        } else if (entry.isFile && typeof entry.file === "function") {
+          const f = await new Promise<File | null>((resolve) => {
+            entry.file!(
+              (file) => resolve(file),
+              () => resolve(null),
+            );
+          });
+          if (f) looseFiles.push(f);
+        }
+        continue;
+      }
+    }
+    const file = item.getAsFile?.();
+    if (file) looseFiles.push(file);
+  }
+
+  if (!usedWebkitEntries && looseFiles.length === 0 && dataTransfer.files?.length) {
+    looseFiles.push(...Array.from(dataTransfer.files));
+  }
+
+  return { folderBatches, looseFiles };
+}

@@ -16,7 +16,7 @@ import { auth, ensureAuthReady } from "@/lib/firebase";
 import { AuthProvider } from "@/lib/auth-context";
 import { withBasePath } from "@/lib/base-path";
 import { onAuthStateChanged } from "firebase/auth";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase, isSupabaseConfigured } from "@/integrations/supabase/client";
 import { Toaster } from "@/components/ui/sonner";
 import { OfflineIndicator } from "@/components/offline-indicator";
 import { initPWAInstallListener } from "@/hooks/use-pwa-install";
@@ -143,6 +143,11 @@ function RootShell({ children }: { children: ReactNode }) {
     <html lang="en">
       <head>
         <HeadContent />
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `(function(){try{window.__pwaInstalled=(window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches)||window.navigator.standalone===true;window.addEventListener('beforeinstallprompt',function(e){e.preventDefault();window.__deferredPWAInstallPrompt=e;window.dispatchEvent(new Event('myaipro:pwa-ready'));});window.addEventListener('appinstalled',function(){window.__pwaInstalled=true;window.__deferredPWAInstallPrompt=null;window.dispatchEvent(new Event('myaipro:pwa-ready'));});}catch(e){}})();`,
+          }}
+        />
       </head>
       <body>
         {children}
@@ -173,21 +178,29 @@ function RootComponent() {
       });
     });
 
-    const { data } = supabase.auth.onAuthStateChange((event) => {
-      if (
-        event !== "SIGNED_IN" &&
-        event !== "SIGNED_OUT" &&
-        event !== "USER_UPDATED"
-      )
-        return;
-      router.invalidate();
-      if (event !== "SIGNED_OUT") queryClient.invalidateQueries();
-    });
+    let supabaseUnsubscribe: (() => void) | undefined;
+    if (isSupabaseConfigured) {
+      try {
+        const { data } = supabase.auth.onAuthStateChange((event) => {
+          if (
+            event !== "SIGNED_IN" &&
+            event !== "SIGNED_OUT" &&
+            event !== "USER_UPDATED"
+          )
+            return;
+          router.invalidate();
+          if (event !== "SIGNED_OUT") queryClient.invalidateQueries();
+        });
+        supabaseUnsubscribe = () => data.subscription.unsubscribe();
+      } catch {
+        // ignore if Supabase auth is not active in this environment
+      }
+    }
 
     return () => {
       active = false;
       unsubFirebase?.();
-      data.subscription.unsubscribe();
+      supabaseUnsubscribe?.();
     };
   }, [router, queryClient]);
 
@@ -221,12 +234,34 @@ function RootComponent() {
 
   useEffect(() => {
     initPWAInstallListener();
+    const ensureFallbackSW = () => {
+      if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
+      navigator.serviceWorker
+        .getRegistration(withBasePath("/"))
+        .then((reg) => {
+          if (!reg) {
+            return navigator.serviceWorker.register(withBasePath("/sw.js"), {
+              scope: withBasePath("/"),
+            });
+          }
+          return reg;
+        })
+        .catch(() => {
+          // ignore if SW not supported in this context
+        });
+    };
+
     void import("virtual:pwa-register")
       .then(({ registerSW }) => {
-        registerSW({ immediate: true });
+        registerSW({
+          immediate: true,
+          onRegisterError: () => {
+            ensureFallbackSW();
+          },
+        });
       })
       .catch(() => {
-        // ignore in SSR or environments without SW support
+        ensureFallbackSW();
       });
   }, []);
 

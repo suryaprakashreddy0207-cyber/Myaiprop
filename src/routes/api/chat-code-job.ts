@@ -48,6 +48,7 @@ export type ChatCodeJob = {
   stageIndex: number;
   stages: string[];
   clarificationsContext: string;
+  folderContext?: string;
   planDraft: string;
   codeDraft: string;
   content: string;
@@ -648,6 +649,7 @@ async function runTimedStep(params: {
     .join("\n");
 
   const clarificationsNote = job.clarificationsContext ? `\n\n${job.clarificationsContext}` : "";
+  const folderNote = job.folderContext ? `\n\n[UPLOADED FOLDER / CODEBASE CONTEXT]:\n${job.folderContext}` : "";
   const isGame = isGameOrInteractiveAppPrompt(job.prompt);
   const currentStage = job.stages[job.stageIndex] || "pacing";
   const elapsedMs = Date.now() - job.startedAt;
@@ -663,7 +665,7 @@ async function runTimedStep(params: {
 
     const planOut = await generateCodeStage(
       PRINCIPAL_CODE_SYSTEM,
-      `${historySummary ? `Conversation Context:\n${historySummary}\n\n` : ""}User Request:\n${job.prompt}${clarificationsNote}\n\nTask: Produce a concise technical engineering blueprint covering: (1) exact user requirements checklist, (2) file/module structure, (3) state/data contracts, and (4) edge cases to handle.`,
+      `${historySummary ? `Conversation Context:\n${historySummary}\n\n` : ""}User Request:\n${job.prompt}${clarificationsNote}${folderNote}\n\nTask: Produce a concise technical engineering blueprint covering: (1) exact user requirements checklist, (2) file/module structure, (3) state/data contracts, and (4) edge cases to handle.`,
       params.memoryContext,
       20000,
       true,
@@ -699,10 +701,10 @@ async function runTimedStep(params: {
     const isEditFollowUp = Boolean(priorCode && isFollowUpCodeEdit(job.prompt, priorCode));
 
     const implPrompt = isEditFollowUp && priorCode
-      ? `EXISTING CODE (${priorCode.language}):\n\`\`\`${priorCode.language}\n${priorCode.code.slice(0, 22000)}\n\`\`\`\n\nUSER EDIT REQUEST:\n${job.prompt}${clarificationsNote}${job.planDraft ? `\n\nEngineering Plan:\n${job.planDraft.slice(0, 1200)}` : ""}\n\nTask: Merge the requested changes cleanly into ONE complete, unabridged, immediately runnable \`\`\`${priorCode.language} file preserving all working logic.`
+      ? `EXISTING CODE (${priorCode.language}):\n\`\`\`${priorCode.language}\n${priorCode.code.slice(0, 22000)}\n\`\`\`\n\nUSER EDIT REQUEST:\n${job.prompt}${clarificationsNote}${folderNote}${job.planDraft ? `\n\nEngineering Plan:\n${job.planDraft.slice(0, 1200)}` : ""}\n\nTask: Merge the requested changes cleanly into ONE complete, unabridged, immediately runnable \`\`\`${priorCode.language} file preserving all working logic.`
       : isGame
-        ? `${historySummary ? `Context:\n${historySummary}\n\n` : ""}Game Request:\n${job.prompt}${clarificationsNote}${job.planDraft ? `\n\nEngineering Blueprint:\n${job.planDraft.slice(0, 1400)}` : ""}\n\nTask: Write ONE complete, self-contained, immediately playable <!DOCTYPE html>...</html> file in a \`\`\`html code block with full rendering, physics/logic, start/pause/game-over screens, keyboard + mobile touch controls, Web Audio SFX, and score persistence.`
-        : `${historySummary ? `Context:\n${historySummary}\n\n` : ""}Coding Request:\n${job.prompt}${clarificationsNote}${job.planDraft ? `\n\nEngineering Blueprint:\n${job.planDraft.slice(0, 1400)}` : ""}\n\nTask: Write the COMPLETE, unabridged, production-ready runnable code in fenced markdown blocks fulfilling every single requirement cleanly with zero placeholders.`;
+        ? `${historySummary ? `Context:\n${historySummary}\n\n` : ""}Game Request:\n${job.prompt}${clarificationsNote}${folderNote}${job.planDraft ? `\n\nEngineering Blueprint:\n${job.planDraft.slice(0, 1400)}` : ""}\n\nTask: Write ONE complete, self-contained, immediately playable <!DOCTYPE html>...</html> file in a \`\`\`html code block with full rendering, physics/logic, start/pause/game-over screens, keyboard + mobile touch controls, Web Audio SFX, and score persistence.`
+        : `${historySummary ? `Context:\n${historySummary}\n\n` : ""}Coding Request:\n${job.prompt}${clarificationsNote}${folderNote}${job.planDraft ? `\n\nEngineering Blueprint:\n${job.planDraft.slice(0, 1400)}` : ""}\n\nTask: Write the COMPLETE, unabridged, production-ready runnable code in fenced markdown blocks fulfilling every single requirement cleanly with zero placeholders.`;
 
     const codeOut = await generateCodeStage(
       PRINCIPAL_CODE_SYSTEM,
@@ -770,7 +772,7 @@ async function runTimedStep(params: {
 
     const refinedOut = await generateCodeStage(
       PRINCIPAL_CODE_SYSTEM,
-      `Original Request:\n${job.prompt}${clarificationsNote}\n\nCurrent Implementation Draft:\n${job.codeDraft.slice(0, 20000)}\n\nTask: Review this draft strictly against the user request. Fix any edge cases, input validation gaps, accessibility/mobile overflow issues, or incomplete logic, and return the COMPLETE, unified, polished final code (never partial diffs) plus brief usage notes.`,
+      `Original Request:\n${job.prompt}${clarificationsNote}${folderNote}\n\nCurrent Implementation Draft:\n${job.codeDraft.slice(0, 20000)}\n\nTask: Review this draft strictly against the user request. Fix any edge cases, input validation gaps, accessibility/mobile overflow issues, or incomplete logic, and return the COMPLETE, unified, polished final code (never partial diffs) plus brief usage notes.`,
       params.memoryContext,
       30000,
       true,
@@ -837,7 +839,7 @@ async function runTimedStep(params: {
 
       const expandedOut = await generateCodeStage(
         PRINCIPAL_CODE_SYSTEM,
-        `Original Request:\n${job.prompt}${clarificationsNote}\n\nExisting Working Build:\n${job.codeDraft.slice(0, 22000)}\n\nTask: Elevate this working build into a much deeper, feature-rich, polished version matching the requested ${formatDurationCompact(job.requestedDurationMs || 0)} engineering session. Add meaningful depth (e.g., richer UI/HUD, smoother animations/feedback, keyboard shortcuts, persistence, edge-case guards, or gameplay progression/power-ups/sound effects). Return ONE complete unified runnable codebase (never partial diffs or TODOs).`,
+        `Original Request:\n${job.prompt}${clarificationsNote}${folderNote}\n\nExisting Working Build:\n${job.codeDraft.slice(0, 22000)}\n\nTask: Elevate this working build into a much deeper, feature-rich, polished version matching the requested ${formatDurationCompact(job.requestedDurationMs || 0)} engineering session. Add meaningful depth (e.g., richer UI/HUD, smoother animations/feedback, keyboard shortcuts, persistence, edge-case guards, or gameplay progression/power-ups/sound effects). Return ONE complete unified runnable codebase (never partial diffs or TODOs).`,
         params.memoryContext,
         38000,
         false,
@@ -941,13 +943,14 @@ async function runIncrementalCodeEditPipeline(params: {
       progressPct: 30,
     });
 
+    const folderNote = job.folderContext ? `\n\n[UPLOADED FOLDER CONTEXT]:\n${job.folderContext}` : "";
     const editPrompt = `EXISTING CODE (${lang}):
 \`\`\`${lang}
 ${params.prior.code}
 \`\`\`
 
 USER FOLLOW-UP EDIT / ADDITION REQUEST:
-${params.prompt}
+${params.prompt}${folderNote}
 
 Apply the requested changes cleanly while preserving all working functionality. Use SEARCH/REPLACE patches or ONE complete updated \`\`\`${lang} file.`;
 
@@ -1098,9 +1101,10 @@ CRITICAL NON-NEGOTIABLE STANDARDS:
       progressPct: 35,
     });
 
+    const folderNote = job.folderContext ? `\n\n[UPLOADED FOLDER CONTEXT]:\n${job.folderContext}` : "";
     const draftRaw = await generateCodeStage(
       gameSystem,
-      `${historySummary ? `Conversation Context:\n${historySummary}\n\n` : ""}Game / App Request:\n${params.prompt}${clarificationsContext ? `\n\n${clarificationsContext}` : ""}\n\nTask: Write the COMPLETE, UNABRIDGED, immediately playable single-file HTML5 game inside ONE \`\`\`html code block starting with <!DOCTYPE html> and ending with </html>, followed by a concise summary of Controls & Features.\nRequirements:\n- No external images or audio files — draw everything procedurally on Canvas/Three.js + Web Audio API SFX!\n- Full start menu, pause/resume, high score persistence (wrapped in try/catch), responsive touch/swipe + keyboard controls, particle effects, and smooth 60fps delta-time game loop.\n- Complete every single function and event handler cleanly.`,
+      `${historySummary ? `Conversation Context:\n${historySummary}\n\n` : ""}Game / App Request:\n${params.prompt}${clarificationsContext ? `\n\n${clarificationsContext}` : ""}${folderNote}\n\nTask: Write the COMPLETE, UNABRIDGED, immediately playable single-file HTML5 game inside ONE \`\`\`html code block starting with <!DOCTYPE html> and ending with </html>, followed by a concise summary of Controls & Features.\nRequirements:\n- No external images or audio files — draw everything procedurally on Canvas/Three.js + Web Audio API SFX!\n- Full start menu, pause/resume, high score persistence (wrapped in try/catch), responsive touch/swipe + keyboard controls, particle effects, and smooth 60fps delta-time game loop.\n- Complete every single function and event handler cleanly.`,
       params.memoryContext,
       40000,
       false,
@@ -1216,7 +1220,8 @@ async function runSelfManagedCodePipeline(params: {
   const job = activeCodeJobs.get(params.jobId);
   if (!job) return;
 
-  const { startedAt, scope, clarificationsContext } = job;
+  const { startedAt, scope, clarificationsContext, folderContext } = job;
+  const folderNote = folderContext ? `\n\n[UPLOADED FOLDER / CODEBASE CONTEXT]:\n${folderContext}` : "";
 
   const historySummary = (params.messages || [])
     .slice(-6, -1)
@@ -1236,7 +1241,7 @@ async function runSelfManagedCodePipeline(params: {
 
       const directOutput = await generateCodeStage(
         PRINCIPAL_CODE_SYSTEM,
-        `${historySummary ? `Conversation Context:\n${historySummary}\n\n` : ""}User Coding Request:\n${params.prompt}${clarificationsContext ? `\n\n${clarificationsContext}` : ""}\n\nWrite the complete, immediately runnable code in clearly labeled fenced code blocks, followed by brief run/usage instructions.`,
+        `${historySummary ? `Conversation Context:\n${historySummary}\n\n` : ""}User Coding Request:\n${params.prompt}${clarificationsContext ? `\n\n${clarificationsContext}` : ""}${folderNote}\n\nWrite the complete, immediately runnable code in clearly labeled fenced code blocks, followed by brief run/usage instructions.`,
         params.memoryContext,
         42000,
         scope === "small",
@@ -1284,7 +1289,7 @@ async function runSelfManagedCodePipeline(params: {
 
     const coreOutput = await generateCodeStage(
       PRINCIPAL_CODE_SYSTEM,
-      `${historySummary ? `Conversation Context:\n${historySummary}\n\n` : ""}User Coding Request:\n${params.prompt}${clarificationsContext ? `\n\n${clarificationsContext}` : ""}\n\nTask: Write the COMPLETE, unabridged production implementation code including interfaces, core modules, state handlers/API routes, and configuration in clearly labeled fenced code blocks.`,
+      `${historySummary ? `Conversation Context:\n${historySummary}\n\n` : ""}User Coding Request:\n${params.prompt}${clarificationsContext ? `\n\n${clarificationsContext}` : ""}${folderNote}\n\nTask: Write the COMPLETE, unabridged production implementation code including interfaces, core modules, state handlers/API routes, and configuration in clearly labeled fenced code blocks.`,
       params.memoryContext,
       65000,
       false,
@@ -1477,6 +1482,11 @@ export const Route = createFileRoute("/api/chat-code-job")({
                   ? ["plan", "implement", "refine"]
                   : ["implement", "refine"];
 
+            const folderContext =
+              typeof body.folderContext === "string" && body.folderContext.trim()
+                ? body.folderContext.slice(0, 65000)
+                : undefined;
+
             const jobId = `codejob-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
             const targetDurationMs = rawRequestedMs || scopeInfo.targetDurationMs;
             const newJob: ChatCodeJob = {
@@ -1501,6 +1511,7 @@ export const Route = createFileRoute("/api/chat-code-job")({
               stageIndex: 0,
               stages,
               clarificationsContext,
+              folderContext,
               planDraft: "",
               codeDraft: "",
               content: "",
@@ -1585,6 +1596,10 @@ export const Route = createFileRoute("/api/chat-code-job")({
               body.questions,
               body.customNote,
             );
+            const folderContext =
+              typeof body.folderContext === "string" && body.folderContext.trim()
+                ? body.folderContext.slice(0, 65000)
+                : undefined;
             const jobId = `codejob-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
             const newJob: ChatCodeJob = {
               id: jobId,
@@ -1611,6 +1626,7 @@ export const Route = createFileRoute("/api/chat-code-job")({
               stageIndex: 0,
               stages: [],
               clarificationsContext,
+              folderContext,
               planDraft: "",
               codeDraft: "",
               content: "",

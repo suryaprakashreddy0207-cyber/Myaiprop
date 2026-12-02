@@ -1,8 +1,9 @@
 /**
- * My AI Pro — Proprietary Image Generation & Editing Engine (My AI Imagine v1 / My AI Edit v1)
- * Provides deterministic, subject-aware procedural visual synthesis and non-destructive
- * pixel-preserving SVG/compositor image editing alongside neural inference backends.
+ * My AI Pro — Proprietary Image Generation & Editing Engine (Maya Imagine v2 / Maya Edit v2)
+ * Provides deterministic, subject-aware procedural visual synthesis, trained-style adapter rendering,
+ * and non-destructive pixel-preserving SVG/compositor image editing alongside open-source neural backends.
  */
+import type { TrainedStyleProfile } from "@/lib/image-model-store";
 
 export type AspectRatioOption = "1:1" | "16:9" | "9:16" | "4:3" | "3:4";
 
@@ -47,20 +48,27 @@ function seededRand(seed: number): () => number {
   };
 }
 
+function normalizeHex(hex: string | undefined, fallback: string): string {
+  if (!hex) return fallback;
+  const clean = hex.trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(clean) || /^#[0-9a-fA-F]{3}$/.test(clean)) {
+    return clean;
+  }
+  return fallback;
+}
+
 /**
- * My AI Imagine v1 — High-detail subject-aware visual synthesizer.
- * Renders crisp multi-layered scenes (landscapes, wildlife, space, futuristic cities,
- * cars, portraits, educational worksheets, abstract art) when external neural endpoints
- * are throttled or offline, ensuring 100% reliable proprietary generation.
+ * Maya Imagine v2 — High-detail subject-aware visual synthesizer with Trained Style Profile support.
  */
 export function renderMyAIArtworkSvgDataUrl(
   prompt: string,
   aspectRatio: AspectRatioOption = "1:1",
   style?: string,
+  trainedStyle?: TrainedStyleProfile,
 ): string {
   const cleanPrompt = (prompt || "Creative Artwork").replace(/[<>&"']/g, "").trim();
-  const lower = `${cleanPrompt} ${style || ""}`.toLowerCase();
-  const seed = hashSeed(cleanPrompt);
+  const lower = `${cleanPrompt} ${style || ""} ${trainedStyle?.mood || ""} ${trainedStyle?.brushwork || ""}`.toLowerCase();
+  const seed = hashSeed(`${cleanPrompt}|${trainedStyle?.promptAdapter || ""}`);
   const rand = seededRand(seed);
   const [w, h] = aspectRatioToSize(aspectRatio);
 
@@ -71,13 +79,14 @@ export function renderMyAIArtworkSvgDataUrl(
     )
   ) {
     const title = cleanPrompt.slice(0, 56) || "Practice Worksheet";
+    const accent = normalizeHex(trainedStyle?.palette?.[2], "#2563eb");
     const rows = Array.from({ length: 6 }, (_, idx) => {
       const y = Math.round(h * 0.24 + idx * (h * 0.11));
       const boxW = Math.round(w * 0.8);
       const boxX = Math.round(w * 0.1);
       return `<g>
         <rect x="${boxX}" y="${y}" width="${boxW}" height="${Math.round(h * 0.082)}" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="2"/>
-        <circle cx="${boxX + 34}" cy="${y + Math.round(h * 0.041)}" r="15" fill="#2563eb"/>
+        <circle cx="${boxX + 34}" cy="${y + Math.round(h * 0.041)}" r="15" fill="${accent}"/>
         <text x="${boxX + 34}" y="${y + Math.round(h * 0.047)}" text-anchor="middle" fill="#ffffff" font-family="system-ui,sans-serif" font-size="14" font-weight="700">${idx + 1}</text>
         <line x1="${boxX + 70}" y1="${y + Math.round(h * 0.048)}" x2="${boxX + boxW - 36}" y2="${y + Math.round(h * 0.048)}" stroke="#94a3b8" stroke-width="2" stroke-dasharray="6 6"/>
       </g>`;
@@ -86,8 +95,8 @@ export function renderMyAIArtworkSvgDataUrl(
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
       <rect width="${w}" height="${h}" fill="#f8fafc"/>
       <rect x="28" y="28" width="${w - 56}" height="${h - 56}" rx="20" fill="#ffffff" stroke="#cbd5e1" stroke-width="3"/>
-      <rect x="28" y="28" width="${w - 56}" height="106" rx="20" fill="#1e3a8a"/>
-      <rect x="28" y="100" width="${w - 56}" height="34" fill="#1e3a8a"/>
+      <rect x="28" y="28" width="${w - 56}" height="106" rx="20" fill="#0f172a"/>
+      <rect x="28" y="100" width="${w - 56}" height="34" fill="#0f172a"/>
       <text x="${Math.round(w / 2)}" y="86" text-anchor="middle" fill="#ffffff" font-family="system-ui,sans-serif" font-size="26" font-weight="700">${escapeXml(title)}</text>
       <text x="${Math.round(w * 0.1)}" y="178" fill="#475569" font-family="system-ui,sans-serif" font-size="16" font-weight="600">Name: ________________________   Date: ____________</text>
       ${rows}
@@ -102,9 +111,9 @@ export function renderMyAIArtworkSvgDataUrl(
   const isOcean = /\b(ocean|sea|beach|island|wave|boat|ship|lighthouse|lake|water|river)\b/i.test(lower);
   const isAnimal = /\b(tiger|lion|cat|dog|wolf|eagle|bird|fox|bear|panda|dragon|horse|butterfly)\b/i.test(lower);
   const isPortrait = /\b(portrait|person|girl|boy|man|woman|queen|king|knight|warrior|samurai|character|anime|face)\b/i.test(lower);
-  const isCabinOrNature = /\b(mountain|cabin|forest|tree|pine|nature|valley|snow|winter|hills|landscape|waterfall|garden|flower)\b/i.test(lower);
+  const isProduct = /\b(product|phone|laptop|watch|bottle|sneaker|headphones|studio\s*shot|minimal|logo|emblem|brand)\b/i.test(lower);
 
-  const pal = isSpace
+  const defaultPal = isSpace
     ? { skyTop: "#030514", skyMid: "#130b38", skyBot: "#2a125a", sun: "#f472b6", accent1: "#38bdf8", accent2: "#a78bfa", ground1: "#09081a", ground2: "#161136" }
     : isCyber
       ? { skyTop: "#050819", skyMid: "#1a0b3b", skyBot: "#3b0764", sun: "#22d3ee", accent1: "#ec4899", accent2: "#38bdf8", ground1: "#070a18", ground2: "#111827" }
@@ -116,16 +125,29 @@ export function renderMyAIArtworkSvgDataUrl(
             ? { skyTop: "#14261c", skyMid: "#22442e", skyBot: "#d97706", sun: "#fde047", accent1: "#f97316", accent2: "#fbbf24", ground1: "#111c14", ground2: "#1f3024" }
             : { skyTop: "#07182b", skyMid: "#164e63", skyBot: "#38bdf8", sun: "#fde68a", accent1: "#34d399", accent2: "#60a5fa", ground1: "#081f2c", ground2: "#0f3443" };
 
+  // Blend in trained style palette if user trained a custom model
+  const pal = trainedStyle?.palette?.length
+    ? {
+        skyTop: normalizeHex(trainedStyle.palette[0], defaultPal.skyTop),
+        skyMid: normalizeHex(trainedStyle.palette[1], defaultPal.skyMid),
+        skyBot: normalizeHex(trainedStyle.palette[2], defaultPal.skyBot),
+        sun: normalizeHex(trainedStyle.palette[3], defaultPal.sun),
+        accent1: normalizeHex(trainedStyle.palette[2], defaultPal.accent1),
+        accent2: normalizeHex(trainedStyle.palette[3], defaultPal.accent2),
+        ground1: normalizeHex(trainedStyle.palette[0], defaultPal.ground1),
+        ground2: normalizeHex(trainedStyle.palette[1], defaultPal.ground2),
+      }
+    : defaultPal;
+
   const horizonY = Math.round(h * (isOcean ? 0.54 : 0.62));
   const sunX = Math.round(w * (0.3 + rand() * 0.4));
   const sunY = Math.round(horizonY - h * (0.12 + rand() * 0.14));
   const sunR = Math.round(Math.min(w, h) * (isSpace ? 0.17 : 0.11));
 
-  // Atmospheric stars / sparkles for night / space / sunset
-  const starsSvg = Array.from({ length: isSpace ? 90 : isCyber || isSunset ? 40 : 18 }, () => {
+  const starsSvg = Array.from({ length: isSpace ? 95 : isCyber || isSunset ? 42 : 20 }, () => {
     const sx = Math.round(rand() * w);
     const sy = Math.round(rand() * horizonY * 0.92);
-    const sr = (0.7 + rand() * 1.8).toFixed(1);
+    const sr = (0.7 + rand() * 1.9).toFixed(1);
     const op = (0.3 + rand() * 0.7).toFixed(2);
     return `<circle cx="${sx}" cy="${sy}" r="${sr}" fill="#ffffff" opacity="${op}"/>`;
   }).join("");
@@ -133,7 +155,6 @@ export function renderMyAIArtworkSvgDataUrl(
   let sceneLayers = "";
 
   if (isSpace) {
-    // Ringed planet & nebula arcs
     sceneLayers = `
       <ellipse cx="${sunX}" cy="${sunY}" rx="${sunR * 2.2}" ry="${sunR * 0.48}" fill="none" stroke="${pal.accent1}" stroke-width="${Math.max(4, Math.round(sunR * 0.12))}" opacity="0.55" transform="rotate(-18 ${sunX} ${sunY})"/>
       <circle cx="${sunX}" cy="${sunY}" r="${sunR}" fill="url(#celestial)" />
@@ -142,7 +163,6 @@ export function renderMyAIArtworkSvgDataUrl(
       <path d="M 0 ${h * 0.85} Q ${w * 0.35} ${h * 0.78}, ${w * 0.7} ${h * 0.86} T ${w} ${h * 0.82} L ${w} ${h} L 0 ${h} Z" fill="${pal.ground2}" opacity="0.95"/>
     `;
   } else if (isCyber) {
-    // Futuristic skyline + glowing street reflection
     const buildings = Array.from({ length: 18 }, (_, i) => {
       const bw = Math.round(w / 14 + rand() * (w / 22));
       const bx = Math.round((i * w) / 17 - 12);
@@ -165,8 +185,18 @@ export function renderMyAIArtworkSvgDataUrl(
       ${gridLines}
       <line x1="0" y1="${horizonY}" x2="${w}" y2="${horizonY}" stroke="${pal.accent2}" stroke-width="3" opacity="0.85"/>
     `;
+  } else if (isProduct) {
+    const cx = Math.round(w * 0.5);
+    const cy = Math.round(h * 0.5);
+    const box = Math.round(Math.min(w, h) * 0.22);
+    sceneLayers = `
+      <ellipse cx="${cx}" cy="${Math.round(h * 0.76)}" rx="${Math.round(w * 0.28)}" ry="${Math.round(h * 0.055)}" fill="${pal.accent1}" opacity="0.28"/>
+      <circle cx="${cx}" cy="${cy}" r="${Math.round(box * 1.5)}" fill="url(#celestial)" opacity="0.45"/>
+      <rect x="${cx - box}" y="${cy - box}" width="${box * 2}" height="${box * 2}" rx="${Math.round(box * 0.28)}" fill="${pal.ground2}" stroke="${pal.accent1}" stroke-width="4"/>
+      <circle cx="${cx}" cy="${cy}" r="${Math.round(box * 0.55)}" fill="none" stroke="${pal.sun}" stroke-width="6" opacity="0.85"/>
+      <circle cx="${cx}" cy="${cy}" r="${Math.round(box * 0.22)}" fill="${pal.accent2}" opacity="0.9"/>
+    `;
   } else if (isOcean) {
-    // Ocean waves, glowing sun reflection, sailboat silhouette
     const ripples = Array.from({ length: 12 }, (_, i) => {
       const ry = horizonY + 18 + i * Math.round((h - horizonY) / 13);
       const rw = Math.round(sunR * (2.6 - i * 0.14));
@@ -185,7 +215,6 @@ export function renderMyAIArtworkSvgDataUrl(
       </g>
     `;
   } else if (isAnimal) {
-    // Stylized artistic wildlife emblem (big cat / predator silhouette + golden savannah/forest depth)
     const isTiger = /\btiger\b/i.test(lower);
     const primaryFur = isTiger ? "#f97316" : "#f59e0b";
     const cx = Math.round(w * 0.5);
@@ -211,7 +240,6 @@ export function renderMyAIArtworkSvgDataUrl(
       </g>
     `;
   } else if (isPortrait) {
-    // Studio editorial silhouette portrait with rim glow
     const cx = Math.round(w * 0.5);
     const headY = Math.round(h * 0.38);
     const headR = Math.round(Math.min(w, h) * 0.14);
@@ -225,7 +253,6 @@ export function renderMyAIArtworkSvgDataUrl(
       <path d="M ${cx - headR * 0.22} ${headY + headR * 0.42} Q ${cx} ${headY + headR * 0.58}, ${cx + headR * 0.22} ${headY + headR * 0.42}" fill="none" stroke="#9a3412" stroke-width="4" stroke-linecap="round"/>
     `;
   } else {
-    // Rich Mountain + Cabin / Lake + Pines landscape (handles sunset, mountains, nature, cabin, general prompts)
     const hasCabin = /\b(cabin|house|cottage|home|villa|hut|lodge|castle)\b/i.test(lower);
     const pines = Array.from({ length: 14 }, (_, i) => {
       const px = Math.round((w * 0.05) + (i * w * 0.9) / 13 + (rand() - 0.5) * 24);
@@ -253,7 +280,17 @@ export function renderMyAIArtworkSvgDataUrl(
     `;
   }
 
-  // Soft foreground cloud / mist depth
+  // Optional painterly brushstroke / film grain overlay for trained artistic styles
+  const hasPainterlyStroke = /\b(oil|paint|watercolor|brush|impasto|sketch|ghibli|anime)\b/i.test(lower);
+  const strokeOverlay = hasPainterlyStroke
+    ? Array.from({ length: 24 }, (_, idx) => {
+        const x1 = Math.round(rand() * w);
+        const y1 = Math.round(rand() * h);
+        const len = 40 + Math.round(rand() * 90);
+        return `<line x1="${x1}" y1="${y1}" x2="${x1 + len}" y2="${y1 - Math.round(len * 0.22)}" stroke="${idx % 2 === 0 ? pal.accent1 : pal.sun}" stroke-width="2" stroke-opacity="0.14" stroke-linecap="round"/>`;
+      }).join("")
+    : "";
+
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
   <defs>
     <linearGradient id="skyGrad" x1="0%" y1="0%" x2="0%" y2="100%">
@@ -278,6 +315,7 @@ export function renderMyAIArtworkSvgDataUrl(
   <rect width="${w}" height="${h}" fill="url(#skyGrad)"/>
   ${starsSvg}
   ${sceneLayers}
+  ${strokeOverlay}
   <rect width="${w}" height="${h}" fill="url(#vignette)"/>
 </svg>`;
 
@@ -285,19 +323,18 @@ export function renderMyAIArtworkSvgDataUrl(
 }
 
 /**
- * My AI Edit v1 — Non-destructive pixel-preserving composited edit fallback.
- * When neural image-to-image endpoints are unavailable, wraps the user's exact
- * original image inside an SVG compositor filter & lighting overlay matching
- * the requested edit (sunset/golden hour, cyberpunk neon, vintage 35mm, anime/ink,
- * snow/frost, studio lighting, B&W noir, sharpen/vivid), NEVER discarding the source image!
+ * Maya Edit v2 — Non-destructive pixel-preserving composited edit engine.
+ * Preserves the exact source image intact while applying lighting, tone, trained style palettes,
+ * and atmosphere effects cleanly.
  */
 export function applyProprietaryImageEditOverlay(
   sourceDataUrl: string,
   editInstruction: string,
   aspectRatio: AspectRatioOption = "1:1",
+  trainedStyle?: TrainedStyleProfile,
 ): string {
   const [w, h] = aspectRatioToSize(aspectRatio);
-  const inst = (editInstruction || "").toLowerCase();
+  const inst = `${editInstruction || ""} ${trainedStyle?.mood || ""} ${trainedStyle?.lighting || ""}`.toLowerCase();
   const safeHref = escapeXml(sourceDataUrl);
 
   const isCyber = /\b(cyberpunk|neon|synthwave|futuristic|purple|magenta)\b/i.test(inst);
@@ -305,7 +342,7 @@ export function applyProprietaryImageEditOverlay(
   const isVintage = /\b(vintage|35mm|retro|film|sepia|old)\b/i.test(inst);
   const isNoir = /\b(black and white|b&w|monochrome|noir|grayscale)\b/i.test(inst);
   const isSnow = /\b(snow|frost|winter|ice|cold|blue)\b/i.test(inst);
-  const isAnime = /\b(anime|manga|cartoon|ink|sketch|cel|comic)\b/i.test(inst);
+  const isAnime = /\b(anime|manga|cartoon|ink|sketch|cel|comic|ghibli)\b/i.test(inst);
 
   let filterDefs = "";
   let filterAttr = "";
@@ -339,8 +376,13 @@ export function applyProprietaryImageEditOverlay(
   } else if (isAnime) {
     filterDefs = `<filter id="fx"><feColorMatrix type="saturate" values="1.55"/><feComponentTransfer><feFuncR type="discrete" tableValues="0 0.18 0.36 0.56 0.78 1"/><feFuncG type="discrete" tableValues="0 0.18 0.36 0.56 0.78 1"/><feFuncB type="discrete" tableValues="0 0.18 0.36 0.56 0.78 1"/></feComponentTransfer></filter>`;
     filterAttr = 'filter="url(#fx)"';
+  } else if (trainedStyle?.palette?.length) {
+    const tintA = normalizeHex(trainedStyle.palette[2], "#38bdf8");
+    const tintB = normalizeHex(trainedStyle.palette[3], "#6366f1");
+    filterDefs = `<filter id="fx"><feColorMatrix type="saturate" values="1.22"/></filter>`;
+    filterAttr = 'filter="url(#fx)"';
+    overlayLayers = `<linearGradient id="trTint" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="${tintA}" stop-opacity="0.22"/><stop offset="100%" stop-color="${tintB}" stop-opacity="0.18"/></linearGradient><rect width="${w}" height="${h}" fill="url(#trTint)"/>`;
   } else {
-    // Crisp studio enhancement (brightness/contrast/clarity boost)
     filterDefs = `<filter id="fx"><feColorMatrix type="saturate" values="1.15"/><feComponentTransfer><feFuncR type="linear" slope="1.07" intercept="-0.02"/><feFuncG type="linear" slope="1.07" intercept="-0.02"/><feFuncB type="linear" slope="1.07" intercept="-0.02"/></feComponentTransfer></filter>`;
     filterAttr = 'filter="url(#fx)"';
     overlayLayers = `<radialGradient id="rim" cx="50%" cy="42%" r="65%"><stop offset="50%" stop-color="#ffffff" stop-opacity="0.06"/><stop offset="100%" stop-color="#000000" stop-opacity="0.22"/></radialGradient><rect width="${w}" height="${h}" fill="url(#rim)"/>`;

@@ -5041,6 +5041,9 @@ import {
   PUBLISHED_APPS_FILE,
   loadPublishedAppsFromDisk,
   savePublishedAppsToDisk,
+  findPublishedAppAnywhere,
+  syncPublishedAppToFirestore,
+  deletePublishedAppFromRegistry,
   type PublishedAppEntry,
 } from "@/lib/published-registry.server";
 
@@ -5067,13 +5070,7 @@ export const deleteBuildJob = createServerFn({ method: "POST" })
       }
     }
     persistJobs(activeBuildJobs);
-
-    const published = loadPublishedApps();
-    const slug = (data.name || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-    delete published[data.buildId];
-    if (data.name) delete published[data.name];
-    if (slug) delete published[slug];
-    savePublishedApps(published);
+    await deletePublishedAppFromRegistry(data.buildId, data.name);
 
     return { deleted: true };
   });
@@ -5134,10 +5131,11 @@ export const publishBuiltApp = createServerFn({ method: "POST" })
       all[normalizedDomain.replace(/^www\./, "")] = record;
     }
     savePublishedApps(all);
+    await syncPublishedAppToFirestore(record);
     return { success: true, app: record, slug: cleanSlug, customDomain: normalizedDomain };
   });
 
-/** Retrieve a published app by slug, name, custom domain, or id from server registry or build jobs */
+/** Retrieve a published app by slug, name, custom domain, or id from server registry, Firestore, or build jobs */
 export const getPublishedApp = createServerFn({ method: "POST" })
   .validator((d: unknown) => z.object({ appId: z.string() }).parse(d))
   .handler(async ({ data }) => {
@@ -5180,21 +5178,9 @@ export const getPublishedApp = createServerFn({ method: "POST" })
       return { ...rec, preview_html: synthesized };
     };
 
-    const all = loadPublishedApps();
-    const direct = all[rawId] || all[lower] || all[slug];
-    if (direct) {
-      return { app: ensurePreviewHtml(direct) };
-    }
-    for (const key of Object.keys(all)) {
-      const item = all[key];
-      if (
-        item.slug === slug ||
-        item.name.toLowerCase() === lower ||
-        item.name.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "") === slug ||
-        (item.customDomain && item.customDomain.toLowerCase() === lower)
-      ) {
-        return { app: ensurePreviewHtml(item) };
-      }
+    const remoteOrDisk = await findPublishedAppAnywhere(rawId);
+    if (remoteOrDisk) {
+      return { app: ensurePreviewHtml(remoteOrDisk) };
     }
 
     // Fallback: check activeBuildJobs on server

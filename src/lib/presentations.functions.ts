@@ -29,6 +29,7 @@ export type Slide = {
   image_align?: "left" | "center" | "right";
   image_height?: number;
   slide_layout?: "standard" | "hero" | "stats" | "cards" | "timeline" | "comparison" | "quote" | "split";
+  text_align?: "left" | "center" | "right";
   stat_number?: string;
   stat_label?: string;
   timeline_steps?: Array<{ label: string; text: string; date?: string }>;
@@ -661,6 +662,8 @@ export const generatePresentation = createServerFn({ method: "POST" })
         style: z.string().optional(),
         includeImages: z.boolean().optional(),
         model: z.enum(["myai", "terra"]).optional().default("myai"),
+        imageModel: z.string().optional(),
+        trainedStyleProfile: z.any().optional(),
         outlineSlides: z
           .array(
             z.object({
@@ -826,6 +829,8 @@ Output ONLY raw JSON (no markdown code fences).`;
                 speedOptimized: true,
                 aspectRatio: "16:9",
                 style: data.style,
+                imageModel: data.imageModel,
+                styleProfile: data.trainedStyleProfile,
               }).catch(() => ""),
               14000,
               "",
@@ -978,6 +983,8 @@ export const generateSlideImage = createServerFn({ method: "POST" })
         aspectRatio: z.enum(["16:9", "1:1", "4:3"]).optional(),
         negativePrompt: z.string().optional(),
         enhancePrompt: z.boolean().optional(),
+        imageModel: z.string().optional(),
+        trainedStyleProfile: z.any().optional(),
       })
       .parse(d),
   )
@@ -992,7 +999,7 @@ export const generateSlideImage = createServerFn({ method: "POST" })
       "3d_render": "3D digital render, Octane render, Unreal Engine 5, ray tracing, smooth materials, 8k resolution",
       vector: "modern vector flat art, tech presentation illustration, clean SVG aesthetic, vibrant gradient, minimalist",
       cyberpunk: "cyberpunk neon aesthetic, futuristic dark tech, glowing blue and violet accents, volumetric smoke",
-      minimalist: "minimalist editorial presentation graphic, clean composition, soft studio lighting, Apple keynote aesthetic",
+      minimalist: "minimalist editorial presentation graphic, clean composition, soft studio lighting, sleek keynote aesthetic",
       watercolor: "delicate watercolor and ink illustration, textured paper, soft pastels, expressive brushstrokes",
     };
 
@@ -1009,6 +1016,8 @@ export const generateSlideImage = createServerFn({ method: "POST" })
         aspectRatio: data.aspectRatio || "16:9",
         speedOptimized: true,
         style: data.style,
+        imageModel: data.imageModel,
+        styleProfile: data.trainedStyleProfile,
       }).catch(() => ""),
       18000,
       "",
@@ -1064,6 +1073,8 @@ export const editSlideImage = createServerFn({ method: "POST" })
         currentImageUrl: z.string(),
         editPrompt: z.string().trim().min(2).max(600),
         style: z.string().optional(),
+        imageModel: z.string().optional(),
+        trainedStyleProfile: z.any().optional(),
       })
       .parse(d),
   )
@@ -1074,12 +1085,21 @@ export const editSlideImage = createServerFn({ method: "POST" })
         data.currentImageUrl,
         "image/png",
         `Edit image: ${data.editPrompt}${data.style ? `. Match style: ${data.style}` : ""}`,
-        { aspectRatio: "16:9" },
+        {
+          aspectRatio: "16:9",
+          imageModel: data.imageModel,
+          styleProfile: data.trainedStyleProfile,
+        },
       );
     } catch {
       editedUrl = await generateImageWithQwen21(
         `Modification of ${data.editPrompt}. High quality presentation illustration, 16:9`,
-        { aspectRatio: "16:9", style: data.style },
+        {
+          aspectRatio: "16:9",
+          style: data.style,
+          imageModel: data.imageModel,
+          styleProfile: data.trainedStyleProfile,
+        },
       );
     }
 
@@ -1121,7 +1141,16 @@ export const editSlideImage = createServerFn({ method: "POST" })
 /** Illustrate every slide that has no image yet — the "Add images" button. */
 export const illustrateDeck = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .validator((d: unknown) => z.object({ id: z.string() }).parse(d))
+  .validator((d: unknown) =>
+    z
+      .object({
+        id: z.string(),
+        imageModel: z.string().optional(),
+        trainedStyleProfile: z.any().optional(),
+        style: z.string().optional(),
+      })
+      .parse(d),
+  )
   .handler(async ({ context, data }) => {
     let slides: Slide[] = [];
     let topic = "";
@@ -1163,7 +1192,13 @@ export const illustrateDeck = createServerFn({ method: "POST" })
           generateImageWithQwen21(
             slides[i].visual_prompt ||
               `Conceptual editorial illustration for "${slides[i].title}" in presentation "${topic}". Clean atmospheric lighting, 16:9, no embedded text.`,
-            { aspectRatio: "16:9", speedOptimized: true },
+            {
+              aspectRatio: "16:9",
+              speedOptimized: true,
+              style: data.style,
+              imageModel: data.imageModel,
+              styleProfile: data.trainedStyleProfile,
+            },
           ).catch(() => ""),
           15000,
           "",
@@ -1372,6 +1407,8 @@ export const chatWithSlideCopilot = createServerFn({ method: "POST" })
         currentSlide: z.any(),
         deckTitle: z.string().optional(),
         model: z.enum(["myai", "terra"]).optional().default("myai"),
+        imageModel: z.string().optional(),
+        trainedStyleProfile: z.any().optional(),
       })
       .parse(d),
   )
@@ -1383,7 +1420,7 @@ export const chatWithSlideCopilot = createServerFn({ method: "POST" })
           data.userPrompt,
         );
 
-      const systemPrompt = `You are the Presenton AI Presentation Copilot for My AI Studio.
+      const systemPrompt = `You are the Presenton AI Presentation Copilot for My AI Pro.
 The user wants to modify or enhance a presentation slide.
 Analyze the user's request and the current slide data.
 Return a JSON object with the updated slide data and a friendly conversational response:
@@ -1451,8 +1488,17 @@ User Request: "${data.userPrompt}"`;
           `${data.userPrompt} for slide "${slideBase.title || data.deckTitle || "Presentation"}"`;
         const isEdit = Boolean(data.currentSlide?.image_url) && /\b(edit|change|update|modify|replace)\b/i.test(data.userPrompt);
         const generatedUrl = isEdit && data.currentSlide?.image_url
-          ? await editImageWithQwen21(String(data.currentSlide.image_url), "image/png", visualSubject, { aspectRatio: "16:9" })
-          : await generateImageWithQwen21(`${visualSubject}, editorial presentation photography, 16:9, no embedded text`, { aspectRatio: "16:9", speedOptimized: true });
+          ? await editImageWithQwen21(String(data.currentSlide.image_url), "image/png", visualSubject, {
+              aspectRatio: "16:9",
+              imageModel: data.imageModel,
+              styleProfile: data.trainedStyleProfile,
+            })
+          : await generateImageWithQwen21(`${visualSubject}, editorial presentation photography, 16:9, no embedded text`, {
+              aspectRatio: "16:9",
+              speedOptimized: true,
+              imageModel: data.imageModel,
+              styleProfile: data.trainedStyleProfile,
+            });
 
         if (generatedUrl) {
           slideBase.image_url = generatedUrl;
@@ -1515,6 +1561,8 @@ export const publishPresentationUrl = createServerFn({ method: "POST" })
         themeBg: z.string().optional(),
         themeFg: z.string().optional(),
         themeAccent: z.string().optional(),
+        themeCardBg: z.string().optional(),
+        themeBorder: z.string().optional(),
       })
       .parse(d),
   )
@@ -1524,6 +1572,8 @@ export const publishPresentationUrl = createServerFn({ method: "POST" })
     const stageBg = data.themeBg || "linear-gradient(135deg, #070e20 0%, #0c1938 50%, #15224e 100%)";
     const stageFg = data.themeFg || "#ffffff";
     const stageAccent = data.themeAccent || "#38bdf8";
+    const stageCardBg = data.themeCardBg || "rgba(12, 25, 56, 0.78)";
+    const stageBorder = data.themeBorder || "rgba(148, 163, 184, 0.24)";
     const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -1545,13 +1595,15 @@ export const publishPresentationUrl = createServerFn({ method: "POST" })
       </div>
     </div>
 
-    <div id="stage" class="relative aspect-video w-full rounded-3xl border border-white/15 p-6 sm:p-12 shadow-2xl flex flex-col justify-between overflow-hidden" style="background:${stageBg};color:${stageFg};"></div>
+    <div id="stage" class="relative aspect-video w-full rounded-3xl border p-6 sm:p-12 shadow-2xl flex flex-col justify-between overflow-hidden" style="background:${stageBg};color:${stageFg};border-color:${stageBorder};"></div>
 
     <div id="notesBar" class="rounded-2xl border border-blue-500/20 bg-[#081226] px-5 py-3 text-xs sm:text-sm text-blue-200/85"></div>
   </div>
   <script>
     const SLIDES = ${slidesJson};
     const ACCENT = ${JSON.stringify(stageAccent)};
+    const CARD_BG = ${JSON.stringify(stageCardBg)};
+    const BORDER = ${JSON.stringify(stageBorder)};
     let idx = 0;
     function esc(v) { return String(v || "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
     function formatRich(v) {
@@ -1562,6 +1614,7 @@ export const publishPresentationUrl = createServerFn({ method: "POST" })
       const stage = document.getElementById("stage");
       const counter = document.getElementById("slideCounter");
       const notes = document.getElementById("notesBar");
+      stage.style.textAlign = s.text_align || "left";
       counter.textContent = "Slide " + (idx + 1) + " / " + SLIDES.length;
       document.getElementById("prevBtn").disabled = idx === 0;
       document.getElementById("nextBtn").disabled = idx >= SLIDES.length - 1;
@@ -1571,7 +1624,7 @@ export const publishPresentationUrl = createServerFn({ method: "POST" })
       if (lay === "cards") {
         bodyHtml = '<div class="grid grid-cols-1 sm:grid-cols-3 gap-4">' +
           bullets.slice(0, 4).map((b, i) =>
-            '<div class="rounded-2xl p-4 border border-current/15 bg-black/20 backdrop-blur-md space-y-2">' +
+            '<div class="rounded-2xl p-4 border backdrop-blur-md space-y-2" style="background:' + CARD_BG + ';border-color:' + BORDER + ';">' +
               '<div class="text-xs font-bold font-mono" style="color:' + ACCENT + '">0' + (i + 1) + '</div>' +
               '<p class="text-sm leading-relaxed">' + formatRich(b) + '</p>' +
             '</div>'
@@ -1579,7 +1632,7 @@ export const publishPresentationUrl = createServerFn({ method: "POST" })
       } else if (lay === "timeline" && Array.isArray(s.timeline_steps) && s.timeline_steps.length) {
         bodyHtml = '<div class="grid grid-cols-1 sm:grid-cols-3 gap-4">' +
           s.timeline_steps.map(st =>
-            '<div class="rounded-2xl p-4 border border-current/15 bg-black/20 space-y-1.5">' +
+            '<div class="rounded-2xl p-4 border space-y-1.5" style="background:' + CARD_BG + ';border-color:' + BORDER + ';">' +
               '<div class="text-xs font-bold uppercase tracking-wider" style="color:' + ACCENT + '">' + esc(st.date) + '</div>' +
               '<div class="text-sm font-bold">' + esc(st.label) + '</div>' +
               '<p class="text-xs opacity-85">' + esc(st.text) + '</p>' +
@@ -1588,8 +1641,8 @@ export const publishPresentationUrl = createServerFn({ method: "POST" })
       } else if (lay === "comparison" && Array.isArray(s.comparison_columns) && s.comparison_columns.length) {
         bodyHtml = '<div class="grid grid-cols-1 sm:grid-cols-2 gap-5">' +
           s.comparison_columns.map(col =>
-            '<div class="rounded-2xl p-5 border border-current/15 bg-black/20 space-y-2">' +
-              '<h4 class="text-base font-bold pb-1.5 border-b border-current/15">' + esc(col.title) + '</h4>' +
+            '<div class="rounded-2xl p-5 border space-y-2" style="background:' + CARD_BG + ';border-color:' + BORDER + ';">' +
+              '<h4 class="text-base font-bold pb-1.5 border-b" style="border-color:' + BORDER + ';">' + esc(col.title) + '</h4>' +
               '<ul class="space-y-1.5 text-sm opacity-90">' + (col.points || []).map(p => '<li>• ' + formatRich(p) + '</li>').join("") + '</ul>' +
             '</div>'
           ).join("") + '</div>';

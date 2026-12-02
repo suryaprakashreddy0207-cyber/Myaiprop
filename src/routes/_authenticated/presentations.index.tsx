@@ -36,6 +36,8 @@ import {
   type PresentationDeckItem,
 } from "@/lib/presentations-store";
 import { SharePresentationModal } from "@/components/share-presentation-modal";
+import { useImageModelsCatalog } from "@/lib/image-model-store";
+import { ImageModelTrainerModal } from "@/components/image-model-trainer-modal";
 
 export const Route = createFileRoute("/_authenticated/presentations/")({
   head: () => ({
@@ -90,6 +92,14 @@ function PresentationsIndexPage() {
   } | null>(null);
   const [expandedOutlineIdx, setExpandedOutlineIdx] = useState<number | null>(null);
   const [isGeneratingOutline, setIsGeneratingOutline] = useState(false);
+  const [isTrainerOpen, setIsTrainerOpen] = useState(false);
+
+  const {
+    allSelectableModels: imageModels,
+    trainedModels,
+    activeModelId: activeImageModelId,
+    selectModel: selectImageModel,
+  } = useImageModelsCatalog();
 
   const currentEmail = useMemo(() => getCurrentUserEmail(), []);
 
@@ -205,6 +215,9 @@ function PresentationsIndexPage() {
       try {
         const isGhibli = selectedStyle === "ghibli" || /ghibli|anime|watercolor/i.test(activeTopic);
         const slidesToUse = customOutlineSlides || outline?.slides;
+        const activeTrained = activeImageModelId.startsWith("trained:")
+          ? trainedModels.find((m) => `trained:${m.id}` === activeImageModelId)
+          : undefined;
         const res = await genFn({
           data: {
             topic: activeTopic.trim(),
@@ -212,6 +225,8 @@ function PresentationsIndexPage() {
             style: isGhibli ? "ghibli" : selectedStyle,
             includeImages: autoGenerateImages,
             model: selectedModel,
+            imageModel: activeImageModelId,
+            trainedStyleProfile: activeTrained?.styleProfile,
             outlineSlides: slidesToUse,
           },
         });
@@ -476,6 +491,30 @@ function PresentationsIndexPage() {
                   {st.label}
                 </button>
               ))}
+            </div>
+
+            {/* Slide Image Engine & Custom Model Selector */}
+            <div className="flex flex-wrap items-center gap-1.5 text-xs text-blue-200">
+              <span className="font-medium text-blue-300/70">Image Engine:</span>
+              <select
+                value={activeImageModelId}
+                onChange={(e) => selectImageModel(e.target.value)}
+                className="rounded-xl border border-blue-500/30 bg-[#070e20] px-2.5 py-1 text-xs font-semibold text-white outline-none focus:border-sky-400 cursor-pointer"
+              >
+                {imageModels.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name} ({m.badge})
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => setIsTrainerOpen(true)}
+                className="rounded-xl border border-sky-400/35 bg-blue-600/20 px-2.5 py-1 text-[11px] font-bold text-sky-200 hover:bg-blue-600/40 hover:text-white transition cursor-pointer"
+                title="Train a custom image generation/editing model for your slide brand"
+              >
+                + Train Model
+              </button>
             </div>
 
             {/* Generate Outline Action Button matching Canva/Gemini flow */}
@@ -1030,6 +1069,13 @@ function PresentationsIndexPage() {
           setDecks((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
           setActiveShareDeck(updated);
         }}
+      />
+
+      {/* Custom Image Model Studio & Trainer */}
+      <ImageModelTrainerModal
+        open={isTrainerOpen}
+        onClose={() => setIsTrainerOpen(false)}
+        onSelectModelForChat={(modelId) => selectImageModel(modelId)}
       />
     </div>
   );

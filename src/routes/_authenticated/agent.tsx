@@ -14,49 +14,41 @@ import {
   ExternalLink,
   Play,
   Download,
-  Share2,
   Smartphone,
   Laptop,
-  CheckCircle2,
-  Clock,
   Sparkles,
-  Layers,
   MessageSquare,
-  Mail,
   Send,
-  Trash2,
   RefreshCw,
   Folder,
   Monitor,
   Image as ImageIcon,
   Paperclip,
-  Database,
-  Bot,
   Telescope,
-  Film,
   Palette,
   Brush,
   Edit3,
-  Sliders,
   Wand2,
-  Paintbrush,
-  FileText,
-  Maximize2,
-  Minimize2,
+  ListTodo,
+  Trash2,
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import { executeCoworkTask, type CoworkResponse, type CoworkAction } from "@/lib/cowork.functions";
 import { ScheduledDeviceAutomationCard } from "@/components/scheduled-device-automation-card";
+import { MayaTaskActionCard } from "@/components/maya-task-action-card";
+import { DeviceInstallModal } from "@/components/device-install-modal";
+import { usePWAInstall } from "@/hooks/use-pwa-install";
+import { useMayaTasks } from "@/lib/maya-task-store";
 import { cn } from "@/lib/utils";
 import { getActiveUserStorageKey } from "@/lib/user-session";
 
 export const Route = createFileRoute("/_authenticated/agent")({
   head: () => ({
     meta: [
-      { title: "My AI Coworker — Autonomous Device & Code Assistant" },
-      { name: "description", content: "Your autonomous coworker running on your mobile or laptop. Writes code, opens apps on your device, and messages your friends or company owner." },
-      { property: "og:title", content: "My AI Coworker" },
-      { property: "og:description", content: "Autonomous device coworker for messaging, apps, code writing, and device control." },
+      { title: "Maya Task — Universal Confirmation-Gated Assistant" },
+      { name: "description", content: "Maya Task installs apps, walks to apps, downloads files, writes Python/JavaScript code, paints anything, and tracks your tasks upon confirmation." },
+      { property: "og:title", content: "Maya Task" },
+      { property: "og:description", content: "Confirmation-gated universal task agent like Google Tasks + Grok bot." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
     ],
@@ -564,6 +556,20 @@ export function AgentCoworkPage() {
   const [editingCodeIndex, setEditingCodeIndex] = useState<string | null>(null);
   const [customCodeEdits, setCustomCodeEdits] = useState<Record<string, string>>({});
 
+  const { promptNativeInstall } = usePWAInstall();
+  const {
+    tasks: savedMayaTasks,
+    addTask: addSavedMayaTask,
+    updateStatus: updateSavedMayaTaskStatus,
+    removeTask: removeSavedMayaTask,
+    clearCompleted: clearCompletedMayaTasks,
+  } = useMayaTasks();
+  const [taskDrawerOpen, setTaskDrawerOpen] = useState(false);
+  const [newQuickTaskText, setNewQuickTaskText] = useState("");
+  const [installModalOpen, setInstallModalOpen] = useState(false);
+  const [installModalUrl, setInstallModalUrl] = useState("");
+  const [installModalType, setInstallModalType] = useState<"mobile" | "tv">("mobile");
+
   // Active launched app for in-app App Window / Runner
   const [activeLaunchedApp, setActiveLaunchedApp] = useState<{
     app?: string;
@@ -699,10 +705,10 @@ export function AgentCoworkPage() {
     const newProj = {
       id: projId,
       name: appName,
-      description: `Created in My AI Agent: ${filename}`,
+      description: `Created in Maya Task: ${filename}`,
       preview_html: previewHtml,
       files: [
-        { path: filename || "src/App.tsx", language: filename?.endsWith(".html") ? "html" : "typescript", content: code },
+        { path: filename || "src/app.js", language: filename?.endsWith(".html") ? "html" : filename?.endsWith(".py") ? "python" : "javascript", content: code },
         { path: "index.html", language: "html", content: previewHtml },
         { path: "package.json", language: "json", content: JSON.stringify({ name: appName.toLowerCase().replace(/[^a-z0-9-]+/g, "-"), private: true, version: "1.0.0", dependencies: { react: "^18.3.1", "react-dom": "^18.3.1" } }, null, 2) },
       ],
@@ -835,32 +841,10 @@ export function AgentCoworkPage() {
         latestCodeFilenameRef.current = codeAction.codeSnippet.filename;
       }
 
-      // 1. Auto-trigger app launching autonomously so user request to open an app succeeds immediately
-      const appAct = res.actions.find((a) => a.type === "app_launcher" || a.autoLaunch);
-      if (appAct) {
-        openAppOnDevice(appAct, true);
-      }
-
-      // 2. Direct messaging intent notification
-      const msgAct = res.actions.find((a) => a.type === "messaging");
-      if (msgAct?.messagingDetails?.directSendUrl) {
-        toast.success(`Prepared ${msgAct.title}. Tap below to send!`, { duration: 4000 });
-      }
-
-      // 3. Painting notification
-      const paintAct = res.actions.find((a) => a.type === "painting" || a.paintingDetails);
-      if (paintAct?.paintingDetails) {
-        toast.success(`🎨 AGI Masterpiece created: ${paintAct.paintingDetails.title}`, { duration: 4000 });
-      }
-
-      // 4. Editing notification
-      const editAct = res.actions.find((a) => a.type === "editing" || a.editingDetails);
-      if (editAct?.editingDetails) {
-        toast.success(`✏️ AGI Revision ready: ${editAct.editingDetails.changeSummary}`, { duration: 4000 });
-      }
+      toast.info("Maya Task prepared your actions — review & click Confirm to run.");
     },
     onError: (err: any) => {
-      toast.error(err?.message || "Failed to execute coworker action");
+      toast.error(err?.message || "Failed to prepare Maya Task action");
     },
   });
 
@@ -969,6 +953,16 @@ export function AgentCoworkPage() {
 
         {/* Right side status / Screen Sharing / New Session */}
         <div className="flex items-center gap-2 pointer-events-auto">
+          <button
+            type="button"
+            onClick={() => setTaskDrawerOpen(true)}
+            className="flex items-center gap-1.5 rounded-full bg-[#0c1938] border border-cyan-500/35 px-3 py-1.5 text-xs font-semibold text-cyan-200 hover:text-white hover:bg-[#12234e] transition shadow-lg cursor-pointer"
+            title="Open Maya Tasks checklist queue"
+          >
+            <ListTodo className="size-3.5 text-cyan-400" />
+            <span>Tasks ({savedMayaTasks.filter((t) => t.status !== "completed" && t.status !== "cancelled").length})</span>
+          </button>
+
           {screenSharing ? (
             <div className="flex items-center gap-2 rounded-full bg-emerald-950/90 border border-emerald-500/50 px-3 py-1.5 shadow-lg">
               <span className="size-2 rounded-full bg-emerald-400 animate-pulse" />
@@ -986,12 +980,12 @@ export function AgentCoworkPage() {
             <button
               type="button"
               onClick={startScreenSharingWithCoworker}
-              className="flex items-center gap-1.5 rounded-full bg-zinc-900/90 border border-white/10 px-3 py-1.5 text-xs font-semibold text-zinc-300 hover:text-white hover:border-amber-500/50 hover:bg-zinc-800 transition shadow-lg cursor-pointer"
-              title="Share your screen with my AI co-worker"
+              className="flex items-center gap-1.5 rounded-full bg-[#0c1938] border border-blue-500/30 px-3 py-1.5 text-xs font-semibold text-blue-200 hover:text-white hover:border-cyan-400/50 hover:bg-[#12234e] transition shadow-lg cursor-pointer"
+              title="Share your screen with Maya Task"
             >
               <Monitor className="size-3.5 text-amber-500" />
-              <span className="hidden sm:inline">Share Screen with Coworker</span>
-              <span className="sm:hidden">Share Screen</span>
+              <span className="hidden sm:inline">Share Screen</span>
+              <span className="sm:hidden">Screen</span>
             </button>
           )}
 
@@ -999,8 +993,8 @@ export function AgentCoworkPage() {
             <button
               type="button"
               onClick={() => setTasks([])}
-              className="flex items-center gap-1.5 rounded-full bg-zinc-900/80 border border-white/10 px-3.5 py-1.5 text-xs font-semibold text-zinc-300 hover:text-white hover:bg-zinc-800 transition shadow-md"
-              title="Start New Coworker Session"
+              className="flex items-center gap-1.5 rounded-full bg-[#0c1938] border border-blue-500/30 px-3.5 py-1.5 text-xs font-semibold text-blue-200 hover:text-white hover:bg-[#12234e] transition shadow-md cursor-pointer"
+              title="Start New Maya Task Session"
             >
               <RefreshCw className="size-3.5" />
               <span className="hidden sm:inline">New Session</span>
@@ -1093,33 +1087,31 @@ export function AgentCoworkPage() {
               </svg>
             </div>
 
-            {/* Hello! Heading */}
+            {/* Heading */}
             <h1 className="font-sans text-3xl sm:text-4xl font-bold tracking-tight text-white">
-              Hello<span className="text-amber-500">!</span>
+              Maya <span className="text-amber-500">Task</span>
             </h1>
 
-            {/* Subtitle matching AGI capabilities */}
-            <p className="mt-2 text-sm sm:text-base font-normal text-zinc-400 max-w-md leading-relaxed">
-              I’m your My AI Pro Multimodal AGI Agent.
-              <br />
-              I can autonomously paint, code, edit, and launch any app on your device.
+            {/* Subtitle matching capabilities */}
+            <p className="mt-2 text-sm sm:text-base font-normal text-blue-200/80 max-w-lg leading-relaxed">
+              Your Google Tasks + Grok universal assistant. Tell Maya Task to install apps, walk to apps, download files, write Python/JavaScript code, or paint anything — executed upon your confirmation.
             </p>
 
             {/* Quick Action Chips */}
             <div className="mt-8 flex flex-wrap items-center justify-center gap-2 max-w-2xl">
               {[
-                { label: "🚀 Open app & start writing code", prompt: "Open an app and start writing the code for a modern real-time task manager app in React and Tailwind CSS." },
-                { label: "🎨 Paint cyberpunk neon city", prompt: "Paint a cyberpunk neon metropolis skyline with glowing reflections and oil canvas texture." },
-                { label: "💻 Build modern web browser", prompt: "Make a modern web browser application with tabs, URL bar, and interactive sandbox." },
-                { label: "✏️ Edit & optimize code", prompt: "Edit and polish this application code to add responsive layout, animations, and clean state." },
-                { label: "💬 Message company owner on WhatsApp", prompt: "Open WhatsApp and start messaging company owner: 'Hello, the project task has been successfully completed.'" },
-                { label: "🎵 Play focus music on Spotify", prompt: "Open Spotify and play coding focus music." },
+                { label: "Install My AI Pro App", prompt: "Install My AI Pro app onto my device" },
+                { label: "Walk to Paint App", prompt: "Walk to Paint Studio and prepare canvas to draw" },
+                { label: "Download Python Script", prompt: "Download a Python automation script file for organizing tasks" },
+                { label: "Write Python / JS App", prompt: "Write a complete interactive task organizer in JavaScript and HTML" },
+                { label: "Paint Cyberpunk Skyline", prompt: "Paint a cyberpunk neon skyline with vibrant palette" },
+                { label: "Add to Maya Tasks", prompt: "Add a high priority task: Review daily goals and deploy updates" },
               ].map((chip, idx) => (
                 <button
                   key={idx}
                   type="button"
                   onClick={() => handleSend(chip.prompt)}
-                  className="rounded-full bg-zinc-900/90 border border-white/10 px-4 py-2 text-xs font-medium text-zinc-300 hover:text-white hover:border-amber-500/50 hover:bg-zinc-800 transition active:scale-95 text-left cursor-pointer"
+                  className="rounded-xl bg-[#0c1938] border border-blue-500/30 px-4 py-2 text-xs font-medium text-blue-100 hover:text-white hover:border-cyan-400/50 hover:bg-[#12234e] transition active:scale-95 text-left cursor-pointer"
                 >
                   {chip.label}
                 </button>
@@ -1159,14 +1151,14 @@ export function AgentCoworkPage() {
                       <div className="flex size-7 items-center justify-center rounded-full bg-amber-500/20 border border-amber-500/40 text-amber-500">
                         <Sparkles className="size-3.5" />
                       </div>
-                      <span className="text-xs font-bold tracking-wide text-zinc-300">
-                        My AI Pro Coworker
+                      <span className="text-xs font-bold tracking-wide text-blue-200">
+                        Maya Task
                       </span>
-                      <span className="text-[11px] text-zinc-500">• {task.timestamp}</span>
+                      <span className="text-[11px] text-blue-300/60">• {task.timestamp}</span>
                     </div>
 
                     {/* Summary Text */}
-                    <div className="rounded-3xl bg-zinc-950 border border-white/10 p-5 text-white text-sm sm:text-base leading-relaxed shadow-xl font-normal">
+                    <div className="rounded-3xl bg-[#0c1938] border border-blue-500/30 p-5 text-white text-sm sm:text-base leading-relaxed shadow-xl font-normal">
                       <ReactMarkdown
                         components={{
                           code({ className, children, ...props }) {
@@ -1433,50 +1425,58 @@ export function AgentCoworkPage() {
                                 );
                               }
 
-                              // 6. Enhanced Autonomous App Launcher Card
+                              // Confirmation-gated Maya Task Cards (Install, Download, Walk to App, Task Item)
+                              if (
+                                act.type === "install_app" ||
+                                act.type === "download_file" ||
+                                act.type === "task_item" ||
+                                act.type === "app_launcher" ||
+                                act.type === "browser_nav" ||
+                                act.type === "map_location"
+                              ) {
+                                return (
+                                  <MayaTaskActionCard
+                                    key={aIdx}
+                                    action={act}
+                                    onConfirmWalkAndLaunch={(confirmedAct) => openAppOnDevice(confirmedAct, true)}
+                                    onConfirmInstall={(confirmedAct) => {
+                                      if (confirmedAct.installDetails?.targetType === "pwa") {
+                                        void (async () => {
+                                          const out = await promptNativeInstall();
+                                          if (out === "installed") {
+                                            toast.success("My AI Pro installed on your device!");
+                                          } else if (out !== "dismissed") {
+                                            setInstallModalUrl(confirmedAct.installDetails?.packageOrUrl || "");
+                                            setInstallModalType("mobile");
+                                            setInstallModalOpen(true);
+                                          }
+                                        })();
+                                      } else {
+                                        setInstallModalUrl(confirmedAct.installDetails?.packageOrUrl || "");
+                                        setInstallModalType(confirmedAct.installDetails?.targetType === "mobile" ? "mobile" : "tv");
+                                        setInstallModalOpen(true);
+                                      }
+                                    }}
+                                    onOpenCode={(payload) =>
+                                      setPreviewCode({
+                                        code: payload.content,
+                                        language: payload.language,
+                                        title: payload.title,
+                                      })
+                                    }
+                                    onSendPrompt={(p) => handleSend(p)}
+                                  />
+                                );
+                              }
+
+                              // Fallback general action card
                               return (
-                                <div
+                                <MayaTaskActionCard
                                   key={aIdx}
-                                  className="col-span-1 rounded-2xl bg-zinc-900 border border-emerald-500/40 p-3.5 flex flex-col justify-between gap-3 shadow-md hover:border-emerald-400 transition"
-                                >
-                                  <div>
-                                    <div className="flex items-center justify-between">
-                                      <div className="flex items-center gap-2">
-                                        <span className="size-2 rounded-full bg-emerald-400 animate-ping" />
-                                        <h4 className="text-xs font-bold text-white">{act.title}</h4>
-                                      </div>
-                                      {act.app && (
-                                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                                          {act.app}
-                                        </span>
-                                      )}
-                                    </div>
-                                    <p className="text-[11px] text-zinc-400 mt-1.5">{act.description}</p>
-                                  </div>
-
-                                  {(act.appUrl || act.appScheme || act.mapUrl) && (
-                                    <div className="flex items-center gap-2">
-                                      <button
-                                        type="button"
-                                        onClick={() => openAppOnDevice({ app: act.app, appUrl: act.appUrl || act.mapUrl, appScheme: act.appScheme })}
-                                        className="flex-1 flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white py-2 text-xs font-bold transition shadow-sm cursor-pointer"
-                                      >
-                                        <ExternalLink className="size-3.5" />
-                                        <span>Open / Launch {act.app || "App"}</span>
-                                      </button>
-
-                                      {act.appUrl?.startsWith("/") && (
-                                        <Link
-                                          to={act.appUrl as any}
-                                          className="rounded-xl border border-white/10 bg-zinc-800 px-3 py-2 text-xs font-semibold text-zinc-200 hover:text-white transition"
-                                          title="Switch Workspace"
-                                        >
-                                          Go
-                                        </Link>
-                                      )}
-                                    </div>
-                                  )}
-                                </div>
+                                  action={act}
+                                  onConfirmWalkAndLaunch={(confirmedAct) => openAppOnDevice(confirmedAct, true)}
+                                  onSendPrompt={(p) => handleSend(p)}
+                                />
                               );
                             })}
                           </div>
@@ -1489,13 +1489,13 @@ export function AgentCoworkPage() {
             ))}
 
             {coworkMutation.isPending && (
-              <div className="flex items-center gap-3 rounded-2xl bg-zinc-900/90 border border-white/10 p-4 animate-pulse">
+              <div className="flex items-center gap-3 rounded-2xl bg-[#0c1938] border border-blue-500/30 p-4 animate-pulse">
                 <div className="size-7 rounded-full bg-amber-500/20 text-amber-400 flex items-center justify-center">
                   <Sparkles className="size-4 animate-spin" />
                 </div>
                 <div className="space-y-1">
-                  <p className="text-xs font-bold text-white">My AI Pro Coworker is executing…</p>
-                  <p className="text-[11px] text-zinc-400">Opening apps, writing code, and orchestrating device actions.</p>
+                  <p className="text-xs font-bold text-white">Maya Task is preparing your confirmation plan…</p>
+                  <p className="text-[11px] text-blue-200/75">Checking install targets, walk waypoints, downloads, Python/JS code, and canvas.</p>
                 </div>
               </div>
             )}
@@ -1505,8 +1505,8 @@ export function AgentCoworkPage() {
         )}
       </main>
 
-      {/* 3. FLOATING BOTTOM COMPOSER (Matching screenshot pixel-for-pixel) */}
-      <footer className="fixed bottom-0 left-0 right-0 z-30 p-4 sm:p-5 bg-gradient-to-t from-black via-black/90 to-transparent">
+      {/* 3. FLOATING BOTTOM COMPOSER */}
+      <footer className="fixed bottom-0 left-0 right-0 z-30 p-4 sm:p-5 bg-gradient-to-t from-[#070e20] via-[#070e20]/90 to-transparent">
         <div className="mx-auto max-w-3xl flex items-center gap-3">
           {/* Plus (+) Circle Button */}
           <button
@@ -1532,7 +1532,7 @@ export function AgentCoworkPage() {
                   handleSend();
                 }
               }}
-              placeholder="Ask My AI Pro..."
+              placeholder="Ask Maya Task to install, walk to apps, download, write Python/JS, or paint..."
               className="flex-1 bg-transparent text-sm text-white placeholder:text-blue-300/40 outline-none font-sans"
             />
 
@@ -1542,7 +1542,7 @@ export function AgentCoworkPage() {
               disabled={!prompt.trim() && !screenCaptureUrl && attachedFiles.length === 0}
               onClick={() => handleSend()}
               className="flex size-10 items-center justify-center rounded-full bg-[#f97316] text-white shadow-lg hover:bg-[#ea580c] transition active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed shrink-0 cursor-pointer"
-              title="Send to My AI Pro"
+              title="Send to Maya Task"
               aria-label="Send"
             >
               <ArrowUp className="size-5 stroke-[2.5]" />
@@ -1834,7 +1834,7 @@ export function AgentCoworkPage() {
                     <path d="M12 0L14.5 9.5L24 12L14.5 14.5L12 24L9.5 14.5L0 12L9.5 9.5L12 0Z" />
                   </svg>
                   <span className="font-bold text-base text-white">
-                    My AI <span className="text-amber-500">Pro</span> Coworker
+                    Maya <span className="text-amber-500">Task</span>
                   </span>
                 </div>
                 <button
@@ -1856,12 +1856,12 @@ export function AgentCoworkPage() {
                   onClick={() => {
                     setDrawerOpen(false);
                     setTasks([]);
-                    toast.success("Started fresh session");
+                    toast.success("Started fresh Maya Task session");
                   }}
                   className="w-full flex items-center gap-2.5 rounded-xl bg-zinc-900 border border-white/10 px-3 py-2.5 text-xs font-semibold text-white hover:bg-zinc-800 transition cursor-pointer"
                 >
                   <RefreshCw className="size-3.5 text-amber-500" />
-                  <span>New Coworker Session</span>
+                  <span>New Maya Task Session</span>
                 </button>
               </div>
 
@@ -1872,7 +1872,7 @@ export function AgentCoworkPage() {
                 </p>
                 <div className="grid grid-cols-1 gap-1">
                   {[
-                    { to: "/chat", label: "AI Chat (with My AI Agent)", icon: MessageSquare },
+                    { to: "/chat", label: "AI Chat (with Maya Task)", icon: MessageSquare },
                     { to: "/projects", label: "Projects", icon: Folder },
                     { to: "/build", label: "No-Code Platform", icon: Code },
                     { to: "/research", label: "Deep Research", icon: Telescope },
@@ -1928,11 +1928,139 @@ export function AgentCoworkPage() {
             </div>
 
             <div className="pt-4 border-t border-white/10 text-center">
-              <p className="text-[11px] text-zinc-500">My AI Pro • Autonomous Coworker</p>
+              <p className="text-[11px] text-zinc-500">My AI Pro • Maya Task</p>
             </div>
           </div>
         </div>
       )}
+
+      {/* Persistent Google-Tasks-style Maya Tasks Drawer */}
+      {taskDrawerOpen && (
+        <div className="fixed inset-0 z-50 flex justify-end bg-black/65 backdrop-blur-sm animate-in fade-in">
+          <div className="flex h-full w-full max-w-md flex-col border-l border-blue-500/30 bg-[#070e20] text-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-blue-500/25 px-5 py-4 bg-[#0c1938]">
+              <div className="flex items-center gap-2">
+                <ListTodo className="size-4 text-cyan-400" />
+                <h3 className="text-sm font-bold text-white">Maya Tasks Queue</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTaskDrawerOpen(false)}
+                className="rounded-lg p-1.5 text-blue-200 hover:bg-blue-600/20 hover:text-white transition cursor-pointer"
+                aria-label="Close tasks"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!newQuickTaskText.trim()) return;
+                addSavedMayaTask({
+                  title: newQuickTaskText.trim(),
+                  category: "general",
+                  status: "pending_confirm",
+                });
+                setNewQuickTaskText("");
+                toast.success("Task added to Maya Tasks!");
+              }}
+              className="flex items-center gap-2 border-b border-blue-500/20 p-4"
+            >
+              <input
+                type="text"
+                value={newQuickTaskText}
+                onChange={(e) => setNewQuickTaskText(e.target.value)}
+                placeholder="Add a task for Maya Task..."
+                className="flex-1 rounded-xl border border-blue-500/30 bg-[#0c1938] px-3 py-2 text-xs text-white placeholder:text-blue-300/40 outline-none focus:border-cyan-400"
+              />
+              <button
+                type="submit"
+                className="rounded-xl bg-blue-600 hover:bg-blue-500 px-3 py-2 text-xs font-semibold text-white cursor-pointer"
+              >
+                Add
+              </button>
+            </form>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-2">
+              {savedMayaTasks.length === 0 ? (
+                <div className="py-12 text-center text-xs text-blue-300/60">
+                  No tasks yet. Confirm any Maya Task action or add one above.
+                </div>
+              ) : (
+                savedMayaTasks.map((t) => (
+                  <div
+                    key={t.id}
+                    className="flex items-start justify-between gap-2 rounded-xl border border-blue-500/25 bg-[#0c1938] p-3 text-xs"
+                  >
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateSavedMayaTaskStatus(
+                            t.id,
+                            t.status === "completed" ? "pending_confirm" : "completed",
+                          )
+                        }
+                        className={cn(
+                          "mt-0.5 flex size-4 shrink-0 items-center justify-center rounded border cursor-pointer",
+                          t.status === "completed"
+                            ? "border-emerald-400 bg-emerald-500/30 text-emerald-300"
+                            : "border-blue-400/50 hover:border-cyan-300",
+                        )}
+                      >
+                        {t.status === "completed" && <Check className="size-3" />}
+                      </button>
+                      <div className="min-w-0">
+                        <div
+                          className={cn(
+                            "font-medium text-white",
+                            t.status === "completed" && "line-through text-blue-300/60",
+                          )}
+                        >
+                          {t.title}
+                        </div>
+                        {t.description && (
+                          <div className="mt-0.5 text-[11px] text-blue-200/70 line-clamp-2">
+                            {t.description}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => removeSavedMayaTask(t.id)}
+                      className="rounded p-1 text-blue-300/50 hover:text-red-400 cursor-pointer"
+                      aria-label="Delete task"
+                    >
+                      <Trash2 className="size-3.5" />
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+
+            {savedMayaTasks.some((t) => t.status === "completed" || t.status === "cancelled") && (
+              <div className="border-t border-blue-500/20 p-3 text-right">
+                <button
+                  type="button"
+                  onClick={() => clearCompletedMayaTasks()}
+                  className="text-xs font-medium text-cyan-300 hover:underline cursor-pointer"
+                >
+                  Clear completed
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      <DeviceInstallModal
+        open={installModalOpen}
+        targetUrlOrRepo={installModalUrl}
+        initialDeviceType={installModalType}
+        onClose={() => setInstallModalOpen(false)}
+      />
     </div>
   );
 }

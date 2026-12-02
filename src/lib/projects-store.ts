@@ -777,7 +777,7 @@ export async function enableProjectShareLink(projectId: string): Promise<string>
   const senderEmail = getCurrentUserEmail();
   const senderName = getCurrentUserDisplayName();
   const origin = typeof window !== "undefined" ? window.location.origin : "";
-  const fallbackUrl = `${origin}${withBasePath(`/projects/${encodeURIComponent(projectId)}?shared=1`)}`;
+  const fallbackUrl = `${origin}${withBasePath(`/shared/${encodeURIComponent(projectId)}`)}`;
 
   const snapshot: ProjectItem = {
     ...target,

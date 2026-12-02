@@ -165,18 +165,22 @@ export const Route = createFileRoute("/api/public/whatsapp")({
                 if (!incoming) continue;
 
                 // Look up first configured WhatsApp business profile (single-tenant).
-                const supabase = createClient(
-                  process.env.SUPABASE_URL!,
-                  process.env.SUPABASE_SERVICE_ROLE_KEY!,
-                  { auth: { persistSession: false, autoRefreshToken: false, storage: undefined } },
-                );
-                const { data: profile } = await supabase
-                  .from("business_profiles")
-                  .select("business_name, description, website")
-                  .eq("channel", "whatsapp")
-                  .order("updated_at", { ascending: false })
-                  .limit(1)
-                  .maybeSingle();
+                let profile: { business_name: string; description?: string | null; website?: string | null } | null = null;
+                if (process.env.SUPABASE_URL && /^https?:\/\//i.test(process.env.SUPABASE_URL.trim()) && process.env.SUPABASE_SERVICE_ROLE_KEY) {
+                  const supabase = createClient(
+                    process.env.SUPABASE_URL.trim(),
+                    process.env.SUPABASE_SERVICE_ROLE_KEY.trim(),
+                    { auth: { persistSession: false, autoRefreshToken: false, storage: undefined } },
+                  );
+                  const res = await supabase
+                    .from("business_profiles")
+                    .select("business_name, description, website")
+                    .eq("channel", "whatsapp")
+                    .order("updated_at", { ascending: false })
+                    .limit(1)
+                    .maybeSingle();
+                  profile = res.data;
+                }
 
                 if (!profile) {
                   console.warn("[whatsapp] no business profile connected — ignoring message");
@@ -187,7 +191,7 @@ export const Route = createFileRoute("/api/public/whatsapp")({
                   incomingText: `From ${displayName}: ${incoming}`,
                   businessName: profile.business_name,
                   businessDesc: profile.description ?? "",
-                  website: profile.website,
+                  website: profile.website ?? null,
                 });
 
                 await sendWhatsAppMessage(from, reply);

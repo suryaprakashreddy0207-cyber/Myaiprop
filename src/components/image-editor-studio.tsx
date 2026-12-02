@@ -25,6 +25,7 @@ import {
 import { toast } from "sonner";
 import { withBasePath } from "@/lib/base-path";
 import { cn } from "@/lib/utils";
+import { useImageModelsCatalog } from "@/lib/image-model-store";
 
 export interface ImageEditorStudioProps {
   open: boolean;
@@ -33,6 +34,7 @@ export interface ImageEditorStudioProps {
   initialText?: string;
   onClose: () => void;
   onSaveProcessed?: (newDataUrl: string) => void;
+  onTrainWithImage?: (currentDataUrl: string) => void;
 }
 
 type EditorTab = "adjust" | "filters" | "draw" | "crop" | "text" | "ai";
@@ -127,8 +129,11 @@ export function ImageEditorStudio({
   initialText = "",
   onClose,
   onSaveProcessed,
+  onTrainWithImage,
 }: ImageEditorStudioProps) {
+  const { allSelectableModels, activeModelId } = useImageModelsCatalog();
   const [activeTab, setActiveTab] = useState<EditorTab>("adjust");
+  const [aiEditModel, setAiEditModel] = useState<string>(() => activeModelId || "auto");
   const [history, setHistory] = useState<string[]>([]);
   const [historyIdx, setHistoryIdx] = useState<number>(-1);
   const [loadingSource, setLoadingSource] = useState(false);
@@ -619,6 +624,7 @@ export function ImageEditorStudio({
           isImageEdit: true,
           originalImageUrl: currentDataUrl,
           aspectRatio: ratio,
+          imageModel: aiEditModel || "auto",
         }),
       });
       if (!res.ok) {
@@ -1160,6 +1166,22 @@ export function ImageEditorStudio({
 
               {activeTab === "ai" && (
                 <div className="space-y-3.5">
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-medium text-slate-300 block">
+                      AI Edit Engine / Trained Model
+                    </label>
+                    <select
+                      value={aiEditModel}
+                      onChange={(e) => setAiEditModel(e.target.value)}
+                      className="w-full rounded-lg border border-white/15 bg-[#040914] px-2.5 py-2 text-xs text-sky-200 outline-none focus:border-blue-400"
+                    >
+                      {allSelectableModels.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.name} ({m.badge})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                   <p className="text-xs text-slate-300 leading-relaxed">
                     Describe what to change on your current canvas. My AI Edit preserves unchanged details and applies your edit as a new layer.
                   </p>
@@ -1206,6 +1228,19 @@ export function ImageEditorStudio({
                       </>
                     )}
                   </button>
+                  {onTrainWithImage && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const canvas = canvasRef.current;
+                        if (canvas) onTrainWithImage(canvas.toDataURL("image/jpeg", 0.86));
+                      }}
+                      className="w-full flex items-center justify-center gap-1.5 rounded-lg border border-blue-500/30 bg-[#040914] py-2 text-xs font-semibold text-sky-300 hover:bg-blue-600/20 transition cursor-pointer whitespace-nowrap"
+                    >
+                      <Sparkles className="size-3.5" />
+                      <span>Use Canvas to Train Custom Model</span>
+                    </button>
+                  )}
                 </div>
               )}
             </div>

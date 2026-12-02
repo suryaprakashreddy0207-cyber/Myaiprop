@@ -166,6 +166,7 @@ function OrderCard({ raw }: { raw: string }) {
 
 function getDeviceIcon(action: string, app?: string) {
   const a = (app || action || "").toLowerCase();
+  if (action === "open_url" || a.startsWith("http") || a.includes("browser") || a.includes("website") || a.includes("url")) return Globe;
   if (a.includes("youtube") || a.includes("video")) return Play;
   if (a.includes("call") || a.includes("phone") || a.includes("dial")) return PhoneCall;
   if (a.includes("message") || a.includes("sms") || a.includes("chat") || a.includes("whatsapp") || a.includes("telegram")) return MessageSquare;
@@ -187,8 +188,8 @@ export function DeviceActionCard({ raw }: { raw: string }) {
   const [batteryLevel, setBatteryLevel] = useState<string | null>(null);
 
   const action = d.action || "open_app";
-  const appName = d.app || d.name || "Mobile App";
-  const title = d.title || `Open ${appName} on Mobile`;
+  const appName = d.app || d.name || (action === "open_url" ? "Website" : "Mobile App");
+  const title = d.title || (action === "open_url" ? `Open ${appName}` : `Open ${appName} on Mobile`);
   const scheme = d.scheme || "";
   const webFallback = d.web_fallback || d.url || "";
   const intent = d.intent || "";
@@ -198,6 +199,23 @@ export function DeviceActionCard({ raw }: { raw: string }) {
 
   const executeAction = useCallback(() => {
     try {
+      const openUrlViaAnchor = (url: string) => {
+        const a = document.createElement("a");
+        a.href = url;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+      };
+
+      if (action === "open_url" && webFallback) {
+        openUrlViaAnchor(webFallback);
+        toast.success(`Opening ${appName}...`);
+        setExecuted(true);
+        return;
+      }
+
       if (action === "vibrate") {
         if ("vibrate" in navigator) {
           navigator.vibrate([200, 100, 200, 100, 300]);
@@ -237,16 +255,6 @@ export function DeviceActionCard({ raw }: { raw: string }) {
         setExecuted(true);
         return;
       }
-
-      const openUrlViaAnchor = (url: string) => {
-        const a = document.createElement("a");
-        a.href = url;
-        a.target = "_blank";
-        a.rel = "noopener noreferrer";
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-      };
 
       if (action === "maps") {
         const query = encodeURIComponent(d.query || d.destination || appName);
@@ -327,7 +335,7 @@ export function DeviceActionCard({ raw }: { raw: string }) {
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-1.5">
             <span className="rounded-full bg-brand/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-brand">
-              Device Action
+              {action === "open_url" ? "Website Link" : "Device Action"}
             </span>
             {batteryLevel && (
               <span className="text-[11px] font-mono text-muted-foreground">{batteryLevel}</span>
@@ -342,14 +350,20 @@ export function DeviceActionCard({ raw }: { raw: string }) {
         <button
           onClick={executeAction}
           className={cn(
-            "flex flex-1 items-center justify-center gap-2 rounded-xl py-2.5 text-xs font-bold transition shadow-sm",
+            "flex flex-1 items-center justify-center gap-2 rounded-xl py-2.5 text-xs font-bold transition shadow-sm cursor-pointer",
             executed
               ? "bg-surface text-ink border border-border"
               : "bg-brand text-brand-foreground hover:opacity-90"
           )}
         >
           <Icon className="size-4" />
-          <span>{executed ? `Launched ${appName}` : `Open on Device`}</span>
+          <span>
+            {executed
+              ? `Opened ${appName}`
+              : action === "open_url"
+                ? `Open Website`
+                : `Open on Device`}
+          </span>
         </button>
 
         {webFallback && (

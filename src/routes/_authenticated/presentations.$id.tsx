@@ -6,6 +6,8 @@ import {
   getPresentation,
   updatePresentation,
   illustrateDeck,
+  generateSlideImage,
+  editSlideImage,
   chatWithSlideCopilot,
   publishPresentationUrl,
   editPresentationDeck,
@@ -76,6 +78,8 @@ import {
   type PresentationDeckItem,
 } from "@/lib/presentations-store";
 import { SharePresentationModal } from "@/components/share-presentation-modal";
+import { useImageModelsCatalog } from "@/lib/image-model-store";
+import { ImageModelTrainerModal } from "@/components/image-model-trainer-modal";
 
 export const Route = createFileRoute("/_authenticated/presentations/$id")({
   validateSearch: (search: Record<string, unknown>) => ({
@@ -408,6 +412,16 @@ function hexToPptColor(hex: string | undefined, fallback: string): string {
   return /^[0-9a-fA-F]{6}$/.test(clean) ? clean.toUpperCase() : fallback;
 }
 
+function isHexLight(hex: string | undefined): boolean | null {
+  const clean = (hex || "").replace(/^#/, "").trim();
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return null;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return luminance > 0.62;
+}
+
 function renderFormattedBullet(text: string, accentColor?: string) {
   if (!text) return null;
   const parts = text.split(/(\*\*[^*]+\*\*)/g);
@@ -437,6 +451,8 @@ function DeckPage() {
   const updFn = useServerFn(updatePresentation);
   const copilotFn = useServerFn(chatWithSlideCopilot);
   const illustrateFn = useServerFn(illustrateDeck);
+  const genSlideImgFn = useServerFn(generateSlideImage);
+  const editSlideImgFn = useServerFn(editSlideImage);
   const publishDeckFn = useServerFn(publishPresentationUrl);
   const editDeckFn = useServerFn(editPresentationDeck);
 
@@ -504,13 +520,41 @@ function DeckPage() {
 
   const effectiveTheme = useMemo<ThemeSpec>(() => {
     if (!customBgColor && !customTextColor && !customAccentColor) return theme;
+    const bgLight = customBgColor ? isHexLight(customBgColor) : null;
+    const resolvedLight = bgLight !== null ? bgLight : theme.isLight;
+    const resolvedFg = customTextColor || (bgLight !== null ? (bgLight ? "#0f172a" : "#ffffff") : theme.fg);
     return {
       ...theme,
+      isLight: resolvedLight,
       bg: customBgColor || theme.bg,
-      fg: customTextColor || theme.fg,
+      fg: resolvedFg,
+      mutedFg:
+        bgLight !== null
+          ? bgLight
+            ? "rgba(15, 23, 42, 0.72)"
+            : "rgba(219, 234, 254, 0.86)"
+          : theme.mutedFg,
+      cardBg:
+        bgLight !== null
+          ? bgLight
+            ? "rgba(255, 255, 255, 0.88)"
+            : "rgba(12, 25, 56, 0.82)"
+          : theme.cardBg,
+      surfaceBg:
+        bgLight !== null
+          ? bgLight
+            ? "rgba(15, 23, 42, 0.06)"
+            : "rgba(56, 189, 248, 0.12)"
+          : theme.surfaceBg,
+      border:
+        bgLight !== null
+          ? bgLight
+            ? "rgba(15, 23, 42, 0.16)"
+            : "rgba(148, 163, 184, 0.28)"
+          : theme.border,
       accent: customAccentColor || theme.accent,
       pptBg: customBgColor ? hexToPptColor(customBgColor, theme.pptBg) : theme.pptBg,
-      pptFg: customTextColor ? hexToPptColor(customTextColor, theme.pptFg) : theme.pptFg,
+      pptFg: hexToPptColor(resolvedFg, theme.pptFg),
       pptAccent: customAccentColor ? hexToPptColor(customAccentColor, theme.pptAccent) : theme.pptAccent,
     };
   }, [theme, customBgColor, customTextColor, customAccentColor]);
@@ -534,14 +578,30 @@ function DeckPage() {
   const [copilotMessages, setCopilotMessages] = useState<Array<{ role: "user" | "assistant"; text: string }>>([
     {
       role: "assistant",
-      text: "Ask me to rewrite this slide, add a timeline/comparison layout, or edit your whole presentation at once.",
+      text: "Ask me to rewrite this slide, add a timeline/comparison layout, generate slide art, or edit your whole presentation at once.",
     },
   ]);
   const [deckEditInstruction, setDeckEditInstruction] = useState("");
   const [isEditingWholeDeck, setIsEditingWholeDeck] = useState(false);
 
-  // Visual & publishing state
+  // Visual, Image Engine & publishing state
   const [isIllustratingAll, setIsIllustratingAll] = useState(false);
+  const [slideImagePrompt, setSlideImagePrompt] = useState("");
+  const [isGeneratingSlideImg, setIsGeneratingSlideImg] = useState(false);
+  const [isTrainerOpen, setIsTrainerOpen] = useState(false);
+  const {
+    allSelectableModels: imageModels,
+    trainedModels,
+    activeModelId: activeImageModelId,
+    selectModel: selectImageModel,
+  } = useImageModelsCatalog();
+  const activeTrainedModel = useMemo(
+    () =>
+      activeImageModelId.startsWith("trained:")
+        ? trainedModels.find((m) => `trained:${m.id}` === activeImageModelId)
+        : undefined,
+    [activeImageModelId, trainedModels],
+  );
   const [publishingUrl, setPublishingUrl] = useState(false);
   const [publishedDeckUrl, setPublishedDeckUrl] = useState<string | null>(null);
   const [savedAssets, setSavedAssets] = useState(() => loadAllPresentationAssets());
@@ -912,6 +972,8 @@ function DeckPage() {
           currentSlide: slide,
           deckTitle: title,
           model: copilotModel,
+          imageModel: activeImageModelId,
+          trainedStyleProfile: activeTrainedModel?.styleProfile,
         },
       });
 
@@ -1005,6 +1067,7 @@ function DeckPage() {
         pSlide.background = { color: effectiveTheme.pptBg };
 
         const isHero = s.slide_layout === "hero";
+        const slidePptAlign = s.text_align || (isHero ? "center" : "left");
         pSlide.addText(s.title || `Slide ${idx + 1}`, {
           x: 0.65,
           y: isHero ? 1.65 : 0.45,
@@ -1014,7 +1077,7 @@ function DeckPage() {
           bold: true,
           color: effectiveTheme.pptFg,
           fontFace: "Calibri",
-          align: isHero ? "center" : "left",
+          align: slidePptAlign,
         });
 
         if (s.subtitle) {
@@ -1026,7 +1089,7 @@ function DeckPage() {
             fontSize: 14,
             color: effectiveTheme.pptAccent,
             fontFace: "Calibri",
-            align: isHero ? "center" : "left",
+            align: slidePptAlign,
           });
         }
 
@@ -1298,6 +1361,8 @@ function DeckPage() {
           themeBg: effectiveTheme.bg,
           themeFg: effectiveTheme.fg,
           themeAccent: effectiveTheme.accent,
+          themeCardBg: effectiveTheme.cardBg,
+          themeBorder: effectiveTheme.border,
         },
       });
       setPublishedDeckUrl(res.url);
@@ -1306,6 +1371,60 @@ function DeckPage() {
       toast.error(err?.message || "Failed to publish URL");
     } finally {
       setPublishingUrl(false);
+    }
+  }
+
+  // Generate or Edit Slide Visual with Selected Image Model
+  async function handleGenerateOrEditSlideVisual(mode: "generate" | "edit") {
+    const promptText =
+      slideImagePrompt.trim() ||
+      slide.visual_prompt ||
+      `High-resolution editorial illustration for "${slide.title || title}"`;
+    if (!promptText || isGeneratingSlideImg || isViewOnly) return;
+    setIsGeneratingSlideImg(true);
+    try {
+      const res =
+        mode === "edit" && slide.image_url
+          ? await editSlideImgFn({
+              data: {
+                id,
+                slideIndex: currentIdx,
+                currentImageUrl: slide.image_url,
+                editPrompt: promptText,
+                imageModel: activeImageModelId,
+                trainedStyleProfile: activeTrainedModel?.styleProfile,
+              },
+            })
+          : await genSlideImgFn({
+              data: {
+                id,
+                slideIndex: currentIdx,
+                prompt: promptText,
+                aspectRatio: "16:9",
+                imageModel: activeImageModelId,
+                trainedStyleProfile: activeTrainedModel?.styleProfile,
+              },
+            });
+      if (res?.image_url) {
+        updateCurrentSlide({
+          image_url: res.image_url,
+          image_size: slide.image_size || "medium",
+          image_scale: slide.image_scale ?? 85,
+          image_align: slide.image_align || "center",
+          image_fit: slide.image_fit || "cover",
+        });
+        savePresentationAsset({
+          url: res.image_url,
+          name: `${slide.title || "Slide"} (${mode})`,
+          source: "ai",
+        });
+        setSlideImagePrompt("");
+        toast.success(mode === "edit" ? "Slide visual edited with AI!" : "Slide visual generated!");
+      }
+    } catch (err: any) {
+      toast.error(err?.message || "Could not generate slide image");
+    } finally {
+      setIsGeneratingSlideImg(false);
     }
   }
 
@@ -1636,7 +1755,7 @@ function DeckPage() {
               background: effectiveTheme.bg,
               color: effectiveTheme.fg,
               borderColor: isDraggingOver ? undefined : effectiveTheme.border,
-              textAlign,
+              textAlign: slide.text_align || textAlign,
             }}
           >
             {/* Subtle Ambient Accent */}
@@ -1748,53 +1867,99 @@ function DeckPage() {
                   ))}
                 </div>
               ) : slide.slide_layout === "timeline" ? (
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3">
-                  {(slide.timeline_steps && slide.timeline_steps.length > 0
-                    ? slide.timeline_steps
-                    : [
-                        { date: "Phase 1", label: "Kickoff", text: slide.bullets?.[0] || "Discovery" },
-                        { date: "Phase 2", label: "Delivery", text: slide.bullets?.[1] || "Implementation" },
-                        { date: "Phase 3", label: "Scale", text: slide.bullets?.[2] || "Rollout" },
-                      ]
-                  ).map((step, tIdx, arr) => (
-                    <div
-                      key={tIdx}
-                      className="rounded-xl sm:rounded-2xl p-3 border backdrop-blur-md shadow-lg space-y-1 group"
-                      style={{ background: effectiveTheme.cardBg, borderColor: effectiveTheme.border }}
-                    >
-                      <input
-                        value={step.date || `Phase ${tIdx + 1}`}
-                        disabled={isViewOnly}
-                        onChange={(e) => {
-                          const next = arr.map((item, i) => (i === tIdx ? { ...item, date: e.target.value } : item));
-                          updateCurrentSlide({ timeline_steps: next });
+                <div className="space-y-2">
+                  <div
+                    className={cn(
+                      "grid grid-cols-1 gap-2.5 sm:gap-3",
+                      (slide.timeline_steps?.length || 3) >= 4 ? "sm:grid-cols-2 lg:grid-cols-4" : "sm:grid-cols-3",
+                    )}
+                  >
+                    {(slide.timeline_steps && slide.timeline_steps.length > 0
+                      ? slide.timeline_steps
+                      : [
+                          { date: "Phase 1", label: "Kickoff", text: slide.bullets?.[0] || "Discovery" },
+                          { date: "Phase 2", label: "Delivery", text: slide.bullets?.[1] || "Implementation" },
+                          { date: "Phase 3", label: "Scale", text: slide.bullets?.[2] || "Rollout" },
+                        ]
+                    ).map((step, tIdx, arr) => (
+                      <div
+                        key={tIdx}
+                        className="relative rounded-xl sm:rounded-2xl p-3 border backdrop-blur-md shadow-lg space-y-1 group"
+                        style={{ background: effectiveTheme.cardBg, borderColor: effectiveTheme.border }}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <input
+                            value={step.date || `Phase ${tIdx + 1}`}
+                            disabled={isViewOnly}
+                            onChange={(e) => {
+                              const next = arr.map((item, i) => (i === tIdx ? { ...item, date: e.target.value } : item));
+                              updateCurrentSlide({ timeline_steps: next });
+                            }}
+                            className="w-24 rounded px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider outline-none"
+                            style={{ background: effectiveTheme.surfaceBg, color: effectiveTheme.accent }}
+                          />
+                          {!isViewOnly && arr.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => updateCurrentSlide({ timeline_steps: arr.filter((_, i) => i !== tIdx) })}
+                              className="opacity-0 group-hover:opacity-100 p-0.5 text-red-400 hover:text-red-300 cursor-pointer transition-opacity"
+                              title="Remove milestone"
+                            >
+                              <X className="size-3" />
+                            </button>
+                          )}
+                        </div>
+                        <input
+                          value={step.label}
+                          disabled={isViewOnly}
+                          onChange={(e) => {
+                            const next = arr.map((item, i) => (i === tIdx ? { ...item, label: e.target.value } : item));
+                            updateCurrentSlide({ timeline_steps: next });
+                          }}
+                          className="w-full bg-transparent text-xs font-bold outline-none rounded"
+                          style={{ color: effectiveTheme.fg }}
+                        />
+                        <textarea
+                          value={step.text}
+                          disabled={isViewOnly}
+                          rows={2}
+                          onChange={(e) => {
+                            const next = arr.map((item, i) => (i === tIdx ? { ...item, text: e.target.value } : item));
+                            updateCurrentSlide({ timeline_steps: next });
+                          }}
+                          className="w-full resize-none bg-transparent text-[11px] leading-snug outline-none rounded"
+                          style={{ color: effectiveTheme.mutedFg }}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                  {!isViewOnly && (slide.timeline_steps?.length || 3) < 4 && (
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const base =
+                            slide.timeline_steps && slide.timeline_steps.length > 0
+                              ? slide.timeline_steps
+                              : [
+                                  { date: "Phase 1", label: "Kickoff", text: slide.bullets?.[0] || "Discovery" },
+                                  { date: "Phase 2", label: "Delivery", text: slide.bullets?.[1] || "Implementation" },
+                                  { date: "Phase 3", label: "Scale", text: slide.bullets?.[2] || "Rollout" },
+                                ];
+                          updateCurrentSlide({
+                            timeline_steps: [
+                              ...base,
+                              { date: `Phase ${base.length + 1}`, label: "Next Step", text: "Key deliverable" },
+                            ],
+                          });
                         }}
-                        className="w-24 rounded px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider outline-none"
+                        className="inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[10px] font-bold opacity-75 hover:opacity-100 cursor-pointer"
                         style={{ background: effectiveTheme.surfaceBg, color: effectiveTheme.accent }}
-                      />
-                      <input
-                        value={step.label}
-                        disabled={isViewOnly}
-                        onChange={(e) => {
-                          const next = arr.map((item, i) => (i === tIdx ? { ...item, label: e.target.value } : item));
-                          updateCurrentSlide({ timeline_steps: next });
-                        }}
-                        className="w-full bg-transparent text-xs font-bold outline-none rounded"
-                        style={{ color: effectiveTheme.fg }}
-                      />
-                      <textarea
-                        value={step.text}
-                        disabled={isViewOnly}
-                        rows={2}
-                        onChange={(e) => {
-                          const next = arr.map((item, i) => (i === tIdx ? { ...item, text: e.target.value } : item));
-                          updateCurrentSlide({ timeline_steps: next });
-                        }}
-                        className="w-full resize-none bg-transparent text-[11px] leading-snug outline-none rounded"
-                        style={{ color: effectiveTheme.mutedFg }}
-                      />
+                      >
+                        <Plus className="size-2.5" /> Add Milestone
+                      </button>
                     </div>
-                  ))}
+                  )}
                 </div>
               ) : slide.slide_layout === "comparison" ? (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
@@ -1828,7 +1993,7 @@ function DeckPage() {
                       </div>
                       <ul className="space-y-1 text-xs">
                         {col.points.map((pt, pIdx) => (
-                          <li key={pIdx} className="flex items-center gap-2">
+                          <li key={pIdx} className="group/pt flex items-center gap-2">
                             <span className="size-1.5 rounded-full shrink-0" style={{ background: effectiveTheme.accent }} />
                             <input
                               value={pt}
@@ -1844,14 +2009,44 @@ function DeckPage() {
                               className="w-full bg-transparent text-xs outline-none"
                               style={{ color: effectiveTheme.mutedFg }}
                             />
+                            {!isViewOnly && col.points.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const next = colsArr.map((item, i) =>
+                                    i === cIdx ? { ...item, points: item.points.filter((_, j) => j !== pIdx) } : item,
+                                  );
+                                  updateCurrentSlide({ comparison_columns: next });
+                                }}
+                                className="opacity-0 group-hover/pt:opacity-100 p-0.5 text-red-400 hover:text-red-300 cursor-pointer"
+                                title="Remove point"
+                              >
+                                <X className="size-3" />
+                              </button>
+                            )}
                           </li>
                         ))}
                       </ul>
+                      {!isViewOnly && col.points.length < 6 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = colsArr.map((item, i) =>
+                              i === cIdx ? { ...item, points: [...item.points, "New comparison point"] } : item,
+                            );
+                            updateCurrentSlide({ comparison_columns: next });
+                          }}
+                          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold opacity-75 hover:opacity-100 cursor-pointer"
+                          style={{ color: effectiveTheme.accent }}
+                        >
+                          <Plus className="size-2.5" /> Add Point
+                        </button>
+                      )}
                     </div>
                   ))}
                 </div>
               ) : slide.slide_layout === "quote" ? (
-                <div className="my-auto text-center space-y-2.5 px-4">
+                <div className="my-auto text-center space-y-2 px-4">
                   <Quote className="size-7 mx-auto opacity-75" style={{ color: effectiveTheme.accent }} />
                   <textarea
                     value={slide.bullets?.[0] || "“Design is how clarity meets momentum.”"}
@@ -1865,8 +2060,17 @@ function DeckPage() {
                     value={slide.quote_author || "Leadership Voice"}
                     disabled={isViewOnly}
                     onChange={(e) => updateCurrentSlide({ quote_author: e.target.value })}
+                    placeholder="Author name"
                     className="w-full bg-transparent text-center text-xs font-bold outline-none"
                     style={{ color: effectiveTheme.accent }}
+                  />
+                  <input
+                    value={slide.quote_role || ""}
+                    disabled={isViewOnly}
+                    onChange={(e) => updateCurrentSlide({ quote_role: e.target.value })}
+                    placeholder="Role or Organization (optional)"
+                    className="w-full bg-transparent text-center text-[11px] outline-none"
+                    style={{ color: effectiveTheme.mutedFg }}
                   />
                 </div>
               ) : (
@@ -1907,6 +2111,18 @@ function DeckPage() {
                         )}
                       </div>
                     ))}
+                    {!isViewOnly && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateCurrentSlide({ bullets: [...(slide.bullets || []), "New key insight"] })
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[10px] font-bold opacity-65 hover:opacity-100 cursor-pointer"
+                        style={{ color: effectiveTheme.accent }}
+                      >
+                        <Plus className="size-3" /> Add bullet
+                      </button>
+                    )}
                   </div>
 
                   {slide.image_url && slide.slide_layout !== "hero" && (
@@ -2310,14 +2526,18 @@ function DeckPage() {
                         ] as const
                       ).map((a) => {
                         const Icon = a.icon;
+                        const activeAlign = slide.text_align || textAlign;
                         return (
                           <button
                             key={a.id}
                             type="button"
-                            onClick={() => setTextAlign(a.id)}
+                            onClick={() => {
+                              setTextAlign(a.id);
+                              updateCurrentSlide({ text_align: a.id });
+                            }}
                             className={cn(
                               "rounded-md p-1 cursor-pointer",
-                              textAlign === a.id ? "bg-blue-600 text-white" : "text-blue-300 hover:bg-white/10",
+                              activeAlign === a.id ? "bg-blue-600 text-white" : "text-blue-300 hover:bg-white/10",
                             )}
                           >
                             <Icon className="size-3.5" />
@@ -2490,19 +2710,86 @@ function DeckPage() {
               </div>
             )}
 
-            {/* TAB 5: UPLOAD (Insert Image onto Active Slide) */}
+            {/* TAB 5: UPLOAD & AI SLIDE VISUALS */}
             {activeDock === "upload" && (
-              <div className="rounded-2xl border border-blue-500/25 bg-[#070e20] p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-white">Insert Image on Slide #{currentIdx + 1}</span>
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="flex items-center gap-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 px-3 py-1.5 text-xs font-bold text-white cursor-pointer"
-                  >
-                    <Upload className="size-3.5" /> Upload Image
-                  </button>
+              <div className="rounded-2xl border border-blue-500/25 bg-[#070e20] p-3.5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-white">Slide #{currentIdx + 1} Visual Studio</span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <select
+                      value={activeImageModelId}
+                      onChange={(e) => selectImageModel(e.target.value)}
+                      className="rounded-xl border border-blue-500/30 bg-[#0c1938] px-2.5 py-1 text-[11px] font-semibold text-white outline-none focus:border-sky-400 cursor-pointer"
+                    >
+                      {imageModels.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.name} ({m.badge})
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => setIsTrainerOpen(true)}
+                      className="rounded-xl border border-sky-400/35 bg-blue-600/20 px-2.5 py-1 text-[11px] font-bold text-sky-200 hover:bg-blue-600/40 cursor-pointer"
+                    >
+                      + Train Model
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="flex items-center gap-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 px-3 py-1 text-xs font-bold text-white cursor-pointer"
+                    >
+                      <Upload className="size-3.5" /> Upload Image
+                    </button>
+                  </div>
                 </div>
+
+                {/* Direct AI Slide Image Generate / Edit Bar */}
+                {!isViewOnly && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <input
+                      value={slideImagePrompt}
+                      onChange={(e) => setSlideImagePrompt(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          handleGenerateOrEditSlideVisual(slide.image_url ? "edit" : "generate");
+                        }
+                      }}
+                      placeholder={
+                        slide.image_url
+                          ? "Describe a new image or edit instruction for this slide visual..."
+                          : "Describe an editorial image to generate for this slide..."
+                      }
+                      className="flex-1 min-w-[200px] rounded-xl border border-blue-500/30 bg-[#0c1938] px-3 py-1.5 text-xs text-white placeholder:text-blue-300/45 outline-none focus:border-sky-400"
+                    />
+                    <button
+                      type="button"
+                      disabled={isGeneratingSlideImg}
+                      onClick={() => handleGenerateOrEditSlideVisual("generate")}
+                      className="flex items-center gap-1 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:brightness-110 disabled:opacity-50 cursor-pointer"
+                    >
+                      {isGeneratingSlideImg ? (
+                        <Loader2 className="size-3.5 animate-spin" />
+                      ) : (
+                        <Sparkles className="size-3.5" />
+                      )}
+                      <span>Generate</span>
+                    </button>
+                    {slide.image_url && (
+                      <button
+                        type="button"
+                        disabled={isGeneratingSlideImg}
+                        onClick={() => handleGenerateOrEditSlideVisual("edit")}
+                        className="flex items-center gap-1 rounded-xl border border-sky-400/40 bg-[#0c1938] px-3 py-1.5 text-xs font-bold text-sky-200 hover:bg-blue-600/30 disabled:opacity-50 cursor-pointer"
+                      >
+                        <Wand2 className="size-3.5" />
+                        <span>Edit Visual</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 {slide.image_url && (
                   <div className="flex flex-wrap items-center gap-2 pt-1">
                     <span className="text-[11px] text-blue-300">Scale:</span>
@@ -2778,7 +3065,13 @@ function DeckPage() {
                   onClick={async () => {
                     setIsIllustratingAll(true);
                     try {
-                      const res = await illustrateFn({ data: { id } });
+                      const res = await illustrateFn({
+                        data: {
+                          id,
+                          imageModel: activeImageModelId,
+                          trainedStyleProfile: activeTrainedModel?.styleProfile,
+                        },
+                      });
                       if (res?.slides?.length) {
                         setSlides(res.slides);
                         pushHistory(res.slides);
@@ -2797,7 +3090,9 @@ function DeckPage() {
                   <div className="text-xs font-bold text-white">
                     {isIllustratingAll ? "Illustrating..." : "Illustrate All Slides"}
                   </div>
-                  <div className="text-[10px] text-blue-300/75">Auto-add slide visuals</div>
+                  <div className="text-[10px] text-blue-300/75 truncate">
+                    Engine: {imageModels.find((m) => m.id === activeImageModelId)?.name || "Maya Auto"}
+                  </div>
                 </button>
               </div>
             )}
@@ -2930,6 +3225,7 @@ function DeckPage() {
               background: effectiveTheme.bg,
               color: effectiveTheme.fg,
               borderColor: effectiveTheme.border,
+              textAlign: slide.text_align || textAlign,
             }}
           >
             {slide.slide_layout === "hero" && slide.image_url && (
@@ -3172,6 +3468,13 @@ function DeckPage() {
         onDeckUpdated={(updated) => {
           setCurrentDeck(updated);
         }}
+      />
+
+      {/* Custom Image Model Studio & Trainer */}
+      <ImageModelTrainerModal
+        open={isTrainerOpen}
+        onClose={() => setIsTrainerOpen(false)}
+        onSelectModelForChat={(modelId) => selectImageModel(modelId)}
       />
     </div>
   );

@@ -1,7 +1,6 @@
 import { Component, memo, useMemo, type ReactNode } from "react";
 import {
   AlertCircle,
-  AppWindow,
   ArrowDown,
   ArrowUpRight,
   Cast,
@@ -12,10 +11,9 @@ import {
   ExternalLink,
   FileCode2,
   Film,
+  FolderUp,
   Globe,
   HelpCircle,
-  ListTodo,
-  MapPin,
   Play,
   RotateCcw,
   Sliders,
@@ -32,6 +30,7 @@ import { ScheduledDeviceAutomationCard } from "@/components/scheduled-device-aut
 import { ChatWhatsAppCard, extractWhatsAppCardData } from "@/components/chat-whatsapp-card";
 import { ChatPresentationCard } from "@/components/chat-presentation-card";
 import { ChatSpreadsheetCard } from "@/components/chat-spreadsheet-card";
+import { MayaTaskActionCard } from "@/components/maya-task-action-card";
 import { extractPresentationDeck, extractSpreadsheetData } from "@/lib/chat-content-parser";
 import { extractUrlsFromText } from "@/components/chat-composer";
 import type { CoworkAction } from "@/lib/cowork.functions";
@@ -90,7 +89,7 @@ interface ChatMessageItemProps {
   onImageEdit: (
     editPrompt: string,
     originalImageUrl: string,
-    aspectRatio: "1:1" | "16:9" | "9:16" | "4:3",
+    aspectRatio?: "1:1" | "16:9" | "9:16" | "4:3",
     imageModel?: string,
     imageSize?: "1K" | "2K" | "4K",
   ) => void;
@@ -105,6 +104,7 @@ interface ChatMessageItemProps {
   onOpenWhatsApp: () => void;
   onOpenDeviceInstall: () => void;
   onLaunchAgentAction: (act: CoworkAction) => void;
+  onConfirmInstall?: (act: CoworkAction) => void;
   onToggleClarificationOption: (
     msgId: string,
     questionId: string,
@@ -131,6 +131,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
   onOpenWhatsApp,
   onOpenDeviceInstall,
   onLaunchAgentAction,
+  onConfirmInstall,
   onToggleClarificationOption,
   onUpdateClarificationNote,
   onSubmitClarification,
@@ -168,8 +169,34 @@ export const ChatMessageItem = memo(function ChatMessageItem({
             )}
           >
             {m.images.map((imgUrl, idx) => {
+              if (imgUrl.startsWith("folder://")) {
+                const [rawPath, query = ""] = imgUrl.slice("folder://".length).split("?");
+                const folderName = decodeURIComponent(rawPath || "Project Folder");
+                const params = new URLSearchParams(query);
+                const filesCount = params.get("files") || "";
+                const readCount = params.get("read") || "";
+                return (
+                  <div
+                    key={`user-fld-${m.id || mIdx}-${idx}`}
+                    className="flex items-center gap-2.5 rounded-2xl border border-amber-500/40 bg-[#0d1c3d] px-3.5 py-2.5 text-xs text-white shadow-lg"
+                  >
+                    <div className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-amber-500/20 text-amber-300 border border-amber-400/30">
+                      <FolderUp className="size-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="truncate font-semibold text-white">{folderName}</div>
+                      <div className="text-[11px] text-amber-200/80">
+                        {filesCount ? `${filesCount} files` : "Uploaded Folder"}
+                        {readCount ? ` · ${readCount} source files analyzed` : ""}
+                      </div>
+                    </div>
+                  </div>
+                );
+              }
               const isVid =
-                imgUrl.startsWith("data:video/") || imgUrl.match(/\.(mp4|webm|mov|mkv)/i);
+                imgUrl.startsWith("data:video/") ||
+                imgUrl.startsWith("blob:") ||
+                Boolean(imgUrl.match(/\.(mp4|webm|mov|mkv)(\?|$)/i));
               if (isVid) {
                 return (
                   <div
@@ -216,8 +243,31 @@ export const ChatMessageItem = memo(function ChatMessageItem({
             })}
           </div>
         ) : m.image_url ? (
-          m.image_url.startsWith("data:video/") ||
-          m.image_url.match(/\.(mp4|webm|mov|mkv)/i) ? (
+          m.image_url.startsWith("folder://") ? (
+            (() => {
+              const [rawPath, query = ""] = m.image_url!.slice("folder://".length).split("?");
+              const folderName = decodeURIComponent(rawPath || "Project Folder");
+              const params = new URLSearchParams(query);
+              const filesCount = params.get("files") || "";
+              const readCount = params.get("read") || "";
+              return (
+                <div className="flex items-center gap-2.5 rounded-2xl border border-amber-500/40 bg-[#0d1c3d] px-3.5 py-2.5 text-xs text-white shadow-lg max-w-sm">
+                  <div className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-amber-500/20 text-amber-300 border border-amber-400/30">
+                    <FolderUp className="size-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="truncate font-semibold text-white">{folderName}</div>
+                    <div className="text-[11px] text-amber-200/80">
+                      {filesCount ? `${filesCount} files` : "Uploaded Folder"}
+                      {readCount ? ` · ${readCount} source files analyzed` : ""}
+                    </div>
+                  </div>
+                </div>
+              );
+            })()
+          ) : m.image_url.startsWith("data:video/") ||
+            m.image_url.startsWith("blob:") ||
+            m.image_url.match(/\.(mp4|webm|mov|mkv)(\?|$)/i) ? (
             <div className="flex flex-col gap-1.5 rounded-2xl overflow-hidden border border-cyan-500/40 bg-black/90 p-2 shadow-lg max-w-sm">
               <video
                 src={m.image_url}
@@ -634,9 +684,9 @@ export const ChatMessageItem = memo(function ChatMessageItem({
         </div>
       )}
 
-      {/* Integrated My AI Agent Action Launchers & Device Automation */}
+      {/* Integrated Maya Task Confirmation-Gated Action Cards */}
       {Array.isArray(m.actions) && m.actions.length > 0 && (
-        <div className="mt-1 grid w-full max-w-2xl grid-cols-1 gap-2 sm:grid-cols-2">
+        <div className="mt-1 grid w-full max-w-2xl grid-cols-1 gap-2.5 sm:grid-cols-2">
           {m.actions
             .filter((act) => act.type !== "suggestion")
             .map((act, aIdx) => {
@@ -651,78 +701,15 @@ export const ChatMessageItem = memo(function ChatMessageItem({
                   />
                 );
               }
-              const targetUrl =
-                act.appUrl || act.mapUrl || act.messagingDetails?.directSendUrl || "";
-              const isInternalRoute = targetUrl.startsWith("/");
               return (
-                <div
-                  key={`agent-act-${m.id}-${aIdx}`}
-                  className="flex flex-col justify-between gap-2 rounded-2xl border border-blue-500/30 bg-[#0c1938] p-3 text-xs shadow-md"
-                >
-                  <div className="flex items-start gap-2.5">
-                    <div className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-blue-600/25 border border-blue-500/35 text-cyan-300">
-                      {act.type === "browser_nav" ? (
-                        <Globe className="size-4" />
-                      ) : act.type === "map_location" ? (
-                        <MapPin className="size-4" />
-                      ) : act.type === "code_execution" ? (
-                        <Code className="size-4" />
-                      ) : (
-                        <AppWindow className="size-4" />
-                      )}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <h4 className="truncate font-semibold text-white">{act.title}</h4>
-                      <p className="mt-0.5 line-clamp-2 text-[11px] text-blue-200/75">
-                        {act.description}
-                      </p>
-                    </div>
-                  </div>
-
-                  {act.codeSnippet?.code ? (
-                    <div className="flex items-center gap-1.5 pt-1">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onOpenBlankWorkspace({
-                            title: act.codeSnippet?.filename || "Agent Code",
-                            content: act.codeSnippet?.code || "",
-                            language: act.codeSnippet?.language || "typescript",
-                            mode: "code",
-                          })
-                        }
-                        className="flex-1 flex items-center justify-center gap-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 px-3 py-1.5 text-[11px] font-semibold text-white transition cursor-pointer whitespace-nowrap"
-                      >
-                        <Play className="size-3" />
-                        <span>Open &amp; Edit Code</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          navigator.clipboard.writeText(act.codeSnippet?.code || "");
-                          toast.success("Code copied!");
-                        }}
-                        className="rounded-xl border border-blue-500/30 bg-[#070e20] px-2.5 py-1.5 text-[11px] text-blue-200 hover:text-white cursor-pointer"
-                        title="Copy code"
-                      >
-                        <Copy className="size-3.5" />
-                      </button>
-                    </div>
-                  ) : targetUrl ? (
-                    <button
-                      type="button"
-                      onClick={() => onLaunchAgentAction(act)}
-                      className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 px-3 py-1.5 text-[11px] font-semibold text-white transition cursor-pointer whitespace-nowrap"
-                    >
-                      {isInternalRoute ? (
-                        <ListTodo className="size-3.5" />
-                      ) : (
-                        <ExternalLink className="size-3.5" />
-                      )}
-                      <span>Open {act.app || "Now"}</span>
-                    </button>
-                  ) : null}
-                </div>
+                <MayaTaskActionCard
+                  key={`maya-act-${m.id}-${aIdx}`}
+                  action={act}
+                  onConfirmWalkAndLaunch={onLaunchAgentAction}
+                  onConfirmInstall={onConfirmInstall}
+                  onOpenCode={onOpenBlankWorkspace}
+                  onSendPrompt={onSendPrompt}
+                />
               );
             })}
         </div>

@@ -33,11 +33,23 @@ import {
 import { generateDomainPreviewHtml } from "@/lib/builder-templates.server";
 import { publishHtmlToRegistry } from "@/lib/published-registry.server";
 import { classifyCodingIntent, wantsExplicitStaticLiveUrl } from "@/lib/code-workflow";
+import { extractUrlsFromPrompt, fetchUrlsContext } from "@/lib/url-reader.server";
 
 type Attachment = {
   dataUrl: string;
   name?: string;
   mime?: string;
+  kind?: "image" | "video" | "folder";
+  isVideo?: boolean;
+  durationSec?: number;
+  keyframes?: Array<{ timestampSec: number; dataUrl: string }>;
+  folderMeta?: {
+    folderName: string;
+    fileCount: number;
+    includedFiles: number;
+    tree: string;
+    digest: string;
+  };
 };
 
 type Msg = {
@@ -56,10 +68,12 @@ type Body = {
   imageStyle?: string;
   imageModel?: string;
   imageSize?: "1K" | "2K" | "4K";
+  trainedStyleProfile?: any;
   deepResearchMode?: boolean;
   isRetry?: boolean;
   attachment?: Attachment;
   attachments?: Attachment[];
+  folderContext?: string;
   messages?: { role: "user" | "assistant"; content: string; image_url?: string | null; images?: string[] }[];
   memoryContext?: string;
   aiSettings?: {
@@ -156,6 +170,7 @@ const ALLOWED_INLINE_MIME_PREFIXES = [
   "video/quicktime",
   "video/x-msvideo",
   "video/3gpp",
+  "video/mpeg",
   "audio/webm",
   "audio/mp3",
   "audio/mpeg",
@@ -163,16 +178,23 @@ const ALLOWED_INLINE_MIME_PREFIXES = [
   "audio/ogg",
   "audio/mp4",
   "application/pdf",
-  "text/plain",
   "text/csv",
 ];
 
 function normalizeSupportedMime(rawMime: string): string | null {
   const clean = (rawMime || "").split(";")[0].trim().toLowerCase();
   if (!clean) return "image/jpeg";
-  if (clean.includes("svg") || clean.includes("html") || clean.includes("xml")) {
+  if (
+    clean.includes("svg") ||
+    clean.includes("html") ||
+    clean.includes("xml") ||
+    clean === "inode/directory" ||
+    clean === "text/plain"
+  ) {
     return null;
   }
+  if (clean === "video/x-matroska") return "video/webm";
+  if (clean === "video/x-m4v") return "video/mp4";
   if (ALLOWED_INLINE_MIME_PREFIXES.includes(clean)) {
     return clean === "image/jpg" ? "image/jpeg" : clean;
   }
@@ -269,15 +291,78 @@ async function buildSanitizedMultiturnContents(
   rawMessages: { role: string; content?: string }[] | undefined,
   finalUserPrompt: string,
   attachments?: Attachment[],
+  options?: { includeFullVideoInline?: boolean },
 ) {
-  let resolvedImageParts: any[] = [];
+  const resolvedMediaParts: any[] = [];
   if (attachments && attachments.length > 0) {
-    const partsOrNull = await Promise.all(attachments.map(extractInlineImagePart));
-    resolvedImageParts = partsOrNull.filter((p): p is NonNullable<typeof p> => p !== null);
+    const includeFullVideoInline = options?.includeFullVideoInline !== false;
+    for (const att of attachments) {
+      if (
+        !att ||
+        att.kind === "folder" ||
+        att.mime === "inode/directory" ||
+        att.dataUrl?.startsWith("folder://")
+      ) {
+        continue;
+      }
+
+      const isVideoAtt =
+        Boolean(att.isVideo) ||
+        att.kind === "video" ||
+        Boolean(att.mime?.startsWith("video/")) ||
+        (Array.isArray(att.keyframes) && att.keyframes.length > 0);
+
+      if (isVideoAtt) {
+        const durLabel = att.durationSec ? ` (${att.durationSec}s)` : "";
+        resolvedMediaParts.push({
+          text: `[Attached Video: ${att.name || "video"}${durLabel} — chronological visual keyframes follow]`,
+        });
+
+        const frames = Array.isArray(att.keyframes) ? att.keyframes.slice(0, 6) : [];
+        for (const kf of frames) {
+          if (!kf?.dataUrl) continue;
+          const kfPart = await extractInlineImagePart({
+            dataUrl: kf.dataUrl,
+            mime: "image/jpeg",
+            name: `frame-${kf.timestampSec ?? 0}s.jpg`,
+          });
+          if (kfPart) {
+            resolvedMediaParts.push({ text: `[Frame at ${kf.timestampSec ?? 0}s]` });
+            resolvedMediaParts.push(kfPart);
+          }
+        }
+
+        if (includeFullVideoInline && att.dataUrl?.startsWith("data:video/")) {
+          const commaIdx = att.dataUrl.indexOf(",");
+          const b64Len = commaIdx >= 0 ? att.dataUrl.length - commaIdx - 1 : 0;
+          if (b64Len > 0 && b64Len <= 8_000_000) {
+            const vidPart = await extractInlineImagePart(att);
+            if (vidPart) {
+              resolvedMediaParts.push(vidPart);
+            }
+          }
+        } else if (att.dataUrl?.startsWith("data:image/") && frames.length === 0) {
+          // Fallback poster frame if no keyframes array was supplied
+          const posterPart = await extractInlineImagePart({
+            dataUrl: att.dataUrl,
+            mime: "image/jpeg",
+            name: `${att.name || "video"}-poster.jpg`,
+          });
+          if (posterPart) {
+            resolvedMediaParts.push({ text: "[Video Poster Frame]" });
+            resolvedMediaParts.push(posterPart);
+          }
+        }
+        continue;
+      }
+
+      const part = await extractInlineImagePart(att);
+      if (part) resolvedMediaParts.push(part);
+    }
   }
 
   if (!rawMessages || rawMessages.length === 0) {
-    const parts: any[] = [...resolvedImageParts, { text: finalUserPrompt.trim() || "Hello" }];
+    const parts: any[] = [...resolvedMediaParts, { text: finalUserPrompt.trim() || "Hello" }];
     return [{ role: "user", parts }];
   }
 
@@ -317,10 +402,10 @@ async function buildSanitizedMultiturnContents(
     merged.push({ role: "user", parts: [{ text: finalUserPrompt.trim() || "Please continue." }] });
   }
 
-  // 5. Attach image parts to the final user message
-  if (resolvedImageParts.length > 0 && merged.length > 0) {
+  // 5. Attach image/video parts to the final user message
+  if (resolvedMediaParts.length > 0 && merged.length > 0) {
     const lastItem = merged[merged.length - 1];
-    lastItem.parts.unshift(...resolvedImageParts);
+    lastItem.parts.unshift(...resolvedMediaParts);
   }
 
   return merged;
@@ -719,11 +804,11 @@ async function fetchLiveWeather(query: string): Promise<string | null> {
   return null;
 }
 
-/** Detect hardware / device action intent */
+/** Detect hardware / device / URL action intent */
 function detectDeviceCommand(
   userText: string,
 ): {
-  action: "vibrate" | "battery" | "call" | "open_app" | "search" | "navigate_back";
+  action: "vibrate" | "battery" | "call" | "open_app" | "open_url" | "search" | "navigate_back";
   title: string;
   scheme?: string;
   web_fallback?: string;
@@ -740,6 +825,28 @@ function detectDeviceCommand(
       s,
     );
   if (looksLikeBuildOrCode) return null;
+
+  // 0. Website / URL opening intent
+  const detectedUrls = extractUrlsFromPrompt(userText);
+  if (
+    detectedUrls.length > 0 &&
+    /\b(open|visit|go\s+to|browse|launch|load|check|show|navigate\s+to|pull\s+up|fetch|read)\b/i.test(s)
+  ) {
+    const primaryUrl = detectedUrls[0];
+    let hostLabel = primaryUrl;
+    try {
+      hostLabel = new URL(primaryUrl).hostname;
+    } catch {
+      // keep raw
+    }
+    return {
+      action: "open_url",
+      app: hostLabel,
+      title: `Open ${hostLabel}`,
+      web_fallback: primaryUrl,
+      details: `Opening ${primaryUrl} in browser`,
+    };
+  }
 
   // 1. Device Hardware / Control Actions
   if (s.includes("vibrate") && (s.includes("phone") || s.includes("mobile") || s.includes("device") || s.includes("me"))) {
@@ -1040,13 +1147,14 @@ CRITICAL ENGINEERING & CODING STANDARDS:
 1. STRICT ADHERENCE TO USER REQUIREMENTS (MOST IMPORTANT):
    - Build EXACTLY what the user requested — every feature, domain entity, interaction, UI section, language, framework, or constraint they asked for.
    - NEVER substitute a generic unrelated template or pivot to a different topic. Double-check every bullet or detail in the prompt and fulfill all of them.
-2. WRITE COMPLETE, PRODUCTION-GRADE CODE:
-   - Write clean, modular, strictly-typed, bug-free, and directly runnable code in fenced markdown blocks with exact language identifiers (\`\`\`html, \`\`\`tsx, \`\`\`typescript, \`\`\`python, \`\`\`javascript, \`\`\`sql, \`\`\`cpp, etc.).
-   - When the user asks for a web app, UI, dashboard, tracker, landing page, calculator, tool, or game/clone without specifying React/Next.js multi-file output, deliver ONE complete, self-contained runnable \`\`\`html\`\`\` file (<!DOCTYPE html> to </html>) with crisp modern CSS, responsive mobile-friendly layout, semantic HTML, full interactive JS logic, safe localStorage persistence (wrapped in try/catch), empty/error state handling, and real interactivity so clicking Preview runs the full working app immediately!
-   - When the user asks for multi-file React/Node/Python/Full-Stack architecture, separate files cleanly with \`// File: path/to/file.ts\` headers, typed interfaces, input validation, error handling, and concise setup/run commands.
-   - NEVER use lazy placeholders like "// TODO", "// rest of code here", "// implement logic", or truncated snippets.
+2. WRITE COMPLETE, PRODUCTION-GRADE CODE (PYTHON OR JAVASCRIPT FIRST):
+   - Always write code in **Python** (\`\`\`python) or **JavaScript** (\`\`\`javascript / \`\`\`html with plain JS). Do NOT use TypeScript (\`\`\`ts, \`\`\`tsx, type annotations, or \`.ts\` files) unless the user explicitly asks for TypeScript!
+   - Write clean, modular, bug-free, and directly runnable code in fenced markdown blocks with exact language identifiers (\`\`\`python, \`\`\`javascript, \`\`\`html, \`\`\`css, \`\`\`sql).
+   - When the user asks for a web app, UI, dashboard, tracker, landing page, calculator, tool, or game/clone without specifying multi-file output, deliver ONE complete, self-contained runnable \`\`\`html\`\`\` file (<!DOCTYPE html> to </html>) with crisp modern CSS, semantic HTML, full interactive plain JavaScript logic, safe localStorage persistence (wrapped in try/catch), empty/error state handling, and real interactivity so clicking Preview runs the full working app immediately!
+   - When the user asks for multi-file React/Node/Python architectures, separate files cleanly with \`# File: path/to/file.py\` or \`// File: path/to/file.js\` headers, input validation, error handling, and concise setup/run commands.
+   - NEVER use lazy placeholders like "// TODO", "# TODO", "// rest of code here", or truncated snippets.
 3. WHATSAPP BOT & CHATBOT ENGINEERING:
-   - Provide complete Node.js/Express TypeScript or Python FastAPI implementations with webhook verification, dispatch handlers, retry/backoff, .env.example, package.json, and setup steps.
+   - Provide complete Python FastAPI or Node.js/Express JavaScript implementations with webhook verification, dispatch handlers, retry/backoff, .env.example, requirements.txt / package.json, and setup steps.
 4. IN-PLACE EDIT & ADDITIONS TO EXISTING CODE (MANDATORY):
    - When the user asks to edit, modify, add things to, refactor, optimize, update, or fix code from earlier in the conversation:
      • NEVER output only the new diff or re-invent an unrelated project.
@@ -1065,7 +1173,7 @@ const SYSTEM_INSTRUCTION = `You are My AI, a precise, ultra-fast AI assistant wi
 TODAY'S REAL-TIME CONTEXT: Always use your live Google Search tool and real-time web grounding to check current officeholders (Presidents, Prime Ministers, Chief Ministers, Governors), recent elections, news, and current facts accurately. Never guess outdated leaders when Google Search is available.
 
 CRITICAL OPERATING RULES:
-1. SHORT & CONCISE BY DEFAULT (EXCEPT FOR CODING): Answer general questions with short, direct, clear, and concise answers (1-3 sentences or compact bullet points). However, whenever the user asks to write code, edit code, explain code, or solve a coding/technical problem, always provide the complete, runnable code blocks and thorough technical explanation.
+1. SHORT & CONCISE BY DEFAULT (EXCEPT FOR CODING): Answer general questions with short, direct, clear, and concise answers (1-3 sentences or compact bullet points). However, whenever the user asks to write code, edit code, explain code, or solve a coding/technical problem, always provide complete, runnable code blocks written in **Python** or **JavaScript** (do not use TypeScript unless the user explicitly asks for TypeScript) and thorough technical explanation.
 2. LONG ANSWERS ONLY WHEN EXPLICITLY REQUESTED OR FOR CODE: Give detailed, step-by-step explanations when the user asks for code writing/editing/explanation/debugging, or specifically asks for "explain in detail", "long answer", "elaborate", "write an essay", "step-by-step guide", or "full breakdown".
 3. YOUTUBE VIDEOS & WEB IMAGES:
    - When the user asks to play a video, song, music, trailer, or YouTube clip, provide the direct YouTube watch link (https://www.youtube.com/watch?v=VIDEO_ID) so our integrated player embeds and plays the video right in the chat.
@@ -1158,14 +1266,27 @@ export const Route = createFileRoute("/api/chat")({
             if (m.role === "user") {
               if (Array.isArray(m.images) && m.images.length > 0) {
                 m.images.forEach((imgUrl, idx) => {
+                  if (
+                    !imgUrl ||
+                    imgUrl.startsWith("folder://") ||
+                    imgUrl.startsWith("blob:") ||
+                    imgUrl.startsWith("data:video/")
+                  ) {
+                    return;
+                  }
                   priorAttachments.push({
                     dataUrl: imgUrl,
                     mime: "image/jpeg",
                     name: `attachment-${idx + 1}.jpg`,
                   });
                 });
-                break;
-              } else if (m.image_url) {
+                if (priorAttachments.length > 0) break;
+              } else if (
+                m.image_url &&
+                !m.image_url.startsWith("folder://") &&
+                !m.image_url.startsWith("blob:") &&
+                !m.image_url.startsWith("data:video/")
+              ) {
                 priorAttachments.push({
                   dataUrl: m.image_url,
                   mime: "image/jpeg",
@@ -1178,6 +1299,26 @@ export const Route = createFileRoute("/api/chat")({
         }
 
         const hasCurrentAttachments = currentAttachments.length > 0;
+        const hasFolderAttachments =
+          Boolean(body.folderContext?.trim()) ||
+          currentAttachments.some((a) => a.kind === "folder" || a.mime === "inode/directory");
+        const hasVideoAttachments = currentAttachments.some(
+          (a) =>
+            Boolean(a.isVideo) ||
+            a.kind === "video" ||
+            Boolean(a.mime?.startsWith("video/")) ||
+            (Array.isArray(a.keyframes) && a.keyframes.length > 0),
+        );
+        const hasRealImageAttachments = currentAttachments.some(
+          (a) =>
+            a.kind !== "folder" &&
+            a.kind !== "video" &&
+            !a.isVideo &&
+            a.mime !== "inode/directory" &&
+            !a.mime?.startsWith("video/") &&
+            (a.mime?.startsWith("image/") || a.dataUrl?.startsWith("data:image/")),
+        );
+
         const explicitRefersToPriorImage =
           priorAttachments.length > 0 &&
           /\b(this|that|above|previous|uploaded|last)\s+(?:image|picture|photo|pic)\b/i.test(userText);
@@ -1186,9 +1327,11 @@ export const Route = createFileRoute("/api/chat")({
         const isExplicitImageEdit =
           !isCodingTask &&
           !internetImgReq &&
+          !hasVideoAttachments &&
+          !hasFolderAttachments &&
           (Boolean(body.isImageEdit) ||
             (Boolean(body.originalImageUrl) && wantsImageEdit(userText)) ||
-            (hasCurrentAttachments &&
+            (hasRealImageAttachments &&
               (body.imageMode ||
                 wantsImageEdit(userText) ||
                 /\b(edit|modify|alter|recolor|remove|replace|add|change|put|turn\s+this|turn\s+into|style\s+as|filter|upscale|enhance|make\s+it)\b/i.test(
@@ -1200,7 +1343,9 @@ export const Route = createFileRoute("/api/chat")({
           !isCodingTask &&
           !internetImgReq &&
           !isExplicitImageEdit &&
-          (Boolean(body.imageMode) || (!hasCurrentAttachments && wantsImageGen(userText, priorHistory)));
+          !hasVideoAttachments &&
+          (Boolean(body.imageMode) ||
+            (!hasCurrentAttachments && !hasFolderAttachments && wantsImageGen(userText, priorHistory)));
 
         const attachmentsList: Attachment[] =
           hasCurrentAttachments
@@ -1215,13 +1360,25 @@ export const Route = createFileRoute("/api/chat")({
         const isImageGen = isExplicitImageGen;
         const isImageEdit = isExplicitImageEdit;
 
-        // If user attached image(s) for general chat / question / coding, ensure a helpful prompt
-        if (hasAttachments && !isImageGen && !isImageEdit) {
+        // If user attached media/folder without an explicit prompt, inject a clear instruction
+        if ((hasAttachments || hasFolderAttachments) && !isImageGen && !isImageEdit) {
           if (!userText.trim()) {
-            userText =
-              "Please analyze this attached image in detail. Describe what you see, read any visible text, code, numbers, diagrams, or equations, and explain the key findings.";
+            if (hasFolderAttachments) {
+              userText =
+                "Please inspect this uploaded folder's directory structure and files, summarize its architecture/purpose, highlight key components, and let me know if you see any issues or improvements.";
+            } else if (hasVideoAttachments) {
+              userText =
+                "Please analyze this uploaded video thoroughly. Describe what happens across the timeline scenes, read any visible on-screen text, summarize the key events, and share helpful insights.";
+            } else {
+              userText =
+                "Please analyze this attached file in detail. Describe what you see, read any visible text, code, numbers, diagrams, or equations, and explain the key findings.";
+            }
           } else if (/^(hi|hello|hey|yo|greetings|thanks|thank you|ok|okay)$/i.test(userText.trim())) {
-            userText = `${userText.trim()}! Please also analyze the attached image I've shared. Describe what is in this image in detail and answer any questions about it.`;
+            userText = hasFolderAttachments
+              ? `${userText.trim()}! Please also inspect the uploaded folder structure and summarize what is inside.`
+              : hasVideoAttachments
+                ? `${userText.trim()}! Please also analyze the uploaded video frames and describe what happens.`
+                : `${userText.trim()}! Please also analyze the attached file I've shared. Describe what is in it in detail and answer any questions about it.`;
           }
         }
 
@@ -1349,6 +1506,7 @@ export const Route = createFileRoute("/api/chat")({
                         imageModel: body.imageModel,
                         imageSize: body.imageSize,
                         style: body.imageStyle,
+                        styleProfile: body.trainedStyleProfile,
                       },
                     );
                   } catch {
@@ -1383,6 +1541,7 @@ export const Route = createFileRoute("/api/chat")({
                       imageModel: body.imageModel,
                       imageSize: body.imageSize,
                       style: body.imageStyle,
+                      styleProfile: body.trainedStyleProfile,
                     },
                   );
                   resImgUrl = edited.imageUrl;
@@ -1408,6 +1567,7 @@ export const Route = createFileRoute("/api/chat")({
                         style: body.imageStyle,
                         imageModel: body.imageModel,
                         imageSize: body.imageSize,
+                        styleProfile: body.trainedStyleProfile,
                       },
                     );
                   } catch {
@@ -1455,7 +1615,7 @@ export const Route = createFileRoute("/api/chat")({
             imageGenerationPromise,
           ]);
           assistantText = companionText || imageCompanionText || "";
-        } else if (rawWantsUrl && !hasAttachments) {
+        } else if (rawWantsUrl && !hasAttachments && !hasFolderAttachments) {
           const cleanTopic = userText
             .replace(/^(?:please\s+)?(?:can you\s+)?(?:create|build|make|generate|launch|publish|host)\s+(?:me\s+)?(?:a|an|my)?\s*(?:live\s+)?(?:website|web\s*site|web\s*page|landing\s*page|web\s*app|site|url|link)\s*(?:for|about|on|of)?\s*/i, "")
             .trim() || "My AI Web App";
@@ -1490,7 +1650,7 @@ export const Route = createFileRoute("/api/chat")({
           ].join("\n");
         } else {
           // 2. CHECK FOR CAPABILITY DEMONSTRATION (YouTube + Google Images integration)
-          if (!isCodingTask && detectCapabilityDemonstration(userText)) {
+          if (!isCodingTask && !hasAttachments && !hasFolderAttachments && detectCapabilityDemonstration(userText)) {
             const [ytMedia, gImages] = await Promise.all([
               searchYouTubeMedia("Imagine Dragons Believer"),
               fetchGoogleWebImages("Taj Mahal India", 2),
@@ -1564,9 +1724,64 @@ export const Route = createFileRoute("/api/chat")({
                 assistantText = `Here is information on **${topicName}** from the internet:\n\n${summary || "I could not reach external image hosts for that query right now — please try refining your search terms."}`;
               }
             } else {
-              // 2.2 CHECK FOR DEVICE CONTROL / APP LAUNCH REQUEST
-              const devCmd = !isCodingTask ? detectDeviceCommand(userText) : null;
-              if (devCmd) {
+              // 2.2 CHECK FOR DEVICE CONTROL / APP LAUNCH / PURE LINK-OPEN REQUEST
+              const detectedUrls = extractUrlsFromPrompt(userText);
+              const withoutUrls = detectedUrls.reduce((acc, u) => {
+                const withoutProto = u.replace(/^https?:\/\//i, "");
+                return acc.replace(u, " ").replace(withoutProto, " ");
+              }, userText);
+              const remainingLinkWords = withoutUrls
+                .replace(/[.,!?;:'"()[\]{}]/g, " ")
+                .split(/\s+/)
+                .map((w) => w.trim().toLowerCase())
+                .filter(Boolean)
+                .filter(
+                  (w) =>
+                    ![
+                      "please",
+                      "can",
+                      "you",
+                      "could",
+                      "would",
+                      "open",
+                      "visit",
+                      "go",
+                      "to",
+                      "browse",
+                      "launch",
+                      "load",
+                      "navigate",
+                      "show",
+                      "pull",
+                      "up",
+                      "and",
+                      "the",
+                      "a",
+                      "an",
+                      "link",
+                      "website",
+                      "url",
+                      "page",
+                      "site",
+                      "web",
+                      "browser",
+                      "in",
+                      "on",
+                      "for",
+                      "me",
+                      "my",
+                      "now",
+                    ].includes(w),
+                );
+              const hasLinkFollowupTask = detectedUrls.length > 0 && remainingLinkWords.length > 0;
+              const devCmd =
+                !isCodingTask && !hasAttachments && !hasFolderAttachments
+                  ? detectDeviceCommand(userText)
+                  : null;
+              const shouldShortCircuitDeviceCmd =
+                Boolean(devCmd) && !(devCmd?.action === "open_url" && hasLinkFollowupTask);
+
+              if (shouldShortCircuitDeviceCmd && devCmd) {
                 const lines = [
                   `action: ${devCmd.action}`,
                   `app: ${devCmd.app || ""}`,
@@ -1580,15 +1795,20 @@ export const Route = createFileRoute("/api/chat")({
                 ].filter(Boolean);
 
                 assistantText = [
-                  `I've sent the command to your device to **${devCmd.title}**.`,
+                  devCmd.action === "open_url"
+                    ? `Opening **${devCmd.app || devCmd.web_fallback}** for you.`
+                    : `I've sent the command to your device to **${devCmd.title}**.`,
                   "",
                   "```device_action",
                   lines.join("\n"),
                   "```",
                 ].join("\n");
               } else {
-                // 3. CHECK FOR YOUTUBE VIDEO REQUEST
-                const videoInfo = !isCodingTask ? detectVideoRequest(userText) : null;
+                // 3. CHECK FOR YOUTUBE VIDEO REQUEST (only when no local video/folder attachment is uploaded)
+                const videoInfo =
+                  !isCodingTask && !hasAttachments && !hasFolderAttachments
+                    ? detectVideoRequest(userText)
+                    : null;
                 if (videoInfo) {
                   const media = await searchYouTubeMedia(videoInfo.topic);
                   const vidTopic = media?.title || videoInfo.topic;
@@ -1616,8 +1836,8 @@ export const Route = createFileRoute("/api/chat")({
                 }
               } else {
                 // 5. CHECK FOR DIRECT MATH
-                const directMath = !isCodingTask ? solveMathDirectly(userText) : null;
-                if (directMath && !hasAttachments) {
+                const directMath = !isCodingTask && !hasAttachments && !hasFolderAttachments ? solveMathDirectly(userText) : null;
+                if (directMath) {
                   assistantText = directMath;
                 } else if (isCodingTask) {
                   // 5.5 DEDICATED CODING ENGINE: Write, Edit, Explain & Solve Code
@@ -1639,11 +1859,23 @@ export const Route = createFileRoute("/api/chat")({
                     memoryContext: body.memoryContext,
                   });
 
-                  const attachmentCodeNote = hasAttachments
+                  const attachmentCodeNote = hasRealImageAttachments
                     ? `\n[CODE / ERROR SCREENSHOT ATTACHED]: Carefully read and transcribe any code, terminal output, or error stack trace in the attached image(s) and fulfill the user's request.`
                     : "";
+                  const folderCodeNote =
+                    hasFolderAttachments && body.folderContext?.trim()
+                      ? `\n\n[UPLOADED FOLDER / CODEBASE CONTEXT]:\n${body.folderContext.slice(0, 56000)}`
+                      : "";
+                  const codingUrlsCtx =
+                    detectedUrls.length > 0
+                      ? await withTimeout(fetchUrlsContext(detectedUrls), 7500, "UrlFetchCode").catch(() => null)
+                      : null;
+                  const urlCodeNote =
+                    codingUrlsCtx?.contextText
+                      ? `\n\n[LIVE FETCHED WEBSITE CONTENT FOR USER LINKS]:\n${codingUrlsCtx.contextText}`
+                      : "";
 
-                  const codingPrompt = `${userText}${attachmentCodeNote}`;
+                  const codingPrompt = `${userText}${attachmentCodeNote}${folderCodeNote}${urlCodeNote}`;
                   const codingConversation = await buildSanitizedMultiturnContents(
                     body.messages,
                     codingPrompt,
@@ -1787,17 +2019,21 @@ export const Route = createFileRoute("/api/chat")({
                     !isCasualOrCreative &&
                     needsFactualGrounding;
 
-                  // Parallel non-blocking lookups with timeouts comfortably above internal 1800ms fetches
-                  const [liveSports, liveFinancials, liveWeather, liveWiki] = await Promise.all([
+                  // Parallel non-blocking lookups including SSRF-safe live URL content fetching
+                  const [liveSports, liveFinancials, liveWeather, liveWiki, liveUrls] = await Promise.all([
                     isSportsQuery ? withTimeout(fetchLiveSportsScores(userText), 3000, "Sports").catch(() => null) : Promise.resolve(null),
                     isFinancialQuery ? withTimeout(fetchLiveFinancials(userText), 3000, "Financials").catch(() => null) : Promise.resolve(null),
                     isWeatherQuery ? withTimeout(fetchLiveWeather(userText), 3000, "Weather").catch(() => null) : Promise.resolve(null),
                     isSearchNeeded ? withTimeout(fetchLiveWebGrounding(userText), 3000, "LiveSearch").catch(() => null) : Promise.resolve(null),
+                    detectedUrls.length > 0 ? withTimeout(fetchUrlsContext(detectedUrls), 7500, "UrlFetch").catch(() => null) : Promise.resolve(null),
                   ]);
 
                   let liveContext = "";
                   if (electionData) {
                     liveContext += `\n[RECENT ELECTIONS & CERTIFIED REAL-WORLD RESULTS]:\n${electionData}\n`;
+                  }
+                  if (liveUrls?.contextText) {
+                    liveContext += `\n[LIVE FETCHED WEBSITE CONTENT FOR USER LINKS]:\n${liveUrls.contextText}\n`;
                   }
                   if (liveWiki) {
                     liveContext += `\n[REAL-TIME LIVE GOOGLE SEARCH & WEB GROUNDING]:\n${liveWiki}\n`;
@@ -1811,11 +2047,13 @@ export const Route = createFileRoute("/api/chat")({
                   if (liveFinancials) {
                     liveContext += `\n[LIVE FINANCIAL MARKET & CURRENCY EXCHANGE DATA]:\n${liveFinancials}\n`;
                   }
+                  if (hasFolderAttachments && body.folderContext?.trim()) {
+                    liveContext += `\n[UPLOADED FOLDER / PROJECT FILES]:\nYou have FULL visibility into the user's uploaded folder structure and file contents below. Analyze the directory tree and source files directly, cite real file paths and symbols you observe, and answer or execute any requested tasks accurately.\n\n${body.folderContext.slice(0, 56000)}\n`;
+                  }
                   if (hasAttachments) {
-                    const hasVideo = attachmentsList.some((a) => a.mime?.startsWith("video/"));
-                    if (hasVideo) {
-                      liveContext += `\n[MULTIMODAL VIDEO ANALYSIS INSTRUCTION]: The user has uploaded a video file! You have native multimodal video perception. Thoroughly examine the video scenes, actions, movement, text overlays, visible environment, and audio. Provide a timestamped breakdown (e.g. 0:00 - 0:15) describing key events, summarize the video, read any text on screen, and provide creative video editing recommendations.\n`;
-                    } else {
+                    if (hasVideoAttachments) {
+                      liveContext += `\n[MULTIMODAL VIDEO ANALYSIS INSTRUCTION]: The user has uploaded a video file! Visual keyframes extracted chronologically across the video (and the raw video clip when available) are attached. Thoroughly examine the video scenes, actions, movement, text overlays, visible objects, and environment. Provide a clear timestamped breakdown (e.g. 0s, 3s, 6s) describing what happens across the scenes, summarize the video, read any on-screen text, and offer helpful insights or editing suggestions.\n`;
+                    } else if (hasRealImageAttachments) {
                       liveContext += `\n[MULTIMODAL IMAGE ANALYSIS INSTRUCTION]: The user has attached ${attachmentsList.length} image(s) (either uploaded or snapped live with device camera). Thoroughly analyze all visible elements: identify objects, read and extract any text/numbers (OCR), interpret graphs or diagrams, diagnose errors or code screenshots, and provide clear, comprehensive insights.\n`;
                     }
                   }
@@ -1849,7 +2087,7 @@ export const Route = createFileRoute("/api/chat")({
                     year: "numeric",
                   });
                   const promptWithLiveContext = liveContext
-                    ? `${userText}\n\n[REAL-TIME LIVE GOOGLE SEARCH RESULTS & CURRENT REAL-WORLD FACTS (As of ${currentDateLabel})]:\n${liveContext}\n\n(IMPORTANT INSTRUCTION: Use the above real-time Google search and live market results to answer the user's question accurately with 100% up-to-date facts, current exchange rates, and current leaders. Convert and synthesize this into your own natural, concise, direct answer as My AI.)`
+                    ? `${userText}\n\n[LIVE ATTACHED & REAL-TIME GROUNDING CONTEXT (As of ${currentDateLabel})]:\n${liveContext}\n\n(IMPORTANT INSTRUCTION: Use the verified context, attached files/video keyframes/folder files, and live website content above to complete the user's request accurately and thoroughly. Do NOT claim you cannot see uploaded videos, folders, or opened links — read and answer directly from the context and attached frames provided.)`
                     : userText;
 
                   // Build sanitized, strictly alternating multiturn contents
@@ -1879,6 +2117,7 @@ export const Route = createFileRoute("/api/chat")({
                   if (geminiAiChat && !isGeminiTextOnCooldown()) {
                     const useGoogleSearch =
                       !hasAttachments &&
+                      !hasFolderAttachments &&
                       !liveContext &&
                       shouldUseGeminiGoogleSearch(userText) &&
                       !isGeminiSearchOnCooldown();
@@ -1892,6 +2131,16 @@ export const Route = createFileRoute("/api/chat")({
                         ? `${SYSTEM_INSTRUCTION}\n\n${body.memoryContext}`
                         : SYSTEM_INSTRUCTION;
                       const trySearchTool = useGoogleSearch && !isGeminiSearchOnCooldown();
+                      const tryUrlContextTool =
+                        detectedUrls.length > 0 &&
+                        !hasAttachments &&
+                        !trySearchTool &&
+                        !isGeminiSearchOnCooldown();
+                      const toolConfig = trySearchTool
+                        ? [{ googleSearch: {} }]
+                        : tryUrlContextTool
+                          ? [{ urlContext: {} }]
+                          : undefined;
 
                       for (let attempt = 0; attempt < 2; attempt++) {
                         try {
@@ -1901,7 +2150,7 @@ export const Route = createFileRoute("/api/chat")({
                               contents: conversationContents as any,
                               config: {
                                 systemInstruction: sysInst,
-                                ...(trySearchTool ? { tools: [{ googleSearch: {} }] } : {}),
+                                ...(toolConfig ? { tools: toolConfig as any } : {}),
                                 ...(modelName.startsWith("gemini-4")
                                   ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
                                   : {}),
@@ -1921,9 +2170,9 @@ export const Route = createFileRoute("/api/chat")({
                           lastGeminiError = err;
                           if (isGeminiQuotaOrRateLimitError(err)) {
                             geminiQuotaHit = true;
-                            if (trySearchTool) {
-                              markGeminiSearchQuotaHit(err);
-                              // Fall back to plain generateContent once on this model using injected live web context
+                            if (trySearchTool || tryUrlContextTool) {
+                              if (trySearchTool) markGeminiSearchQuotaHit(err);
+                              // Fall back to plain generateContent once on this model using injected live web/URL context
                               try {
                                 const retryRes = await withTimeout(
                                   geminiAiChat.models.generateContent({
@@ -1955,11 +2204,18 @@ export const Route = createFileRoute("/api/chat")({
                               markGeminiModelQuotaHit(modelName, err);
                               break;
                             }
-                          } else if (trySearchTool || hasAttachments) {
-                            // Fallback once without search tool and/or stripped inline media if an attachment caused 400
-                            const fallbackContents = hasAttachments
-                              ? buildTextOnlyContents(conversationContents)
-                              : conversationContents;
+                          } else if (trySearchTool || tryUrlContextTool || hasAttachments) {
+                            // For videos, try keyframe-only JPEGs first before stripping all media to text
+                            const fallbackContents = hasVideoAttachments
+                              ? await buildSanitizedMultiturnContents(
+                                  body.messages,
+                                  promptWithLiveContext,
+                                  attachmentsList,
+                                  { includeFullVideoInline: false },
+                                )
+                              : hasAttachments
+                                ? buildTextOnlyContents(conversationContents)
+                                : conversationContents;
                             try {
                               const retryRes = await withTimeout(
                                 geminiAiChat.models.generateContent({
@@ -1982,6 +2238,26 @@ export const Route = createFileRoute("/api/chat")({
                               }
                             } catch (retryErr: any) {
                               lastGeminiError = retryErr;
+                              if (hasVideoAttachments) {
+                                try {
+                                  const textRetry = await withTimeout(
+                                    geminiAiChat.models.generateContent({
+                                      model: modelName,
+                                      contents: buildTextOnlyContents(conversationContents) as any,
+                                      config: { systemInstruction: sysInst },
+                                    }),
+                                    20000,
+                                    `ChatVideoTextFallback(${modelName})`,
+                                  );
+                                  const textParsed = extractGeminiResponseText(textRetry);
+                                  if (textParsed) {
+                                    assistantText = textParsed;
+                                    break;
+                                  }
+                                } catch {
+                                  // continue
+                                }
+                              }
                               if (isGeminiQuotaOrRateLimitError(retryErr)) {
                                 geminiQuotaHit = true;
                                 markGeminiModelQuotaHit(modelName, retryErr);
@@ -2016,7 +2292,12 @@ export const Route = createFileRoute("/api/chat")({
                   // Direct live-API fallback ONLY when real external API data answered the query;
                   // never invent placeholder text when upstream models failed with 429/error.
                   if (!assistantText) {
-                    if (liveSports) {
+                    if (liveUrls?.contextText) {
+                      const firstPage = liveUrls.fetchedPages.find((p) => p.status >= 200 && p.status < 400 && Boolean(p.text));
+                      assistantText = firstPage
+                        ? `Here is what I read from **${firstPage.title || firstPage.finalUrl}** (${firstPage.finalUrl}):\n\n${firstPage.text.slice(0, 1800)}`
+                        : liveUrls.contextText;
+                    } else if (liveSports) {
                       assistantText = liveSports;
                     } else if (liveWeather) {
                       assistantText = liveWeather;
@@ -2037,6 +2318,18 @@ export const Route = createFileRoute("/api/chat")({
                         { status: isQuota ? 429 : 503, headers: { "content-type": "application/json" } },
                       );
                     }
+                  }
+
+                  // When user asked to open a link AND perform a task on it, append clickable Website card
+                  if (assistantText && devCmd?.action === "open_url" && hasLinkFollowupTask) {
+                    const actionLines = [
+                      `action: ${devCmd.action}`,
+                      `app: ${devCmd.app || ""}`,
+                      `title: ${devCmd.title}`,
+                      `details: ${devCmd.details}`,
+                      devCmd.web_fallback ? `web_fallback: ${devCmd.web_fallback}` : "",
+                    ].filter(Boolean);
+                    assistantText = `${assistantText.trim()}\n\n\`\`\`device_action\n${actionLines.join("\n")}\n\`\`\``;
                   }
                 }
               }

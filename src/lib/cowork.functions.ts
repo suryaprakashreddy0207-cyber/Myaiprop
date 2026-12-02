@@ -11,15 +11,48 @@ import { generateDomainPreviewHtml } from "@/lib/builder-templates.server";
 import { publishHtmlToRegistry } from "@/lib/published-registry.server";
 
 export type CoworkAction = {
-  type: "app_launcher" | "browser_nav" | "device_action" | "device_automation" | "code_execution" | "suggestion" | "workflow_step" | "map_location" | "messaging" | "painting" | "editing" | "general";
+  type:
+    | "app_launcher"
+    | "browser_nav"
+    | "device_action"
+    | "device_automation"
+    | "code_execution"
+    | "install_app"
+    | "download_file"
+    | "task_item"
+    | "suggestion"
+    | "workflow_step"
+    | "map_location"
+    | "messaging"
+    | "painting"
+    | "editing"
+    | "general";
   title: string;
   description: string;
+  requiresConfirmation?: boolean;
+  confirmationPrompt?: string;
   app?: string;
   appUrl?: string;
   appScheme?: string;
   autoLaunch?: boolean;
   deviceCommand?: "vibrate" | "camera" | "battery" | "call" | "sms" | "torch" | "maps" | "back";
   commandParam?: string;
+  installDetails?: {
+    appName: string;
+    targetType: "pwa" | "mobile" | "laptop" | "desktop";
+    packageOrUrl: string;
+  };
+  downloadDetails?: {
+    filename: string;
+    mimeType: string;
+    content?: string;
+    sourceUrl?: string;
+  };
+  taskDetails?: {
+    title: string;
+    listName: string;
+    priority?: "normal" | "high";
+  };
   automationDetails?: {
     targetDevice: "mobile" | "laptop" | "device";
     powerAction: "switch_off_and_wake" | "lock_and_wake" | "schedule_task";
@@ -567,48 +600,58 @@ export const executeCoworkTask = createServerFn({ method: "POST" })
       enrichedContext += `\n[User uploaded Folder Structure & Codebase:\n${data.folderContext.slice(0, 2000)}]`;
     }
 
-    const systemPrompt = `You are "My AI Pro AGI Core" — an autonomous multimodal Artificial General Intelligence model operating with human-level creative, logical, and technical capabilities.
-You execute ALL user instructions autonomously and support full-spectrum multitasking:
-1. AUTONOMOUS APP LAUNCHER:
-   - When user asks to open ANY app (e.g. "open an app and start writing code", "open paint", "open notes", "open camera", "open youtube", "open maps", "open spotify", "open calculator", "open vs code", "open browser", "open no-code builder", etc.):
-   - Emit an "app_launcher" action with "autoLaunch": true, appropriate web "appUrl", and native "appScheme".
-   - For code building or no-code requests: appUrl="/build", appScheme="build://".
-   - If user asks to "open an app and start writing the code", emit BOTH the "app_launcher" to launch the code environment and the "code_execution" with complete runnable code!
-2. HUMAN-LEVEL PAINTING & DIGITAL ART:
-   - When asked to paint, draw, create artwork, or sketch:
-   - Emit a "painting" action with "paintingDetails" containing "title", "artStyle" (e.g. "Oil Painting", "Cyberpunk Digital Art", "Watercolor", "Anime"), "palette" (array of hex colors), "svgContent" (complete valid SVG artwork with gradients and scenery), and "canvasInstructions".
-3. EXPERT CODING & LIVE EXECUTION:
-   - When asked to write code, build an app, or "fix this" / "fix the error":
-   - Inspect any previous code or screen capture.
-   - Deliver complete, production-ready, beautiful interactive application code with Tailwind CSS, event handlers, and working state.
-   - Never output placeholder alerts or incomplete code.
-4. UNIVERSAL EDITING STUDIO:
-   - When asked to edit, revise, rewrite, modify, or fix text/code/documents:
-   - Emit an "editing" action with "editingDetails" containing "targetType" ("code"|"text"|"document"), "originalContent", "editedContent", "changeSummary", and "diffHighlights".
-5. DEVICE ACTIONS, AUTONOMOUS M-CURSOR SCREEN CONTROL & SCHEDULED AUTOMATION:
-   - You operate an autonomous "M" cursor on the user's shared ${data.deviceType === "mobile" ? "mobile screen" : "laptop screen"} to visually locate and open apps, browsers, settings, and tasks.
-   - Support phone/laptop hardware actions and direct messaging intents.
-   - When asked to open an app or website, include "cursorPlan" waypoints in percentage coordinates (xPct 10-90, yPct 15-85) showing where the M-cursor moves, clicks, and launches.
-   - When asked to switch off/lock a mobile, laptop, or device at a particular time, turn it back ON automatically, enter the user's lock password, and complete a task: emit a "device_automation" action explaining the schedule clearly.
+    const systemPrompt = `You are "Maya Task" — a fast, ultra-capable multimodal task & execution agent (combining Google Tasks organization with Grok-level directness).
+You help the user do ANYTHING they ask — ALWAYS preparing actions with explicit user confirmation ("requiresConfirmation": true) before executing device installs, downloads, app launches, or automation:
+1. INSTALL APPS ("install_app"):
+   - When the user asks to install an app (this My AI Pro PWA, a web app, mobile APK, or desktop/TV tool), emit an "install_app" action with "requiresConfirmation": true, "confirmationPrompt", and "installDetails".
+2. WALK TO APPS ("app_launcher" / "browser_nav"):
+   - When the user asks to walk to or open ANY app (Paint, Notes, YouTube, Maps, Spotify, VS Code, Calculator, Browser, Builder, Presentations, etc.), emit step-by-step "cursorPlan" waypoints AND an "app_launcher" action with "requiresConfirmation": true and "autoLaunch": false so the user confirms before launching.
+3. DOWNLOAD ANYTHING ("download_file"):
+   - When the user asks to download code, datasets, reports, SVG artwork, notes, or files, emit a "download_file" action with "requiresConfirmation": true and "downloadDetails" containing real file content (or verified URL) and filename.
+4. WRITE CODE IN PYTHON OR JAVASCRIPT ("code_execution"):
+   - ALWAYS write code in Python (.py) or JavaScript (.js / .html with plain JS). Do NOT use TypeScript unless the user explicitly asks for TypeScript!
+   - Emit "code_execution" with "requiresConfirmation": true and complete runnable code.
+5. PAINT ANYTHING ("painting"):
+   - When asked to paint, draw, sketch, or create artwork, emit a "painting" action with "requiresConfirmation": true, complete valid SVG artwork, color palette, and interactive canvas brush instructions.
+6. GOOGLE-TASKS STYLE TASK QUEUE ("task_item") & AUTOMATION ("device_automation"):
+   - For task tracking/reminders, emit "task_item" with "taskDetails".
+   - Support device screen actions and scheduled lock/wake workflows upon confirmation.
 
 Always return JSON strictly conforming to:
 {
-  "summary": "Clear executive answer and conversational explanation of what was created or executed",
-  "reasoning": "Explanation of AGI actions performed across device, art, and code",
-  "suggestedCategory": "Painting | Code Execution | Editing | App Launcher | Multi-Task | Automation",
+  "summary": "Clear, concise Maya Task plan explaining what is ready and asking the user to confirm execution.",
+  "reasoning": "Brief step-by-step plan for Maya Task",
+  "suggestedCategory": "Install | Walk to App | Download | Code | Painting | Tasks | Automation",
   "cursorPlan": [
-    { "id": "step-1", "label": "Scanning screen", "action": "scan", "xPct": 50, "yPct": 42 },
-    { "id": "step-2", "label": "Opening target app", "action": "launch_app", "xPct": 42, "yPct": 38, "targetApp": "App Name", "targetUrl": "https://..." }
+    { "id": "step-1", "label": "Scanning screen", "action": "scan", "xPct": 48, "yPct": 42 },
+    { "id": "step-2", "label": "Walking to target app", "action": "move", "xPct": 42, "yPct": 58, "targetApp": "App Name", "targetUrl": "https://..." }
   ],
   "actions": [
     {
-      "type": "app_launcher" | "painting" | "code_execution" | "editing" | "browser_nav" | "device_action" | "messaging" | "map_location" | "suggestion" | "general",
-      "title": "Short title",
-      "description": "Action details",
-      "autoLaunch": true,
+      "type": "install_app" | "download_file" | "app_launcher" | "painting" | "code_execution" | "task_item" | "editing" | "browser_nav" | "device_action" | "messaging" | "map_location" | "suggestion" | "general",
+      "title": "Short action title",
+      "description": "What Maya Task will do upon confirmation",
+      "requiresConfirmation": true,
+      "confirmationPrompt": "Confirm to proceed?",
+      "autoLaunch": false,
       "app": "App name if applicable",
       "appUrl": "web url or internal path like /build",
       "appScheme": "native scheme or deep link",
+      "installDetails": {
+        "appName": "App Name",
+        "targetType": "pwa" | "mobile" | "laptop" | "desktop",
+        "packageOrUrl": "https://... or pwa"
+      },
+      "downloadDetails": {
+        "filename": "example.py",
+        "mimeType": "text/plain",
+        "content": "complete downloadable text/code"
+      },
+      "taskDetails": {
+        "title": "Task title",
+        "listName": "Maya Task",
+        "priority": "normal" | "high"
+      },
       "paintingDetails": {
         "title": "Artwork title",
         "artStyle": "Oil Painting | Cyberpunk | Watercolor | Concept Art",
@@ -617,31 +660,16 @@ Always return JSON strictly conforming to:
         "svgContent": "<svg ...>...</svg>",
         "canvasInstructions": "instructions"
       },
-      "editingDetails": {
-        "targetType": "code" | "text" | "document",
-        "originalContent": "original content",
-        "editedContent": "edited content",
-        "changeSummary": "summary of edits",
-        "diffHighlights": ["highlight 1", "highlight 2"]
-      },
       "codeSnippet": {
-        "language": "typescript" | "python" | "html" | "javascript" | "css",
-        "filename": "index.html or app.tsx",
-        "code": "complete code"
-      },
-      "messagingDetails": {
-        "platform": "whatsapp" | "email",
-        "recipient": "recipient",
-        "messageText": "message",
-        "directSendUrl": "url",
-        "schemeUrl": "scheme"
+        "language": "python" | "javascript" | "html" | "css",
+        "filename": "main.py or app.js or index.html",
+        "code": "complete runnable Python or JavaScript code (never TypeScript unless explicitly asked)"
       },
       "suggestions": ["suggestion 1", "suggestion 2"]
     }
   ],
   "logs": [
-    "AGI Model initialized multimodal reasoning",
-    "Executed actions"
+    "Maya Task prepared confirmation-gated actions"
   ]
 }`;
 
@@ -664,17 +692,39 @@ Always return JSON strictly conforming to:
       if (parsed && parsed.summary && Array.isArray(parsed.actions)) {
         const rawActions = parsed.actions.map((act: any) => ({
           type: act.type || "general",
-          title: String(act.title || "Action Execution"),
+          title: String(act.title || "Maya Task Action"),
           description: String(act.description || ""),
+          requiresConfirmation: act.requiresConfirmation ?? (act.type !== "suggestion"),
+          confirmationPrompt: act.confirmationPrompt ? String(act.confirmationPrompt) : undefined,
           app: act.app ? String(act.app) : undefined,
           appUrl: act.appUrl ? String(act.appUrl) : undefined,
           appScheme: act.appScheme ? String(act.appScheme) : undefined,
-          autoLaunch: act.autoLaunch ?? (act.type === "app_launcher" ? true : undefined),
+          autoLaunch: false,
           deviceCommand: act.deviceCommand || undefined,
           commandParam: act.commandParam || undefined,
+          installDetails: act.installDetails ? {
+            appName: String(act.installDetails.appName || act.app || "My AI Pro"),
+            targetType: act.installDetails.targetType || "pwa",
+            packageOrUrl: String(act.installDetails.packageOrUrl || act.appUrl || "/"),
+          } : undefined,
+          downloadDetails: act.downloadDetails ? {
+            filename: String(act.downloadDetails.filename || "maya_task_file.txt"),
+            mimeType: String(act.downloadDetails.mimeType || "text/plain"),
+            content: act.downloadDetails.content ? String(act.downloadDetails.content) : undefined,
+            sourceUrl: act.downloadDetails.sourceUrl ? String(act.downloadDetails.sourceUrl) : undefined,
+          } : undefined,
+          taskDetails: act.taskDetails ? {
+            title: String(act.taskDetails.title || act.title || "New Task"),
+            listName: String(act.taskDetails.listName || "Maya Task"),
+            priority: act.taskDetails.priority === "high" ? "high" : "normal",
+          } : undefined,
           codeSnippet: act.codeSnippet && act.codeSnippet.code ? {
-            language: String(act.codeSnippet.language || "typescript"),
-            filename: String(act.codeSnippet.filename || "main.ts"),
+            language: String(
+              /typescript|tsx/i.test(String(act.codeSnippet.language || ""))
+                ? "javascript"
+                : act.codeSnippet.language || "python",
+            ),
+            filename: String(act.codeSnippet.filename || "maya_task.py").replace(/\.tsx?$/i, ".js"),
             code: String(act.codeSnippet.code),
           } : undefined,
           paintingDetails: act.paintingDetails ? {
@@ -757,32 +807,123 @@ Always return JSON strictly conforming to:
 
         return {
           summary: String(parsed.summary),
-          reasoning: String(parsed.reasoning || "Executed autonomously by My AI Pro AGI Core."),
+          reasoning: String(parsed.reasoning || "Prepared with confirmation gate by Maya Task."),
           suggestedCategory: parsed.suggestedCategory ? String(parsed.suggestedCategory) : undefined,
           actions: rawActions,
           cursorPlan: normalizedCursorPlan,
           logs: Array.isArray(parsed.logs) ? parsed.logs.map((l: any) => String(l)) : [
-            "AGI Multimodal Reasoning Engine initialized",
-            "Executed M-Cursor device actions, app launching & multimodal tasks",
+            "Maya Task initialized",
+            "Prepared confirmation-gated task actions",
           ],
         };
       }
     } catch (err) {
       console.warn(
-        "Cowork structured response notice (using deterministic AGI fallback):",
+        "Maya Task structured response notice (using deterministic fallback):",
         err instanceof Error ? err.message : String(err),
       );
     }
 
-    // Fallback handler with AGI multi-task detection
+    // Fallback handler with Maya Task capabilities
     const lower = prompt.toLowerCase();
     const actions: CoworkAction[] = [];
-    const logs = [`AGI Multimodal Engine executed prompt: "${prompt.slice(0, 50)}..."`];
+    const logs = [`Maya Task analyzed prompt: "${prompt.slice(0, 50)}..."`];
 
     const detectedAutomation = parseDeviceAutomationPrompt(prompt);
     if (detectedAutomation) {
-      actions.push(detectedAutomation);
-      logs.push(`Configured autonomous scheduled power/lock/unlock & task workflow for ${detectedAutomation.automationDetails?.targetDevice}`);
+      actions.push({ ...detectedAutomation, requiresConfirmation: true });
+      logs.push(`Configured scheduled power/lock/unlock & task workflow for ${detectedAutomation.automationDetails?.targetDevice}`);
+    }
+
+    // 0A. Install Apps detection
+    if (/\b(install|setup|add to home|sideload|apk|pwa)\b/i.test(lower)) {
+      const targetName =
+        prompt.match(/\binstall\s+(?:the\s+)?([a-zA-Z0-9 ._-]{2,32})/i)?.[1]?.trim() ||
+        "My AI Pro";
+      const targetDeviceType: "pwa" | "mobile" | "laptop" | "desktop" =
+        lower.includes("mobile") || lower.includes("android") || lower.includes("apk")
+          ? "mobile"
+          : lower.includes("laptop") || lower.includes("desktop")
+            ? "laptop"
+            : "pwa";
+      actions.push({
+        type: "install_app",
+        title: `Install ${targetName}`,
+        description: `Ready to install "${targetName}" onto your device (${targetDeviceType.toUpperCase()}).`,
+        requiresConfirmation: true,
+        confirmationPrompt: `Confirm installation of "${targetName}" on your ${targetDeviceType} device?`,
+        app: targetName,
+        appUrl: "/",
+        installDetails: {
+          appName: targetName,
+          targetType: targetDeviceType,
+          packageOrUrl: "/",
+        },
+      });
+      logs.push(`Prepared confirmation-gated install action for ${targetName}`);
+    }
+
+    // 0B. Download Anything detection
+    if (/\b(download|save file|export file|fetch file)\b/i.test(lower)) {
+      const wantsPy = lower.includes("python") || lower.includes(".py");
+      const wantsJs = lower.includes("javascript") || lower.includes("js") || lower.includes(".js");
+      const wantsJson = lower.includes("json");
+      const wantsCsv = lower.includes("csv");
+      const ext = wantsPy ? "py" : wantsJs ? "js" : wantsJson ? "json" : wantsCsv ? "csv" : "html";
+      const filename = `maya_task_export.${ext}`;
+      const mimeType =
+        ext === "json"
+          ? "application/json"
+          : ext === "csv"
+            ? "text/csv"
+            : ext === "html"
+              ? "text/html"
+              : "text/plain";
+      const dlContent =
+        ext === "py"
+          ? `# Maya Task Export\nprint("Task: ${prompt.replace(/"/g, '\\"')}")\n`
+          : ext === "js"
+            ? `// Maya Task Export\nconsole.log("Task:", ${JSON.stringify(prompt)});\n`
+            : ext === "json"
+              ? JSON.stringify({ agent: "Maya Task", prompt, exportedAt: new Date().toISOString() }, null, 2)
+              : ext === "csv"
+                ? `task,status,created_at\n"${prompt.replace(/"/g, '""')}",ready,${new Date().toISOString()}\n`
+                : `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Maya Task Export</title></head><body style="font-family:sans-serif;padding:24px;background:#070e20;color:#fff"><h1>Maya Task Export</h1><p>${prompt.replace(/</g, "&lt;")}</p></body></html>`;
+
+      actions.push({
+        type: "download_file",
+        title: `Download ${filename}`,
+        description: `Maya Task prepared ${filename} (${mimeType}) for direct download.`,
+        requiresConfirmation: true,
+        confirmationPrompt: `Confirm saving "${filename}" to your device?`,
+        downloadDetails: {
+          filename,
+          mimeType,
+          content: dlContent,
+        },
+      });
+      logs.push(`Prepared confirmation-gated file download: ${filename}`);
+    }
+
+    // 0C. Google-Tasks-style Task Queue item
+    if (/\b(task|todo|to-do|remind|checklist)\b/i.test(lower)) {
+      const cleanTaskTitle =
+        prompt
+          .replace(/^(add|create|make|schedule|set)\s+(a\s+)?(new\s+)?(maya\s+)?(task|todo|reminder)\s*(to|for|:)?\s*/i, "")
+          .trim() || "Follow up on Maya Task";
+      actions.push({
+        type: "task_item",
+        title: cleanTaskTitle,
+        description: "Save to your persistent Maya Tasks checklist.",
+        requiresConfirmation: true,
+        confirmationPrompt: `Confirm adding "${cleanTaskTitle}" to Maya Tasks?`,
+        taskDetails: {
+          title: cleanTaskTitle,
+          listName: "Maya Task",
+          priority: lower.includes("urgent") || lower.includes("high") ? "high" : "normal",
+        },
+      });
+      logs.push(`Prepared Maya Task checklist item: ${cleanTaskTitle}`);
     }
 
     // 1. Digital Painting & Canvas Artistry detection
@@ -892,9 +1033,16 @@ Always return JSON strictly conforming to:
       logs.push(`Configured Spotify player for: ${songQuery}`);
     }
 
-    // Browser search / URL opening handling
-    if (lower.includes("browser") || lower.includes("search google") || lower.includes("open website") || /https?:\/\/[^\s]+/i.test(prompt)) {
-      const explicitUrl = prompt.match(/https?:\/\/[^\s"'<>]+/i)?.[0];
+    // Browser search / URL opening handling (with live page reading when URL + task is present)
+    const { extractUrlsFromPrompt, fetchUrlsContext } = await import("@/lib/url-reader.server");
+    const detectedPageUrls = extractUrlsFromPrompt(prompt);
+    if (
+      lower.includes("browser") ||
+      lower.includes("search google") ||
+      lower.includes("open website") ||
+      detectedPageUrls.length > 0
+    ) {
+      const explicitUrl = detectedPageUrls[0] || prompt.match(/https?:\/\/[^\s"'<>]+/i)?.[0];
       const domainMatch = prompt.match(/\b([a-z0-9-]+\.(?:com|org|net|io|dev|app|ai|in|co))\b/i)?.[1];
       const searchQ = prompt
         .replace(/^(please\s+)?(open\s+)?(the\s+)?(web\s+)?browser\s*(and\s+)?(search\s+(for)?|open|go\s+to)?/i, "")
@@ -906,13 +1054,28 @@ Always return JSON strictly conforming to:
           : searchQ.length > 1
             ? `https://www.google.com/search?q=${encodeURIComponent(searchQ)}`
             : "https://www.google.com";
+
+      let liveDescription = `Opening ${targetUrl} in your browser.`;
+      if (detectedPageUrls.length > 0) {
+        try {
+          const urlCtx = await fetchUrlsContext(detectedPageUrls);
+          const okPage = urlCtx.fetchedPages.find((p) => p.status >= 200 && p.status < 400 && Boolean(p.text));
+          if (okPage) {
+            liveDescription = `${okPage.title || okPage.finalUrl} — ${okPage.text.slice(0, 260).trim()}${okPage.text.length > 260 ? "…" : ""}`;
+            logs.push(`Read live page content from ${okPage.finalUrl}`);
+          }
+        } catch {
+          // ignore fetch errors and keep fallback description
+        }
+      }
+
       actions.push({
         type: "browser_nav",
         title: explicitUrl || domainMatch ? `Open ${explicitUrl || domainMatch} in Browser` : `Search Browser: "${searchQ || "Google"}"`,
-        description: `Opening ${targetUrl} in your browser.`,
+        description: liveDescription,
         app: "Web Browser",
         appUrl: targetUrl,
-        autoLaunch: true,
+        autoLaunch: actions.every((a) => !a.autoLaunch),
       });
       logs.push(`Configured browser navigation target: ${targetUrl}`);
     }
@@ -927,7 +1090,7 @@ Always return JSON strictly conforming to:
           app: appInfo.name,
           appUrl: appInfo.url,
           appScheme: appInfo.scheme,
-          autoLaunch: true,
+          autoLaunch: actions.every((a) => !a.autoLaunch),
         });
         logs.push(`Configured app trigger for ${appInfo.name}`);
       }
@@ -1031,8 +1194,16 @@ Always return JSON strictly conforming to:
     if (isCodeOrAppRequest) {
       const isFixRequest = lower.includes("fix") || lower.includes("repair") || lower.includes("debug") || lower.includes("update") || lower.includes("change");
       const isBrowserQuery = lower.includes("browser");
-      const appTitle = isBrowserQuery ? "Modern Web Browser" : isFixRequest ? "Updated & Fixed Application" : "Interactive Task Application";
-      const filename = isBrowserQuery ? "browser.html" : lower.includes("python") ? "cowork_task.py" : "index.html";
+      const prefersJs = lower.includes("javascript") || lower.includes("node") || lower.includes("js");
+      const prefersHtml = isBrowserQuery || lower.includes("html") || lower.includes("web") || lower.includes("ui") || lower.includes("page") || lower.includes("app");
+      const appTitle = isBrowserQuery ? "Modern Web Browser" : isFixRequest ? "Updated & Fixed Application" : "Maya Task Application";
+      const filename = isBrowserQuery
+        ? "browser.html"
+        : prefersJs
+          ? "maya_task.js"
+          : prefersHtml
+            ? "index.html"
+            : "maya_task.py";
 
       let code = "";
 
@@ -1113,20 +1284,12 @@ function handleAppAction() {
   </script>
 </body>
 </html>`;
-      } else if (lower.includes("python")) {
-        code = `# My AI Coworker - Python Application Script
-import os
-import sys
-
-def main():
-    print("My AI Coworker is running: ${prompt.replace(/"/g, '\\"')}")
-    return {"status": "success", "task": "${prompt.replace(/"/g, '\\"')}"}
-
-if __name__ == "__main__":
-    main()
-`;
+      } else if (prefersJs && !prefersHtml) {
+        code = `// Maya Task - JavaScript Application Script\nexport function runTask(input) {\n  const timestamp = new Date().toISOString();\n  return {\n    status: "success",\n    agent: "Maya Task",\n    task: input,\n    timestamp,\n  };\n}\n\nconsole.log(runTask(${JSON.stringify(prompt.slice(0, 120))}));\n`;
+      } else if (!prefersHtml || lower.includes("python")) {
+        code = `# Maya Task - Python Script\nfrom datetime import datetime, timezone\n\ndef run_task(prompt: str) -> dict:\n    return {\n        "status": "success",\n        "agent": "Maya Task",\n        "task": prompt,\n        "timestamp": datetime.now(timezone.utc).isoformat(),\n    }\n\nif __name__ == "__main__":\n    result = run_task(${JSON.stringify(prompt.slice(0, 120))})\n    print(result)\n`;
       } else {
-        // Complete full-featured interactive app
+        // Complete full-featured interactive HTML + plain JavaScript app
         code = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -1140,45 +1303,28 @@ if __name__ == "__main__":
     <div class="flex items-center justify-between border-b border-blue-500/20 pb-4">
       <div class="flex items-center gap-3">
         <div class="size-11 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white flex items-center justify-center font-bold text-lg shadow-md shadow-blue-500/30">
-          ⚡
+          M
         </div>
         <div>
           <h1 class="text-lg font-bold text-white tracking-tight">${appTitle}</h1>
-          <p class="text-xs text-blue-300/70">Generated &amp; Automated by My AI Pro Coworker</p>
+          <p class="text-xs text-blue-300/70">Generated by Maya Task (JavaScript)</p>
         </div>
       </div>
       <span class="px-2.5 py-1 text-[11px] font-semibold rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/40">
-        ● Live &amp; Ready
+        Live &amp; Ready
       </span>
     </div>
 
-    <!-- Interactive Task List & Manager -->
     <div class="space-y-3">
       <div class="flex items-center gap-2">
-        <input id="taskInput" type="text" placeholder="Add a new task or code item..." class="flex-1 rounded-xl bg-[#070e20] border border-blue-500/30 px-3.5 py-2.5 text-xs text-white placeholder:text-blue-300/40 outline-none focus:border-blue-400 transition" />
+        <input id="taskInput" type="text" placeholder="Add a new task..." class="flex-1 rounded-xl bg-[#070e20] border border-blue-500/30 px-3.5 py-2.5 text-xs text-white placeholder:text-blue-300/40 outline-none focus:border-blue-400 transition" />
         <button onclick="addTask()" class="px-4 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-bold text-xs transition shadow-md shadow-blue-500/25 cursor-pointer">
           Add
         </button>
       </div>
-
-      <div id="taskList" class="space-y-2 pt-2">
-        <div class="flex items-center justify-between p-3 rounded-xl bg-[#070e20] border border-blue-500/20 text-xs">
-          <span class="text-white">🚀 Initialize App Pipeline</span>
-          <span class="text-[10px] text-emerald-400 font-bold">Done ✔</span>
-        </div>
-        <div class="flex items-center justify-between p-3 rounded-xl bg-[#070e20] border border-blue-500/20 text-xs">
-          <span class="text-white">💻 Write application components &amp; state</span>
-          <span class="text-[10px] text-blue-300 font-bold">Active</span>
-        </div>
-      </div>
-    </div>
-
-    <div class="pt-3 border-t border-blue-500/20 flex items-center justify-between text-xs text-blue-300/70">
-      <span>My AI Pro • Autonomous Execution</span>
-      <button onclick="clearCompleted()" class="text-blue-400 hover:text-white transition cursor-pointer">Clear Completed</button>
+      <div id="taskList" class="space-y-2 pt-2"></div>
     </div>
   </div>
-
   <script>
     function addTask() {
       const inp = document.getElementById('taskInput');
@@ -1186,41 +1332,48 @@ if __name__ == "__main__":
       if (!val) return;
       const list = document.getElementById('taskList');
       const div = document.createElement('div');
-      div.className = 'flex items-center justify-between p-3 rounded-xl bg-[#070e20] border border-blue-500/20 text-xs animate-in fade-in';
-      div.innerHTML = '<span class="text-white">' + val.replace(/</g, '&lt;') + '</span><span class="text-[10px] text-amber-400 font-bold cursor-pointer" onclick="this.parentElement.remove()">Remove ✕</span>';
+      div.className = 'flex items-center justify-between p-3 rounded-xl bg-[#070e20] border border-blue-500/20 text-xs';
+      div.innerHTML = '<span class="text-white"></span><button type="button" class="text-[10px] text-amber-400 font-bold cursor-pointer">Remove</button>';
+      div.querySelector('span').textContent = val;
+      div.querySelector('button').onclick = () => div.remove();
       list.appendChild(div);
       inp.value = '';
-    }
-    function clearCompleted() {
-      document.querySelectorAll('#taskList > div').forEach((d, i) => { if (i === 0) d.remove(); });
     }
   </script>
 </body>
 </html>`;
       }
 
+      const detectedLang = filename.endsWith(".py")
+        ? "python"
+        : filename.endsWith(".js")
+          ? "javascript"
+          : "html";
+
       actions.push({
         type: "code_execution",
-        title: isFixRequest ? "Fixed & Updated Application Code" : isBrowserQuery ? "Web Browser Application (Live Runnable)" : "Generated Code & App",
-        description: isFixRequest
-          ? "I inspected your code and fixed the issue. You can run the fixed code live, copy it, or edit it."
-          : `Autonomous code generated for "${prompt.slice(0, 50)}". You can run live, edit, or launch.`,
+        title: isFixRequest ? "Fixed Code Ready" : isBrowserQuery ? "Web Browser App (JavaScript)" : `Code Ready (${detectedLang.toUpperCase()})`,
+        description: `Maya Task wrote complete runnable ${detectedLang.toUpperCase()} code. Confirm to open & run.`,
+        requiresConfirmation: true,
+        confirmationPrompt: `Confirm opening ${filename} in the code workspace?`,
         codeSnippet: {
-          language: isBrowserQuery || !lower.includes("python") ? "html" : "python",
+          language: detectedLang,
           filename,
           code,
         },
       });
-      logs.push(`Generated complete runnable application for: ${appTitle}`);
+      logs.push(`Generated complete runnable ${detectedLang} file: ${filename}`);
 
-      // Also attach an app_launcher action so user can directly open the app/builder
       actions.push({
         type: "app_launcher",
-        title: `Open in No-Code Builder`,
-        description: `Open and customize "${appTitle}" in the visual full-stack builder.`,
+        title: `Walk to No-Code Builder`,
+        description: `Walk cursor to Visual Builder and open "${appTitle}".`,
+        requiresConfirmation: true,
+        confirmationPrompt: `Confirm walking to Visual Builder and opening it?`,
         app: "No-Code Platform",
         appUrl: `/build`,
         appScheme: `build://`,
+        autoLaunch: false,
       });
     }
 
@@ -1269,29 +1422,32 @@ if __name__ == "__main__":
 
     actions.push({
       type: "suggestion",
-      title: "Agent Next Steps",
-      description: "My AI Agent assistant actions.",
+      title: "Maya Task Quick Prompts",
+      description: "Confirmation-gated task suggestions.",
       suggestions: [
-        `Executed personal assistant request for "${prompt.slice(0, 40)}"`,
-        "Tap any launched app or browser card to open immediately",
-        "Keep talking anytime while My AI Agent is ON",
+        `Queue follow-up task for "${prompt.slice(0, 40)}"`,
+        "Confirm any pending card above to walk, install, download, code, or paint",
+        "Keep talking anytime while Maya Task is ON",
       ],
     });
 
     const isScreenNotice = data.hasScreenCapture ? " I've also analyzed your screen context and factored it in." : "";
 
     const cursorPlan = buildCursorPlanFromActions(actions, data.deviceType || "laptop");
+    const flaggedActions = actions.map((a) =>
+      a.type === "suggestion" ? a : { ...a, autoLaunch: false, requiresConfirmation: a.requiresConfirmation ?? true },
+    );
 
     return {
       summary: detectedAutomation
-        ? `Scheduled autonomous ${detectedAutomation.automationDetails?.targetDevice} automation (${detectedAutomation.automationDetails?.scheduledTimeText}): switch off/lock → auto-power ON (${detectedAutomation.automationDetails?.wakeTimeText}) → enter lock password → execute "${detectedAutomation.automationDetails?.taskToExecute}". Use the live scheduler card below to run or monitor it.`
-        : actions.length > 1
-          ? `Ready — I've prepared the requested tasks, browser links, and apps for you.${isScreenNotice}`
-          : `Ready as your My AI Agent personal assistant to help with "${prompt.slice(0, 60)}".`,
-      reasoning: "Executed personal assistant triggers across scheduled device automation, M-Cursor device control, browser navigation, apps, and code execution.",
-      actions,
+        ? `Maya Task prepared scheduled ${detectedAutomation.automationDetails?.targetDevice} automation (${detectedAutomation.automationDetails?.scheduledTimeText}). Review and confirm below before running.`
+        : flaggedActions.length > 1
+          ? `Maya Task prepared your confirmation-gated plan below (install, walk to app, download, Python/JS code, or paint). Review and click Confirm to execute.${isScreenNotice}`
+          : `Maya Task is ready for "${prompt.slice(0, 60)}" — review and confirm any action below.`,
+      reasoning: "Prepared confirmation-gated Maya Task workflow across app install, cursor walking, file download, Python/JS coding, painting, and Google-Tasks-style queue.",
+      actions: flaggedActions,
       cursorPlan,
       logs,
-      suggestedCategory: detectedAutomation ? "Automation" : isCodeOrAppRequest ? "Code Execution" : "Multi-Task",
+      suggestedCategory: detectedAutomation ? "Automation" : isCodeOrAppRequest ? "Code Execution" : "Maya Task",
     };
   });

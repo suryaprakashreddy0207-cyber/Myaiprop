@@ -35,13 +35,29 @@ function createSupabaseFetch(supabaseKey: string): typeof fetch {
   };
 }
 
+function resolveMiddlewareSupabaseUrl(raw?: string): string {
+  if (typeof raw === "string") {
+    const trimmed = raw.trim().replace(/^['"]|['"]$/g, "");
+    if (trimmed && trimmed !== "undefined" && trimmed !== "null") {
+      try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+          return parsed.origin;
+        }
+      } catch {
+        // invalid URL
+      }
+    }
+  }
+  return "https://placeholder-myaipro.supabase.co";
+}
+
 export const requireSupabaseAuth = createMiddleware({
   type: "function",
 }).server(async ({ next }) => {
-  const SUPABASE_URL =
-    process.env.SUPABASE_URL || "https://placeholder-myaipro.supabase.co";
+  const SUPABASE_URL = resolveMiddlewareSupabaseUrl(process.env.SUPABASE_URL);
   const SUPABASE_PUBLISHABLE_KEY =
-    process.env.SUPABASE_PUBLISHABLE_KEY || "sb_publishable_placeholder";
+    (process.env.SUPABASE_PUBLISHABLE_KEY || "").trim() || "sb_publishable_placeholder";
 
   let request: Request | undefined;
   try {

@@ -39376,6 +39376,17 @@ var ParsedSetData = class {
 		else return new SetMutation(key, this.data, precondition, this.fieldTransforms);
 	}
 };
+/** The result of parsing "update" data (i.e. for an updateData call). */
+var ParsedUpdateData = class {
+	constructor(data, fieldMask, fieldTransforms) {
+		this.data = data;
+		this.fieldMask = fieldMask;
+		this.fieldTransforms = fieldTransforms;
+	}
+	toMutation(key, precondition) {
+		return new PatchMutation(key, this.data, this.fieldMask, precondition, this.fieldTransforms);
+	}
+};
 function isWrite(dataSource) {
 	switch (dataSource) {
 		case 0:
@@ -39519,6 +39530,66 @@ function parseSetData(userDataReader, methodName, targetDoc, input, hasConverter
 		fieldTransforms = context.fieldTransforms;
 	}
 	return new ParsedSetData(new ObjectValue(updateData), fieldMask, fieldTransforms);
+}
+var DeleteFieldValueImpl = class DeleteFieldValueImpl extends FieldValue {
+	_toFieldTransform(context) {
+		if (context.dataSource === 2) context.fieldMask.push(context.path);
+		else if (context.dataSource === 1) throw context.createError(`${this._methodName}() can only appear at the top level of your update data`);
+		else throw context.createError(`${this._methodName}() cannot be used with set() unless you pass {merge:true}`);
+		return null;
+	}
+	isEqual(other) {
+		return other instanceof DeleteFieldValueImpl;
+	}
+};
+/** Parse update data from an update() call. */
+function parseUpdateData(userDataReader, methodName, targetDoc, input) {
+	const context = userDataReader.createContext(1, methodName, targetDoc);
+	validatePlainObject("Data must be an object, but it was:", context, input);
+	const fieldMaskPaths = [];
+	const updateData = ObjectValue.empty();
+	forEach(input, (key, value) => {
+		const path = fieldPathFromDotSeparatedString(methodName, key, targetDoc);
+		value = getModularInstance(value);
+		const childContext = context.childContextForFieldPath(path);
+		if (value instanceof DeleteFieldValueImpl) fieldMaskPaths.push(path);
+		else {
+			const parsedValue = parseData(value, childContext);
+			if (parsedValue != null) {
+				fieldMaskPaths.push(path);
+				updateData.set(path, parsedValue);
+			}
+		}
+	});
+	return new ParsedUpdateData(updateData, new FieldMask(fieldMaskPaths), context.fieldTransforms);
+}
+/** Parse update data from a list of field/value arguments. */
+function parseUpdateVarargs(userDataReader, methodName, targetDoc, field, value, moreFieldsAndValues) {
+	const context = userDataReader.createContext(1, methodName, targetDoc);
+	const keys = [fieldPathFromArgument(methodName, field, targetDoc)];
+	const values = [value];
+	if (moreFieldsAndValues.length % 2 !== 0) throw new FirestoreError(Code.INVALID_ARGUMENT, `Function ${methodName}() needs to be called with an even number of arguments that alternate between field names and values.`);
+	for (let i = 0; i < moreFieldsAndValues.length; i += 2) {
+		keys.push(fieldPathFromArgument(methodName, moreFieldsAndValues[i]));
+		values.push(moreFieldsAndValues[i + 1]);
+	}
+	const fieldMaskPaths = [];
+	const updateData = ObjectValue.empty();
+	for (let i = keys.length - 1; i >= 0; --i) if (!fieldMaskContains(fieldMaskPaths, keys[i])) {
+		const path = keys[i];
+		let value = values[i];
+		value = getModularInstance(value);
+		const childContext = context.childContextForFieldPath(path);
+		if (value instanceof DeleteFieldValueImpl) fieldMaskPaths.push(path);
+		else {
+			const parsedValue = parseData(value, childContext);
+			if (parsedValue != null) {
+				fieldMaskPaths.push(path);
+				updateData.set(path, parsedValue);
+			}
+		}
+	}
+	return new ParsedUpdateData(updateData, new FieldMask(fieldMaskPaths), context.fieldTransforms);
 }
 /**
 * Parse a "query value" (e.g. value in a where filter or a value in a cursor
@@ -50473,6 +50544,22 @@ var QueryFieldFilterConstraint = class QueryFieldFilterConstraint extends QueryC
 	}
 };
 /**
+* Creates a {@link QueryFieldFilterConstraint} that enforces that documents
+* must contain the specified field and that the value should satisfy the
+* relation constraint provided.
+*
+* @param fieldPath - The path to compare
+* @param opStr - The operation string (e.g "&lt;", "&lt;=", "==", "&lt;",
+*   "&lt;=", "!=").
+* @param value - The value for comparison
+* @returns The created {@link QueryFieldFilterConstraint}.
+*/
+function where(fieldPath, opStr, value) {
+	const op = opStr;
+	const field = fieldPathFromArgument("where", fieldPath);
+	return QueryFieldFilterConstraint._create(field, op, value);
+}
+/**
 * A `QueryCompositeFilterConstraint` is used to narrow the set of documents
 * returned by a Firestore query by performing the logical OR or AND of multiple
 * {@link QueryFieldFilterConstraint}s or {@link QueryCompositeFilterConstraint}s.
@@ -51387,6 +51474,80 @@ function resultChangeType(type) {
 * limitations under the License.
 */
 /**
+* A write batch, used to perform multiple writes as a single atomic unit.
+*
+* A `WriteBatch` object can be acquired by calling {@link writeBatch}. It
+* provides methods for adding writes to the write batch. None of the writes
+* will be committed (or visible locally) until {@link WriteBatch.commit} is
+* called.
+*/
+var WriteBatch = class {
+	/** @hideconstructor */
+	constructor(_firestore, _commitHandler) {
+		this._firestore = _firestore;
+		this._commitHandler = _commitHandler;
+		this._mutations = [];
+		this._committed = false;
+		this._dataReader = newUserDataReader(_firestore);
+	}
+	set(documentRef, data, options) {
+		this._verifyNotCommitted();
+		const ref = validateReference(documentRef, this._firestore);
+		const convertedValue = applyFirestoreDataConverter(ref.converter, data, options);
+		const parsed = parseSetData(this._dataReader, "WriteBatch.set", ref._key, convertedValue, ref.converter !== null, options);
+		this._mutations.push(parsed.toMutation(ref._key, Precondition.none()));
+		return this;
+	}
+	update(documentRef, fieldOrUpdateData, value, ...moreFieldsAndValues) {
+		this._verifyNotCommitted();
+		const ref = validateReference(documentRef, this._firestore);
+		fieldOrUpdateData = getModularInstance(fieldOrUpdateData);
+		let parsed;
+		if (typeof fieldOrUpdateData === "string" || fieldOrUpdateData instanceof FieldPath) parsed = parseUpdateVarargs(this._dataReader, "WriteBatch.update", ref._key, fieldOrUpdateData, value, moreFieldsAndValues);
+		else parsed = parseUpdateData(this._dataReader, "WriteBatch.update", ref._key, fieldOrUpdateData);
+		this._mutations.push(parsed.toMutation(ref._key, Precondition.exists(true)));
+		return this;
+	}
+	/**
+	* Deletes the document referred to by the provided {@link DocumentReference}.
+	*
+	* @param documentRef - A reference to the document to be deleted.
+	* @returns This `WriteBatch` instance. Used for chaining method calls.
+	*/
+	delete(documentRef) {
+		this._verifyNotCommitted();
+		const ref = validateReference(documentRef, this._firestore);
+		this._mutations = this._mutations.concat(new DeleteMutation(ref._key, Precondition.none()));
+		return this;
+	}
+	/**
+	* Commits all of the writes in this write batch as a single atomic unit.
+	*
+	* The result of these writes will only be reflected in document reads that
+	* occur after the returned promise resolves. If the client is offline, the
+	* write fails. If you would like to see local modifications or buffer writes
+	* until the client is online, use the full Firestore SDK.
+	*
+	* @returns A `Promise` resolved once all of the writes in the batch have been
+	* successfully written to the backend as an atomic unit (note that it won't
+	* resolve while you're offline).
+	*/
+	commit() {
+		this._verifyNotCommitted();
+		this._committed = true;
+		if (this._mutations.length > 0) return this._commitHandler(this._mutations);
+		return Promise.resolve();
+	}
+	_verifyNotCommitted() {
+		if (this._committed) throw new FirestoreError(Code.FAILED_PRECONDITION, "A write batch can no longer be used after commit() has been called.");
+	}
+};
+function validateReference(documentRef, firestore) {
+	documentRef = getModularInstance(documentRef);
+	if (documentRef.firestore !== firestore) throw new FirestoreError(Code.INVALID_ARGUMENT, "Provided document reference is from a different Firestore instance.");
+	else return documentRef;
+}
+/**
 * @license
 * Copyright 2020 Google LLC
 *
@@ -51646,6 +51807,22 @@ function convertToDocSnapshot(firestore, ref, snapshot) {
 * limitations under the License.
 */
 /**
+* Creates a write batch, used for performing multiple writes as a single
+* atomic operation. The maximum number of writes allowed in a single {@link WriteBatch}
+* is 500.
+*
+* Unlike transactions, write batches are persisted offline and therefore are
+* preferable when you don't need to condition your writes on read data.
+*
+* @returns A {@link WriteBatch} that can be used to atomically execute multiple
+* writes.
+*/
+function writeBatch(firestore) {
+	firestore = cast(firestore, Firestore);
+	ensureFirestoreConfigured(firestore);
+	return new WriteBatch(firestore, (mutations) => executeWrite(firestore, mutations));
+}
+/**
 * @license
 * Copyright 2021 Google LLC
 *
@@ -51710,4 +51887,4 @@ function convertToDocSnapshot(firestore, ref, snapshot) {
 * limitations under the License.
 */
 registerFirestore("node");
-export { init_descriptor as C, require_lodash_camelcase as D, require_umd as E, descriptor_exports as S, require_index_minimal as T, init_source_context as _, getDocs as a, init_api as b, orderBy as c, collection as d, doc as f, type_exports as g, init_type as h, getDocFromServer as i, query as l, setLogLevel as m, deleteDoc as n, limit as o, getFirestore as p, getDoc as r, onSnapshot as s, addDoc as t, setDoc as u, source_context_exports as v, require_protobufjs as w, require_descriptor as x, api_exports as y };
+export { require_descriptor as C, require_index_minimal as D, require_protobufjs as E, require_umd as O, init_api as S, init_descriptor as T, init_type as _, getDocs as a, source_context_exports as b, orderBy as c, where as d, writeBatch as f, setLogLevel as g, getFirestore as h, getDocFromServer as i, require_lodash_camelcase as k, query as l, doc as m, deleteDoc as n, limit as o, collection as p, getDoc as r, onSnapshot as s, addDoc as t, setDoc as u, type_exports as v, descriptor_exports as w, api_exports as x, init_source_context as y };

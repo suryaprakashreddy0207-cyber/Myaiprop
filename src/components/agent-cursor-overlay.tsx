@@ -187,14 +187,14 @@ export function AgentCursorOverlay({
             </div>
             <div className="min-w-0">
               <div className="text-xs font-semibold text-white truncate">
-                M-Cursor Device Control
+                Maya Task · M-Cursor Control
               </div>
               <div className="text-[10px] font-mono text-cyan-300/85 truncate tabular-nums">
                 {screenMode === "live_display"
                   ? "Live Screen Shared"
                   : screenMode === "mobile_mirror"
                     ? `${deviceType === "mobile" ? "Mobile" : "Laptop"} Mirror Ready`
-                    : "Initializing Screen Control"}
+                    : "Ready to Walk & Execute"}
               </div>
             </div>
           </div>
@@ -204,7 +204,7 @@ export function AgentCursorOverlay({
               type="button"
               onClick={() => setMinimized((v) => !v)}
               className="rounded-lg p-1 text-blue-200/75 hover:bg-blue-500/20 hover:text-white transition cursor-pointer"
-              title={minimized ? "Expand control dock" : "Minimize control dock"}
+              title={minimized ? "Expand Maya Task dock" : "Minimize Maya Task dock"}
             >
               {minimized ? <Maximize2 className="size-3.5" /> : <Minimize2 className="size-3.5" />}
             </button>
@@ -212,7 +212,7 @@ export function AgentCursorOverlay({
               type="button"
               onClick={onStopAgent}
               className="rounded-lg p-1 text-red-300/85 hover:bg-red-500/20 hover:text-white transition cursor-pointer"
-              title="Stop Agent Cursor"
+              title="Turn Off Maya Task Cursor"
             >
               <X className="size-3.5" />
             </button>

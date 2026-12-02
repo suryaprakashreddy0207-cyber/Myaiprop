@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import fs from "node:fs";
+import path from "node:path";
 import { getAdminFirestore } from "@/lib/firebase-admin.server";
 import { sendProjectSharedEmailToInbox } from "@/lib/email-otp.server";
 import { withBasePath } from "@/lib/base-path";
@@ -34,7 +35,9 @@ type ShareRecord = {
 };
 
 const SHARES_FILE = "/tmp/myaipro_shared_projects.json";
+const WORKSPACE_SHARES_FILE = path.join(process.cwd(), ".data", "shared_projects.json");
 const PROJECT_MESSAGES_FILE = "/tmp/myaipro_project_messages.json";
+const WORKSPACE_PROJECT_MESSAGES_FILE = path.join(process.cwd(), ".data", "project_messages.json");
 
 type StoredProjectMessage = {
   id: string;
@@ -48,42 +51,66 @@ type StoredProjectMessage = {
 };
 
 function readSharesMap(): Record<string, ShareRecord> {
-  try {
-    if (fs.existsSync(SHARES_FILE)) {
-      const parsed = JSON.parse(fs.readFileSync(SHARES_FILE, "utf8"));
-      if (parsed && typeof parsed === "object") return parsed as Record<string, ShareRecord>;
+  const merged: Record<string, ShareRecord> = {};
+  for (const file of [SHARES_FILE, WORKSPACE_SHARES_FILE]) {
+    try {
+      if (fs.existsSync(file)) {
+        const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+        if (parsed && typeof parsed === "object") {
+          Object.assign(merged, parsed as Record<string, ShareRecord>);
+        }
+      }
+    } catch {
+      // ignore
     }
-  } catch {
-    // ignore
   }
-  return {};
+  return merged;
 }
 
 function writeSharesMap(map: Record<string, ShareRecord>): void {
+  const serialized = JSON.stringify(map);
   try {
-    fs.writeFileSync(SHARES_FILE, JSON.stringify(map), "utf8");
+    fs.writeFileSync(SHARES_FILE, serialized, "utf8");
+  } catch {
+    // ignore
+  }
+  try {
+    const dir = path.dirname(WORKSPACE_SHARES_FILE);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(WORKSPACE_SHARES_FILE, serialized, "utf8");
   } catch {
     // ignore
   }
 }
 
 function readProjectMessagesMap(): Record<string, StoredProjectMessage[]> {
-  try {
-    if (fs.existsSync(PROJECT_MESSAGES_FILE)) {
-      const parsed = JSON.parse(fs.readFileSync(PROJECT_MESSAGES_FILE, "utf8"));
-      if (parsed && typeof parsed === "object") {
-        return parsed as Record<string, StoredProjectMessage[]>;
+  const merged: Record<string, StoredProjectMessage[]> = {};
+  for (const file of [PROJECT_MESSAGES_FILE, WORKSPACE_PROJECT_MESSAGES_FILE]) {
+    try {
+      if (fs.existsSync(file)) {
+        const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+        if (parsed && typeof parsed === "object") {
+          Object.assign(merged, parsed as Record<string, StoredProjectMessage[]>);
+        }
       }
+    } catch {
+      // ignore
     }
-  } catch {
-    // ignore
   }
-  return {};
+  return merged;
 }
 
 function writeProjectMessagesMap(map: Record<string, StoredProjectMessage[]>): void {
+  const serialized = JSON.stringify(map);
   try {
-    fs.writeFileSync(PROJECT_MESSAGES_FILE, JSON.stringify(map), "utf8");
+    fs.writeFileSync(PROJECT_MESSAGES_FILE, serialized, "utf8");
+  } catch {
+    // ignore
+  }
+  try {
+    const dir = path.dirname(WORKSPACE_PROJECT_MESSAGES_FILE);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(WORKSPACE_PROJECT_MESSAGES_FILE, serialized, "utf8");
   } catch {
     // ignore
   }
@@ -185,7 +212,7 @@ export const Route = createFileRoute("/api/projects/share")({
 
             const origin =
               (body.origin || "").replace(/\/+$/, "") || new URL(request.url).origin;
-            const projectUrl = `${origin}${withBasePath(`/projects/${encodeURIComponent(body.project.id)}?shared=1`)}`;
+            const projectUrl = `${origin}${withBasePath(`/shared/${encodeURIComponent(body.project.id)}`)}`;
 
             const emailRes = await sendProjectSharedEmailToInbox({
               toEmail: recipientEmail,
@@ -266,7 +293,7 @@ export const Route = createFileRoute("/api/projects/share")({
 
             const origin =
               (body.origin || "").replace(/\/+$/, "") || new URL(request.url).origin;
-            const projectUrl = `${origin}${withBasePath(`/projects/${encodeURIComponent(body.project.id)}?shared=1`)}`;
+            const projectUrl = `${origin}${withBasePath(`/shared/${encodeURIComponent(body.project.id)}`)}`;
 
             return new Response(
               JSON.stringify({ success: true, projectUrl, shareRecord: record }),
