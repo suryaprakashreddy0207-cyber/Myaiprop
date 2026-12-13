@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { loadCustomAIConfig, type CustomTabItem } from "@/lib/custom-ai-theme";
+import { PWAInstallButton } from "@/components/pwa-install-card";
 
 export type FeatureTabId =
   | "build"
@@ -72,8 +73,8 @@ export function FeatureNavBar({
         className,
       )}
     >
-      <div className="relative mx-auto flex max-w-3xl items-center rounded-full bg-[#081126]/90 border border-blue-500/25 p-1.5 shadow-[0_4px_24px_rgba(0,0,0,0.6),0_0_20px_rgba(37,99,235,0.2)] backdrop-blur-2xl">
-        <div className="flex w-full items-center gap-1.5 overflow-x-auto no-scrollbar scroll-smooth px-1">
+      <div className="relative mx-auto flex max-w-4xl items-center gap-2 rounded-full bg-[#1b1b1b]/95 border border-white/[0.1] p-1.5 shadow-[0_8px_28px_rgba(0,0,0,0.55)] backdrop-blur-2xl">
+        <div className="flex flex-1 min-w-0 items-center gap-1.5 overflow-x-auto no-scrollbar scroll-smooth px-1">
           {tabs.map((item) => {
             const isActive = activeTab === item.id || activeTab === item.path;
             const Icon = ICON_MAP[item.id] || MessageSquare;
@@ -90,15 +91,15 @@ export function FeatureNavBar({
                 className={cn(
                   "flex shrink-0 items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all duration-200 cursor-pointer select-none",
                   isActive
-                    ? "bg-gradient-to-r from-blue-600 via-indigo-600 to-cyan-500 text-white shadow-[0_0_18px_rgba(56,189,248,0.5)] ring-1 ring-cyan-400/80 scale-[1.02]"
-                    : "text-blue-200/75 hover:text-white hover:bg-white/10 active:scale-95",
+                    ? "bg-white text-neutral-950 shadow-sm"
+                    : "text-neutral-400 hover:text-white hover:bg-white/[0.06] active:scale-95",
                 )}
                 title={`Switch to ${item.label}`}
               >
                 <Icon
                   className={cn(
                     "size-3.5 shrink-0 transition-colors",
-                    isActive ? "text-white" : "text-blue-300/80 group-hover:text-white",
+                    isActive ? "text-neutral-950" : "text-neutral-400",
                   )}
                 />
                 <span className="whitespace-nowrap">{item.label}</span>
@@ -106,6 +107,7 @@ export function FeatureNavBar({
             );
           })}
         </div>
+        <PWAInstallButton />
       </div>
     </div>
   );

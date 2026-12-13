@@ -35,20 +35,71 @@ export function formatDurationCompact(ms: number): string {
   return `${secs}s`;
 }
 
+const WRITTEN_UNIT_WORDS: Record<string, number> = {
+  zero: 0,
+  one: 1,
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+  eleven: 11,
+  twelve: 12,
+  thirteen: 13,
+  fourteen: 14,
+  fifteen: 15,
+  sixteen: 16,
+  seventeen: 17,
+  eighteen: 18,
+  nineteen: 19,
+  twenty: 20,
+  thirty: 30,
+  forty: 40,
+  fifty: 50,
+  sixty: 60,
+  couple: 2,
+};
+
+function normalizeWrittenNumberWords(input: string): string {
+  let out = input
+    .replace(/\b(?:one\s+and\s+(?:a\s+)?half|1\s+and\s+(?:a\s+)?half)\s+(seconds?|secs?|minutes?|mins?|hours?|hrs?)\b/gi, "1.5 $1")
+    .replace(/\b(?:half\s+(?:a|an))\s+(minute|min|hour|hr)\b/gi, "0.5 $1")
+    .replace(/\b(?:a|an)\s+(minute|min|hour|hr)\b/gi, "1 $1")
+    .replace(/\b(?:a\s+)?couple\s+(?:of\s+)?(seconds?|secs?|minutes?|mins?|hours?|hrs?)\b/gi, "2 $1");
+
+  out = out.replace(
+    /\b(twenty|thirty|forty|fifty|sixty)[\s-]+(one|two|three|four|five|six|seven|eight|nine)\b/gi,
+    (_m, tens, ones) => String((WRITTEN_UNIT_WORDS[tens.toLowerCase()] || 0) + (WRITTEN_UNIT_WORDS[ones.toLowerCase()] || 0)),
+  );
+
+  out = out.replace(
+    /\b(zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty)\b/gi,
+    (word) => String(WRITTEN_UNIT_WORDS[word.toLowerCase()] ?? word),
+  );
+
+  return out;
+}
+
 /**
  * Parse user-requested coding work duration such as:
  * - "work for 2 minutes and then write the code"
+ * - "work for the next two minutes"
  * - "generate the code for the next 10 to 15 minutes"
  * - "take 45 seconds to build this"
  * - "spend 10-15 mins coding"
  * - "let it work for some minutes to write a code"
  */
 export function extractRequestedWorkDuration(prompt: string): WorkDurationParseResult {
-  const text = (prompt || "").trim();
-  if (!text) {
+  const rawText = (prompt || "").trim();
+  if (!rawText) {
     return { requestedMs: null, clampedMs: null, wasCapped: false, label: null };
   }
 
+  const text = normalizeWrittenNumberWords(rawText);
   const unitPattern = "(seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|hr)";
   const filler = "(?:(?:the\\s+)?(?:next|coming|following|about|around|up\\s+to|roughly)\\s+)*";
   const numOrRange = "(\\d+(?:\\.\\d+)?)(?:\\s*(?:to|-|–|or)\\s*(\\d+(?:\\.\\d+)?))?";
@@ -62,6 +113,10 @@ export function extractRequestedWorkDuration(prompt: string): WorkDurationParseR
     `\\bfor\\s+${filler}${numOrRange}\\s*${unitPattern}\\b`,
     "i",
   );
+  const inWithinDurationRegex = new RegExp(
+    `\\b(?:in|within)\\s+${filler}${numOrRange}\\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?)\\b`,
+    "i",
+  );
   const standaloneForRegex = new RegExp(
     `\\b(?:work(?:ing)?\\s+for|take|spend|over\\s+the\\s+next|in\\s+the\\s+next)\\s+${filler}${numOrRange}\\s*${unitPattern}\\b`,
     "i",
@@ -70,6 +125,7 @@ export function extractRequestedWorkDuration(prompt: string): WorkDurationParseR
   const match =
     text.match(actionDurationRegex) ||
     text.match(reverseDurationRegex) ||
+    text.match(inWithinDurationRegex) ||
     text.match(standaloneForRegex);
 
   if (match) {
@@ -106,9 +162,9 @@ export function extractRequestedWorkDuration(prompt: string): WorkDurationParseR
   // 2. Natural-language vague multi-minute phrases ("work for some minutes", "a few minutes", "couple minutes")
   if (
     /\b(?:work|code|build|develop|generate|spend|take)\b[\s\S]{0,40}\b(?:for\s+)?(?:some|a\s+few|several|couple\s+of|few)\s+minutes?\b/i.test(
-      text,
+      rawText,
     ) ||
-    /\b(?:for|next)\s+(?:some|a\s+few|couple\s+of)\s+minutes?\b/i.test(text)
+    /\b(?:for|next)\s+(?:some|a\s+few|couple\s+of)\s+minutes?\b/i.test(rawText)
   ) {
     const requestedMs = 3 * 60 * 1000;
     return {
@@ -173,7 +229,7 @@ export function classifyCodingIntent(
     );
 
   const isGame =
-    /\b(game|clone|recreate|arcade|platformer|runner|shooter|chess|checkers|tic[\s-]?tac[\s-]?toe|snake|tetris|pong|breakout|brick\s*breaker|space\s*invaders|flappy|mario|minecraft|subway\s*surfers?|temple\s*run|2048|minesweeper|sudoku|pacman|pac-man|racing\s+game|puzzle\s+game|multiplayer\s+game|3d\s+game|three\.js|phaser|pygame|html5\s+canvas|canvas\s+game)\b/i.test(
+    /\b(game|clone|recreate|arcade|platformer|runner|shooter|fps|rpg|battle\s*royale|open\s*world|flight\s*sim(?:ulator)?|driving\s*sim(?:ulator)?|chess|checkers|tic[\s-]?tac[\s-]?toe|snake|tetris|pong|breakout|brick\s*breaker|space\s*invaders|flappy|mario|minecraft|voxel|subway\s*surfers?|temple\s*run|2048|minesweeper|sudoku|pacman|pac-man|racing\s+game|puzzle\s+game|multiplayer\s+game|3d\s+game|3d\s+scene|3d\s+world|game\s+model|3d\s+model|glb|gltf|three\.?js|phaser|pygame|html5\s+canvas|canvas\s+game|webgl)\b/i.test(
       s,
     ) &&
     !/\b(role\s*play|fair\s*play|google\s*play|word\s*play|screenplay|gameplay\s+tips|watch\s+game|who\s+won|score\s+of\s+the\s+game|football\s+game|cricket\s+game|basketball\s+game)\b/i.test(
@@ -181,13 +237,13 @@ export function classifyCodingIntent(
     );
 
   const hasBuildVerb =
-    /\b(write|create|build|implement|generate|make|develop|code|refactor|debug|fix|solve|clone|recreate|copy|design|program|architect)\b/i.test(
+    /\b(write|create|build|implement|generate|make|develop|code|refactor|debug|fix|solve|clone|recreate|copy|design|program|architect|give|show|provide|craft|author|output|return|send|render|produce|need|want)\b/i.test(
       s,
     );
 
   const hasSoftwareTarget =
     isGame ||
-    /\b(app|application|web\s*app|website|web\s*page|landing\s*page|dashboard|portal|platform|saas|crm|erp|cms|storefront|e-?commerce|marketplace|tracker|manager|planner|booking\s+system|scheduler|calendar\s+app|calculator|converter|timer|pomodoro|stopwatch|todo|to-do|kanban|whiteboard|editor|viewer|chat\s+app|forum|blog\s+platform|portfolio|admin\s+panel|analytics|charting|widget|form\s+builder|quiz\s+app|music\s+player|video\s+player)\b/i.test(
+    /\b(app|application|web\s*app|website|web\s*page|page|webpage|site|landing\s*page|dashboard|portal|platform|saas|crm|erp|cms|storefront|e-?commerce|marketplace|tracker|manager|planner|booking\s+system|scheduler|calendar\s+app|calculator|converter|timer|pomodoro|stopwatch|todo|to-do|kanban|whiteboard|editor|viewer|chat\s+app|chatbot|forum|blog\s+platform|portfolio|admin\s+panel|analytics|chart|graph|table|grid|card|navbar|sidebar|modal|slider|carousel|tabs|dropdown|menu|login|signup|auth|checkout|cart|pricing|hero|footer|header|clock|alarm|notes?\s+app|quiz|flashcards?|widget|snippet|form\s+builder|music\s+player|video\s+player|api|backend|frontend)\b/i.test(
       s,
     );
 
@@ -274,8 +330,8 @@ export function classifyCodingIntent(
 
 /**
  * Determine whether a coding request represents a genuinely harder / complex multi-part project
- * that benefits from a quick set of clarifying multiple-choice questions before writing code.
- * Simple scripts, single functions, debugging, follow-up edits, and small widgets return false.
+ * that benefits from clarifying questions — returns true ONLY if the user explicitly asks to be asked questions/clarify first,
+ * so normal coding prompts generate code autonomously without blocking.
  */
 export function isHardCodingProjectPrompt(
   prompt: string,
@@ -285,9 +341,9 @@ export function isHardCodingProjectPrompt(
   const s = text.toLowerCase();
   if (!text || text.length < 12) return false;
 
-  // Never ask questions if user explicitly opted out
+  // Never ask questions unless user explicitly asks for a clarification step first
   if (
-    /\b(no\s+questions|don'?t\s+ask|skip\s+questions|just\s+(?:build|write|code)|start\s+coding\s+immediately|without\s+asking)\b/i.test(
+    !/\b(ask\s+(?:me\s+)?questions|clarify\s+first|ask\s+before|interview\s+me|plan\s+with\s+questions)\b/i.test(
       s,
     )
   ) {
@@ -299,31 +355,5 @@ export function isHardCodingProjectPrompt(
     return false;
   }
 
-  // Never ask on pasted code debugging/snippets or small single-function / algorithm requests
-  if (/```[\s\S]*?```/.test(text)) return false;
-  if (
-    /\b(function|method|regex|algorithm|sort|binary\s+search|fibonacci|palindrome|factorial|prime|reverse\s+string|hello\s+world|sql\s+query|one\s+liner|quick\s+script|simple\s+(?:counter|calculator|timer|button|form))\b/i.test(
-      s,
-    ) &&
-    !/\b(full[- ]?stack|platform|saas|dashboard|auth|database|multi|system)\b/i.test(s)
-  ) {
-    return false;
-  }
-
-  // Hard / complex multi-feature project indicators
-  const hardSignals =
-    intent.isGame ||
-    /\b(full[- ]?stack|entire\s+(?:app|project|system|platform|codebase)|complete\s+(?:project|app|platform|system|application|saas)|multi[- ]?(?:file|service|module|tenant|page|user|role)|microservices?|architecture|end[- ]?to[- ]?end|production\s+(?:app|platform|system)|saas|crm|erp|cms|e-?commerce|marketplace|booking\s+system|hospital|inventory\s+(?:management|system)|invoicing|payroll|social\s+network|learning\s+management|lms|real[- ]?time\s+(?:chat|collab|dashboard)|analytics\s+platform|authentication\s+and\s+database|with\s+auth|role[- ]?based|rbac|payment|stripe|admin\s+dashboard|clone\s+of)\b/i.test(
-      s,
-    ) ||
-    (s.includes("frontend") && s.includes("backend")) ||
-    (s.includes("database") && (s.includes("auth") || s.includes("api") || s.includes("dashboard"))) ||
-    // Broad open-ended app/platform/system request with enough complexity
-    (/\b(build|create|develop|design|architect|make)\b/i.test(s) &&
-      /\b(platform|system|portal|dashboard|suite|workspace|management\s+app|application|store)\b/i.test(
-        s,
-      ) &&
-      text.length >= 25);
-
-  return hardSignals;
+  return true;
 }

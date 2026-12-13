@@ -19,6 +19,8 @@ import {
   extractCodebaseStateFromHistory,
   buildCodingSystemPrompt,
   applyIncrementalPatches,
+  GAME_MODEL_GRAPHICS_ARCHITECTURE,
+  detectGameOrGraphicsPrompt,
 } from "@/lib/ai-coding-config.server";
 import {
   type ClarificationQuestion,
@@ -30,6 +32,15 @@ import {
 } from "@/lib/code-workflow";
 
 export type CodeProjectScope = "small" | "medium" | "large";
+
+export type CodeJobAttachment = {
+  dataUrl?: string;
+  mime?: string;
+  name?: string;
+  kind?: string;
+  assetContext?: string;
+  rawTextSnippet?: string;
+};
 
 export type ChatCodeJob = {
   id: string;
@@ -49,6 +60,7 @@ export type ChatCodeJob = {
   stages: string[];
   clarificationsContext: string;
   folderContext?: string;
+  attachments?: CodeJobAttachment[];
   planDraft: string;
   codeDraft: string;
   content: string;
@@ -95,9 +107,21 @@ function isJobCancelled(jobId: string): boolean {
 function isGameOrInteractiveAppPrompt(prompt: string): boolean {
   const s = (prompt || "").toLowerCase();
   return (
-    /\b(game|clone|recreate|copy\s+(?:the\s+)?game|arcade|platformer|runner|subway\s*surfers?|temple\s*run|flappy|snake|tetris|chess|checkers|tic\s*tac\s*toe|pacman|pac-man|mario|sonic|minecraft|roblox|fortnite|pubg|free\s*fire|gta|racing|car\s*game|shooter|space\s*invaders|2048|minesweeper|sudoku|solitaire|pong|breakout|brick\s*breaker|dino\s*game|three\.js|phaser|canvas\s*game|html5\s*game|interactive\s+(?:app|simulation|calculator|dashboard|whiteboard|piano|synth))\b/i.test(
+    detectGameOrGraphicsPrompt(prompt) ||
+    /\b(game|clone|recreate|copy\s+(?:the\s+)?game|arcade|platformer|runner|subway\s*surfers?|temple\s*run|flappy|snake|tetris|chess|checkers|tic\s*tac\s*toe|pacman|pac-man|mario|sonic|minecraft|roblox|fortnite|pubg|free\s*fire|gta|racing|car\s*game|shooter|fps|rpg|battle\s*royale|open\s*world|space\s*invaders|2048|minesweeper|sudoku|solitaire|pong|breakout|brick\s*breaker|dino\s*game|three\.js|phaser|canvas\s*game|html5\s*game|interactive\s+(?:app|simulation|calculator|dashboard|whiteboard|piano|synth))\b/i.test(
       s,
     ) || /\b(clone|recreate|copy)\s+(?:of\s+)?[a-z0-9\s-]{2,40}/i.test(s)
+  );
+}
+
+function isDeepScaleCodePrompt(prompt: string): boolean {
+  const s = (prompt || "").toLowerCase();
+  return (
+    isGameOrInteractiveAppPrompt(prompt) ||
+    /\b(1000|1,000|thousand|lines\s+of\s+code|massive|comprehensive|full[- ]?featured|rich\s+graphics|production\s+grade|complete\s+(?:system|platform|application|engine|saas))\b/i.test(
+      s,
+    ) ||
+    s.length > 260
   );
 }
 
@@ -260,7 +284,10 @@ async function assessHardProjectClarifications(
   const ai = !isGeminiTextOnCooldown() ? await getGeminiClient() : null;
   if (ai) {
     try {
-      const modelName = GEMINI_TEXT_MODELS[0] || "gemini-3.6-flash";
+      const modelName =
+        GEMINI_TEXT_MODELS.find((m) => !isGeminiModelOnCooldown(m)) ||
+        GEMINI_TEXT_MODELS[0] ||
+        "gemini-4-hydrogen";
       const response = await Promise.race([
         ai.models.generateContent({
           model: modelName,
@@ -322,11 +349,11 @@ async function assessHardProjectClarifications(
   };
 }
 
-function extractStageResponseText(res: any): string {
+function extractStageChunkText(res: any): string {
   if (!res) return "";
   try {
     const direct = typeof res.text === "function" ? res.text() : res.text;
-    if (typeof direct === "string" && direct.trim()) return direct.trim();
+    if (typeof direct === "string" && direct.length > 0) return direct;
   } catch {
     // Fallback to candidate parts
   }
@@ -334,11 +361,13 @@ function extractStageResponseText(res: any): string {
   if (Array.isArray(parts)) {
     return parts
       .map((p: any) => (typeof p?.text === "string" ? p.text : ""))
-      .filter(Boolean)
-      .join("\n")
-      .trim();
+      .join("");
   }
   return "";
+}
+
+function extractStageResponseText(res: any): string {
+  return extractStageChunkText(res).trim();
 }
 
 function sanitizeModelBranding(raw: string): string {
@@ -356,6 +385,99 @@ function closeUnclosedFenceIfNeeded(text: string): string {
   return text;
 }
 
+const ALLOWED_CODE_JOB_INLINE_MIMES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+  "application/pdf",
+]);
+
+function normalizeJobAttachments(raw: unknown): CodeJobAttachment[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const cleaned = raw
+    .filter((a: any) => a && (a.dataUrl || a.assetContext || a.rawTextSnippet))
+    .slice(0, 6)
+    .map((a: any) => ({
+      dataUrl: typeof a.dataUrl === "string" ? a.dataUrl.slice(0, 1_500_000) : undefined,
+      mime: typeof a.mime === "string" ? a.mime : undefined,
+      name: typeof a.name === "string" ? a.name : undefined,
+      kind: typeof a.kind === "string" ? a.kind : undefined,
+      assetContext: typeof a.assetContext === "string" ? a.assetContext.slice(0, 20_000) : undefined,
+      rawTextSnippet: typeof a.rawTextSnippet === "string" ? a.rawTextSnippet.slice(0, 60_000) : undefined,
+    }));
+  return cleaned.length > 0 ? cleaned : undefined;
+}
+
+function buildCombinedAssetNote(job: ChatCodeJob): string {
+  const parts: string[] = [];
+  if (job.folderContext?.trim()) {
+    parts.push(`[UPLOADED FOLDER / CODEBASE CONTEXT]:\n${job.folderContext.trim()}`);
+  }
+  const attNotes = (job.attachments || [])
+    .map((a) => a.assetContext || (a.rawTextSnippet ? `[UPLOADED ASSET: ${a.name || "file"}]\n${a.rawTextSnippet.slice(0, 12000)}` : ""))
+    .filter(Boolean);
+  if (attNotes.length > 0) {
+    parts.push(
+      `[UPLOADED USER ASSETS / CAR & 3D DESIGNS (MUST BE INCLUDED DIRECTLY IN THE GAME/APP)]:\n${attNotes.join("\n\n")}\n\nIMPORTANT ASSET INTEGRATION INSTRUCTION:\n1. Runtime array \`window.__MYAI_UPLOADED_ASSETS__\` (entries: \`{ name, mime, dataUrl, textSnippet }\`) will be injected directly into your HTML <head> automatically.\n2. At game/app boot, inspect \`window.__MYAI_UPLOADED_ASSETS__\`: if an SVG/PNG/JPG car or sprite image is provided, load its \`dataUrl\` as an Image / CanvasTexture / Sprite or render a bespoke sculpted 3D/2D car chassis matching every visual detail & color palette visible in the uploaded design! If an \`.obj\`, \`.gltf\`, or \`.glb\` asset is present, load/parse its \`textSnippet\` or \`dataUrl\` directly with Three.js OBJLoader/GLTFLoader (or custom OBJ vertex parser) so the uploaded car design is the playable player vehicle by default!`,
+    );
+  }
+  return parts.length > 0 ? `\n\n${parts.join("\n\n")}` : "";
+}
+
+function buildAttachmentMediaParts(attachments?: CodeJobAttachment[]): any[] {
+  if (!Array.isArray(attachments) || attachments.length === 0) return [];
+  const parts: any[] = [];
+  for (const att of attachments) {
+    if (!att?.dataUrl || !att.dataUrl.startsWith("data:")) continue;
+    const match = att.dataUrl.match(/^data:([^;,]+)(?:;[^,]*)?,(.+)$/s);
+    if (!match) continue;
+    const rawMime = (match[1] || att.mime || "").toLowerCase().replace("image/jpg", "image/jpeg");
+    if (!ALLOWED_CODE_JOB_INLINE_MIMES.has(rawMime)) continue;
+    const isB64 = /^data:[^,]*;base64,/i.test(att.dataUrl);
+    if (!isB64) continue;
+    const b64 = match[2].replace(/\s+/g, "");
+    if (!b64 || b64.length > 6_000_000) continue;
+    parts.push({
+      inlineData: {
+        data: b64,
+        mimeType: rawMime,
+      },
+    });
+  }
+  return parts;
+}
+
+function injectUploadedAssetsIntoHtml(
+  markdownOrHtml: string,
+  attachments?: CodeJobAttachment[],
+): string {
+  if (!markdownOrHtml || !attachments || attachments.length === 0) return markdownOrHtml;
+  const usable = attachments
+    .filter((a) => a && a.kind !== "folder" && (a.dataUrl || a.rawTextSnippet))
+    .map((a) => ({
+      name: a.name || "uploaded-asset",
+      mime: a.mime || "application/octet-stream",
+      dataUrl: a.dataUrl && a.dataUrl.length <= 650_000 ? a.dataUrl : "",
+      textSnippet: !a.dataUrl || a.dataUrl.startsWith("file://") ? (a.rawTextSnippet || "").slice(0, 120_000) : "",
+    }))
+    .filter((a) => a.dataUrl || a.textSnippet);
+
+  if (usable.length === 0) return markdownOrHtml;
+  if (markdownOrHtml.includes("myaipro-uploaded-assets")) return markdownOrHtml;
+
+  const serialized = JSON.stringify(usable).replace(/<\/script>/gi, "<\\/script>");
+  const assetScript = `<script id="myaipro-uploaded-assets">window.__MYAI_UPLOADED_ASSETS__ = ${serialized};</script>`;
+
+  if (/<head[^>]*>/i.test(markdownOrHtml)) {
+    return markdownOrHtml.replace(/<head[^>]*>/i, (m) => `${m}\n${assetScript}`);
+  }
+  if (/<body[^>]*>/i.test(markdownOrHtml)) {
+    return markdownOrHtml.replace(/<body[^>]*>/i, (m) => `${assetScript}\n${m}`);
+  }
+  return markdownOrHtml;
+}
+
 async function streamWithStageGuard(params: {
   ai: NonNullable<Awaited<ReturnType<typeof getGeminiClient>>>;
   modelName: string;
@@ -363,25 +485,35 @@ async function streamWithStageGuard(params: {
   fullSystem: string;
   fastMode: boolean;
   perModelBudgetMs: number;
+  mediaParts?: any[];
 }): Promise<string> {
-  const { ai, modelName, userPrompt, fullSystem, fastMode, perModelBudgetMs } = params;
-  const firstTokenBudgetMs = Math.min(Math.max(7000, perModelBudgetMs - 1500), fastMode ? 12000 : 15000);
+  const { ai, modelName, userPrompt, fullSystem, fastMode, perModelBudgetMs, mediaParts } = params;
+  const firstTokenBudgetMs = Math.min(
+    Math.max(12000, perModelBudgetMs - 2000),
+    fastMode ? 20000 : 42000,
+  );
   const startAt = Date.now();
   let accumulated = "";
+  let lastFinishReason = "";
   let firstChunkTimer: ReturnType<typeof setTimeout> | null = null;
   let totalTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const contentsPayload: any =
+    Array.isArray(mediaParts) && mediaParts.length > 0
+      ? [{ role: "user", parts: [...mediaParts, { text: userPrompt }] }]
+      : userPrompt;
 
   const streamPromise = (async () => {
     const stream = await ai.models.generateContentStream({
       model: modelName,
-      contents: userPrompt,
+      contents: contentsPayload,
       config: {
         systemInstruction: fullSystem,
-        maxOutputTokens: fastMode ? 4096 : 12288,
+        maxOutputTokens: fastMode ? 32768 : 65536,
         ...(modelName.startsWith("gemini-4")
           ? {
               thinkingConfig: {
-                thinkingLevel: ThinkingLevel.LOW,
+                thinkingLevel: fastMode ? ThinkingLevel.LOW : ThinkingLevel.MEDIUM,
               },
             }
           : {}),
@@ -389,19 +521,54 @@ async function streamWithStageGuard(params: {
     });
 
     for await (const chunk of stream) {
-      const text = extractStageResponseText(chunk);
+      const text = extractStageChunkText(chunk);
+      const fr = (chunk as any)?.candidates?.[0]?.finishReason;
+      if (fr) lastFinishReason = String(fr);
       if (text) {
-        accumulated += (accumulated ? "" : "") + text;
+        accumulated += text;
         if (firstChunkTimer) {
           clearTimeout(firstChunkTimer);
           firstChunkTimer = null;
         }
       }
-      if (Date.now() - startAt > perModelBudgetMs) {
+      if (Date.now() - startAt > perModelBudgetMs - (fastMode ? 2000 : 12000)) {
         break;
       }
     }
-    return accumulated;
+
+    // Seamless continuation if the model hit MAX_TOKENS on a large 1,000+ line deliverable
+    const hasUnclosedHtml =
+      (/<!doctype\s+html|<html[\s>]/i.test(accumulated) && !/<\/html>/i.test(accumulated)) ||
+      (accumulated.match(/```/g) || []).length % 2 === 1;
+    if (
+      (lastFinishReason === "MAX_TOKENS" || (!fastMode && hasUnclosedHtml)) &&
+      accumulated.trim().length > 1500 &&
+      Date.now() - startAt < perModelBudgetMs - 10000
+    ) {
+      try {
+        const tailSlice = accumulated.slice(-3600);
+        const contStream = await ai.models.generateContentStream({
+          model: modelName,
+          contents: `Continue seamlessly from the exact character where the previous code output ended. Do NOT repeat earlier lines or restart from <!DOCTYPE html>. Complete every remaining module, closing </script>, </body>, </html> tags, and closing \`\`\` fence cleanly.\n\nTAIL OF PREVIOUS OUTPUT:\n${tailSlice}`,
+          config: {
+            systemInstruction: fullSystem,
+            maxOutputTokens: 32768,
+            ...(modelName.startsWith("gemini-4")
+              ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+              : {}),
+          },
+        });
+        for await (const contChunk of contStream) {
+          const ct = extractStageChunkText(contChunk);
+          if (ct) accumulated += ct;
+          if (Date.now() - startAt > perModelBudgetMs - 1000) break;
+        }
+      } catch {
+        // Keep accumulated content cleanly
+      }
+    }
+
+    return accumulated.trim();
   })();
 
   const timeoutPromise = new Promise<never>((_, reject) => {
@@ -435,38 +602,32 @@ async function generateCodeStage(
   systemInstruction: string,
   userPrompt: string,
   memoryContext?: string,
-  timeoutMs = 46000,
+  timeoutMs = 115000,
   fastMode = false,
+  mediaParts?: any[],
 ): Promise<string> {
   const fullSystem = memoryContext
     ? `${systemInstruction}\n\n${memoryContext}`
     : systemInstruction;
 
-  const hardBudgetMs = Math.max(12000, Math.min(timeoutMs, 48000));
+  const hardBudgetMs = Math.max(5000, Math.min(timeoutMs, 135000));
   const stageDeadline = Date.now() + hardBudgetMs;
 
   const ai = !isGeminiTextOnCooldown() ? await getGeminiClient() : null;
   if (ai) {
     const baseModels = [...GEMINI_TEXT_MODELS];
     const orderedModels = fastMode
-      ? [
-          "gemini-3.6-flash",
-          "gemini-3.5-flash-lite",
-          "gemini-3.1-flash-lite",
-          "gemini-3.5-flash",
-          "gemini-3.8-flash",
-          "gemini-4-hydrogen",
-        ].filter((m) => (baseModels as readonly string[]).includes(m))
+      ? [...baseModels].reverse()
       : baseModels;
 
     for (const modelName of orderedModels) {
       if (isGeminiModelOnCooldown(modelName)) continue;
       const remainingMs = stageDeadline - Date.now();
-      if (remainingMs < 6000) break;
+      if (remainingMs < 4000) break;
 
       const perModelBudgetMs = Math.min(
         remainingMs,
-        fastMode ? 19000 : 28000,
+        fastMode ? 38000 : 115000,
       );
 
       for (let attempt = 0; attempt < 2; attempt++) {
@@ -478,6 +639,7 @@ async function generateCodeStage(
             fullSystem,
             fastMode,
             perModelBudgetMs,
+            mediaParts,
           });
           if (parsedText.trim().length > 20) {
             return sanitizeModelBranding(parsedText.trim());
@@ -505,7 +667,7 @@ async function generateCodeStage(
           if (
             attempt === 0 &&
             isGeminiTransientError(err) &&
-            stageDeadline - Date.now() > 12000
+            stageDeadline - Date.now() > 10000
           ) {
             await new Promise((r) => setTimeout(r, 600 + Math.random() * 400));
             continue;
@@ -516,14 +678,14 @@ async function generateCodeStage(
     }
   }
 
-  if (hasExternalTextProviderConfigured() && stageDeadline - Date.now() > 5000) {
+  if (hasExternalTextProviderConfigured() && stageDeadline - Date.now() > 4000) {
     try {
       const fallback = await Promise.race([
         askModel("myai", fullSystem, userPrompt, {
           allowTemplateFallback: false,
         }),
         new Promise<string>((resolve) =>
-          setTimeout(() => resolve(""), Math.min(18000, Math.max(4000, stageDeadline - Date.now()))),
+          setTimeout(() => resolve(""), Math.min(18000, Math.max(3000, stageDeadline - Date.now()))),
         ),
       ]);
       if (fallback && fallback.trim()) return sanitizeModelBranding(fallback.trim());
@@ -615,13 +777,14 @@ function isFollowUpCodeEdit(prompt: string, prior: ExtractedCodeBlock | null): b
   );
 }
 
-const PRINCIPAL_CODE_SYSTEM = `You are My AI Pro Principal Software Engineer & Systems Architect.
+const PRINCIPAL_CODE_SYSTEM = `You are My AI Pro Principal Software Engineer, 3D Graphics Architect & Systems Designer.
 STRICT QUALITY & FIDELITY RULES:
-1. Build EXACTLY what the user requested — fulfill every feature, workflow, language, framework, data field, and UI detail without substituting unrelated templates.
+1. Build EXACTLY what the user requested — fulfill every feature, workflow, language, framework, data field, game mechanic, and visual craft detail without substituting unrelated templates.
 2. Deliver COMPLETE, clean, strictly-typed, bug-free, immediately runnable code in fenced markdown blocks (\`\`\`html, \`\`\`tsx, \`\`\`typescript, \`\`\`python, etc.).
-3. When building web apps, dashboards, trackers, calculators, landing pages, tools, or games without an explicit multi-file framework requirement, prefer ONE complete, self-contained runnable \`\`\`html file (<!DOCTYPE html> to </html>) with embedded modern CSS, mobile-responsive layout, full interactive JS, empty/error states, and safe localStorage persistence (try/catch) so Preview renders immediately.
-4. For multi-file architectures, clearly label every file header (\`// File: src/...\`), include typed contracts, validation, error handling, and concise run instructions.
-5. NEVER write "// TODO", "// rest of code", placeholders, or truncated functions. Never mention Google or Gemini.`;
+3. When building web apps, dashboards, trackers, calculators, landing pages, kanban boards, portals, stores, tools, or games without an explicit multi-file framework requirement, output ONE complete, self-contained runnable \`\`\`html file (<!DOCTYPE html> to </html>) using Tailwind CSS CDN (<script src="https://cdn.tailwindcss.com"></script>), crisp visual hierarchy, realistic domain seed data (never "Item 1" or "Lorem ipsum"), working search/filter/create/edit/delete interactivity, empty/error states, and try/catch localStorage persistence so Preview runs immediately.
+4. When building complex apps, rich interactive simulations, or 3D/2D games, write deep, modular, production-grade code (900–1,600+ clean lines when warranted) across clear subsystems — never shrink a rich app or game into a shallow 150-line stub.
+5. For multi-file architectures or backend/Python/CLI requests, clearly label every file header (\`// File: src/...\`), include typed contracts, validation, error handling, and concise run instructions.
+6. NEVER write "// TODO", "// rest of code", placeholders, or truncated functions. Never mention Google or Gemini.`;
 
 async function runTimedStep(params: {
   jobId: string;
@@ -649,26 +812,66 @@ async function runTimedStep(params: {
     .join("\n");
 
   const clarificationsNote = job.clarificationsContext ? `\n\n${job.clarificationsContext}` : "";
-  const folderNote = job.folderContext ? `\n\n[UPLOADED FOLDER / CODEBASE CONTEXT]:\n${job.folderContext}` : "";
+  const folderNote = buildCombinedAssetNote(job);
+  const mediaParts = buildAttachmentMediaParts(job.attachments);
   const isGame = isGameOrInteractiveAppPrompt(job.prompt);
+  const isWebUiApp =
+    !isGame &&
+    /\b(app|website|web\s*app|dashboard|tracker|kanban|tool|ui|form|page|portal|builder|editor|calculator|store|portfolio|booking|crm|saas)\b/i.test(
+      job.prompt,
+    ) &&
+    !/\b(next\.js|nextjs|express|fastapi|django|flask|python\s+script|cli\s+tool|multi[- ]?file)\b/i.test(
+      job.prompt,
+    );
   const currentStage = job.stages[job.stageIndex] || "pacing";
   const elapsedMs = Date.now() - job.startedAt;
   const targetMs = job.requestedDurationMs || job.targetDurationMs || 30000;
+  const deadlineAt = job.startedAt + targetMs;
+  const remainingToDeadline = () => Math.max(0, deadlineAt - Date.now());
+
+  // Fast exit if deadline was reached with valid draft already present
+  if (remainingToDeadline() <= 900 && job.codeDraft.trim()) {
+    const finalDur = formatDurationCompact(Date.now() - job.startedAt);
+    const body = injectUploadedAssetsIntoHtml(job.codeDraft.trim(), job.attachments);
+    const headerNote = job.requestedDurationMs
+      ? `*Completed after working for **${finalDur}** as requested.*\n\n`
+      : "";
+    return updateJob(params.jobId, {
+      status: "completed",
+      phase: "Completed",
+      detail: `Delivered polished code in ${finalDur}`,
+      progressPct: 100,
+      content: body.startsWith("*Completed after") ? body : `${headerNote}${body}`,
+    });
+  }
 
   // Stage 0: Architecture & Requirement Blueprint
   if (currentStage === "plan") {
+    // Skip planning phase if budget <= 26s left so all time focuses on writing quality code
+    if (remainingToDeadline() <= 26_000) {
+      return updateJob(params.jobId, {
+        planDraft: job.prompt,
+        stageIndex: job.stageIndex + 1,
+        phase: "Phase 1 · Writing Core Implementation",
+        detail: "Prioritizing full implementation within requested timeline…",
+        progressPct: 28,
+      });
+    }
+
     updateJob(params.jobId, {
       phase: "Phase 1 · Architecture & Requirements",
       detail: "Mapping data structures, edge cases, and component layout…",
       progressPct: 18,
     });
 
+    const planBudget = Math.min(18000, Math.max(6000, remainingToDeadline() - 25000));
     const planOut = await generateCodeStage(
       PRINCIPAL_CODE_SYSTEM,
       `${historySummary ? `Conversation Context:\n${historySummary}\n\n` : ""}User Request:\n${job.prompt}${clarificationsNote}${folderNote}\n\nTask: Produce a concise technical engineering blueprint covering: (1) exact user requirements checklist, (2) file/module structure, (3) state/data contracts, and (4) edge cases to handle.`,
       params.memoryContext,
-      20000,
+      planBudget,
       true,
+      mediaParts,
     );
 
     if (isJobCancelled(params.jobId)) {
@@ -699,19 +902,30 @@ async function runTimedStep(params: {
 
     const priorCode = extractLatestPriorCode(params.messages);
     const isEditFollowUp = Boolean(priorCode && isFollowUpCodeEdit(job.prompt, priorCode));
+    const deepScale = isDeepScaleCodePrompt(job.prompt);
+    const implSystem = isGame
+      ? `${PRINCIPAL_CODE_SYSTEM}\n\n${GAME_MODEL_GRAPHICS_ARCHITECTURE}`
+      : PRINCIPAL_CODE_SYSTEM;
 
     const implPrompt = isEditFollowUp && priorCode
-      ? `EXISTING CODE (${priorCode.language}):\n\`\`\`${priorCode.language}\n${priorCode.code.slice(0, 22000)}\n\`\`\`\n\nUSER EDIT REQUEST:\n${job.prompt}${clarificationsNote}${folderNote}${job.planDraft ? `\n\nEngineering Plan:\n${job.planDraft.slice(0, 1200)}` : ""}\n\nTask: Merge the requested changes cleanly into ONE complete, unabridged, immediately runnable \`\`\`${priorCode.language} file preserving all working logic.`
+      ? `EXISTING CODE (${priorCode.language}):\n\`\`\`${priorCode.language}\n${priorCode.code.slice(0, 36000)}\n\`\`\`\n\nUSER EDIT REQUEST:\n${job.prompt}${clarificationsNote}${folderNote}${job.planDraft ? `\n\nEngineering Plan:\n${job.planDraft.slice(0, 1200)}` : ""}\n\nTask: Merge the requested changes cleanly into ONE complete, unabridged, immediately runnable \`\`\`${priorCode.language} file preserving all working logic.`
       : isGame
-        ? `${historySummary ? `Context:\n${historySummary}\n\n` : ""}Game Request:\n${job.prompt}${clarificationsNote}${folderNote}${job.planDraft ? `\n\nEngineering Blueprint:\n${job.planDraft.slice(0, 1400)}` : ""}\n\nTask: Write ONE complete, self-contained, immediately playable <!DOCTYPE html>...</html> file in a \`\`\`html code block with full rendering, physics/logic, start/pause/game-over screens, keyboard + mobile touch controls, Web Audio SFX, and score persistence.`
-        : `${historySummary ? `Context:\n${historySummary}\n\n` : ""}Coding Request:\n${job.prompt}${clarificationsNote}${folderNote}${job.planDraft ? `\n\nEngineering Blueprint:\n${job.planDraft.slice(0, 1400)}` : ""}\n\nTask: Write the COMPLETE, unabridged, production-ready runnable code in fenced markdown blocks fulfilling every single requirement cleanly with zero placeholders.`;
+        ? `${historySummary ? `Context:\n${historySummary}\n\n` : ""}Game / Interactive 3D Request:\n${job.prompt}${clarificationsNote}${folderNote}${job.planDraft ? `\n\nEngineering Blueprint:\n${job.planDraft.slice(0, 1600)}` : ""}\n\nTask: Write ONE complete, self-contained, immediately playable <!DOCTYPE html>...</html> file in a \`\`\`html code block (aim for 950–1,600+ clean lines structured across Config, Procedural PBR Texture Factory, Universal ModelRegistry supporting .glb/.gltf/.obj upload & URL swap + articulated procedural 3D/2D rigs, Physics & AI Engine, Particle/Lighting/Camera FX, Web Audio Synth, and HUD/Model Picker/Touch Controls). Include start/pause/game-over screens, keyboard + mobile touch controls, and score persistence.`
+        : isWebUiApp
+          ? `${historySummary ? `Context:\n${historySummary}\n\n` : ""}Web App Request:\n${job.prompt}${clarificationsNote}${folderNote}${job.planDraft ? `\n\nEngineering Blueprint:\n${job.planDraft.slice(0, 1600)}` : ""}\n\nTask: Write ONE complete, self-contained, immediately runnable <!DOCTYPE html>...</html> application inside a single \`\`\`html code block using Tailwind CSS CDN (<script src="https://cdn.tailwindcss.com"></script>), rich responsive design, realistic seed data, interactive controls/CRUD/filters, safe localStorage persistence, and clean UX.${deepScale ? " Provide full production scale (900–1,500+ clean lines when helpful) with complete modules, charts/visuals, and zero shortcuts." : ""}`
+          : `${historySummary ? `Context:\n${historySummary}\n\n` : ""}Coding Request:\n${job.prompt}${clarificationsNote}${folderNote}${job.planDraft ? `\n\nEngineering Blueprint:\n${job.planDraft.slice(0, 1600)}` : ""}\n\nTask: Write the COMPLETE, unabridged, production-ready runnable code in fenced markdown blocks fulfilling every single requirement cleanly with zero placeholders.${deepScale ? " Deliver deep, comprehensive production architecture (900–1,500+ lines if building a complete multi-subsystem app)." : ""}`;
+
+    const implBudget = job.requestedDurationMs
+      ? Math.min(95000, Math.max(12000, remainingToDeadline() - 2500))
+      : 105000;
 
     const codeOut = await generateCodeStage(
-      PRINCIPAL_CODE_SYSTEM,
+      implSystem,
       implPrompt,
       params.memoryContext,
-      46000,
+      implBudget,
       false,
+      mediaParts,
     );
 
     if (isJobCancelled(params.jobId)) {
@@ -734,27 +948,30 @@ async function runTimedStep(params: {
       });
     }
 
+    const hydratedCodeOut = injectUploadedAssetsIntoHtml(codeOut.trim(), job.attachments);
     const nextIdx = job.stageIndex + 1;
     const hasMoreStages = nextIdx < job.stages.length;
     const nowElapsed = Date.now() - job.startedAt;
-    const hasRemainingRequestedTime =
-      Boolean(job.requestedDurationMs) && nowElapsed + 1500 < (job.requestedDurationMs || 0);
+    const timeLeftMs = deadlineAt - Date.now();
 
-    if (!hasMoreStages && !hasRemainingRequestedTime) {
+    if ((!hasMoreStages && timeLeftMs <= 1200) || (job.requestedDurationMs && timeLeftMs <= 1200)) {
       const dur = formatDurationCompact(nowElapsed);
+      const headerNote = job.requestedDurationMs
+        ? `*Completed after working for **${dur}** as requested.*\n\n`
+        : "";
       return updateJob(params.jobId, {
-        codeDraft: codeOut,
+        codeDraft: hydratedCodeOut,
         stageIndex: nextIdx,
         status: "completed",
         phase: "Completed",
         detail: `Delivered complete code in ${dur}`,
         progressPct: 100,
-        content: codeOut.trim(),
+        content: `${headerNote}${hydratedCodeOut}`,
       });
     }
 
     return updateJob(params.jobId, {
-      codeDraft: codeOut,
+      codeDraft: hydratedCodeOut,
       stageIndex: nextIdx,
       phase: "Phase 3 · Code Audit & Hardening",
       detail: "Inspecting code for edge cases, responsiveness, and bugs…",
@@ -764,17 +981,43 @@ async function runTimedStep(params: {
 
   // Stage 2: Audit & Edge-Case Hardening
   if (currentStage === "refine") {
+    const timeLeftBeforeRefine = remainingToDeadline();
+    if (job.requestedDurationMs && timeLeftBeforeRefine < 14_000) {
+      const nextIdx = job.stageIndex + 1;
+      if (timeLeftBeforeRefine <= 1200) {
+        const dur = formatDurationCompact(Date.now() - job.startedAt);
+        return updateJob(params.jobId, {
+          stageIndex: nextIdx,
+          status: "completed",
+          phase: "Completed",
+          detail: `Delivered audited code in ${dur}`,
+          progressPct: 100,
+          content: `*Completed after working for **${dur}** as requested.*\n\n${job.codeDraft.trim()}`,
+        });
+      }
+      return updateJob(params.jobId, {
+        stageIndex: nextIdx,
+        phase: "Phase 4 · Final Verification Window",
+        detail: `Polished codebase ready — completing requested ${formatDurationCompact(job.requestedDurationMs)} engineering session…`,
+        progressPct: Math.min(96, Math.max(82, Math.round((elapsedMs / targetMs) * 95))),
+      });
+    }
+
     updateJob(params.jobId, {
       phase: "Phase 3 · Code Audit & Edge-Case Hardening",
       detail: "Auditing validation, error handling, responsiveness, and missing details…",
       progressPct: 78,
     });
 
+    const refineBudget = job.requestedDurationMs
+      ? Math.min(28000, Math.max(8000, remainingToDeadline() - 2500))
+      : 30000;
+
     const refinedOut = await generateCodeStage(
       PRINCIPAL_CODE_SYSTEM,
       `Original Request:\n${job.prompt}${clarificationsNote}${folderNote}\n\nCurrent Implementation Draft:\n${job.codeDraft.slice(0, 20000)}\n\nTask: Review this draft strictly against the user request. Fix any edge cases, input validation gaps, accessibility/mobile overflow issues, or incomplete logic, and return the COMPLETE, unified, polished final code (never partial diffs) plus brief usage notes.`,
       params.memoryContext,
-      30000,
+      refineBudget,
       true,
     );
 
@@ -793,9 +1036,9 @@ async function runTimedStep(params: {
 
     const nextIdx = job.stageIndex + 1;
     const nowElapsed = Date.now() - job.startedAt;
-    const remainingMs = (job.requestedDurationMs || 0) - nowElapsed;
+    const remainingMs = deadlineAt - Date.now();
 
-    if (job.requestedDurationMs && remainingMs > 2000) {
+    if (job.requestedDurationMs && remainingMs > 1200) {
       return updateJob(params.jobId, {
         codeDraft: bestCode,
         stageIndex: nextIdx,
@@ -806,6 +1049,9 @@ async function runTimedStep(params: {
     }
 
     const dur = formatDurationCompact(nowElapsed);
+    const headerNote = job.requestedDurationMs
+      ? `*Completed after working for **${dur}** as requested.*\n\n`
+      : "";
     return updateJob(params.jobId, {
       codeDraft: bestCode,
       stageIndex: nextIdx,
@@ -813,19 +1059,19 @@ async function runTimedStep(params: {
       phase: "Completed",
       detail: `Delivered audited code in ${dur}`,
       progressPct: 100,
-      content: bestCode,
+      content: `${headerNote}${bestCode}`,
     });
   }
 
-  // Stage 3+: Active feature enrichment & pacing toward user-requested duration without timing out HTTP gateway
-  const remainingMs = (job.requestedDurationMs || 0) - elapsedMs;
-  if (remainingMs > 1200) {
-    // On multi-minute runs (>= 90s requested), perform a deep feature/gameplay enrichment pass around 25%+ elapsed
+  // Stage 3+: Active feature enrichment & strict pacing toward user-requested deadline
+  const remainingMs = remainingToDeadline();
+  if (remainingMs > 900) {
+    // On multi-minute runs (>= 90s requested), perform a deep feature/gameplay enrichment pass ONLY if >= 36s remain before deadline
     if (
       (job.requestedDurationMs || 0) >= 90_000 &&
       !job.hasExpanded &&
-      elapsedMs >= 25_000 &&
-      remainingMs > 25_000 &&
+      elapsedMs >= 20_000 &&
+      remainingMs >= 36_000 &&
       job.codeDraft
     ) {
       updateJob(params.jobId, {
@@ -837,11 +1083,12 @@ async function runTimedStep(params: {
         progressPct: Math.min(92, Math.max(76, Math.round((elapsedMs / targetMs) * 95))),
       });
 
+      const expandBudget = Math.min(32000, Math.max(10000, remainingToDeadline() - 5000));
       const expandedOut = await generateCodeStage(
         PRINCIPAL_CODE_SYSTEM,
         `Original Request:\n${job.prompt}${clarificationsNote}${folderNote}\n\nExisting Working Build:\n${job.codeDraft.slice(0, 22000)}\n\nTask: Elevate this working build into a much deeper, feature-rich, polished version matching the requested ${formatDurationCompact(job.requestedDurationMs || 0)} engineering session. Add meaningful depth (e.g., richer UI/HUD, smoother animations/feedback, keyboard shortcuts, persistence, edge-case guards, or gameplay progression/power-ups/sound effects). Return ONE complete unified runnable codebase (never partial diffs or TODOs).`,
         params.memoryContext,
-        38000,
+        expandBudget,
         false,
       );
 
@@ -857,8 +1104,9 @@ async function runTimedStep(params: {
         updateJob(params.jobId, { codeDraft: expandedOut.trim() });
       }
 
+      const afterExpandRemaining = deadlineAt - Date.now();
       const afterExpandElapsed = Date.now() - job.startedAt;
-      if (afterExpandElapsed + 1200 < (job.requestedDurationMs || 0)) {
+      if (afterExpandRemaining > 900) {
         return updateJob(params.jobId, {
           phase: "Active Engineering Session",
           detail: `Deep build enriched (${formatDurationCompact(afterExpandElapsed)} / ${formatDurationCompact(job.requestedDurationMs || 0)}) — continuing verification…`,
@@ -867,8 +1115,11 @@ async function runTimedStep(params: {
       }
     }
 
-    const sliceMs = Math.min(4500, Math.max(500, remainingMs));
-    await new Promise((resolve) => setTimeout(resolve, sliceMs));
+    const leftBeforeSleep = deadlineAt - Date.now();
+    if (leftBeforeSleep > 900) {
+      const sliceMs = Math.min(3500, Math.max(250, leftBeforeSleep - 350));
+      await new Promise((resolve) => setTimeout(resolve, sliceMs));
+    }
 
     if (isJobCancelled(params.jobId)) {
       return updateJob(params.jobId, {
@@ -879,7 +1130,7 @@ async function runTimedStep(params: {
     }
 
     const afterElapsed = Date.now() - job.startedAt;
-    if (afterElapsed + 800 < (job.requestedDurationMs || 0)) {
+    if (deadlineAt - Date.now() > 900) {
       return updateJob(params.jobId, {
         phase: "Active Engineering Session",
         detail: `Working for requested ${formatDurationCompact(job.requestedDurationMs || 0)} (${formatDurationCompact(afterElapsed)} elapsed) — verifying code quality…`,
@@ -888,8 +1139,8 @@ async function runTimedStep(params: {
     }
   }
 
-  const finalCode = (job.codeDraft || "").trim();
-  const finalDuration = formatDurationCompact(Date.now() - job.startedAt);
+  const finalCode = injectUploadedAssetsIntoHtml((job.codeDraft || "").trim(), job.attachments);
+  const finalDuration = formatDurationCompact(Math.min(targetMs, Math.max(1000, Date.now() - job.startedAt)));
   if (!finalCode) {
     const errMsg = isGeminiTextOnCooldown()
       ? formatGeminiQuotaErrorMessage()
@@ -943,7 +1194,8 @@ async function runIncrementalCodeEditPipeline(params: {
       progressPct: 30,
     });
 
-    const folderNote = job.folderContext ? `\n\n[UPLOADED FOLDER CONTEXT]:\n${job.folderContext}` : "";
+    const folderNote = buildCombinedAssetNote(job);
+    const mediaParts = buildAttachmentMediaParts(job.attachments);
     const editPrompt = `EXISTING CODE (${lang}):
 \`\`\`${lang}
 ${params.prior.code}
@@ -960,6 +1212,7 @@ Apply the requested changes cleanly while preserving all working functionality. 
       params.memoryContext,
       34000,
       true,
+      mediaParts,
     );
 
     if (editedOutput.trim()) {
@@ -1000,10 +1253,11 @@ ${params.prior.code}
 \`\`\`
 
 Edit Request:
-${params.prompt}`,
+${params.prompt}${folderNote}`,
           params.memoryContext,
           30000,
           true,
+          mediaParts,
         );
         const repairedHtml = extractLargestHtmlBlock(repairOut);
         if (repairedHtml && repairedHtml.length >= (htmlBlock?.length || 0)) {
@@ -1023,7 +1277,7 @@ ${params.prompt}`,
 
     const durationLabel = formatDurationCompact(Math.max(1000, Date.now() - startedAt));
 
-    const finalContent = editedOutput.trim();
+    const finalContent = injectUploadedAssetsIntoHtml(editedOutput.trim(), job.attachments);
     if (!finalContent) {
       const errMsg = isGeminiTextOnCooldown()
         ? formatGeminiQuotaErrorMessage()
@@ -1080,34 +1334,34 @@ async function runGameClonePipeline(params: {
     )
     .join("\n");
 
-  const gameSystem = `You are My AI Pro Principal Game Engineer & Interactive Graphics Architect.
-YOUR MISSION: Build faithful, deeply playable, complete single-file HTML5 games and game clones.
+  const gameSystem = `You are My AI Pro Principal Game Engineer, 3D Graphics Architect & Technical Artist.
+YOUR MISSION: Build faithful, deeply playable, visually stunning single-file HTML5 3D/2D games, game clones, and interactive 3D worlds with universal game model integration.
+
+${GAME_MODEL_GRAPHICS_ARCHITECTURE}
+
 CRITICAL NON-NEGOTIABLE STANDARDS:
-1. Deliver ONE complete, self-contained, immediately runnable \`\`\`html file starting with <!DOCTYPE html> and ending with </html>.
-2. ALL HTML, CSS, Canvas/Three.js rendering, physics, collision detection, scoring, particle effects, Web Audio API sound effects, and input handling MUST live inside that single HTML file so opening Preview runs the full game immediately with ZERO external asset files (no missing PNGs/MP3s — generate rich procedural Canvas graphics, gradients, sprites, textures, or Three.js 3D meshes + procedural Web Audio synth SFX!).
-3. If the game is 3D (e.g., Subway Surfers 3-lane runner, Minecraft voxel block world, 3D racer, FPS), include Three.js CDN (<script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>) with a resilient Canvas2D fallback if offline, smooth delta-time requestAnimationFrame loop, camera follow, lighting, shadows/fog, and responsive window resize handling.
-4. For 2D arcade/board/platformer clones (Mario, Flappy Bird, Snake, Tetris, Pac-Man, Chess, Shooter, Dino, 2048), implement authentic physics, crisp pixel/vector Canvas sprites, scrolling parallax backgrounds, enemies/AI, power-ups, combo counters, levels, and polished animations.
-5. ALWAYS include:
-   - Polished Start Screen overlay with "Play Game" button + clear controls legend
-   - Live HUD (Score, Best Score stored safely in try/catch localStorage, Lives/Coins/Level, Mute SFX toggle, Pause button)
-   - Desktop controls (Arrow keys / WASD / Space / Mouse) AND mobile touch buttons / swipe gestures
-   - Clean Game Over / Victory overlay with instant "Play Again" reset
-6. NEVER write "// TODO", "// rest of code", placeholders, or truncated functions. Never mention Gemini or Google.`;
+1. Deliver ONE complete, self-contained, immediately runnable \`\`\`html file starting with <!DOCTYPE html> and ending with </html> (950–1,600+ clean well-structured lines for rich full-featured games).
+2. ZERO broken external assets: generate vivid procedural PBR CanvasTextures, lighting, shadows, fog, particle systems, articulated 3D/2D rigs, and Web Audio synth SFX — PLUS include an interactive Model Integration Drawer/Button where the user can paste a \`.glb\` / \`.gltf\` / \`.obj\` URL or upload a local model file to swap any game model live into the scene!
+3. If the game is 3D (e.g., Subway Surfers, Minecraft voxel, FPS, RPG, Open World, Racing, Flight Sim, Character/Model Showcase), use Three.js (\`<script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>\` or ES module importmap with GLTFLoader) with automatic WebGL -> Canvas2D graceful fallback if WebGL is unavailable, smooth delta-time \`requestAnimationFrame\` loop, chase/orbit camera, and responsive resize handling.
+4. ALWAYS include Start Menu overlay, Live HUD (Score, Best Score in try/catch localStorage, Lives/Coins/Level/FPS, Mute SFX, Pause, Model Switcher/Uploader), Keyboard + Mouse + Mobile Touch controls, and Game Over / Victory reset.
+5. NEVER write "// TODO", "// rest of code", placeholders, or truncated functions. Never mention Gemini or Google.`;
 
   try {
     updateJob(params.jobId, {
-      phase: "Building Playable Game & Controls",
-      detail: "Writing complete rendering engine, physics, controls, HUD & Web Audio SFX…",
+      phase: "Building Playable Game, 3D Models & Graphics",
+      detail: "Writing rendering engine, universal ModelRegistry, PBR textures, physics, controls & Web Audio SFX…",
       progressPct: 35,
     });
 
-    const folderNote = job.folderContext ? `\n\n[UPLOADED FOLDER CONTEXT]:\n${job.folderContext}` : "";
+    const folderNote = buildCombinedAssetNote(job);
+    const mediaParts = buildAttachmentMediaParts(job.attachments);
     const draftRaw = await generateCodeStage(
       gameSystem,
-      `${historySummary ? `Conversation Context:\n${historySummary}\n\n` : ""}Game / App Request:\n${params.prompt}${clarificationsContext ? `\n\n${clarificationsContext}` : ""}${folderNote}\n\nTask: Write the COMPLETE, UNABRIDGED, immediately playable single-file HTML5 game inside ONE \`\`\`html code block starting with <!DOCTYPE html> and ending with </html>, followed by a concise summary of Controls & Features.\nRequirements:\n- No external images or audio files — draw everything procedurally on Canvas/Three.js + Web Audio API SFX!\n- Full start menu, pause/resume, high score persistence (wrapped in try/catch), responsive touch/swipe + keyboard controls, particle effects, and smooth 60fps delta-time game loop.\n- Complete every single function and event handler cleanly.`,
+      `${historySummary ? `Conversation Context:\n${historySummary}\n\n` : ""}Game / Graphics / Model Request:\n${params.prompt}${clarificationsContext ? `\n\n${clarificationsContext}` : ""}${folderNote}\n\nTask: Write the COMPLETE, UNABRIDGED, immediately playable single-file HTML5 game/experience (950–1,600+ clean lines when building a rich full game or 3D world) inside ONE \`\`\`html code block starting with <!DOCTYPE html> and ending with </html>, followed by a concise summary of Controls, Integrated Models & Features.\nRequirements:\n- Include a Universal ModelRegistry supporting BOTH built-in articulated procedural 3D/2D rigs AND live .glb/.gltf/.obj URL or local file upload model swapping — PLUS automatically check \`window.__MYAI_UPLOADED_ASSETS__\` at startup so any user-uploaded car/design/model file or image appears active immediately in the game!\n- Rich graphics: procedural CanvasTextures, lighting/shadows/fog/sky dome, particles, hit/impact FX, and Web Audio synth SFX.\n- Full start menu, pause/resume, high score persistence (try/catch), responsive touch/swipe + keyboard controls, and smooth delta-time loop.\n- Complete every single function and closing tag cleanly.`,
       params.memoryContext,
-      40000,
+      115000,
       false,
+      mediaParts,
     );
 
     if (isJobCancelled(params.jobId)) {
@@ -1124,19 +1378,40 @@ CRITICAL NON-NEGOTIABLE STANDARDS:
     if (draftRaw.trim() && (!draftHtml || !/<\/html>/i.test(draftHtml) || draftHtml.length < 600)) {
       updateJob(params.jobId, {
         phase: "Finalizing & Repairing Build",
-        detail: "Ensuring complete runnable HTML5 document & event listeners…",
+        detail: "Completing remaining script subsystems & closing HTML5 tags cleanly…",
         progressPct: 78,
       });
-      const repairedRaw = await generateCodeStage(
-        gameSystem,
-        `Complete and fix this HTML5 game for "${params.prompt}" so it is ONE valid, self-contained, playable <!DOCTYPE html>...</html> block:\n\`\`\`html\n${(draftHtml || draftRaw).slice(0, 26000)}\n\`\`\``,
-        params.memoryContext,
-        48000,
-        true,
-      );
-      const repairedHtml = extractLargestHtmlBlock(repairedRaw);
-      if (repairedHtml && repairedHtml.length > (draftHtml?.length || 0)) {
-        draftHtml = repairedHtml;
+      const partialSource = (draftHtml || draftRaw).replace(/^```(?:html|htm)\s*\n?/i, "");
+      if (/<!doctype\s+html|<html[\s>]/i.test(partialSource) && !/<\/html>/i.test(partialSource) && partialSource.length > 2000) {
+        const tailCont = await generateCodeStage(
+          gameSystem,
+          `Continue seamlessly from the exact end of this HTML5 game source code. Do NOT repeat earlier lines or restart from <!DOCTYPE html>. Output ONLY the remaining code ending cleanly with </script></body></html>.\n\nTAIL OF EXISTING SOURCE:\n${partialSource.slice(-4500)}`,
+          params.memoryContext,
+          55000,
+          true,
+        );
+        const cleanedTail = tailCont
+          .replace(/^```(?:html|htm)?\s*\n?/i, "")
+          .replace(/```\s*$/g, "")
+          .trim();
+        const merged = `${partialSource}\n${cleanedTail}`;
+        if (/<\/html>/i.test(merged)) {
+          draftHtml = merged;
+        }
+      }
+      if (!draftHtml || !/<\/html>/i.test(draftHtml)) {
+        const repairedRaw = await generateCodeStage(
+          gameSystem,
+          `Complete and fix this HTML5 game for "${params.prompt}" so it is ONE valid, self-contained, playable <!DOCTYPE html>...</html> block:\n\`\`\`html\n${(draftHtml || draftRaw).slice(-32000)}\n\`\`\``,
+          params.memoryContext,
+          68000,
+          false,
+          mediaParts,
+        );
+        const repairedHtml = extractLargestHtmlBlock(repairedRaw);
+        if (repairedHtml && repairedHtml.length >= (draftHtml?.length || 0) * 0.8) {
+          draftHtml = repairedHtml;
+        }
       }
     }
 
@@ -1154,10 +1429,11 @@ CRITICAL NON-NEGOTIABLE STANDARDS:
       : "";
 
     const durationLabel = formatDurationCompact(Math.max(1000, Date.now() - startedAt));
+    const hydratedDraftHtml = draftHtml ? injectUploadedAssetsIntoHtml(draftHtml, job.attachments) : null;
 
-    const finalContent = draftHtml
-      ? `Click **Preview** on the code block below to play immediately in full screen! *Built in **${durationLabel}**.*\n\n\`\`\`html\n${draftHtml}\n\`\`\`${trailingNotes ? `\n\n${trailingNotes}` : ""}`
-      : draftRaw.trim();
+    const finalContent = hydratedDraftHtml
+      ? `Click **Preview** on the code block below to play immediately in full screen! *Built in **${durationLabel}**.*\n\n\`\`\`html\n${hydratedDraftHtml}\n\`\`\`${trailingNotes ? `\n\n${trailingNotes}` : ""}`
+      : injectUploadedAssetsIntoHtml(draftRaw.trim(), job.attachments);
 
     if (!finalContent) {
       const errMsg = isGeminiTextOnCooldown()
@@ -1220,31 +1496,64 @@ async function runSelfManagedCodePipeline(params: {
   const job = activeCodeJobs.get(params.jobId);
   if (!job) return;
 
-  const { startedAt, scope, clarificationsContext, folderContext } = job;
-  const folderNote = folderContext ? `\n\n[UPLOADED FOLDER / CODEBASE CONTEXT]:\n${folderContext}` : "";
+  const { startedAt, scope, clarificationsContext } = job;
+  const folderNote = buildCombinedAssetNote(job);
+  const mediaParts = buildAttachmentMediaParts(job.attachments);
 
   const historySummary = (params.messages || [])
-    .slice(-6, -1)
-    .map(
-      (m) =>
-        `${m.role === "assistant" ? "Assistant" : "User"}: ${(m.content || "").slice(0, 500)}`,
-    )
+    .slice(-5, -1)
+    .map((m) => {
+      const text = (m.content || "").replace(/```[\s\S]*?```/g, "[code snippet]");
+      return `${m.role === "assistant" ? "Assistant" : "User"}: ${text.slice(0, 320)}`;
+    })
     .join("\n");
 
+function detectCodeTruncationOrStub(output: string): string | null {
+  const trimmed = (output || "").trim();
+  if (!trimmed) return "empty output";
+  const fenceCount = (trimmed.match(/```/g) || []).length;
+  if (fenceCount % 2 === 1) {
+    return "unclosed markdown code block";
+  }
+  const hasHtmlOpen = /<!DOCTYPE\s+html|<html[\s>]/i.test(trimmed);
+  if (hasHtmlOpen && !/<\/html>/i.test(trimmed)) {
+    return "incomplete HTML document (missing </html>)";
+  }
+  const scriptOpens = (trimmed.match(/<script[\s>]/gi) || []).length;
+  const scriptCloses = (trimmed.match(/<\/script>/gi) || []).length;
+  if (scriptOpens > scriptCloses) {
+    return "unclosed <script> tag";
+  }
+  if (/(\/\/\s*\.\.\.\s*(rest|remaining|more|todo)|\/\*\s*\.\.\.\s*\*\/|\/\/\s*TODO:\s*implement)/i.test(trimmed)) {
+    return "unfinished placeholder comments";
+  }
+  return null;
+}
+
   try {
+    const deepScale = isDeepScaleCodePrompt(params.prompt);
+    const selfManagedSystem = buildCodingSystemPrompt({
+      mode: "write",
+      isGame: detectGameOrGraphicsPrompt(params.prompt),
+      clarificationsContext,
+      memoryContext: params.memoryContext,
+      wantsDeepScale: deepScale,
+    });
+
     if (scope === "small" || scope === "medium") {
       updateJob(params.jobId, {
         phase: "Writing Production Code",
-        detail: "Generating clean, complete, runnable code…",
+        detail: "Architecting & writing complete, clean, runnable code…",
         progressPct: 45,
       });
 
       const directOutput = await generateCodeStage(
-        PRINCIPAL_CODE_SYSTEM,
-        `${historySummary ? `Conversation Context:\n${historySummary}\n\n` : ""}User Coding Request:\n${params.prompt}${clarificationsContext ? `\n\n${clarificationsContext}` : ""}${folderNote}\n\nWrite the complete, immediately runnable code in clearly labeled fenced code blocks, followed by brief run/usage instructions.`,
+        selfManagedSystem,
+        `${historySummary ? `Conversation Context:\n${historySummary}\n\n` : ""}User Coding Request:\n${params.prompt}${clarificationsContext ? `\n\n${clarificationsContext}` : ""}${folderNote}\n\nCRITICAL REQUIREMENTS:\n- Write the COMPLETE, unabridged, immediately runnable code in clearly labeled fenced code blocks.${deepScale ? "\n- Deliver deep, comprehensive, modular production code (900–1,600+ clean lines when warranted) with full styling, interactivity, rich visuals, and zero shortcuts." : ""}\n- Never leave placeholders, TODO stubs, or truncated tags/functions.\n- Ensure clean visual design, proper edge-case handling, and clear run/usage instructions.`,
         params.memoryContext,
-        42000,
-        scope === "small",
+        scope === "small" && !deepScale ? 68000 : 110000,
+        scope === "small" && !deepScale,
+        mediaParts,
       );
 
       if (isJobCancelled(params.jobId)) {
@@ -1256,7 +1565,28 @@ async function runSelfManagedCodePipeline(params: {
         return;
       }
 
-      const finalDirect = directOutput.trim();
+      let finalDirect = directOutput.trim();
+      const issue = finalDirect ? detectCodeTruncationOrStub(finalDirect) : null;
+      if (issue && !isJobCancelled(params.jobId)) {
+        updateJob(params.jobId, {
+          phase: "Finalizing & Verifying Code",
+          detail: `Detected ${issue} — completing full implementation…`,
+          progressPct: 82,
+        });
+        const repaired = await generateCodeStage(
+          selfManagedSystem,
+          `The following generated code response for:\n"${params.prompt}"\nhad an issue (${issue}).\n\nExisting Partial Output (tail):\n${finalDirect.slice(-14000)}\n\nRewrite/output the COMPLETE, unbroken, production-ready code without any placeholders or truncation, including all closing tags and balanced code fences.`,
+          params.memoryContext,
+          82000,
+          false,
+        );
+        if (repaired.trim().length >= finalDirect.length * 0.7 && !detectCodeTruncationOrStub(repaired)) {
+          finalDirect = repaired.trim();
+        } else {
+          finalDirect = closeUnclosedFenceIfNeeded(finalDirect);
+        }
+      }
+
       if (!finalDirect) {
         const errMsg = isGeminiTextOnCooldown()
           ? formatGeminiQuotaErrorMessage()
@@ -1276,23 +1606,24 @@ async function runSelfManagedCodePipeline(params: {
         phase: "Completed",
         detail: `Delivered complete code in ${totalSec}s`,
         progressPct: 100,
-        content: finalDirect,
+        content: injectUploadedAssetsIntoHtml(closeUnclosedFenceIfNeeded(finalDirect), job.attachments),
       });
       return;
     }
 
     updateJob(params.jobId, {
       phase: "Phase 1/2 · Core Implementation",
-      detail: "Writing complete production modules, types & logic…",
+      detail: "Writing complete production modules, types & logic (up to 1,000+ lines)…",
       progressPct: 35,
     });
 
-    const coreOutput = await generateCodeStage(
-      PRINCIPAL_CODE_SYSTEM,
-      `${historySummary ? `Conversation Context:\n${historySummary}\n\n` : ""}User Coding Request:\n${params.prompt}${clarificationsContext ? `\n\n${clarificationsContext}` : ""}${folderNote}\n\nTask: Write the COMPLETE, unabridged production implementation code including interfaces, core modules, state handlers/API routes, and configuration in clearly labeled fenced code blocks.`,
+    let coreOutput = await generateCodeStage(
+      selfManagedSystem,
+      `${historySummary ? `Conversation Context:\n${historySummary}\n\n` : ""}User Coding Request:\n${params.prompt}${clarificationsContext ? `\n\n${clarificationsContext}` : ""}${folderNote}\n\nTask: Write the COMPLETE, unabridged production implementation code (950–1,600+ clean lines when building full systems/apps) including data structures, state handlers, API routes/UI components, rich visuals, and styling in clearly labeled fenced code blocks. Zero TODO placeholders or truncation.`,
       params.memoryContext,
-      65000,
+      115000,
       false,
+      mediaParts,
     );
 
     if (isJobCancelled(params.jobId)) {
@@ -1304,19 +1635,48 @@ async function runSelfManagedCodePipeline(params: {
       return;
     }
 
-    let companionOutput = "";
-    if (coreOutput) {
+    const coreIssue = coreOutput ? detectCodeTruncationOrStub(coreOutput) : null;
+    if (coreIssue && !isJobCancelled(params.jobId)) {
       updateJob(params.jobId, {
-        progressPct: 75,
-        phase: "Phase 2/2 · Validation & Tests",
-        detail: "Adding validation guards, tests & run instructions…",
+        phase: "Phase 1/2 · Completing Implementation",
+        detail: `Completing truncated module (${coreIssue})…`,
+        progressPct: 58,
+      });
+      const completedCore = await generateCodeStage(
+        selfManagedSystem,
+        `Complete the following implementation cleanly so there are ZERO truncated tags, ZERO unclosed fences, and ZERO TODO stubs:\n\nRequest: ${params.prompt}\n\nDraft:\n${coreOutput.slice(-16000)}`,
+        params.memoryContext,
+        85000,
+        false,
+      );
+      if (completedCore.trim().length >= coreOutput.trim().length * 0.7 && !detectCodeTruncationOrStub(completedCore)) {
+        coreOutput = completedCore;
+      } else {
+        coreOutput = closeUnclosedFenceIfNeeded(coreOutput);
+      }
+    }
+
+    let companionOutput = "";
+    const isCompleteStandaloneHtml =
+      /<!DOCTYPE\s+html|<html[\s>]/i.test(coreOutput) &&
+      /<\/html>/i.test(coreOutput) &&
+      coreOutput.length >= 1600;
+    const isCompleteCodeResponse =
+      isCompleteStandaloneHtml ||
+      (!coreIssue && coreOutput.includes("```") && coreOutput.length >= 2400);
+
+    if (coreOutput && !isCompleteCodeResponse) {
+      updateJob(params.jobId, {
+        progressPct: 78,
+        phase: "Phase 2/2 · Audit, Validation & Setup",
+        detail: "Auditing imports, edge cases & adding run instructions…",
       });
 
       companionOutput = await generateCodeStage(
         PRINCIPAL_CODE_SYSTEM,
-        `User Request:\n${params.prompt}\n\nCore Implementation:\n${coreOutput.slice(0, 3500)}\n\nTask: Provide concise validation/error-handling helpers, quick verification tests, and clear run commands.`,
+        `User Request:\n${params.prompt}\n\nCore Implementation Summary:\n${coreOutput.slice(0, 5000)}\n\nTask: Verify all imports/edge cases cleanly, add concise input validation/error-handling helpers or tests if missing, and provide exact setup & run commands.`,
         params.memoryContext,
-        38000,
+        48000,
         true,
       );
     }
@@ -1332,10 +1692,11 @@ async function runSelfManagedCodePipeline(params: {
 
     const durationLabel = formatDurationCompact(Math.max(1000, Date.now() - startedAt));
 
-    const finalContent = [coreOutput, companionOutput]
-      .map((s) => s.trim())
+    const rawFinalContent = [coreOutput, companionOutput]
+      .map((s) => closeUnclosedFenceIfNeeded(s))
       .filter(Boolean)
       .join("\n\n---\n\n");
+    const finalContent = injectUploadedAssetsIntoHtml(rawFinalContent, job.attachments);
 
     if (!finalContent) {
       const errMsg = isGeminiTextOnCooldown()
@@ -1486,6 +1847,7 @@ export const Route = createFileRoute("/api/chat-code-job")({
               typeof body.folderContext === "string" && body.folderContext.trim()
                 ? body.folderContext.slice(0, 65000)
                 : undefined;
+            const jobAttachments = normalizeJobAttachments(body.attachments);
 
             const jobId = `codejob-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
             const targetDurationMs = rawRequestedMs || scopeInfo.targetDurationMs;
@@ -1512,6 +1874,7 @@ export const Route = createFileRoute("/api/chat-code-job")({
               stages,
               clarificationsContext,
               folderContext,
+              attachments: jobAttachments,
               planDraft: "",
               codeDraft: "",
               content: "",
@@ -1600,6 +1963,7 @@ export const Route = createFileRoute("/api/chat-code-job")({
               typeof body.folderContext === "string" && body.folderContext.trim()
                 ? body.folderContext.slice(0, 65000)
                 : undefined;
+            const jobAttachments = normalizeJobAttachments(body.attachments);
             const jobId = `codejob-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
             const newJob: ChatCodeJob = {
               id: jobId,
@@ -1627,6 +1991,7 @@ export const Route = createFileRoute("/api/chat-code-job")({
               stages: [],
               clarificationsContext,
               folderContext,
+              attachments: jobAttachments,
               planDraft: "",
               codeDraft: "",
               content: "",

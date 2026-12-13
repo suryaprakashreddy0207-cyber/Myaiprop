@@ -47,25 +47,25 @@ export function AppSettingsModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl border border-blue-500/25 bg-[#081226] text-slate-100 shadow-2xl"
+        className="flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl border border-white/[0.12] bg-[#1b1b1b] text-neutral-100 shadow-2xl"
         role="dialog"
         aria-modal="true"
         aria-labelledby="app-settings-title"
       >
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-blue-500/15 px-6 py-5">
+        <div className="flex items-center justify-between border-b border-white/[0.08] px-6 py-5">
           <div>
             <h2 id="app-settings-title" className="text-lg font-semibold tracking-tight text-white">
               Settings
             </h2>
-            <p className="mt-0.5 text-xs text-slate-400">
+            <p className="mt-0.5 text-xs text-neutral-400">
               App installation, workspace preferences, and account
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="flex size-10 items-center justify-center rounded-xl text-slate-400 hover:bg-white/5 hover:text-white transition cursor-pointer"
+            className="flex size-10 items-center justify-center rounded-xl text-neutral-400 hover:bg-white/[0.06] hover:text-white transition cursor-pointer"
             aria-label="Close settings"
           >
             <X className="size-4" />
@@ -76,7 +76,7 @@ export function AppSettingsModal({
         <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
           {/* App Download Section (Shown when user has not installed the app) */}
           <section className="space-y-2.5">
-            <h3 className="text-xs font-medium text-slate-400">Device App</h3>
+            <h3 className="text-xs font-medium text-neutral-400">Device App</h3>
             {!isInstalled ? (
               <PWAInstallCard variant="dark" />
             ) : (
@@ -91,7 +91,7 @@ export function AppSettingsModal({
                     <CheckCircle2 className="size-4 shrink-0" />
                     <span>App Installed</span>
                   </div>
-                  <p className="mt-0.5 text-xs text-slate-300">
+                  <p className="mt-0.5 text-xs text-neutral-300">
                     Running My AI Pro directly from your device.
                   </p>
                 </div>
@@ -102,8 +102,8 @@ export function AppSettingsModal({
           {/* Preferences Section */}
           {(onOpenCustomizeAI || onOpenDeviceInstaller) && (
             <section className="space-y-2.5">
-              <h3 className="text-xs font-medium text-slate-400">Workspace &amp; Devices</h3>
-              <div className="divide-y divide-blue-500/15 overflow-hidden rounded-2xl border border-blue-500/20 bg-[#0b1833]">
+              <h3 className="text-xs font-medium text-neutral-400">Workspace &amp; Devices</h3>
+              <div className="divide-y divide-white/[0.08] overflow-hidden rounded-2xl border border-white/[0.1] bg-[#242424]">
                 {onOpenCustomizeAI && (
                   <button
                     type="button"
@@ -111,22 +111,22 @@ export function AppSettingsModal({
                       onClose();
                       onOpenCustomizeAI();
                     }}
-                    className="flex w-full min-h-[56px] items-center justify-between gap-3 px-4 py-3 text-left hover:bg-white/[0.03] transition cursor-pointer"
+                    className="flex w-full min-h-[56px] items-center justify-between gap-3 px-4 py-3 text-left hover:bg-white/[0.04] transition cursor-pointer"
                   >
                     <div className="flex items-center gap-3.5 min-w-0">
-                      <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-blue-600/20 text-blue-400">
+                      <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-white/[0.08] text-neutral-200">
                         <Sliders className="size-4" />
                       </div>
                       <div className="min-w-0">
                         <div className="text-sm font-medium text-white">
                           Customize My AI &amp; Theme
                         </div>
-                        <div className="text-xs text-slate-400 truncate">
+                        <div className="text-xs text-neutral-400 truncate">
                           Navigation modules, palette, and response style
                         </div>
                       </div>
                     </div>
-                    <ChevronRight className="size-4 shrink-0 text-slate-500" />
+                    <ChevronRight className="size-4 shrink-0 text-neutral-500" />
                   </button>
                 )}
 
@@ -137,22 +137,22 @@ export function AppSettingsModal({
                       onClose();
                       onOpenDeviceInstaller();
                     }}
-                    className="flex w-full min-h-[56px] items-center justify-between gap-3 px-4 py-3 text-left hover:bg-white/[0.03] transition cursor-pointer"
+                    className="flex w-full min-h-[56px] items-center justify-between gap-3 px-4 py-3 text-left hover:bg-white/[0.04] transition cursor-pointer"
                   >
                     <div className="flex items-center gap-3.5 min-w-0">
-                      <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-blue-600/20 text-blue-400">
+                      <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-white/[0.08] text-neutral-200">
                         <Smartphone className="size-4" />
                       </div>
                       <div className="min-w-0">
                         <div className="text-sm font-medium text-white">
                           Mobile &amp; Smart TV Installer
                         </div>
-                        <div className="text-xs text-slate-400 truncate">
+                        <div className="text-xs text-neutral-400 truncate">
                           Send app installer to another phone or TV
                         </div>
                       </div>
                     </div>
-                    <ChevronRight className="size-4 shrink-0 text-slate-500" />
+                    <ChevronRight className="size-4 shrink-0 text-neutral-500" />
                   </button>
                 )}
               </div>
@@ -161,18 +161,18 @@ export function AppSettingsModal({
 
           {/* Account Section (includes Log Out here in Settings only) */}
           <section className="space-y-2.5">
-            <h3 className="text-xs font-medium text-slate-400">Account</h3>
-            <div className="divide-y divide-blue-500/15 overflow-hidden rounded-2xl border border-blue-500/20 bg-[#0b1833]">
+            <h3 className="text-xs font-medium text-neutral-400">Account</h3>
+            <div className="divide-y divide-white/[0.08] overflow-hidden rounded-2xl border border-white/[0.1] bg-[#242424]">
               {activeUser ? (
                 <div className="flex items-center gap-3.5 px-4 py-3.5">
-                  <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-blue-600 text-sm font-semibold text-white">
+                  <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-white text-sm font-semibold text-neutral-950">
                     {accountInitial}
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="text-sm font-medium text-white truncate">
                       {activeUser.displayName || "My AI Pro User"}
                     </div>
-                    <div className="text-xs text-slate-400 truncate">
+                    <div className="text-xs text-neutral-400 truncate">
                       {activeUser.email}
                       <span aria-hidden="true"> · </span>
                       <span className="text-emerald-400">Cloud sync active</span>
@@ -183,13 +183,13 @@ export function AppSettingsModal({
                 <Link
                   to="/auth"
                   onClick={onClose}
-                  className="flex min-h-[52px] items-center justify-between gap-3 px-4 py-3 text-sm font-medium text-blue-300 hover:bg-white/[0.03] hover:text-white transition"
+                  className="flex min-h-[52px] items-center justify-between gap-3 px-4 py-3 text-sm font-medium text-neutral-200 hover:bg-white/[0.04] hover:text-white transition"
                 >
                   <span className="flex items-center gap-3">
-                    <LogIn className="size-4 text-blue-400" />
+                    <LogIn className="size-4 text-neutral-300" />
                     <span>Sign in to sync chats &amp; history</span>
                   </span>
-                  <ChevronRight className="size-4 text-slate-500" />
+                  <ChevronRight className="size-4 text-neutral-500" />
                 </Link>
               )}
 
@@ -213,11 +213,11 @@ export function AppSettingsModal({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-end border-t border-blue-500/15 bg-[#070e20]/60 px-6 py-3.5">
+        <div className="flex items-center justify-end border-t border-white/[0.08] bg-[#141414]/60 px-6 py-3.5">
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[40px] rounded-xl bg-white/10 px-5 py-2 text-xs font-semibold text-white hover:bg-white/15 transition cursor-pointer"
+            className="min-h-[40px] rounded-xl bg-white px-5 py-2 text-xs font-semibold text-neutral-950 hover:bg-neutral-200 transition cursor-pointer"
           >
             Done
           </button>

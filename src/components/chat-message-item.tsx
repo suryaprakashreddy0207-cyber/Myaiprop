@@ -1,28 +1,33 @@
-import { Component, memo, useMemo, type ReactNode } from "react";
+import { Component, memo, useMemo, useState, type ReactNode } from "react";
 import {
   AlertCircle,
-  ArrowDown,
-  ArrowUpRight,
   Cast,
   Check,
   Clock,
   Code,
   Copy,
+  Download,
   ExternalLink,
   FileCode2,
+  FileText,
   Film,
   FolderUp,
   Globe,
   HelpCircle,
+  MoreVertical,
   Play,
   RotateCcw,
+  Share2,
   Sliders,
   Sparkles,
+  ThumbsDown,
+  ThumbsUp,
   Trash2,
   Volume2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { generatePdfDataUrl, triggerPdfDownload } from "@/lib/pdf-generator";
 import { getStandaloneAppOrigin } from "@/hooks/use-pwa-install";
 import { RichMessage } from "@/components/rich-message";
 import { ChatImageCard } from "@/components/chat-image-card";
@@ -32,7 +37,6 @@ import { ChatPresentationCard } from "@/components/chat-presentation-card";
 import { ChatSpreadsheetCard } from "@/components/chat-spreadsheet-card";
 import { MayaTaskActionCard } from "@/components/maya-task-action-card";
 import { extractPresentationDeck, extractSpreadsheetData } from "@/lib/chat-content-parser";
-import { extractUrlsFromText } from "@/components/chat-composer";
 import type { CoworkAction } from "@/lib/cowork.functions";
 import type { ClarificationPromptState } from "@/lib/code-workflow";
 import type { AutonomousProjectTask } from "@/lib/autonomous-task-store";
@@ -80,11 +84,13 @@ class MessageErrorBoundary extends Component<
 interface ChatMessageItemProps {
   message: ChatMessageRecord;
   index: number;
+  precedingUserPrompt?: string;
   sending: boolean;
   isAutonomousWorking: boolean;
   onDelete: (id: string) => void;
   onSpeak: (text: string) => void;
   onSendPrompt: (text: string) => void;
+  onRegenerate?: (prompt: string) => void;
   onRetryPrompt: (prompt: string, errorId: string) => void;
   onImageEdit: (
     editPrompt: string,
@@ -118,11 +124,13 @@ interface ChatMessageItemProps {
 export const ChatMessageItem = memo(function ChatMessageItem({
   message: m,
   index: mIdx,
+  precedingUserPrompt,
   sending,
   isAutonomousWorking,
   onDelete,
   onSpeak,
   onSendPrompt,
+  onRegenerate,
   onRetryPrompt,
   onImageEdit,
   onOpenImageEditor,
@@ -136,21 +144,43 @@ export const ChatMessageItem = memo(function ChatMessageItem({
   onUpdateClarificationNote,
   onSubmitClarification,
 }: ChatMessageItemProps) {
-  const userUrls = useMemo(
-    () => (m.role === "user" && m.content ? extractUrlsFromText(m.content) : []),
-    [m.role, m.content],
-  );
+  const [copied, setCopied] = useState(false);
+  const [feedback, setFeedback] = useState<"up" | "down" | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  const isExplicitDocRequest = useMemo(() => {
+    if (m.role !== "assistant") return false;
+    const prompt = (precedingUserPrompt || "").trim();
+    if (
+      /\b(?:make|create|generate|build|prepare|write|draft|export|convert|edit|update|turn\s+into|download)\b[^.!?\n]{0,60}\b(?:a\s+|an\s+|this\s+|the\s+)?(?:pdf|presentation|slide\s*deck|slides|powerpoint|pptx?|spreadsheet|excel|xlsx|xls|csv)\b/i.test(
+        prompt,
+      )
+    ) {
+      return true;
+    }
+    if (/\[Attached\s+(?:PDF|Spreadsheet)/i.test(prompt) || /\.(?:pdf|xlsx?|csv)\b/i.test(prompt)) {
+      return true;
+    }
+    return false;
+  }, [m.role, precedingUserPrompt]);
+
   const waData = useMemo(
     () => (m.role === "assistant" && m.content ? extractWhatsAppCardData(m.content) : null),
     [m.role, m.content],
   );
   const deckData = useMemo(
-    () => (m.role === "assistant" && m.content ? extractPresentationDeck(m.content) : null),
-    [m.role, m.content],
+    () =>
+      m.role === "assistant" && isExplicitDocRequest && m.content
+        ? extractPresentationDeck(m.content)
+        : null,
+    [m.role, isExplicitDocRequest, m.content],
   );
   const sheetData = useMemo(
-    () => (m.role === "assistant" && m.content ? extractSpreadsheetData(m.content) : null),
-    [m.role, m.content],
+    () =>
+      m.role === "assistant" && isExplicitDocRequest && m.content
+        ? extractSpreadsheetData(m.content)
+        : null,
+    [m.role, isExplicitDocRequest, m.content],
   );
   const standaloneOrigin = useMemo(() => getStandaloneAppOrigin(), []);
 
@@ -189,6 +219,23 @@ export const ChatMessageItem = memo(function ChatMessageItem({
                         {filesCount ? `${filesCount} files` : "Uploaded Folder"}
                         {readCount ? ` · ${readCount} source files analyzed` : ""}
                       </div>
+                    </div>
+                  </div>
+                );
+              }
+              if (imgUrl.startsWith("file://")) {
+                const fileName = decodeURIComponent(imgUrl.slice("file://".length) || "Attached File");
+                return (
+                  <div
+                    key={`user-file-${m.id || mIdx}-${idx}`}
+                    className="flex items-center gap-2.5 rounded-2xl border border-white/[0.12] bg-[#1b1b1b] px-3.5 py-2.5 text-xs text-neutral-100 shadow-lg"
+                  >
+                    <div className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-white/[0.08] text-neutral-200 border border-white/10">
+                      <FileText className="size-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="truncate font-medium text-white max-w-[200px]">{fileName}</div>
+                      <div className="text-[10px] text-neutral-400">Uploaded file</div>
                     </div>
                   </div>
                 );
@@ -233,7 +280,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
                   <button
                     type="button"
                     onClick={() => onOpenImageEditor(imgUrl, "image.png")}
-                    className="absolute bottom-2 right-2 opacity-0 group-hover:opacity-100 flex items-center gap-1 rounded-lg bg-black/80 backdrop-blur px-2 py-1 text-[10px] font-semibold text-white border border-white/20 transition hover:bg-blue-600 cursor-pointer"
+                    className="absolute bottom-2 right-2 opacity-90 sm:opacity-0 sm:group-hover:opacity-100 flex items-center gap-1 rounded-lg bg-black/80 backdrop-blur px-2 py-1 text-[10px] font-semibold text-white border border-white/20 transition hover:bg-blue-600 cursor-pointer"
                   >
                     <Sliders className="size-3 text-cyan-400" />
                     <span>Image Editor</span>
@@ -265,6 +312,18 @@ export const ChatMessageItem = memo(function ChatMessageItem({
                 </div>
               );
             })()
+          ) : m.image_url.startsWith("file://") ? (
+            <div className="flex items-center gap-2.5 rounded-2xl border border-white/[0.12] bg-[#1b1b1b] px-3.5 py-2.5 text-xs text-neutral-100 shadow-lg max-w-sm">
+              <div className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-white/[0.08] text-neutral-200 border border-white/10">
+                <FileText className="size-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="truncate font-medium text-white max-w-[220px]">
+                  {decodeURIComponent(m.image_url.slice("file://".length) || "Attached File")}
+                </div>
+                <div className="text-[10px] text-neutral-400">Uploaded file</div>
+              </div>
+            </div>
           ) : m.image_url.startsWith("data:video/") ||
             m.image_url.startsWith("blob:") ||
             m.image_url.match(/\.(mp4|webm|mov|mkv)(\?|$)/i) ? (
@@ -290,7 +349,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
               <button
                 type="button"
                 onClick={() => onOpenImageEditor(m.image_url!, "image.png")}
-                className="absolute bottom-2 right-2 opacity-0 group-hover:opacity-100 flex items-center gap-1 rounded-lg bg-black/80 backdrop-blur px-2.5 py-1 text-[11px] font-semibold text-white border border-white/20 transition hover:bg-blue-600 cursor-pointer"
+                className="absolute bottom-2 right-2 opacity-90 sm:opacity-0 sm:group-hover:opacity-100 flex items-center gap-1 rounded-lg bg-black/80 backdrop-blur px-2.5 py-1 text-[11px] font-semibold text-white border border-white/20 transition hover:bg-blue-600 cursor-pointer"
               >
                 <Sliders className="size-3.5 text-cyan-400" />
                 <span>Open Image Editor</span>
@@ -303,48 +362,15 @@ export const ChatMessageItem = memo(function ChatMessageItem({
           <div className="flex max-w-[85%] items-start gap-1">
             <button
               onClick={() => onDelete(m.id)}
-              className="mt-1 rounded-md p-1 text-blue-300/40 opacity-0 transition group-hover:opacity-100 hover:bg-red-500/10 hover:text-red-400 cursor-pointer"
+              className="mt-1 rounded-md p-1 text-neutral-500 opacity-90 sm:opacity-0 transition sm:group-hover:opacity-100 hover:bg-red-500/10 hover:text-red-400 cursor-pointer"
               aria-label="Delete message"
             >
               <Trash2 className="size-3.5" />
             </button>
             <div className="flex flex-col items-end gap-2 max-w-full">
-              <div className="rounded-[20px] rounded-tr-md bg-gradient-to-r from-blue-600 to-indigo-600 px-4 py-2.5 text-sm leading-relaxed text-white shadow-md shadow-blue-500/20 break-words">
+              <div className="rounded-2xl rounded-tr-sm bg-[#242424] border border-white/[0.08] px-4 py-2.5 text-sm leading-relaxed text-neutral-100 shadow-sm break-words">
                 {m.content}
               </div>
-
-              {userUrls.map((u, uIdx) => (
-                <div
-                  key={`user-url-${uIdx}`}
-                  className="flex flex-col gap-2 rounded-2xl border border-blue-400/40 border-l-4 border-l-blue-400 bg-[#07132e] p-3 text-xs text-white shadow-xl w-full max-w-md animate-in fade-in"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <Globe className="size-4 shrink-0 text-cyan-400" />
-                      <span className="truncate font-mono text-xs text-blue-100">{u}</span>
-                    </div>
-                    <span className="rounded bg-blue-500/20 px-1.5 py-0.5 text-[9px] font-bold text-cyan-300">
-                      LINK
-                    </span>
-                  </div>
-
-                  <div className="flex items-center justify-between border-t border-blue-500/25 pt-2">
-                    <div className="flex items-center gap-1 text-[11px] text-blue-300/80">
-                      <ArrowDown className="size-3 text-cyan-400" />
-                      <span>Click to visit</span>
-                    </div>
-                    <a
-                      href={u.startsWith("http") ? u : `https://${u}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-600 px-3 py-1.5 text-xs font-bold text-white hover:from-blue-500 hover:to-cyan-500 transition cursor-pointer shadow-md"
-                    >
-                      <span>Go there</span>
-                      <ArrowUpRight className="size-3.5" />
-                    </a>
-                  </div>
-                </div>
-              ))}
             </div>
           </div>
         )}
@@ -431,25 +457,25 @@ export const ChatMessageItem = memo(function ChatMessageItem({
           )}
         </div>
       ) : m.content ? (
-        <div className="max-w-[90%] text-blue-100">
+        <div className="max-w-[92%] text-neutral-100">
           <MessageErrorBoundary fallbackText={m.content}>
-            <RichMessage content={m.content} />
+            <RichMessage content={m.content} showDocStudio={isExplicitDocRequest} />
           </MessageErrorBoundary>
         </div>
       ) : null}
 
       {/* Interactive Hard-Project Clarifying Questions & Options */}
       {m.clarification && (
-        <div className="mt-1 w-full max-w-xl rounded-2xl border border-cyan-500/35 bg-[#091532] p-4 shadow-xl space-y-3.5">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-blue-500/20 pb-2.5">
+        <div className="mt-1 w-full max-w-xl rounded-2xl border border-white/[0.12] bg-[#1b1b1b] p-4 shadow-xl space-y-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] pb-2.5">
             <div className="flex items-center gap-2">
-              <HelpCircle className="size-4 text-cyan-400 shrink-0" />
-              <span className="text-xs font-bold text-white">
+              <HelpCircle className="size-4 text-neutral-300 shrink-0" />
+              <span className="text-xs font-semibold text-white">
                 Project Scope &amp; Architecture Choices
               </span>
             </div>
             {m.clarification.requestedDurationLabel && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-cyan-500/15 border border-cyan-400/35 px-2.5 py-0.5 text-[10px] font-semibold text-cyan-200">
+              <span className="inline-flex items-center gap-1 rounded-full bg-white/[0.08] border border-white/15 px-2.5 py-0.5 text-[10px] font-semibold text-neutral-200">
                 <Clock className="size-3" />
                 <span>Timed build: {m.clarification.requestedDurationLabel}</span>
               </span>
@@ -463,7 +489,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
                   const chosen = m.clarification!.selectedAnswers[q.id] || [];
                   return (
                     <div key={q.id} className="space-y-1.5">
-                      <div className="text-xs font-medium text-blue-100">{q.question}</div>
+                      <div className="text-xs font-medium text-neutral-200">{q.question}</div>
                       <div className="flex flex-wrap gap-1.5">
                         {q.options.map((opt) => {
                           const active = chosen.includes(opt);
@@ -478,11 +504,11 @@ export const ChatMessageItem = memo(function ChatMessageItem({
                               className={cn(
                                 "inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium transition cursor-pointer disabled:opacity-50 text-left",
                                 active
-                                  ? "border-cyan-400 bg-cyan-500/20 text-white shadow-sm shadow-cyan-500/20"
-                                  : "border-blue-500/30 bg-[#070e20] text-blue-200/80 hover:border-blue-400 hover:text-white",
+                                  ? "border-white/40 bg-white/15 text-white"
+                                  : "border-white/[0.1] bg-[#141414] text-neutral-300 hover:border-white/25 hover:text-white",
                               )}
                             >
-                              {active && <Check className="size-3 text-cyan-300 shrink-0" />}
+                              {active && <Check className="size-3 text-white shrink-0" />}
                               <span>{opt}</span>
                             </button>
                           );
@@ -499,7 +525,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
                 disabled={sending}
                 onChange={(e) => onUpdateClarificationNote(m.id, e.target.value)}
                 placeholder="Optional extra requirements or preferences..."
-                className="w-full rounded-xl border border-blue-500/30 bg-[#070e20] px-3 py-2 text-xs text-white placeholder:text-blue-300/45 outline-none focus:border-cyan-400"
+                className="w-full rounded-xl border border-white/[0.12] bg-[#141414] px-3 py-2 text-xs text-white placeholder:text-neutral-500 outline-none focus:border-white/30"
               />
 
               <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -507,7 +533,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
                   type="button"
                   disabled={sending}
                   onClick={() => onSubmitClarification(m.id, m.clarification!, "submitted")}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 px-3.5 py-1.5 text-xs font-bold text-white shadow hover:brightness-110 transition cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3.5 py-1.5 text-xs font-semibold text-[#141414] shadow hover:bg-neutral-200 transition cursor-pointer disabled:opacity-50"
                 >
                   <Code className="size-3.5" />
                   <span>Start Coding</span>
@@ -516,16 +542,16 @@ export const ChatMessageItem = memo(function ChatMessageItem({
                   type="button"
                   disabled={sending}
                   onClick={() => onSubmitClarification(m.id, m.clarification!, "skipped")}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-blue-500/35 bg-[#070e20] px-3 py-1.5 text-xs font-semibold text-blue-200 hover:text-white transition cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.12] bg-[#141414] px-3 py-1.5 text-xs font-medium text-neutral-300 hover:text-white transition cursor-pointer disabled:opacity-50"
                 >
                   <span>Skip &amp; Build Now</span>
                 </button>
               </div>
             </>
           ) : (
-            <div className="space-y-1.5 text-[11px] text-blue-200/80">
+            <div className="space-y-1.5 text-[11px] text-neutral-300">
               {m.clarification.status === "skipped" ? (
-                <div className="italic text-blue-300/75">
+                <div className="italic text-neutral-400">
                   Skipped preferences — built with smart defaults.
                 </div>
               ) : (
@@ -601,11 +627,11 @@ export const ChatMessageItem = memo(function ChatMessageItem({
       {/* WhatsApp Card */}
       {waData && <ChatWhatsAppCard data={waData} onOpenLiveViewer={onOpenWhatsApp} />}
 
-      {/* Presentation Card */}
-      {deckData && <ChatPresentationCard deck={deckData} />}
+      {/* Presentation Card (explicit presentation requests only) */}
+      {isExplicitDocRequest && deckData && <ChatPresentationCard deck={deckData} />}
 
-      {/* Spreadsheet Card */}
-      {sheetData && <ChatSpreadsheetCard sheet={sheetData} />}
+      {/* Spreadsheet Card (explicit spreadsheet requests only) */}
+      {isExplicitDocRequest && sheetData && <ChatSpreadsheetCard sheet={sheetData} />}
 
       {/* Device & TV Installer Trigger Card */}
       {m.content &&
@@ -715,23 +741,176 @@ export const ChatMessageItem = memo(function ChatMessageItem({
         </div>
       )}
 
-      {/* Message footer actions */}
-      <div className="flex items-center gap-1">
-        {m.content && !m.image_url && (
-          <button
-            onClick={() => onSpeak(m.content)}
-            className="flex items-center gap-1 rounded-full px-2 py-1 text-[11px] text-blue-300/70 transition hover:text-white hover:bg-blue-600/20 cursor-pointer"
-          >
-            <Volume2 className="size-3" /> Listen
-          </button>
-        )}
+      {/* Message footer actions: exact 6-icon strip (Copy, Like, Dislike, Sound, Share, More) */}
+      <div className="relative flex items-center gap-0.5 pt-0.5 text-neutral-400">
         <button
-          onClick={() => onDelete(m.id)}
-          className="flex items-center gap-1 rounded-full px-2 py-1 text-[11px] text-blue-300/40 opacity-0 transition group-hover:opacity-100 hover:text-red-400 hover:bg-red-500/10 cursor-pointer"
-          aria-label="Delete message"
+          type="button"
+          onClick={() => {
+            const textToCopy = m.content || m.image_url || "";
+            if (!textToCopy) return;
+            void navigator.clipboard.writeText(textToCopy);
+            setCopied(true);
+            toast.success("Copied");
+            setTimeout(() => setCopied(false), 1800);
+          }}
+          className="flex size-8 items-center justify-center rounded-lg text-neutral-400 hover:bg-white/[0.08] hover:text-white transition cursor-pointer"
+          title="Copy"
+          aria-label="Copy response"
         >
-          <Trash2 className="size-3" /> Delete
+          {copied ? <Check className="size-4 text-emerald-400" /> : <Copy className="size-4" />}
         </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            const next = feedback === "up" ? null : "up";
+            setFeedback(next);
+            if (next === "up") toast.success("Thanks for your feedback");
+          }}
+          className={cn(
+            "flex size-8 items-center justify-center rounded-lg transition cursor-pointer",
+            feedback === "up"
+              ? "text-white bg-white/[0.12]"
+              : "text-neutral-400 hover:bg-white/[0.08] hover:text-white",
+          )}
+          title="Like"
+          aria-label="Like response"
+        >
+          <ThumbsUp className="size-4" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            const next = feedback === "down" ? null : "down";
+            setFeedback(next);
+            if (next === "down") toast.info("Feedback recorded");
+          }}
+          className={cn(
+            "flex size-8 items-center justify-center rounded-lg transition cursor-pointer",
+            feedback === "down"
+              ? "text-white bg-white/[0.12]"
+              : "text-neutral-400 hover:bg-white/[0.08] hover:text-white",
+          )}
+          title="Dislike"
+          aria-label="Dislike response"
+        >
+          <ThumbsDown className="size-4" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            if (m.content) onSpeak(m.content);
+          }}
+          className="flex size-8 items-center justify-center rounded-lg text-neutral-400 hover:bg-white/[0.08] hover:text-white transition cursor-pointer"
+          title="Read aloud"
+          aria-label="Read aloud"
+        >
+          <Volume2 className="size-4" />
+        </button>
+
+        <button
+          type="button"
+          onClick={async () => {
+            const shareText = m.content || m.image_url || "";
+            if (!shareText) return;
+            try {
+              if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+                await navigator.share({ text: shareText });
+                return;
+              }
+            } catch {
+              // ignore share sheet cancel & fallback to clipboard
+            }
+            void navigator.clipboard.writeText(shareText);
+            toast.success("Copied response to share");
+          }}
+          className="flex size-8 items-center justify-center rounded-lg text-neutral-400 hover:bg-white/[0.08] hover:text-white transition cursor-pointer"
+          title="Share"
+          aria-label="Share response"
+        >
+          <Share2 className="size-4" />
+        </button>
+
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => setMenuOpen((v) => !v)}
+            className={cn(
+              "flex size-8 items-center justify-center rounded-lg transition cursor-pointer",
+              menuOpen
+                ? "bg-white/[0.12] text-white"
+                : "text-neutral-400 hover:bg-white/[0.08] hover:text-white",
+            )}
+            title="More options"
+            aria-label="More actions"
+          >
+            <MoreVertical className="size-4" />
+          </button>
+
+          {menuOpen && (
+            <div className="absolute bottom-9 left-0 z-30 min-w-[168px] rounded-xl border border-white/[0.12] bg-[#1e1e1e] p-1 shadow-2xl">
+              {m.content && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    try {
+                      const titleMatch = m.content.match(/^#{1,3}\s+(.+)$/m);
+                      const cleanTitle = titleMatch
+                        ? titleMatch[1].replace(/\*\*/g, "").trim().slice(0, 60)
+                        : "Document";
+                      const dataUrl = generatePdfDataUrl({
+                        title: cleanTitle,
+                        subtitle: new Date().toLocaleDateString(),
+                        content: m.content,
+                      });
+                      const fileSlug =
+                        cleanTitle
+                          .toLowerCase()
+                          .replace(/[^a-z0-9-]+/g, "-")
+                          .replace(/^-|-$/g, "") || "document";
+                      triggerPdfDownload(dataUrl, `${fileSlug}.pdf`);
+                      toast.success(`Downloaded "${fileSlug}.pdf"`);
+                    } catch {
+                      toast.error("Failed to generate PDF");
+                    }
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-neutral-200 hover:bg-white/[0.08] hover:text-white transition cursor-pointer"
+                >
+                  <Download className="size-3.5 text-neutral-400" />
+                  <span>Download as PDF</span>
+                </button>
+              )}
+              {precedingUserPrompt && onRegenerate && (
+                <button
+                  type="button"
+                  disabled={sending}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onRegenerate(precedingUserPrompt);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-neutral-200 hover:bg-white/[0.08] hover:text-white transition cursor-pointer disabled:opacity-40"
+                >
+                  <RotateCcw className="size-3.5 text-neutral-400" />
+                  <span>Regenerate</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onDelete(m.id);
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-red-400 hover:bg-red-500/10 transition cursor-pointer"
+              >
+                <Trash2 className="size-3.5" />
+                <span>Delete</span>
+              </button>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

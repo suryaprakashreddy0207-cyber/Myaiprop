@@ -6,9 +6,6 @@ import {
   BookOpen,
   DollarSign,
   PenTool,
-  Settings as SettingsIcon,
-  ChevronDown,
-  Sparkles,
   Loader2,
 } from "lucide-react";
 import { createProject } from "@/lib/projects-store";
@@ -50,7 +47,6 @@ function NewProjectPage() {
   const [title, setTitle] = useState("");
   const [category, setCategory] = useState<"Homework" | "Investing" | "Writing" | "General">("General");
   const [instructions, setInstructions] = useState("");
-  const [showSettings, setShowSettings] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
 
   function applySuggestion(s: (typeof SUGGESTIONS)[number]) {
@@ -82,18 +78,12 @@ function NewProjectPage() {
   }
 
   return (
-    <div className="relative flex min-h-[100dvh] w-full flex-col bg-[#070e20] text-blue-100 font-sans overflow-x-hidden">
-      {/* Ambient Lighting Glow matching AI Chat */}
-      <div className="pointer-events-none absolute inset-0 overflow-hidden z-0">
-        <div className="absolute top-0 left-1/3 size-[420px] rounded-full bg-blue-600/10 blur-[140px]" />
-        <div className="absolute bottom-10 right-10 size-[360px] rounded-full bg-indigo-600/10 blur-[140px]" />
-      </div>
-
+    <div className="relative flex min-h-[100dvh] w-full flex-col bg-[#141414] text-neutral-100 font-sans overflow-x-hidden">
       {/* Top Header */}
-      <header className="sticky top-0 z-30 flex h-14 items-center justify-between px-4 bg-[#081226]/90 backdrop-blur-md border-b border-blue-500/20">
+      <header className="sticky top-0 z-30 flex h-14 items-center justify-between px-4 bg-[#1b1b1b]/95 backdrop-blur-md border-b border-white/[0.08]">
         <button
           onClick={() => navigate({ to: "/projects" })}
-          className="flex size-10 items-center justify-center rounded-full bg-blue-600/20 border border-blue-500/30 text-blue-200 hover:text-white hover:bg-blue-600/30 transition active:scale-95 cursor-pointer"
+          className="flex size-10 items-center justify-center rounded-full bg-[#242424] border border-white/[0.1] text-neutral-300 hover:text-white hover:bg-[#2a2a2a] transition active:scale-95 cursor-pointer"
           aria-label="Back"
         >
           <ArrowLeft className="size-5" />
@@ -101,32 +91,22 @@ function NewProjectPage() {
 
         <h1 className="text-base font-semibold text-white">New Project</h1>
 
-        <button
-          onClick={() => setShowSettings(!showSettings)}
-          className={`flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition cursor-pointer ${
-            showSettings
-              ? "bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-sm"
-              : "bg-blue-600/20 border border-blue-500/30 text-blue-200 hover:text-white hover:bg-blue-600/30"
-          }`}
-        >
-          <SettingsIcon className="size-3.5" />
-          <span>Settings</span>
-        </button>
+        <div className="size-10" aria-hidden="true" />
       </header>
 
       {/* Main Content */}
       <main className="relative z-10 flex-1 flex flex-col justify-between px-4 py-6 max-w-xl mx-auto w-full">
         <form onSubmit={handleCreate} className="space-y-4">
           {/* Main Title Input Card */}
-          <div className="flex items-center gap-3 rounded-2xl bg-[#0c1938] px-4 py-3.5 border border-blue-500/30 focus-within:border-blue-400 focus-within:ring-1 focus-within:ring-blue-400 transition shadow-md">
-            <Folder className="size-5 text-blue-400 shrink-0" />
+          <div className="flex items-center gap-3 rounded-2xl bg-[#1b1b1b] px-4 py-3.5 border border-white/[0.1] focus-within:border-white/30 transition shadow-sm">
+            <Folder className="size-5 text-neutral-400 shrink-0" />
             <input
               type="text"
               autoFocus
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="E.g. Party planning, E-commerce app, Machine Learning…"
-              className="w-full bg-transparent text-sm text-white placeholder:text-blue-300/40 outline-none"
+              className="w-full bg-transparent text-sm text-white placeholder:text-neutral-500 outline-none"
             />
           </div>
 
@@ -137,35 +117,18 @@ function NewProjectPage() {
                 key={s.label}
                 type="button"
                 onClick={() => applySuggestion(s)}
-                className="flex shrink-0 items-center gap-1.5 rounded-full border border-blue-500/30 bg-[#0c1938] hover:border-blue-400 px-3.5 py-1.5 text-xs font-medium text-blue-200 hover:text-white transition active:scale-95 cursor-pointer shadow-xs"
+                className="flex shrink-0 items-center gap-1.5 rounded-full border border-white/[0.1] bg-[#1b1b1b] hover:border-white/25 hover:bg-[#242424] px-3.5 py-1.5 text-xs font-medium text-neutral-300 hover:text-white transition active:scale-95 cursor-pointer whitespace-nowrap"
               >
-                <s.icon className="size-3.5 text-cyan-400" />
+                <s.icon className="size-3.5 text-neutral-400" />
                 <span>{s.label}</span>
               </button>
             ))}
           </div>
 
           {/* Context Explainer text */}
-          <p className="text-xs text-blue-200/80 leading-relaxed pt-2 px-1">
+          <p className="text-xs text-neutral-400 leading-relaxed pt-2 px-1">
             Projects give My AI shared context across chats and files, all in one place.
           </p>
-
-          {/* Optional Project Settings Panel */}
-          {showSettings && (
-            <div className="rounded-2xl bg-[#0c1938] p-4 border border-blue-500/30 space-y-3 animate-in fade-in duration-150 shadow-xl">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
-                <Sparkles className="size-3.5 text-cyan-400" />
-                <span>Custom Instructions for My AI</span>
-              </div>
-              <textarea
-                rows={3}
-                value={instructions}
-                onChange={(e) => setInstructions(e.target.value)}
-                placeholder="How should My AI behave or respond in this project? (E.g. concise bullet points, specific programming stack, tone...)"
-                className="w-full rounded-xl bg-[#070e20] border border-blue-500/30 p-2.5 text-xs text-white placeholder:text-blue-300/40 focus:outline-none focus:border-blue-400 focus:ring-1 focus:ring-blue-400"
-              />
-            </div>
-          )}
         </form>
 
         {/* Bottom Create Button */}
@@ -174,10 +137,10 @@ function NewProjectPage() {
             type="button"
             onClick={handleCreate}
             disabled={!title.trim() || isCreating}
-            className={`flex w-full items-center justify-center gap-2 rounded-full py-3.5 px-6 text-sm font-semibold transition shadow-lg active:scale-95 cursor-pointer ${
+            className={`flex w-full items-center justify-center gap-2 rounded-full py-3.5 px-6 text-sm font-semibold transition shadow-sm active:scale-95 cursor-pointer whitespace-nowrap ${
               title.trim()
-                ? "bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white shadow-blue-500/30"
-                : "bg-blue-950/40 border border-blue-500/20 text-blue-300/40 cursor-not-allowed"
+                ? "bg-white hover:bg-neutral-200 text-neutral-950"
+                : "bg-[#242424] border border-white/[0.08] text-neutral-500 cursor-not-allowed"
             }`}
           >
             {isCreating ? (

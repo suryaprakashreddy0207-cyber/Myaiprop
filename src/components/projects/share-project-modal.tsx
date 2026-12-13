@@ -97,21 +97,21 @@ export function ShareProjectModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md animate-in fade-in duration-200">
-      <div className="relative flex w-full max-w-md flex-col rounded-2xl bg-[#0c1938] border border-blue-500/30 text-white shadow-2xl shadow-blue-950 p-6">
-        <div className="flex items-center justify-between pb-4 border-b border-blue-500/20">
+      <div className="relative flex w-full max-w-md flex-col rounded-2xl bg-[#1b1b1b] border border-white/[0.12] text-white shadow-2xl p-6">
+        <div className="flex items-center justify-between pb-4 border-b border-white/[0.08]">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-blue-600/20 border border-blue-500/30 text-blue-300">
+            <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-[#242424] border border-white/[0.1] text-neutral-200">
               <Share2 className="size-4" />
             </div>
             <div className="min-w-0">
               <h3 className="font-semibold text-sm text-white">Share Project</h3>
-              <p className="text-xs text-blue-200/80 truncate">{project.title}</p>
+              <p className="text-xs text-neutral-400 truncate">{project.title}</p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-blue-300 hover:bg-blue-600/20 hover:text-white transition cursor-pointer"
+            className="rounded-lg p-1.5 text-neutral-400 hover:bg-[#242424] hover:text-white transition cursor-pointer"
             aria-label="Close modal"
           >
             <X className="size-4" />
@@ -119,31 +119,31 @@ export function ShareProjectModal({
         </div>
 
         <div className="py-5 space-y-4">
-          <p className="text-xs text-blue-200/80 leading-relaxed">
+          <p className="text-xs text-neutral-300 leading-relaxed">
             Invite people by email from{" "}
             <span className="font-semibold text-white">{senderName}</span> ({senderEmail}) or share a direct link so collaborators can access this project.
           </p>
 
           <form onSubmit={handleShareEmail} className="space-y-2.5">
-            <label className="block text-xs font-medium text-blue-200">
+            <label className="block text-xs font-medium text-neutral-300">
               Invite People by Email
             </label>
             <div className="flex items-center gap-2">
               <div className="relative flex-1">
-                <Mail className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 size-3.5 text-blue-400" />
+                <Mail className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 size-3.5 text-neutral-400" />
                 <input
                   type="text"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="colleague@example.com"
-                  className="w-full rounded-xl bg-[#070e20] border border-blue-500/30 py-2.5 pl-9 pr-3 text-xs text-white placeholder:text-blue-300/40 focus:border-blue-400 focus:outline-none"
+                  className="w-full rounded-xl bg-[#242424] border border-white/[0.1] py-2.5 pl-9 pr-3 text-xs text-white placeholder:text-neutral-500 focus:border-white/30 focus:outline-none"
                 />
               </div>
               <button
                 type="submit"
                 disabled={isSharing || !email.trim()}
-                className="rounded-xl bg-blue-600 hover:bg-blue-500 px-4 py-2.5 text-xs font-semibold text-white transition disabled:opacity-40 cursor-pointer whitespace-nowrap shrink-0"
+                className="rounded-xl bg-white hover:bg-neutral-200 px-4 py-2.5 text-xs font-semibold text-neutral-950 transition disabled:opacity-40 cursor-pointer whitespace-nowrap shrink-0"
               >
                 {isSharing ? (
                   <Loader2 className="size-3.5 animate-spin" />
@@ -156,19 +156,19 @@ export function ShareProjectModal({
 
           {/* Direct Shareable Link */}
           <div className="space-y-2 pt-1">
-            <label className="block text-xs font-medium text-blue-200">
+            <label className="block text-xs font-medium text-neutral-300">
               Direct Share Link
             </label>
-            <div className="flex items-center gap-2 rounded-xl bg-[#070e20] border border-blue-500/30 p-1.5 pl-3">
-              <Link2 className="size-3.5 text-cyan-400 shrink-0" />
-              <span className="text-[11px] text-blue-200/85 truncate flex-1 select-all">
+            <div className="flex items-center gap-2 rounded-xl bg-[#242424] border border-white/[0.1] p-1.5 pl-3">
+              <Link2 className="size-3.5 text-neutral-400 shrink-0" />
+              <span className="text-[11px] text-neutral-300 truncate flex-1 select-all">
                 {shareUrl}
               </span>
               <button
                 type="button"
                 onClick={handleCopyShareLink}
                 disabled={isCopyingLink}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-600/25 hover:bg-cyan-600/40 border border-cyan-400/30 px-3 py-1.5 text-[11px] font-medium text-cyan-200 transition cursor-pointer shrink-0"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#1b1b1b] hover:bg-[#2a2a2a] border border-white/[0.12] px-3 py-1.5 text-[11px] font-medium text-white transition cursor-pointer shrink-0 whitespace-nowrap"
               >
                 {isCopyingLink ? (
                   <Loader2 className="size-3 animate-spin" />
@@ -201,15 +201,15 @@ export function ShareProjectModal({
 
           {project.sharedWith && project.sharedWith.length > 0 && (
             <div>
-              <p className="text-[11px] font-medium text-blue-300 mb-2 flex items-center gap-1.5">
-                <Users className="size-3.5 text-cyan-400" />
+              <p className="text-[11px] font-medium text-neutral-400 mb-2 flex items-center gap-1.5">
+                <Users className="size-3.5 text-neutral-300" />
                 <span>Shared with ({project.sharedWith.length})</span>
               </p>
               <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
                 {project.sharedWith.map((em, idx) => (
                   <div
                     key={idx}
-                    className="flex items-center justify-between rounded-xl bg-[#070e20] border border-blue-500/20 px-3 py-2 text-xs text-blue-200"
+                    className="flex items-center justify-between rounded-xl bg-[#242424] border border-white/[0.08] px-3 py-2 text-xs text-neutral-200"
                   >
                     <span className="truncate">{em}</span>
                     <span className="text-[11px] text-emerald-300/90 shrink-0 ml-2">
@@ -222,11 +222,11 @@ export function ShareProjectModal({
           )}
         </div>
 
-        <div className="pt-3 border-t border-blue-500/20 flex justify-end">
+        <div className="pt-3 border-t border-white/[0.08] flex justify-end">
           <button
             type="button"
             onClick={onClose}
-            className="rounded-xl bg-blue-600/20 border border-blue-500/30 px-4 py-2 text-xs font-medium text-blue-200 hover:text-white hover:bg-blue-600/30 transition cursor-pointer whitespace-nowrap shrink-0"
+            className="rounded-xl bg-[#242424] border border-white/[0.1] px-4 py-2 text-xs font-medium text-neutral-200 hover:text-white hover:bg-[#2a2a2a] transition cursor-pointer whitespace-nowrap shrink-0"
           >
             Done
           </button>

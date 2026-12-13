@@ -1,0 +1,1 @@
+import{t as e}from"./useNavigate-ivs5Tafr.js";import{t}from"./jsx-runtime-DePvh3-m.js";var n=t(),r=()=>(0,n.jsx)(e,{to:`/chat/$threadId`,params:{threadId:`default`},replace:!0});export{r as component};

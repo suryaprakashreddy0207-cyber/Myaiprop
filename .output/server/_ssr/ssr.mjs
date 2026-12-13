@@ -123,7 +123,7 @@ function stripBasePath(pathname) {
 }
 var serverEntryPromise;
 async function getServerEntry() {
-	if (!serverEntryPromise) serverEntryPromise = import("./server-C6qdhPml.mjs").then((n) => n.t).then((m) => m.default ?? m);
+	if (!serverEntryPromise) serverEntryPromise = import("./server-BX_8C4e6.mjs").then((n) => n.t).then((m) => m.default ?? m);
 	return serverEntryPromise;
 }
 function resolveCustomDomainHtml(request) {
@@ -177,11 +177,7 @@ function handlePwaAndStaticFallback(request) {
 		const cleanPath = stripBasePath(new URL(request.url).pathname);
 		const cwd = process.cwd();
 		if (cleanPath === "/sw.js") {
-			const body = readFirstExistingFile([
-				path.join(cwd, ".output", "public", "sw.js"),
-				path.join(cwd, "public", "sw.js"),
-				path.join(cwd, "dev-dist", "sw.js")
-			]) ?? Buffer.from(FALLBACK_SW_SCRIPT, "utf8");
+			const body = readFirstExistingFile([path.join(cwd, ".output", "public", "sw.js"), path.join(cwd, "public", "sw.js")]) ?? Buffer.from(FALLBACK_SW_SCRIPT, "utf8");
 			return new Response(request.method === "HEAD" ? null : new Uint8Array(body), {
 				status: 200,
 				headers: {
@@ -200,7 +196,7 @@ function handlePwaAndStaticFallback(request) {
 				theme_color: "#070e20",
 				background_color: "#070e20",
 				display: "standalone",
-				start_url: withBasePath("/chat/default?source=pwa"),
+				start_url: withBasePath("/"),
 				scope: withBasePath("/"),
 				icons: [
 					{

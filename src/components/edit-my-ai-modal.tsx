@@ -96,21 +96,21 @@ export function EditMyAIModal({ open, onClose }: EditMyAIModalProps) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md animate-in fade-in duration-200">
-      <div className="relative flex max-h-[90vh] w-full max-w-2xl flex-col rounded-3xl border border-blue-500/30 bg-[#070e22] text-white shadow-2xl overflow-hidden">
+      <div className="relative flex max-h-[90vh] w-full max-w-2xl flex-col rounded-3xl border border-white/[0.12] bg-[#1b1b1b] text-white shadow-2xl overflow-hidden">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-blue-900/40 px-6 py-4 bg-[#0a1432]/90">
+        <div className="flex items-center justify-between border-b border-white/[0.08] px-6 py-4 bg-[#1b1b1b]">
           <div className="flex items-center gap-3">
-            <div className="flex size-9 items-center justify-center rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-500 shadow-md shadow-blue-500/30">
+            <div className="flex size-9 items-center justify-center rounded-xl bg-white/[0.08] border border-white/[0.1]">
               <Sliders className="size-5 text-white" />
             </div>
             <div>
               <h2 className="text-base font-bold text-white flex items-center gap-2">
                 Edit My AI
-                <span className="rounded-full bg-blue-500/20 px-2 py-0.5 text-[10px] font-semibold text-blue-300 border border-blue-400/30">
+                <span className="rounded-full bg-white/[0.08] px-2 py-0.5 text-[10px] font-semibold text-neutral-300 border border-white/[0.1]">
                   Customizer
                 </span>
               </h2>
-              <p className="text-xs text-blue-300/70">
+              <p className="text-xs text-neutral-400">
                 Customize navigation modules, appearance themes, and AI personality
               </p>
             </div>
@@ -118,22 +118,22 @@ export function EditMyAIModal({ open, onClose }: EditMyAIModalProps) {
           <button
             type="button"
             onClick={onClose}
-            className="rounded-xl p-1.5 text-blue-300/60 hover:bg-blue-600/20 hover:text-white transition cursor-pointer"
+            className="rounded-xl p-1.5 text-neutral-400 hover:bg-white/[0.06] hover:text-white transition cursor-pointer"
           >
             <X className="size-5" />
           </button>
         </div>
 
         {/* Navigation Tabs */}
-        <div className="flex items-center gap-2 border-b border-blue-900/30 px-6 py-2.5 bg-[#050b1d]">
+        <div className="flex items-center gap-2 border-b border-white/[0.08] px-6 py-2.5 bg-[#141414]">
           <button
             type="button"
             onClick={() => setActiveTab("modules")}
             className={cn(
               "flex items-center gap-2 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition cursor-pointer",
               activeTab === "modules"
-                ? "bg-blue-600 text-white shadow-md shadow-blue-500/25"
-                : "text-blue-300/70 hover:text-white hover:bg-blue-900/30",
+                ? "bg-white text-neutral-950 shadow-sm"
+                : "text-neutral-400 hover:text-white hover:bg-white/[0.06]",
             )}
           >
             <LayoutGrid className="size-3.5" />
@@ -145,8 +145,8 @@ export function EditMyAIModal({ open, onClose }: EditMyAIModalProps) {
             className={cn(
               "flex items-center gap-2 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition cursor-pointer",
               activeTab === "appearance"
-                ? "bg-blue-600 text-white shadow-md shadow-blue-500/25"
-                : "text-blue-300/70 hover:text-white hover:bg-blue-900/30",
+                ? "bg-white text-neutral-950 shadow-sm"
+                : "text-neutral-400 hover:text-white hover:bg-white/[0.06]",
             )}
           >
             <Palette className="size-3.5" />
@@ -158,8 +158,8 @@ export function EditMyAIModal({ open, onClose }: EditMyAIModalProps) {
             className={cn(
               "flex items-center gap-2 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition cursor-pointer",
               activeTab === "model"
-                ? "bg-blue-600 text-white shadow-md shadow-blue-500/25"
-                : "text-blue-300/70 hover:text-white hover:bg-blue-900/30",
+                ? "bg-white text-neutral-950 shadow-sm"
+                : "text-neutral-400 hover:text-white hover:bg-white/[0.06]",
             )}
           >
             <Cpu className="size-3.5" />
@@ -174,7 +174,7 @@ export function EditMyAIModal({ open, onClose }: EditMyAIModalProps) {
             <div className="space-y-4">
               <div>
                 <h3 className="text-sm font-bold text-white">Customize Navigation Modules</h3>
-                <p className="text-xs text-blue-300/70">
+                <p className="text-xs text-neutral-400">
                   Select which modules appear in your top navigation bar. You can customize workspace tabs anytime.
                 </p>
               </div>
@@ -191,8 +191,8 @@ export function EditMyAIModal({ open, onClose }: EditMyAIModalProps) {
                       className={cn(
                         "flex items-center justify-between p-3 rounded-2xl border transition cursor-pointer select-none",
                         tab.enabled
-                          ? "bg-blue-950/40 border-blue-500/50 text-white shadow-sm shadow-blue-500/10"
-                          : "bg-[#09132d]/40 border-blue-900/20 text-blue-300/40 hover:border-blue-800/40 hover:text-blue-200",
+                          ? "bg-[#242424] border-white/30 text-white"
+                          : "bg-[#141414]/60 border-white/[0.08] text-neutral-400 hover:border-white/20 hover:text-neutral-200",
                       )}
                     >
                       <div className="flex items-center gap-3">
@@ -200,15 +200,15 @@ export function EditMyAIModal({ open, onClose }: EditMyAIModalProps) {
                           className={cn(
                             "flex size-8 items-center justify-center rounded-xl transition",
                             tab.enabled
-                              ? "bg-blue-600/30 text-blue-400 border border-blue-500/40"
-                              : "bg-blue-950/20 text-blue-400/40 border border-blue-900/20",
+                              ? "bg-white/15 text-white border border-white/20"
+                              : "bg-white/[0.04] text-neutral-500 border border-white/[0.06]",
                           )}
                         >
                           <Icon className="size-4" />
                         </div>
                         <div>
                           <div className="text-xs font-semibold">{tab.label}</div>
-                          <div className="text-[10px] text-blue-400/60 capitalize">{tab.category}</div>
+                          <div className="text-[10px] text-neutral-500 capitalize">{tab.category}</div>
                         </div>
                       </div>
 
@@ -216,8 +216,8 @@ export function EditMyAIModal({ open, onClose }: EditMyAIModalProps) {
                         className={cn(
                           "flex size-5 items-center justify-center rounded-lg border transition",
                           tab.enabled
-                            ? "bg-blue-600 border-blue-400 text-white"
-                            : "border-blue-800/40 bg-transparent",
+                            ? "bg-white border-white text-neutral-950"
+                            : "border-white/20 bg-transparent",
                         )}
                       >
                         {tab.enabled && <Check className="size-3 stroke-[3]" />}
@@ -233,8 +233,8 @@ export function EditMyAIModal({ open, onClose }: EditMyAIModalProps) {
             <div className="space-y-4">
               <div>
                 <h3 className="text-sm font-bold text-white">Color & Visual Theme</h3>
-                <p className="text-xs text-blue-300/70">
-                  Select your favorite visual accent palette. This updates buttons, glowing accents, and active indicators across My AI Pro.
+                <p className="text-xs text-neutral-400">
+                  Select your favorite visual accent palette. This updates buttons and active indicators across My AI Pro.
                 </p>
               </div>
 
@@ -248,8 +248,8 @@ export function EditMyAIModal({ open, onClose }: EditMyAIModalProps) {
                       className={cn(
                         "flex items-center justify-between p-3.5 rounded-2xl border transition cursor-pointer",
                         isSelected
-                          ? "border-white/60 bg-blue-900/30 shadow-lg shadow-blue-500/20 ring-1 ring-white/40"
-                          : "border-blue-900/40 bg-[#09132d]/50 hover:border-blue-700/50 hover:bg-[#0c1a3d]/60",
+                          ? "border-white/50 bg-[#242424] ring-1 ring-white/30"
+                          : "border-white/[0.08] bg-[#141414]/60 hover:border-white/20 hover:bg-[#242424]/70",
                       )}
                     >
                       <div className="flex items-center gap-3">
@@ -275,7 +275,7 @@ export function EditMyAIModal({ open, onClose }: EditMyAIModalProps) {
                       </div>
 
                       {isSelected && (
-                        <CheckCircle2 className="size-5 text-blue-400 fill-blue-500/20" />
+                        <CheckCircle2 className="size-5 text-white" />
                       )}
                     </div>
                   );
@@ -288,39 +288,39 @@ export function EditMyAIModal({ open, onClose }: EditMyAIModalProps) {
             <div className="space-y-4">
               <div>
                 <h3 className="text-sm font-bold text-white">AI Model & Personality</h3>
-                <p className="text-xs text-blue-300/70">
+                <p className="text-xs text-neutral-400">
                   The underlying engine is powered by the ultra-fast My AI multimodal intelligence stack.
                 </p>
               </div>
 
-              <div className="rounded-2xl border border-blue-500/30 bg-blue-950/20 p-4 space-y-3">
+              <div className="rounded-2xl border border-white/[0.1] bg-[#242424] p-4 space-y-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
-                    <Sparkles className="size-4 text-cyan-400" />
+                    <Sparkles className="size-4 text-neutral-200" />
                     <span className="text-xs font-bold text-white">My AI Pro Multimodal Engine</span>
                   </div>
-                  <span className="rounded-full bg-emerald-500/20 border border-emerald-400/30 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                  <span className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
                     Active & Preserved
                   </span>
                 </div>
-                <p className="text-[11px] text-blue-200/80 leading-relaxed">
+                <p className="text-[11px] text-neutral-300 leading-relaxed">
                   Video comprehension, high-speed coding, live web grounding, image generation, and sheet analysis remain preserved across all custom skins.
                 </p>
               </div>
 
               <div className="space-y-2">
-                <label className="text-xs font-semibold text-blue-200">Custom AI Name</label>
+                <label className="text-xs font-semibold text-neutral-300">Custom AI Name</label>
                 <input
                   type="text"
                   value={config.aiName}
                   onChange={(e) => setConfig((prev) => ({ ...prev, aiName: e.target.value }))}
                   placeholder="My AI Pro"
-                  className="w-full rounded-xl border border-blue-500/30 bg-[#091430] px-3.5 py-2 text-xs text-white placeholder:text-blue-400/40 outline-none focus:border-blue-400"
+                  className="w-full rounded-xl border border-white/[0.12] bg-[#242424] px-3.5 py-2 text-xs text-white placeholder:text-neutral-500 outline-none focus:border-white/40"
                 />
               </div>
 
               <div className="space-y-2">
-                <label className="text-xs font-semibold text-blue-200">Response Style</label>
+                <label className="text-xs font-semibold text-neutral-300">Response Style</label>
                 <div className="grid grid-cols-2 gap-2">
                   {(
                     [
@@ -337,12 +337,12 @@ export function EditMyAIModal({ open, onClose }: EditMyAIModalProps) {
                       className={cn(
                         "flex flex-col items-start p-2.5 rounded-xl border text-left transition cursor-pointer",
                         config.creativityMode === mode.id
-                          ? "bg-blue-600/30 border-blue-400 text-white"
-                          : "bg-[#09132d]/40 border-blue-900/30 text-blue-300/70 hover:bg-[#0c1a3d]/50",
+                          ? "bg-[#242424] border-white/40 text-white"
+                          : "bg-[#141414]/60 border-white/[0.08] text-neutral-400 hover:bg-[#242424]/70",
                       )}
                     >
                       <span className="text-xs font-semibold">{mode.label}</span>
-                      <span className="text-[10px] text-blue-300/60 mt-0.5">{mode.desc}</span>
+                      <span className="text-[10px] text-neutral-500 mt-0.5">{mode.desc}</span>
                     </button>
                   ))}
                 </div>
@@ -352,11 +352,11 @@ export function EditMyAIModal({ open, onClose }: EditMyAIModalProps) {
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between border-t border-blue-900/40 px-6 py-4 bg-[#0a1432]/90">
+        <div className="flex items-center justify-between border-t border-white/[0.08] px-6 py-4 bg-[#141414]/80">
           <button
             type="button"
             onClick={handleReset}
-            className="flex items-center gap-1.5 text-xs text-blue-300/60 hover:text-blue-200 transition cursor-pointer"
+            className="flex items-center gap-1.5 text-xs text-neutral-400 hover:text-white transition cursor-pointer"
           >
             <RotateCcw className="size-3.5" />
             <span>Reset Defaults</span>
@@ -366,14 +366,14 @@ export function EditMyAIModal({ open, onClose }: EditMyAIModalProps) {
             <button
               type="button"
               onClick={onClose}
-              className="rounded-xl px-4 py-2 text-xs font-semibold text-blue-300 hover:text-white hover:bg-blue-900/30 transition cursor-pointer"
+              className="rounded-xl px-4 py-2 text-xs font-semibold text-neutral-300 hover:text-white hover:bg-white/[0.06] transition cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="button"
               onClick={handleSave}
-              className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 px-5 py-2 text-xs font-bold text-white shadow-lg shadow-blue-500/25 hover:from-blue-500 hover:to-indigo-500 active:scale-95 transition cursor-pointer"
+              className="flex items-center gap-2 rounded-xl bg-white px-5 py-2 text-xs font-bold text-neutral-950 shadow-sm hover:bg-neutral-200 active:scale-95 transition cursor-pointer"
             >
               <Check className="size-4" />
               <span>Save & Apply</span>

@@ -221,6 +221,38 @@ var AudioWaveform = createLucideIcon("audio-waveform", [["path", {
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var AudioLines = createLucideIcon("audio-lines", [
+	["path", {
+		d: "M2 10v3",
+		key: "1fnikh"
+	}],
+	["path", {
+		d: "M6 6v11",
+		key: "11sgs0"
+	}],
+	["path", {
+		d: "M10 3v18",
+		key: "yhl04a"
+	}],
+	["path", {
+		d: "M14 8v7",
+		key: "3a1oy3"
+	}],
+	["path", {
+		d: "M18 5v13",
+		key: "123xd1"
+	}],
+	["path", {
+		d: "M22 10v3",
+		key: "154ddg"
+	}]
+]);
+/**
+* @license lucide-react v0.575.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var Battery = createLucideIcon("battery", [["path", {
 	d: "M 22 14 L 22 10",
 	key: "nqc4tb"
@@ -1433,30 +1465,6 @@ var Footprints = createLucideIcon("footprints", [
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
-var GitBranch = createLucideIcon("git-branch", [
-	["path", {
-		d: "M15 6a9 9 0 0 0-9 9V3",
-		key: "1cii5b"
-	}],
-	["circle", {
-		cx: "18",
-		cy: "6",
-		r: "3",
-		key: "1h7g24"
-	}],
-	["circle", {
-		cx: "6",
-		cy: "18",
-		r: "3",
-		key: "fqmcym"
-	}]
-]);
-/**
-* @license lucide-react v0.575.0 - ISC
-*
-* This source code is licensed under the ISC license.
-* See the LICENSE file in the root directory of this source tree.
-*/
 var Github = createLucideIcon("github", [["path", {
 	d: "M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4",
 	key: "tonef"
@@ -1540,19 +1548,6 @@ var History = createLucideIcon("history", [
 		key: "1fdv2h"
 	}]
 ]);
-/**
-* @license lucide-react v0.575.0 - ISC
-*
-* This source code is licensed under the ISC license.
-* See the LICENSE file in the root directory of this source tree.
-*/
-var House = createLucideIcon("house", [["path", {
-	d: "M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8",
-	key: "5wwlr5"
-}], ["path", {
-	d: "M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
-	key: "r6nss1"
-}]]);
 /**
 * @license lucide-react v0.575.0 - ISC
 *
@@ -1998,6 +1993,26 @@ var Menu = createLucideIcon("menu", [
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var MessageSquarePlus = createLucideIcon("message-square-plus", [
+	["path", {
+		d: "M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z",
+		key: "18887p"
+	}],
+	["path", {
+		d: "M12 8v6",
+		key: "1ib9pf"
+	}],
+	["path", {
+		d: "M9 11h6",
+		key: "1fldmi"
+	}]
+]);
+/**
+* @license lucide-react v0.575.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var MessageSquare = createLucideIcon("message-square", [["path", {
 	d: "M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z",
 	key: "18887p"
@@ -2224,6 +2239,23 @@ var Palette = createLucideIcon("palette", [
 		key: "fotxhn"
 	}]
 ]);
+/**
+* @license lucide-react v0.575.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+var PanelLeft = createLucideIcon("panel-left", [["rect", {
+	width: "18",
+	height: "18",
+	x: "3",
+	y: "3",
+	rx: "2",
+	key: "afitv7"
+}], ["path", {
+	d: "M9 3v18",
+	key: "fh3hqa"
+}]]);
 /**
 * @license lucide-react v0.575.0 - ISC
 *
@@ -2881,6 +2913,50 @@ var ShoppingBag = createLucideIcon("shopping-bag", [
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var SlidersHorizontal = createLucideIcon("sliders-horizontal", [
+	["path", {
+		d: "M10 5H3",
+		key: "1qgfaw"
+	}],
+	["path", {
+		d: "M12 19H3",
+		key: "yhmn1j"
+	}],
+	["path", {
+		d: "M14 3v4",
+		key: "1sua03"
+	}],
+	["path", {
+		d: "M16 17v4",
+		key: "1q0r14"
+	}],
+	["path", {
+		d: "M21 12h-9",
+		key: "1o4lsq"
+	}],
+	["path", {
+		d: "M21 19h-5",
+		key: "1rlt1p"
+	}],
+	["path", {
+		d: "M21 5h-7",
+		key: "1oszz2"
+	}],
+	["path", {
+		d: "M8 10v4",
+		key: "tgpxqk"
+	}],
+	["path", {
+		d: "M8 12H3",
+		key: "a7s4jb"
+	}]
+]);
+/**
+* @license lucide-react v0.575.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var SlidersVertical = createLucideIcon("sliders-vertical", [
 	["path", {
 		d: "M10 8h4",
@@ -3506,6 +3582,16 @@ var WandSparkles = createLucideIcon("wand-sparkles", [
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var Wrench = createLucideIcon("wrench", [["path", {
+	d: "M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.106-3.105c.32-.322.863-.22.983.218a6 6 0 0 1-8.259 7.057l-7.91 7.91a1 1 0 0 1-2.999-3l7.91-7.91a6 6 0 0 1 7.057-8.259c.438.12.54.662.219.984z",
+	key: "1ngwbx"
+}]]);
+/**
+* @license lucide-react v0.575.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var X = createLucideIcon("x", [["path", {
 	d: "M18 6 6 18",
 	key: "1bl5f8"
@@ -3523,4 +3609,4 @@ var Zap = createLucideIcon("zap", [["path", {
 	d: "M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z",
 	key: "1xq2db"
 }]]);
-export { PowerOff as $, AppWindow as $n, Film as $t, Smartphone as A, ChevronLeft as An, LayoutTemplate as At, Send as B, Braces as Bn, History as Bt, Tablet as C, CircleStop as Cn, LogOut as Ct, SquarePlus as D, CircleAlert as Dn, LoaderCircle as Dt, Square as E, CircleCheckBig as En, LockOpen as Et, Share as F, Camera as Fn, KeyRound as Ft, RotateCcw as G, Bell as Gn, GitBranch as Gt, ScanSearch as H, BotOff as Hn, HardDrive as Ht, Share2 as I, Calendar as In, Info as It, Redo2 as J, ArrowUp as Jn, FolderUp as Jt, Rocket as K, Battery as Kn, Footprints as Kt, Shapes as L, Calculator as Ln, Image as Lt, ShoppingBag as M, Check as Mn, Layers as Mt, Shield as N, CheckCheck as Nn, Laptop as Nt, Sparkles as O, ChevronUp as On, ListTodo as Ot, ShieldCheck as P, Cast as Pn, Key as Pt, Power as Q, ArrowDown as Qn, FlipHorizontal2 as Qt, Settings as R, Building as Rn, ImagePlus as Rt, Telescope as S, Circle as Sn, Mail as St, StickyNote as T, CircleCheck as Tn, Lock as Tt, Save as U, BookOpen as Un, Globe as Ut, Search as V, Bot as Vn, Heart as Vt, RotateCw as W, Blocks as Wn, Github as Wt, QrCode as X, ArrowRight as Xn, FolderOpen as Xt, Quote as Y, ArrowUpRight as Yn, FolderPlus as Yt, Presentation as Z, ArrowLeft as Zn, FlipVertical2 as Zt, ThumbsDown as _, Columns2 as _n, Mic as _t, Volume2 as a, ExternalLink as an, Pen as at, TextAlignCenter as b, Cloud as bn, Maximize2 as bt, UserPlus as c, EllipsisVertical as cn, Pause as ct, Type as d, Database as dn, Package as dt, FileText as en, Activity as er, Plus as et, Tv as f, Crosshair as fn, Music as ft, ThumbsUp as g, Copy as gn, Minimize2 as gt, Trash2 as h, Cpu as hn, MonitorPlay as ht, VolumeX as i, EyeOff as in, Pencil as it, SlidersVertical as j, ChevronDown as jn, LayoutGrid as jt, Sparkle as k, ChevronRight as kn, Link2 as kt, Upload as l, Download as ln, Paperclip as lt, TrendingUp as m, CreditCard as mn, Monitor as mt, X as n, FileBraces as nn, Play as nt, Users as o, Eraser as on, PenTool as ot, TriangleAlert as p, Crop as pn, MousePointerClick as pt, RefreshCw as q, AudioWaveform as qn, Folder as qt, WandSparkles as r, Eye as rn, PhoneCall as rt, User as s, Ellipsis as sn, PenLine as st, Zap as t, FileCodeCorner as tn, Plug as tt, Undo2 as u, DollarSign as un, Palette as ut, TextAlignStart as v, Code as vn, MessageSquare as vt, Table as w, CircleQuestionMark as wn, LogIn as wt, Terminal as x, Clock as xn, MapPin as xt, TextAlignEnd as y, CodeXml as yn, Menu as yt, Server as z, Brush as zn, House as zt };
+export { Presentation as $, ArrowRight as $n, FlipVertical2 as $t, Sparkle as A, ChevronUp as An, LockOpen as At, Settings as B, Building as Bn, Info as Bt, Telescope as C, Clock as Cn, Menu as Ct, Square as D, CircleCheck as Dn, LogOut as Dt, StickyNote as E, CircleQuestionMark as En, Mail as Et, Shield as F, CheckCheck as Fn, LayoutGrid as Ft, Save as G, BookOpen as Gn, HardDrive as Gt, Send as H, Braces as Hn, ImagePlus as Ht, ShieldCheck as I, Cast as In, Layers as It, Rocket as J, Battery as Jn, Footprints as Jt, RotateCw as K, Blocks as Kn, Globe as Kt, Share as L, Camera as Ln, Laptop as Lt, SlidersVertical as M, ChevronLeft as Mn, ListTodo as Mt, SlidersHorizontal as N, ChevronDown as Nn, Link2 as Nt, SquarePlus as O, CircleCheckBig as On, LogIn as Ot, ShoppingBag as P, Check as Pn, LayoutTemplate as Pt, QrCode as Q, ArrowUpRight as Qn, FolderOpen as Qt, Share2 as R, Calendar as Rn, Key as Rt, Terminal as S, Cloud as Sn, MessageSquarePlus as St, Table as T, CircleStop as Tn, MapPin as Tt, Search as U, Bot as Un, History as Ut, Server as V, Brush as Vn, Image as Vt, ScanSearch as W, BotOff as Wn, Heart as Wt, Redo2 as X, AudioWaveform as Xn, FolderUp as Xt, RefreshCw as Y, AudioLines as Yn, Folder as Yt, Quote as Z, ArrowUp as Zn, FolderPlus as Zt, ThumbsUp as _, Cpu as _n, Monitor as _t, VolumeX as a, Eye as an, PhoneCall as at, TextAlignEnd as b, Code as bn, Mic as bt, User as c, Eraser as cn, PenTool as ct, Undo2 as d, Download as dn, Paperclip as dt, FlipHorizontal2 as en, ArrowLeft as er, Power as et, Type as f, DollarSign as fn, PanelLeft as ft, Trash2 as g, CreditCard as gn, MousePointerClick as gt, TrendingUp as h, Crop as hn, Music as ht, WandSparkles as i, FileBraces as in, Play as it, Smartphone as j, ChevronRight as jn, LoaderCircle as jt, Sparkles as k, CircleAlert as kn, Lock as kt, UserPlus as l, Ellipsis as ln, PenLine as lt, TriangleAlert as m, Crosshair as mn, Package as mt, X as n, FileText as nn, AppWindow as nr, Plus as nt, Volume2 as o, EyeOff as on, Pencil as ot, Tv as p, Database as pn, Palette as pt, RotateCcw as q, Bell as qn, Github as qt, Wrench as r, FileCodeCorner as rn, Activity as rr, Plug as rt, Users as s, ExternalLink as sn, Pen as st, Zap as t, Film as tn, ArrowDown as tr, PowerOff as tt, Upload as u, EllipsisVertical as un, Pause as ut, ThumbsDown as v, Copy as vn, MonitorPlay as vt, Tablet as w, Circle as wn, Maximize2 as wt, TextAlignCenter as x, CodeXml as xn, MessageSquare as xt, TextAlignStart as y, Columns2 as yn, Minimize2 as yt, Shapes as z, Calculator as zn, KeyRound as zt };

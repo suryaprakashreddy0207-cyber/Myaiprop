@@ -289,9 +289,10 @@ function parseContentToStyledLines(doc: PdfDocumentInput): StyledLine[] {
       continue;
     }
 
-    // Bold-only line
+    // Clean text formatting (links, bold, italic, inline code)
     const isBoldLine = /^\*\*[^*]+\*\*$/.test(trimmed);
     const cleanText = trimmed
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, "$1 ($2)")
       .replace(/\*\*([^*]+)\*\*/g, "$1")
       .replace(/\*([^*]+)\*/g, "$1")
       .replace(/`([^`]+)`/g, "$1");

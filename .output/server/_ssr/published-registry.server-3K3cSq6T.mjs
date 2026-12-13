@@ -1,7 +1,9 @@
 import { t as firebase_applet_config_default } from "./firebase-applet-config-BGOKpX9U.mjs";
-import { a as getApps, i as cert, n as getAuth, o as initializeApp, r as applicationDefault, t as getFirestore } from "../_libs/firebase-admin+[...].mjs";
 import fs from "node:fs";
 import path from "node:path";
+import { applicationDefault, cert, getApps, initializeApp } from "firebase-admin/app";
+import { getAuth } from "firebase-admin/auth";
+import { getFirestore } from "firebase-admin/firestore";
 // node_modules/.nitro/vite/services/ssr/assets/published-registry.server-3K3cSq6T.js
 var cachedAdminApp = null;
 var cachedCredentialConfigured = false;

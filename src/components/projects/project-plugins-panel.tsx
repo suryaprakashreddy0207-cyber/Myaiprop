@@ -257,18 +257,18 @@ export function ProjectPluginsPanel({
   return (
     <div className="flex flex-col gap-4 w-full">
       {/* Header summary & Quick Video Studio launch */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-blue-500/25 bg-[#0c1938] p-4 shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.1] bg-[#1b1b1b] p-4 shadow-sm">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <Plug className="size-4 text-cyan-400 shrink-0" />
+            <Plug className="size-4 text-neutral-300 shrink-0" />
             <h3 className="text-sm font-semibold text-white">
               {projectTitle ? `Plugins for "${projectTitle}"` : "Project Plugins & AI Tools"}
             </h3>
-            <span className="rounded-md bg-blue-500/20 border border-blue-400/30 px-2 py-0.5 text-[11px] font-semibold text-cyan-300 tabular-nums whitespace-nowrap">
+            <span className="rounded-md bg-[#242424] border border-white/[0.1] px-2 py-0.5 text-[11px] font-semibold text-neutral-300 tabular-nums whitespace-nowrap">
               {connectedCount} active
             </span>
           </div>
-          <p className="mt-1 text-xs text-blue-200/75">
+          <p className="mt-1 text-xs text-neutral-400">
             Connect Google Drive, Notion, Slack, Canva, and AI Video Generation tools directly to your projects.
           </p>
         </div>
@@ -279,7 +279,7 @@ export function ProjectPluginsPanel({
             onClose?.();
             navigate({ to: "/video" });
           }}
-          className="flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 px-3.5 py-2 text-xs font-semibold text-white shadow-md transition cursor-pointer whitespace-nowrap shrink-0"
+          className="flex items-center gap-1.5 rounded-xl bg-white hover:bg-neutral-200 px-3.5 py-2 text-xs font-semibold text-neutral-950 shadow-sm transition cursor-pointer whitespace-nowrap shrink-0"
         >
           <Film className="size-3.5" />
           <span>Open Video AI Studio</span>
@@ -289,13 +289,13 @@ export function ProjectPluginsPanel({
       {/* Search + Filters */}
       <div className="flex flex-col gap-2.5">
         <div className="relative">
-          <Search className="pointer-events-none absolute left-3.5 top-2.5 size-4 text-blue-300/60" />
+          <Search className="pointer-events-none absolute left-3.5 top-2.5 size-4 text-neutral-400" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search Google Drive, Notion, Slack, Canva, Video AI…"
-            className="w-full rounded-xl border border-blue-500/30 bg-[#081226] py-2 pl-10 pr-4 text-xs text-white placeholder:text-blue-300/45 outline-none focus:border-blue-400 focus:ring-1 focus:ring-blue-400 transition"
+            className="w-full rounded-xl border border-white/[0.1] bg-[#1b1b1b] py-2 pl-10 pr-4 text-xs text-white placeholder:text-neutral-500 outline-none focus:border-white/30 transition"
           />
         </div>
 
@@ -308,8 +308,8 @@ export function ProjectPluginsPanel({
               className={cn(
                 "rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0",
                 activeFilter === tab.id
-                  ? "bg-blue-600 text-white shadow-xs"
-                  : "bg-[#0c1938] text-blue-200/75 border border-blue-500/20 hover:text-white",
+                  ? "bg-white text-neutral-950 shadow-xs"
+                  : "bg-[#1b1b1b] text-neutral-400 border border-white/[0.08] hover:text-white",
               )}
             >
               {tab.label}
@@ -331,8 +331,8 @@ export function ProjectPluginsPanel({
               className={cn(
                 "flex flex-col justify-between gap-3 rounded-2xl border p-4 transition",
                 isConnected
-                  ? "border-blue-500/40 bg-[#0c1938]"
-                  : "border-blue-500/20 bg-[#081226]/90 hover:border-blue-500/35",
+                  ? "border-white/[0.16] bg-[#1b1b1b]"
+                  : "border-white/[0.08] bg-[#1b1b1b]/80 hover:border-white/[0.16]",
               )}
             >
               <div className="flex items-start gap-3">
@@ -345,29 +345,29 @@ export function ProjectPluginsPanel({
                         "rounded-md px-2 py-0.5 text-[10px] font-semibold whitespace-nowrap shrink-0",
                         isConnected
                           ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
-                          : "bg-blue-500/10 text-blue-300/75 border border-blue-500/20",
+                          : "bg-[#242424] text-neutral-300 border border-white/[0.08]",
                       )}
                     >
                       {isConnected ? "Connected" : isVideoTool ? "Video AI" : plugin.category}
                     </span>
                   </div>
-                  <p className="text-[11px] text-blue-300/65 mt-0.5">{plugin.developer}</p>
-                  <p className="text-xs text-blue-100/80 mt-1.5 line-clamp-2 leading-relaxed">
+                  <p className="text-[11px] text-neutral-500 mt-0.5">{plugin.developer}</p>
+                  <p className="text-xs text-neutral-300 mt-1.5 line-clamp-2 leading-relaxed">
                     {plugin.shortDescription} — {plugin.fullDescription}
                   </p>
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-blue-500/15">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/[0.06]">
                 <div className="flex items-center gap-1.5">
                   {isDrive && (
                     <button
                       type="button"
                       disabled={pickingDrive}
                       onClick={handlePickGoogleDrive}
-                      className="flex items-center gap-1 rounded-lg border border-blue-400/35 bg-blue-600/20 hover:bg-blue-600/35 px-2.5 py-1.5 text-[11px] font-semibold text-blue-100 transition cursor-pointer whitespace-nowrap"
+                      className="flex items-center gap-1 rounded-lg border border-white/[0.12] bg-[#242424] hover:bg-[#2a2a2a] px-2.5 py-1.5 text-[11px] font-semibold text-neutral-200 transition cursor-pointer whitespace-nowrap"
                     >
-                      <FolderOpen className="size-3.5 text-cyan-300" />
+                      <FolderOpen className="size-3.5 text-neutral-300" />
                       <span>{pickingDrive ? "Opening…" : "Pick Drive File"}</span>
                     </button>
                   )}
@@ -379,7 +379,7 @@ export function ProjectPluginsPanel({
                         onClose?.();
                         navigate({ to: "/video" });
                       }}
-                      className="flex items-center gap-1 rounded-lg border border-cyan-500/35 bg-cyan-500/15 hover:bg-cyan-500/25 px-2.5 py-1.5 text-[11px] font-semibold text-cyan-200 transition cursor-pointer whitespace-nowrap"
+                      className="flex items-center gap-1 rounded-lg border border-white/[0.12] bg-[#242424] hover:bg-[#2a2a2a] px-2.5 py-1.5 text-[11px] font-semibold text-neutral-200 transition cursor-pointer whitespace-nowrap"
                     >
                       <ExternalLink className="size-3" />
                       <span>Launch Studio</span>
@@ -389,9 +389,9 @@ export function ProjectPluginsPanel({
                   <button
                     type="button"
                     onClick={() => handleRunPlugin(plugin)}
-                    className="flex items-center gap-1 rounded-lg border border-blue-500/30 bg-[#070e20] hover:bg-blue-600/25 px-2.5 py-1.5 text-[11px] font-semibold text-blue-200 hover:text-white transition cursor-pointer whitespace-nowrap"
+                    className="flex items-center gap-1 rounded-lg border border-white/[0.1] bg-[#141414] hover:bg-[#242424] px-2.5 py-1.5 text-[11px] font-semibold text-neutral-200 hover:text-white transition cursor-pointer whitespace-nowrap"
                   >
-                    <Sparkles className="size-3 text-blue-400" />
+                    <Sparkles className="size-3 text-neutral-300" />
                     <span>{onUsePluginPrompt ? "Use in Project" : "Try Tool"}</span>
                   </button>
                 </div>
@@ -403,7 +403,7 @@ export function ProjectPluginsPanel({
                     "flex items-center gap-1 rounded-lg px-3 py-1.5 text-[11px] font-semibold transition cursor-pointer whitespace-nowrap shrink-0",
                     isConnected
                       ? "bg-emerald-600/20 text-emerald-300 border border-emerald-500/35 hover:bg-red-500/20 hover:text-red-300 hover:border-red-500/35"
-                      : "bg-blue-600 hover:bg-blue-500 text-white shadow-xs",
+                      : "bg-white hover:bg-neutral-200 text-neutral-950 shadow-xs",
                   )}
                 >
                   {isConnected && <Check className="size-3" />}
@@ -416,9 +416,9 @@ export function ProjectPluginsPanel({
       </div>
 
       {visiblePlugins.length === 0 && (
-        <div className="rounded-2xl border border-blue-500/20 bg-[#081226] p-8 text-center">
+        <div className="rounded-2xl border border-white/[0.08] bg-[#1b1b1b] p-8 text-center">
           <p className="text-sm font-medium text-white">No plugins matched "{search}"</p>
-          <p className="mt-1 text-xs text-blue-200/70">
+          <p className="mt-1 text-xs text-neutral-400">
             Try searching for Google Drive, Notion, Slack, Canva, Runway, or Video Studio.
           </p>
         </div>
@@ -450,15 +450,15 @@ export function ProjectPluginsModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 sm:p-5 backdrop-blur-md">
-      <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl border border-blue-500/30 bg-[#070e20] text-white shadow-2xl">
-        <div className="flex items-center justify-between border-b border-blue-500/20 bg-[#081226] px-5 py-4 shrink-0">
+      <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl border border-white/[0.12] bg-[#141414] text-white shadow-2xl">
+        <div className="flex items-center justify-between border-b border-white/[0.08] bg-[#1b1b1b] px-5 py-4 shrink-0">
           <div className="flex items-center gap-2.5">
-            <div className="flex size-9 items-center justify-center rounded-xl bg-blue-600/20 border border-blue-500/30 text-cyan-400">
+            <div className="flex size-9 items-center justify-center rounded-xl bg-[#242424] border border-white/[0.1] text-neutral-200">
               <Plug className="size-4" />
             </div>
             <div>
               <h2 className="text-sm font-semibold text-white">Project Plugins &amp; AI Video Tools</h2>
-              <p className="text-[11px] text-blue-300/75">
+              <p className="text-[11px] text-neutral-400">
                 Google Drive · Notion · Slack · Canva · Video Generation Tools
               </p>
             </div>
@@ -467,7 +467,7 @@ export function ProjectPluginsModal({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-xl p-1.5 text-blue-300 hover:bg-blue-600/20 hover:text-white transition cursor-pointer"
+            className="rounded-xl p-1.5 text-neutral-400 hover:bg-[#242424] hover:text-white transition cursor-pointer"
             aria-label="Close plugins"
           >
             <X className="size-5" />

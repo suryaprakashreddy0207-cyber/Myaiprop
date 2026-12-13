@@ -494,7 +494,7 @@ CRITICAL RULES:
     // 4. Primary Reasoning Pipeline (Active Gemini models only)
     const candidateModels = [
       "gemini-4-hydrogen",
-      "gemini-3.1-flash-lite",
+      "gemini-3.5-flash-lite",
     ];
 
     const promptText = prompt || (audioDataUrl ? "Please listen to my voice and respond conversationally." : "Hello, how can you help me today?");
@@ -868,7 +868,7 @@ Rules:
       const sttCandidates = [
         "gemini-3.5-transcribe",
         "gemini-4-hydrogen",
-        "gemini-3.1-flash-lite",
+        "gemini-3.5-flash-lite",
       ];
 
       const genAI = getGenAI();

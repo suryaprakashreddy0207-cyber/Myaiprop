@@ -1,4 +1,7 @@
 import JSZip from "jszip";
+import { extractTextFromPdfBuffer } from "@/lib/pdf-generator";
+
+export const MAX_CHAT_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024; // 2 GB
 
 export type VideoKeyframe = {
   timestampSec: number;
@@ -112,6 +115,19 @@ const TEXT_READABLE_EXTENSIONS = new Set([
   ".ps1",
   ".xml",
   ".svg",
+  ".obj",
+  ".mtl",
+  ".gltf",
+  ".dae",
+  ".ply",
+  ".off",
+  ".x3d",
+  ".scad",
+  ".step",
+  ".stp",
+  ".iges",
+  ".stl",
+  ".geojson",
   ".prisma",
   ".graphql",
   ".gql",
@@ -608,4 +624,283 @@ export async function extractFilesFromDataTransfer(dataTransfer: DataTransfer): 
   }
 
   return { folderBatches, looseFiles };
+}
+
+export function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB"];
+  let val = bytes;
+  let u = 0;
+  while (val >= 1024 && u < units.length - 1) {
+    val /= 1024;
+    u++;
+  }
+  return `${val >= 100 || u === 0 ? Math.round(val) : val.toFixed(1)} ${units[u]}`;
+}
+
+export function extractBinaryGlbMetadata(buffer: ArrayBuffer): string {
+  try {
+    if (buffer.byteLength < 20) return "Binary GLB 3D Model";
+    const view = new DataView(buffer);
+    const magic = view.getUint32(0, true);
+    if (magic !== 0x46546c67) return "Binary 3D Model";
+    const chunk0Len = view.getUint32(12, true);
+    const chunk0Type = view.getUint32(16, true);
+    if (chunk0Type !== 0x4e4f534a || chunk0Len <= 0 || 20 + chunk0Len > buffer.byteLength) {
+      return "Binary GLB 2.0 3D Model";
+    }
+    const jsonBytes = new Uint8Array(buffer, 20, Math.min(chunk0Len, 250_000));
+    const jsonText = new TextDecoder("utf-8").decode(jsonBytes);
+    const gltf = JSON.parse(jsonText);
+    const meshes = Array.isArray(gltf?.meshes) ? gltf.meshes.map((m: any) => m?.name).filter(Boolean) : [];
+    const nodes = Array.isArray(gltf?.nodes) ? gltf.nodes.map((n: any) => n?.name).filter(Boolean) : [];
+    const materials = Array.isArray(gltf?.materials) ? gltf.materials.map((m: any) => m?.name).filter(Boolean) : [];
+    return [
+      `glTF 2.0 Binary (.glb)`,
+      meshes.length ? `Meshes (${meshes.length}): ${meshes.slice(0, 20).join(", ")}` : `Meshes: ${gltf?.meshes?.length || 0}`,
+      nodes.length ? `Nodes (${nodes.length}): ${nodes.slice(0, 25).join(", ")}` : "",
+      materials.length ? `Materials: ${materials.slice(0, 15).join(", ")}` : "",
+      `Raw Scene Metadata:\n${jsonText.slice(0, 4000)}`,
+    ]
+      .filter(Boolean)
+      .join("\n");
+  } catch {
+    return "Binary glTF 2.0 3D Model";
+  }
+}
+
+function extractPrintableAsciiChunks(buffer: ArrayBuffer, maxChars = 8000): string {
+  const bytes = new Uint8Array(buffer);
+  let out = "";
+  let current = "";
+  for (let i = 0; i < bytes.length; i++) {
+    const c = bytes[i];
+    if ((c >= 32 && c <= 126) || c === 9 || c === 10 || c === 13) {
+      current += String.fromCharCode(c);
+    } else {
+      if (current.trim().length >= 16) {
+        out += current.trim() + "\n";
+        if (out.length >= maxChars) break;
+      }
+      current = "";
+    }
+  }
+  if (current.trim().length >= 16 && out.length < maxChars) {
+    out += current.trim();
+  }
+  return out.slice(0, maxChars).trim();
+}
+
+export type ProcessedFileAsset = {
+  name: string;
+  sizeBytes: number;
+  sizeLabel: string;
+  mime: string;
+  digest: string;
+  is3DOrDesign: boolean;
+  inlineDataUrl?: string;
+  rawTextSnippet?: string;
+};
+
+/**
+ * Safely processes any uploaded document, PDF, 3D/car design file, or archive up to 2 GB
+ * using File.slice() streaming so huge files never crash browser memory or get rejected.
+ */
+export async function processLargeFileAsset(file: File): Promise<ProcessedFileAsset> {
+  const lower = file.name.toLowerCase();
+  const sizeLabel = formatFileSize(file.size);
+  const ext = getFileExtension(lower);
+  const is3DOrDesign = [
+    ".glb",
+    ".gltf",
+    ".obj",
+    ".fbx",
+    ".stl",
+    ".dae",
+    ".ply",
+    ".svg",
+    ".blend",
+    ".3ds",
+    ".step",
+    ".stp",
+    ".iges",
+    ".mtl",
+  ].includes(ext);
+
+  const mime =
+    file.type ||
+    (ext === ".pdf"
+      ? "application/pdf"
+      : ext === ".svg"
+        ? "image/svg+xml"
+        : ext === ".glb"
+          ? "model/gltf-binary"
+          : ext === ".gltf"
+            ? "model/gltf+json"
+            : ext === ".obj"
+              ? "model/obj"
+              : ext === ".stl"
+                ? "model/stl"
+                : ext === ".json"
+                  ? "application/json"
+                  : ext === ".csv"
+                    ? "text/csv"
+                    : "application/octet-stream");
+
+  // 1. PDF files (up to 2 GB cleanly via multi-slice extraction)
+  if (ext === ".pdf" || mime === "application/pdf") {
+    if (file.size <= 16 * 1024 * 1024) {
+      const buf = await file.arrayBuffer();
+      const extracted = extractTextFromPdfBuffer(buf, file.name);
+      let inlineDataUrl: string | undefined;
+      if (file.size <= 4 * 1024 * 1024) {
+        inlineDataUrl = await readBlobAsDataUrl(file).catch(() => undefined);
+      }
+      return {
+        name: file.name,
+        sizeBytes: file.size,
+        sizeLabel,
+        mime: "application/pdf",
+        is3DOrDesign: false,
+        inlineDataUrl,
+        digest: `[ATTACHED PDF: ${file.name} (${sizeLabel})]\n${extracted.slice(0, 14000)}`,
+        rawTextSnippet: extracted.slice(0, 14000),
+      };
+    }
+
+    // Large PDF (16 MB .. 2 GB): inspect head, middle, and tail slices without loading full file
+    const headBuf = await file.slice(0, Math.min(file.size, 4 * 1024 * 1024)).arrayBuffer();
+    const midStart = Math.max(0, Math.floor(file.size / 2) - 1024 * 1024);
+    const midBuf = await file.slice(midStart, Math.min(file.size, midStart + 2 * 1024 * 1024)).arrayBuffer();
+    const tailStart = Math.max(0, file.size - 2 * 1024 * 1024);
+    const tailBuf = await file.slice(tailStart, file.size).arrayBuffer();
+
+    const headText = extractTextFromPdfBuffer(headBuf, file.name);
+    const midText = extractTextFromPdfBuffer(midBuf, file.name);
+    const tailText = extractTextFromPdfBuffer(tailBuf, file.name);
+    const headLatin = new TextDecoder("latin1").decode(headBuf.slice(0, 128 * 1024));
+    const titleMatch = headLatin.match(/\/Title\s*\(([^)]+)\)/);
+    const combined = [
+      `[LARGE PDF DOCUMENT: ${file.name} · Size: ${sizeLabel}]`,
+      titleMatch ? `PDF Metadata Title: ${titleMatch[1]}` : "",
+      `--- OPENING SECTION ---\n${headText.slice(0, 6000)}`,
+      midText && midText !== `Joined PDF Attachment: ${file.name}` ? `--- MIDDLE SECTION ---\n${midText.slice(0, 3500)}` : "",
+      tailText && tailText !== `Joined PDF Attachment: ${file.name}` ? `--- CLOSING / XREF SECTION ---\n${tailText.slice(0, 3500)}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+
+    return {
+      name: file.name,
+      sizeBytes: file.size,
+      sizeLabel,
+      mime: "application/pdf",
+      is3DOrDesign: false,
+      digest: combined.slice(0, 16000),
+      rawTextSnippet: combined.slice(0, 16000),
+    };
+  }
+
+  // 2. Binary GLB 3D model
+  if (ext === ".glb") {
+    const headerBuf = await file.slice(0, Math.min(file.size, 2 * 1024 * 1024)).arrayBuffer();
+    const glbSummary = extractBinaryGlbMetadata(headerBuf);
+    const inlineDataUrl =
+      file.size <= 450 * 1024 ? await readBlobAsDataUrl(file).catch(() => undefined) : undefined;
+    return {
+      name: file.name,
+      sizeBytes: file.size,
+      sizeLabel,
+      mime,
+      is3DOrDesign: true,
+      inlineDataUrl,
+      digest: `[UPLOADED 3D GLB ASSET: ${file.name} (${sizeLabel})]\n${glbSummary}`,
+      rawTextSnippet: glbSummary.slice(0, 12000),
+    };
+  }
+
+  // 3. SVG / OBJ / GLTF / STL / CAD / JSON / CSV / Code / Text
+  if (
+    ext === ".svg" ||
+    ext === ".obj" ||
+    ext === ".gltf" ||
+    ext === ".mtl" ||
+    ext === ".dae" ||
+    ext === ".ply" ||
+    ext === ".stl" ||
+    TEXT_READABLE_EXTENSIONS.has(ext) ||
+    mime.startsWith("text/") ||
+    mime === "application/json"
+  ) {
+    const readBlob = file.size <= 2 * 1024 * 1024 ? file : file.slice(0, 2 * 1024 * 1024);
+    const rawText = await readBlob.text();
+    const isBinaryStl = ext === ".stl" && looksBinaryContent(rawText);
+    const snippet = isBinaryStl
+      ? extractPrintableAsciiChunks(await readBlob.arrayBuffer(), 6000) || `Binary STL 3D Mesh (${sizeLabel})`
+      : rawText.slice(0, 18000);
+    const inlineDataUrl =
+      file.size <= 450 * 1024 && !isBinaryStl
+        ? `data:${mime};charset=utf-8,${encodeURIComponent(rawText)}`
+        : undefined;
+    return {
+      name: file.name,
+      sizeBytes: file.size,
+      sizeLabel,
+      mime,
+      is3DOrDesign,
+      inlineDataUrl,
+      rawTextSnippet: snippet,
+      digest: `[UPLOADED ${is3DOrDesign ? "DESIGN / 3D ASSET" : "FILE"}: ${file.name} (${sizeLabel})]\n${snippet}${file.size > 2 * 1024 * 1024 ? "\n... [sampled first 2 MB of file]" : ""}`,
+    };
+  }
+
+  // 4. Office Documents (.docx / .pptx / .xlsx) up to 60 MB
+  if ([".docx", ".pptx", ".xlsx"].includes(ext) && file.size <= 60 * 1024 * 1024) {
+    try {
+      const zip = await JSZip.loadAsync(await file.arrayBuffer());
+      const xmlTexts: string[] = [];
+      for (const path of Object.keys(zip.files)) {
+        if (
+          /^(?:word\/document\.xml|ppt\/slides\/slide\d+\.xml|xl\/sharedStrings\.xml)$/i.test(path)
+        ) {
+          const xml = await zip.files[path].async("text");
+          const plain = xml.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+          if (plain) xmlTexts.push(`[${path}]: ${plain}`);
+        }
+      }
+      if (xmlTexts.length > 0) {
+        const joined = xmlTexts.join("\n\n").slice(0, 16000);
+        return {
+          name: file.name,
+          sizeBytes: file.size,
+          sizeLabel,
+          mime,
+          is3DOrDesign: false,
+          digest: `[UPLOADED DOCUMENT: ${file.name} (${sizeLabel})]\n${joined}`,
+          rawTextSnippet: joined,
+        };
+      }
+    } catch {
+      // fall through
+    }
+  }
+
+  // 5. General binary/design file fallback (up to 2 GB)
+  const sampleBuf = await file.slice(0, Math.min(file.size, 2 * 1024 * 1024)).arrayBuffer();
+  const printable = extractPrintableAsciiChunks(sampleBuf, 6000);
+  const inlineDataUrl =
+    is3DOrDesign && file.size <= 450 * 1024
+      ? await readBlobAsDataUrl(file).catch(() => undefined)
+      : undefined;
+
+  return {
+    name: file.name,
+    sizeBytes: file.size,
+    sizeLabel,
+    mime,
+    is3DOrDesign,
+    inlineDataUrl,
+    rawTextSnippet: printable,
+    digest: `[UPLOADED FILE ASSET: ${file.name} (${sizeLabel}, ${mime})]\n${printable || "Binary asset attached cleanly for processing."}`,
+  };
 }

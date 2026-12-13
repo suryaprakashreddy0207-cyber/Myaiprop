@@ -1037,10 +1037,10 @@ Always return JSON strictly conforming to:
     const { extractUrlsFromPrompt, fetchUrlsContext } = await import("@/lib/url-reader.server");
     const detectedPageUrls = extractUrlsFromPrompt(prompt);
     if (
-      lower.includes("browser") ||
+      lower.includes("open browser") ||
+      lower.includes("the browser") ||
       lower.includes("search google") ||
-      lower.includes("open website") ||
-      detectedPageUrls.length > 0
+      lower.includes("open website")
     ) {
       const explicitUrl = detectedPageUrls[0] || prompt.match(/https?:\/\/[^\s"'<>]+/i)?.[0];
       const domainMatch = prompt.match(/\b([a-z0-9-]+\.(?:com|org|net|io|dev|app|ai|in|co))\b/i)?.[1];

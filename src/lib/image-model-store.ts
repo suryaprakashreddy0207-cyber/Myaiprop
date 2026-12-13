@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from "react";
 
 export type BuiltInImageModelId =
   | "auto"
-  | "flux-schnell"
   | "qwen-2.1"
   | "myai-imagine-v2"
   | "myai-edit-v2";
@@ -33,7 +32,7 @@ export interface TrainedImageModel {
   id: string;
   name: string;
   triggerToken: string;
-  baseModel: "flux-schnell" | "qwen-2.1" | "myai-imagine-v2";
+  baseModel: "qwen-2.1" | "myai-imagine-v2";
   hfSpaceUrl?: string;
   hfRepoId?: string;
   trainingNotes?: string;
@@ -59,16 +58,7 @@ export const BUILT_IN_IMAGE_MODELS: ImageModelCatalogEntry[] = [
     kind: "generate-and-edit",
     badge: "Default",
     description:
-      "Routes automatically across FLUX.1 Schnell, Qwen 2.1, neural vision, and Maya Imagine v2.",
-  },
-  {
-    id: "flux-schnell",
-    name: "FLUX.1 Schnell",
-    family: "open-source",
-    kind: "generate-and-edit",
-    badge: "Open-Source",
-    description:
-      "Fast distilled 12B rectified-flow diffusion model for crisp photorealism & detail.",
+      "Routes automatically across Qwen 2.1, neural vision, and Maya Imagine v2.",
   },
   {
     id: "qwen-2.1",
@@ -109,7 +99,11 @@ export function loadLocalTrainedModels(): TrainedImageModel[] {
     const raw = window.localStorage.getItem(STORAGE_KEY_MODELS);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map((m) => ({
+      ...m,
+      baseModel: m?.baseModel === "myai-imagine-v2" ? "myai-imagine-v2" : "qwen-2.1",
+    }));
   } catch {
     return [];
   }
@@ -146,7 +140,8 @@ export function removeLocalTrainedModel(id: string): void {
 export function getActiveImageModelId(): string {
   if (typeof window === "undefined") return "auto";
   try {
-    return window.localStorage.getItem(STORAGE_KEY_ACTIVE_MODEL) || "auto";
+    const val = window.localStorage.getItem(STORAGE_KEY_ACTIVE_MODEL) || "auto";
+    return val === "flux-schnell" ? "auto" : val;
   } catch {
     return "auto";
   }

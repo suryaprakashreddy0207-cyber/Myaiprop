@@ -191,16 +191,16 @@ export function ImageGeneratingBox({
         className,
       )}
     >
-      {/* Top Header: Generating up */}
+      {/* Top Header: Searching Google Images */}
       <div className="flex items-center justify-between border-b border-blue-500/20 px-4 py-2.5 bg-[#081226]">
         <div className="flex items-center gap-2">
           <Sparkles className="size-4 text-cyan-400 animate-pulse" />
           <span className="text-sm font-semibold tracking-tight text-white">
-            {isEdit ? "Generating up edit" : "Generating up"}
+            Searching Google Images
           </span>
         </div>
         <span className="text-[11px] font-medium text-blue-300/80">
-          My AI Image
+          Google Web Search
         </span>
       </div>
 
@@ -209,7 +209,7 @@ export function ImageGeneratingBox({
         <canvas
           ref={canvasRef}
           className="block size-full"
-          aria-label="Generating image particle animation"
+          aria-label="Searching Google web images"
         />
 
         {cleanPrompt && (
@@ -225,7 +225,7 @@ export function ImageGeneratingBox({
       <div className="border-t border-blue-500/20 bg-[#081226] px-4 py-3 space-y-2">
         <div className="flex items-center justify-between text-xs">
           <span className="font-medium text-blue-200/90">
-            Rendering image canvas
+            Fetching curated web images
           </span>
           <span className="font-mono font-bold text-cyan-300 tabular-nums">
             {percent}% completed

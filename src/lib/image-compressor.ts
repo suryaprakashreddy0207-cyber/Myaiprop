@@ -4,14 +4,22 @@
  */
 export async function compressImageToDataUrl(
   file: File | Blob,
-  maxDimension = 1280,
-  quality = 0.82,
+  maxDimension = 1024,
+  quality = 0.8,
 ): Promise<{ dataUrl: string; mime: string; name: string; size: number }> {
   const fileName = file instanceof File ? file.name : "image.jpg";
-  const fileMime = file.type || "image/jpeg";
+  const inferredMime =
+    file.type ||
+    (/\.(png)$/i.test(fileName)
+      ? "image/png"
+      : /\.(webp)$/i.test(fileName)
+        ? "image/webp"
+        : /\.(gif)$/i.test(fileName)
+          ? "image/gif"
+          : "image/jpeg");
 
-  // If already small svg or tiny image, read as dataUrl directly
-  if (fileMime.includes("svg") || file.size < 60 * 1024) {
+  // If already small svg or tiny image (< 120KB), read as dataUrl directly
+  if (inferredMime.includes("svg") || (file.size > 0 && file.size < 120 * 1024)) {
     const rawDataUrl = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(reader.result as string);
@@ -20,7 +28,7 @@ export async function compressImageToDataUrl(
     });
     return {
       dataUrl: rawDataUrl,
-      mime: fileMime,
+      mime: inferredMime,
       name: fileName,
       size: file.size,
     };
@@ -48,20 +56,19 @@ export async function compressImageToDataUrl(
       canvas.width = Math.max(1, width);
       canvas.height = Math.max(1, height);
 
-      const ctx = canvas.getContext("2d", { alpha: fileMime.includes("png") });
+      const isPng = inferredMime.includes("png");
+      const ctx = canvas.getContext("2d", { alpha: isPng });
       if (!ctx) {
-        // Fallback
         const reader = new FileReader();
         reader.onload = () => {
           const res = reader.result as string;
-          resolve({ dataUrl: res, mime: fileMime, name: fileName, size: file.size });
+          resolve({ dataUrl: res, mime: inferredMime, name: fileName, size: file.size });
         };
         reader.readAsDataURL(file);
         return;
       }
 
-      // Fill white background for JPEGs if needed
-      const outputMime = fileMime.includes("png") ? "image/png" : "image/jpeg";
+      let outputMime = isPng ? "image/png" : "image/jpeg";
       if (outputMime === "image/jpeg") {
         ctx.fillStyle = "#ffffff";
         ctx.fillRect(0, 0, width, height);
@@ -69,7 +76,22 @@ export async function compressImageToDataUrl(
 
       ctx.drawImage(img, 0, 0, width, height);
 
-      const compressedDataUrl = canvas.toDataURL(outputMime, quality);
+      let compressedDataUrl = canvas.toDataURL(outputMime, quality);
+      // Convert heavy lossless PNG screenshots (> 420KB base64) to crisp JPEG so vision responds quickly
+      if (outputMime === "image/png" && compressedDataUrl.length > 420_000) {
+        const jpegCanvas = document.createElement("canvas");
+        jpegCanvas.width = canvas.width;
+        jpegCanvas.height = canvas.height;
+        const jCtx = jpegCanvas.getContext("2d");
+        if (jCtx) {
+          jCtx.fillStyle = "#ffffff";
+          jCtx.fillRect(0, 0, jpegCanvas.width, jpegCanvas.height);
+          jCtx.drawImage(img, 0, 0, jpegCanvas.width, jpegCanvas.height);
+          compressedDataUrl = jpegCanvas.toDataURL("image/jpeg", 0.82);
+          outputMime = "image/jpeg";
+        }
+      }
+
       resolve({
         dataUrl: compressedDataUrl,
         mime: outputMime,
@@ -83,7 +105,7 @@ export async function compressImageToDataUrl(
       const reader = new FileReader();
       reader.onload = () => {
         const res = reader.result as string;
-        resolve({ dataUrl: res, mime: fileMime, name: fileName, size: file.size });
+        resolve({ dataUrl: res, mime: inferredMime, name: fileName, size: file.size });
       };
       reader.readAsDataURL(file);
     };

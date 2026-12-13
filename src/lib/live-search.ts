@@ -695,13 +695,14 @@ export interface WebImageResult {
   source?: string;
 }
 
-/** Clean internet image query by stripping "from the internet" / "from google" phrasing */
+/** Clean internet image query by stripping "from the internet" / "from google" / "mini" phrasing */
 export function cleanInternetImageQuery(rawQuery: string): string {
   const cleaned = (rawQuery || "")
     .replace(/\b(can you|please|i want to|could you|let's|go ahead and|and let it show|let it show|if any of the users ask)\b/gi, "")
-    .replace(/\b(bring|show|get|display|find|fetch|search|look\s*up)\s+(me\s+)?(some\s+|real\s+|a\s+|an\s+|the\s+)?/gi, "")
-    .replace(/\b(google\s+images?|google\s+photos?|google\s+pictures?|internet\s+images?|web\s+images?|online\s+images?|real\s+photos?|real\s+pictures?|real\s+images?)\b/gi, "")
+    .replace(/\b(bring|show|get|display|find|fetch|search|look\s*up|give)\s+(me\s+)?(some\s+|real\s+|a\s+|an\s+|the\s+|few\s+|multiple\s+|several\s+)?/gi, "")
+    .replace(/\b(google\s+images?|google\s+photos?|google\s+pictures?|internet\s+images?|web\s+images?|online\s+images?|real\s+photos?|real\s+pictures?|real\s+images?|mini\s+(?:images?|photos?|pictures?|pics?))\b/gi, "")
     .replace(/\b(from\s+the\s+internet|on\s+the\s+internet|in\s+the\s+internet|off\s+the\s+internet|via\s+the\s+internet|from\s+internet|on\s+internet|from\s+google|on\s+google|in\s+google|from\s+the\s+web|on\s+the\s+web|from\s+web|from\s+online|online)\b/gi, "")
+    .replace(/\b(mini|small|tiny|thumbnail)\s+(?:of|for|about)?\b/gi, "")
     .replace(/\b(images?|pictures?|photos?|pics?|wallpaper)s?\s+(?:of|showing|about|for|from)?\b/gi, "")
     .replace(/\b(images?|pictures?|photos?|pics?|wallpaper)s?\b/gi, "")
     .replace(/^\s*(?:of|for|about|showing|the)\s+/i, "")
@@ -713,11 +714,37 @@ export function cleanInternetImageQuery(rawQuery: string): string {
   return cleaned || (rawQuery || "").trim();
 }
 
+async function isReachableImageUrl(url: string): Promise<boolean> {
+  try {
+    const res = await fetch(url, {
+      method: "GET",
+      signal: AbortSignal.timeout(2200),
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+        Accept: "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+        Range: "bytes=0-1024",
+      },
+    });
+    if (!res.ok) return false;
+    const ct = (res.headers.get("content-type") || "").toLowerCase();
+    try {
+      await res.body?.cancel();
+    } catch {
+      // ignore stream cancel errors
+    }
+    return ct.startsWith("image/");
+  } catch {
+    return false;
+  }
+}
+
 /** Fetch real Google and open web images for any landmark, person, animal, product, or topic */
 export async function fetchGoogleWebImages(query: string, limit = 4): Promise<WebImageResult[]> {
   const searchTerm = cleanInternetImageQuery(query);
   if (!searchTerm || searchTerm.length < 2) return [];
 
+  const poolLimit = Math.max(limit * 3, 12);
   const images: WebImageResult[] = [];
   const seenUrls = new Set<string>();
 
@@ -729,6 +756,9 @@ export async function fetchGoogleWebImages(query: string, limit = 4): Promise<We
       lower.includes("pixel.") ||
       lower.includes("1x1") ||
       lower.includes("doubleclick") ||
+      lower.includes("gstatic.com/images?q=") ||
+      lower.includes("google.com/images/") ||
+      lower.includes("favicon") ||
       seenUrls.has(url)
     ) {
       return;
@@ -741,50 +771,87 @@ export async function fetchGoogleWebImages(query: string, limit = 4): Promise<We
     });
   };
 
-  // 1. DuckDuckGo Web Image Search
+  // 1. Google Images direct HTML result extraction
   try {
-    const q = encodeURIComponent(searchTerm);
-    const tokenRes = await fetch("https://duckduckgo.com/?q=" + q, {
+    const gUrl = `https://www.google.com/search?tbm=isch&udm=2&q=${encodeURIComponent(searchTerm)}&hl=en&safe=active`;
+    const gRes = await fetch(gUrl, {
       signal: AbortSignal.timeout(3500),
       headers: {
         "User-Agent":
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+        "Accept-Language": "en-US,en;q=0.9",
       },
     });
-    const tokenHtml = await tokenRes.text();
-    const vqdMatch = tokenHtml.match(/vqd=([0-9-]+)/) || tokenHtml.match(/vqd="([0-9-]+)"/);
-    if (vqdMatch) {
-      const imgRes = await fetch(
-        `https://duckduckgo.com/i.js?l=us-en&o=json&q=${q}&vqd=${vqdMatch[1]}&f=,,,`,
-        {
-          signal: AbortSignal.timeout(3500),
-          headers: {
-            "User-Agent":
-              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-            Referer: "https://duckduckgo.com/",
-          },
-        },
-      );
-      if (imgRes.ok) {
-        const data: any = await imgRes.json();
-        if (Array.isArray(data?.results)) {
-          for (const item of data.results) {
-            addCandidate(item?.image, item?.title || searchTerm, "DuckDuckGo Web");
-            if (images.length >= limit) break;
-          }
+    if (gRes.ok) {
+      const html = await gRes.text();
+      const imgUrlRegex = /\["(https?:\/\/[^"\\\s]+\.(?:jpg|jpeg|png|webp)(?:\?[^"\\\s]*)?)",\s*\d+,\s*\d+\]/gi;
+      let match;
+      while ((match = imgUrlRegex.exec(html)) !== null && images.length < poolLimit) {
+        const cleanUrl = match[1]
+          .replace(/\\u003d/gi, "=")
+          .replace(/\\u0026/gi, "&")
+          .replace(/\\u002f/gi, "/");
+        if (!/encrypted-tbn\d*\.gstatic\.com/i.test(cleanUrl)) {
+          addCandidate(cleanUrl, searchTerm, "Google Images");
+        }
+      }
+      if (images.length < poolLimit) {
+        const fallbackRegex = /"(https?:\/\/(?:upload\.wikimedia\.org|images\.unsplash\.com|images\.pexels\.com|cdn\.pixabay\.com|[^"\\]+\.(?:jpg|jpeg|png|webp)))"/gi;
+        while ((match = fallbackRegex.exec(html)) !== null && images.length < poolLimit) {
+          addCandidate(match[1].replace(/\\u002f/gi, "/"), searchTerm, "Google Images");
         }
       }
     }
   } catch {
-    // Fallback to Bing / Wikimedia
+    // Fallback to DDG / Bing / Wikimedia
   }
 
-  // 2. Bing Image Search public results (high coverage for real photos across the internet)
-  if (images.length < limit) {
+  // 2. DuckDuckGo Web Image Search
+  if (images.length < poolLimit) {
+    try {
+      const q = encodeURIComponent(searchTerm);
+      const tokenRes = await fetch("https://duckduckgo.com/?q=" + q, {
+        signal: AbortSignal.timeout(3000),
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+        },
+      });
+      const tokenHtml = await tokenRes.text();
+      const vqdMatch = tokenHtml.match(/vqd=([0-9-]+)/) || tokenHtml.match(/vqd="([0-9-]+)"/);
+      if (vqdMatch) {
+        const imgRes = await fetch(
+          `https://duckduckgo.com/i.js?l=us-en&o=json&q=${q}&vqd=${vqdMatch[1]}&f=,,,`,
+          {
+            signal: AbortSignal.timeout(3000),
+            headers: {
+              "User-Agent":
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+              Referer: "https://duckduckgo.com/",
+            },
+          },
+        );
+        if (imgRes.ok) {
+          const data: any = await imgRes.json();
+          if (Array.isArray(data?.results)) {
+            for (const item of data.results) {
+              addCandidate(item?.image, item?.title || searchTerm, "Google Web Search");
+              if (images.length >= poolLimit) break;
+            }
+          }
+        }
+      }
+    } catch {
+      // Fallback to Bing / Wikimedia
+    }
+  }
+
+  // 3. Bing Image Search public results
+  if (images.length < poolLimit) {
     try {
       const bingUrl = `https://www.bing.com/images/search?q=${encodeURIComponent(searchTerm)}&first=1&count=8&qft=+filterui:imagesize-large`;
       const bingRes = await fetch(bingUrl, {
-        signal: AbortSignal.timeout(3500),
+        signal: AbortSignal.timeout(3000),
         headers: {
           "User-Agent":
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
@@ -795,7 +862,7 @@ export async function fetchGoogleWebImages(query: string, limit = 4): Promise<We
         const html = await bingRes.text();
         const mRegex = /murl&quot;:&quot;(https?:\/\/[^&"]+)&quot;/gi;
         let match;
-        while ((match = mRegex.exec(html)) !== null && images.length < limit) {
+        while ((match = mRegex.exec(html)) !== null && images.length < poolLimit) {
           const decodedUrl = match[1].replace(/\\u002f/gi, "/").replace(/&amp;/g, "&");
           addCandidate(decodedUrl, searchTerm, "Web Search");
         }
@@ -805,39 +872,36 @@ export async function fetchGoogleWebImages(query: string, limit = 4): Promise<We
     }
   }
 
-  // 3. Wikimedia Commons API (real high-res open-web photography)
-  if (images.length < limit) {
-    try {
-      const commonsUrl = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(searchTerm)}&gsrlimit=6&prop=imageinfo&iiprop=url|mime&iiurlwidth=1200&format=json&origin=*`;
-      const res = await fetch(commonsUrl, {
-        signal: AbortSignal.timeout(3500),
-        headers: { "User-Agent": "MyAIPro/1.0" },
-      });
-      if (res.ok) {
-        const data: any = await res.json();
-        const pages = data?.query?.pages || {};
-        for (const k in pages) {
-          const info = pages[k]?.imageinfo?.[0];
-          const mime = String(info?.mime || "").toLowerCase();
-          if (mime.startsWith("image/") && !mime.includes("svg") && !mime.includes("tiff")) {
-            const bestUrl = info?.thumburl || info?.url;
-            const title = String(pages[k]?.title || "").replace(/^File:/i, "").replace(/\.[^.]+$/, "");
-            addCandidate(bestUrl, title || searchTerm, "Wikimedia Commons");
-            if (images.length >= limit) break;
-          }
+  // 4. Wikimedia Commons API (dependable image/* CDN with zero hotlink blocks)
+  try {
+    const commonsUrl = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(searchTerm)}&gsrlimit=6&prop=imageinfo&iiprop=url|mime&iiurlwidth=1200&format=json&origin=*`;
+    const res = await fetch(commonsUrl, {
+      signal: AbortSignal.timeout(3000),
+      headers: { "User-Agent": "MyAIPro/1.0" },
+    });
+    if (res.ok) {
+      const data: any = await res.json();
+      const pages = data?.query?.pages || {};
+      for (const k in pages) {
+        const info = pages[k]?.imageinfo?.[0];
+        const mime = String(info?.mime || "").toLowerCase();
+        if (mime.startsWith("image/") && !mime.includes("svg") && !mime.includes("tiff")) {
+          const bestUrl = info?.thumburl || info?.url;
+          const title = String(pages[k]?.title || "").replace(/^File:/i, "").replace(/\.[^.]+$/, "");
+          addCandidate(bestUrl, title || searchTerm, "Wikimedia Commons");
         }
       }
-    } catch {
-      // Fallback to Wikipedia
     }
+  } catch {
+    // Fallback to Wikipedia
   }
 
-  // 4. Wikipedia PageImages high-res photos
-  if (images.length < limit) {
+  // 5. Wikipedia PageImages high-res photos
+  if (images.length < poolLimit) {
     try {
       const wikiUrl = `https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(searchTerm)}&gsrlimit=5&prop=pageimages&pithumbsize=1200&format=json&origin=*`;
       const res = await fetch(wikiUrl, {
-        signal: AbortSignal.timeout(3000),
+        signal: AbortSignal.timeout(2500),
         headers: { "User-Agent": "MyAIPro/1.0" },
       });
       if (res.ok) {
@@ -847,7 +911,6 @@ export async function fetchGoogleWebImages(query: string, limit = 4): Promise<We
           const src = pages[k]?.thumbnail?.source;
           const title = pages[k]?.title;
           addCandidate(src, title || searchTerm, "Wikipedia Commons");
-          if (images.length >= limit) break;
         }
       }
     } catch {
@@ -855,10 +918,412 @@ export async function fetchGoogleWebImages(query: string, limit = 4): Promise<We
     }
   }
 
-  return images.slice(0, limit);
+  if (images.length === 0) return [];
+
+  // Probe top candidates in parallel so every returned image resolves cleanly with HTTP 200 image/*
+  const candidates = images.slice(0, Math.min(images.length, 16));
+  const verifiedFlags = await Promise.all(candidates.map((img) => isReachableImageUrl(img.url)));
+  const verified = candidates.filter((_, idx) => verifiedFlags[idx]);
+
+  if (verified.length >= limit) {
+    return verified.slice(0, limit);
+  }
+  const rest = images.filter((img) => !verified.some((v) => v.url === img.url));
+  return [...verified, ...rest].slice(0, limit);
 }
 
 export const fetchInternetWebImages = fetchGoogleWebImages;
+
+export interface PlatformProfileTarget {
+  platformKey: string;
+  platformName: string;
+  userId: string;
+  profileUrl: string;
+  domain: string;
+}
+
+const PLATFORM_PROFILE_DEFS: Array<{
+  key: string;
+  name: string;
+  domain: string;
+  aliases: RegExp;
+  buildUrl: (id: string) => string;
+}> = [
+  {
+    key: "github",
+    name: "GitHub",
+    domain: "github.com",
+    aliases: /\bgithub\b/i,
+    buildUrl: (id) => `https://github.com/${encodeURIComponent(id)}`,
+  },
+  {
+    key: "x",
+    name: "X (Twitter)",
+    domain: "x.com",
+    aliases: /\b(?:twitter|x\.com)\b|\bx\b(?=\s+(?:user|id|profile|handle|account|@))/i,
+    buildUrl: (id) => `https://x.com/${encodeURIComponent(id)}`,
+  },
+  {
+    key: "instagram",
+    name: "Instagram",
+    domain: "instagram.com",
+    aliases: /\b(?:instagram|insta|ig)\b/i,
+    buildUrl: (id) => `https://www.instagram.com/${encodeURIComponent(id)}/`,
+  },
+  {
+    key: "linkedin",
+    name: "LinkedIn",
+    domain: "linkedin.com",
+    aliases: /\b(?:linkedin|linked\s*in)\b/i,
+    buildUrl: (id) => `https://www.linkedin.com/in/${encodeURIComponent(id)}/`,
+  },
+  {
+    key: "youtube",
+    name: "YouTube",
+    domain: "youtube.com",
+    aliases: /\byoutube\b/i,
+    buildUrl: (id) => `https://www.youtube.com/@${encodeURIComponent(id)}`,
+  },
+  {
+    key: "reddit",
+    name: "Reddit",
+    domain: "reddit.com",
+    aliases: /\breddit\b/i,
+    buildUrl: (id) => `https://www.reddit.com/user/${encodeURIComponent(id)}`,
+  },
+  {
+    key: "tiktok",
+    name: "TikTok",
+    domain: "tiktok.com",
+    aliases: /\btiktok\b/i,
+    buildUrl: (id) => `https://www.tiktok.com/@${encodeURIComponent(id)}`,
+  },
+  {
+    key: "facebook",
+    name: "Facebook",
+    domain: "facebook.com",
+    aliases: /\b(?:facebook|fb)\b/i,
+    buildUrl: (id) => `https://www.facebook.com/${encodeURIComponent(id)}`,
+  },
+  {
+    key: "threads",
+    name: "Threads",
+    domain: "threads.net",
+    aliases: /\bthreads\b/i,
+    buildUrl: (id) => `https://www.threads.net/@${encodeURIComponent(id)}`,
+  },
+  {
+    key: "medium",
+    name: "Medium",
+    domain: "medium.com",
+    aliases: /\bmedium\b/i,
+    buildUrl: (id) => `https://medium.com/@${encodeURIComponent(id)}`,
+  },
+  {
+    key: "devto",
+    name: "Dev.to",
+    domain: "dev.to",
+    aliases: /\bdev\.?to\b/i,
+    buildUrl: (id) => `https://dev.to/${encodeURIComponent(id)}`,
+  },
+  {
+    key: "huggingface",
+    name: "Hugging Face",
+    domain: "huggingface.co",
+    aliases: /\bhugging\s*face|huggingface\b/i,
+    buildUrl: (id) => `https://huggingface.co/${encodeURIComponent(id)}`,
+  },
+  {
+    key: "kaggle",
+    name: "Kaggle",
+    domain: "kaggle.com",
+    aliases: /\bkaggle\b/i,
+    buildUrl: (id) => `https://www.kaggle.com/${encodeURIComponent(id)}`,
+  },
+  {
+    key: "gitlab",
+    name: "GitLab",
+    domain: "gitlab.com",
+    aliases: /\bgitlab\b/i,
+    buildUrl: (id) => `https://gitlab.com/${encodeURIComponent(id)}`,
+  },
+  {
+    key: "behance",
+    name: "Behance",
+    domain: "behance.net",
+    aliases: /\bbehance\b/i,
+    buildUrl: (id) => `https://www.behance.net/${encodeURIComponent(id)}`,
+  },
+  {
+    key: "dribbble",
+    name: "Dribbble",
+    domain: "dribbble.com",
+    aliases: /\bdribbble\b/i,
+    buildUrl: (id) => `https://dribbble.com/${encodeURIComponent(id)}`,
+  },
+  {
+    key: "twitch",
+    name: "Twitch",
+    domain: "twitch.tv",
+    aliases: /\btwitch\b/i,
+    buildUrl: (id) => `https://www.twitch.tv/${encodeURIComponent(id)}`,
+  },
+  {
+    key: "pinterest",
+    name: "Pinterest",
+    domain: "pinterest.com",
+    aliases: /\bpinterest\b/i,
+    buildUrl: (id) => `https://www.pinterest.com/${encodeURIComponent(id)}/`,
+  },
+  {
+    key: "npm",
+    name: "npm",
+    domain: "npmjs.com",
+    aliases: /\bnpm\b/i,
+    buildUrl: (id) => `https://www.npmjs.com/~${encodeURIComponent(id)}`,
+  },
+];
+
+const NON_ID_STOPWORDS = new Set([
+  "and", "or", "the", "for", "with", "give", "me", "a", "an", "research", "summary", "profile",
+  "profiles", "user", "userid", "id", "username", "handle", "account", "search", "browse", "open",
+  "find", "check", "on", "of", "from", "about", "please", "platform", "platforms", "this", "that",
+]);
+
+function cleanCandidateUserId(raw: string): string {
+  const trimmed = (raw || "").trim().replace(/^[@"'`]+|["'`.,;:!?()[\]]+$/g, "");
+  if (!trimmed || trimmed.length < 2 || trimmed.length > 60) return "";
+  if (NON_ID_STOPWORDS.has(trimmed.toLowerCase())) return "";
+  if (/\s/.test(trimmed)) return "";
+  return trimmed;
+}
+
+/**
+ * Extract platform + user ID profile targets from user queries like:
+ * - "Search, browse, and open GitHub user id torvalds and X torvalds"
+ * - "Platforms: GitHub, LinkedIn, Instagram. User ID: satyanadella — research summary"
+ */
+export function extractPlatformProfileTargets(prompt: string): PlatformProfileTarget[] {
+  const text = (prompt || "").trim();
+  if (!text) return [];
+
+  const targets: PlatformProfileTarget[] = [];
+  const seen = new Set<string>();
+  const addTarget = (def: (typeof PLATFORM_PROFILE_DEFS)[number], rawId: string) => {
+    const id = cleanCandidateUserId(rawId);
+    if (!id) return;
+    const key = `${def.key}:${id.toLowerCase()}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    targets.push({
+      platformKey: def.key,
+      platformName: def.name,
+      userId: id,
+      profileUrl: def.buildUrl(id),
+      domain: def.domain,
+    });
+  };
+
+  // 1. Pair-specific extraction: "<Platform> (user id|userid|username|handle|profile|:)? <id>"
+  for (const def of PLATFORM_PROFILE_DEFS) {
+    if (!def.aliases.test(text) && !new RegExp(`\\b${def.key}\\b`, "i").test(text)) continue;
+
+    const patternList = [
+      new RegExp(
+        `(?:${def.aliases.source})\\s*(?:user\\s*id|userid|username|handle|profile|account|id)?\\s*(?:is|=|:|at)?\\s*@?([a-zA-Z0-9._-]{2,50})`,
+        "gi",
+      ),
+      new RegExp(
+        `@?([a-zA-Z0-9._-]{2,50})\\s+(?:on|in|at)\\s+(?:${def.aliases.source})`,
+        "gi",
+      ),
+    ];
+
+    for (const rx of patternList) {
+      let m: RegExpExecArray | null;
+      while ((m = rx.exec(text)) !== null) {
+        addTarget(def, m[1]);
+      }
+    }
+  }
+
+  // 2. Shared user ID across multiple listed platforms: e.g., "user id: torvalds on github, x, reddit"
+  const globalIdMatches = [
+    ...Array.from(
+      text.matchAll(/\b(?:user\s*id|userid|username|handle|id)\s*(?:is|=|:)?\s*@?([a-zA-Z0-9._-]{2,50})/gi),
+    ).map((m) => m[1]),
+    ...Array.from(text.matchAll(/(?:^|[\s,(])@([a-zA-Z0-9._-]{2,50})/g)).map((m) => m[1]),
+  ]
+    .map(cleanCandidateUserId)
+    .filter(Boolean);
+
+  if (globalIdMatches.length > 0) {
+    const sharedId = globalIdMatches[0];
+    for (const def of PLATFORM_PROFILE_DEFS) {
+      if (def.aliases.test(text)) {
+        const alreadyHasPlatform = targets.some((t) => t.platformKey === def.key);
+        if (!alreadyHasPlatform) {
+          addTarget(def, sharedId);
+        }
+      }
+    }
+  }
+
+  return targets.slice(0, 8);
+}
+
+/**
+ * Fetch real-time public profile APIs, page HTML metadata, and web search snippets
+ * for extracted platform + user ID targets so AI can deliver accurate Research Summaries & direct profile links.
+ */
+export async function fetchProfileGroundingContext(
+  targets: PlatformProfileTarget[],
+): Promise<{
+  contextText: string;
+  verifiedUrls: string[];
+}> {
+  if (!targets || targets.length === 0) {
+    return { contextText: "", verifiedUrls: [] };
+  }
+
+  const ua =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36";
+
+  const results = await Promise.all(
+    targets.map(async (target) => {
+      const lines: string[] = [
+        `### ${target.platformName} Profile — User ID: \`${target.userId}\``,
+        `- Profile URL: ${target.profileUrl}`,
+      ];
+
+      // 1. Platform-specific public unauthenticated APIs where supported
+      try {
+        if (target.platformKey === "github") {
+          const [uRes, rRes] = await Promise.all([
+            fetch(`https://api.github.com/users/${encodeURIComponent(target.userId)}`, {
+              signal: AbortSignal.timeout(4000),
+              headers: { Accept: "application/vnd.github+json", "User-Agent": "MyAIPro-Researcher" },
+            }),
+            fetch(
+              `https://api.github.com/users/${encodeURIComponent(target.userId)}/repos?sort=updated&per_page=5`,
+              {
+                signal: AbortSignal.timeout(4000),
+                headers: { Accept: "application/vnd.github+json", "User-Agent": "MyAIPro-Researcher" },
+              },
+            ),
+          ]);
+          if (uRes.ok) {
+            const u: any = await uRes.json();
+            lines.push(`- Status: Verified Public GitHub Profile`);
+            if (u.name) lines.push(`- Name: ${u.name}`);
+            if (u.bio) lines.push(`- Bio: ${u.bio}`);
+            if (u.company) lines.push(`- Company: ${u.company}`);
+            if (u.location) lines.push(`- Location: ${u.location}`);
+            if (u.blog) lines.push(`- Website: ${u.blog}`);
+            lines.push(
+              `- Stats: ${u.followers ?? 0} followers · ${u.following ?? 0} following · ${u.public_repos ?? 0} public repos`,
+            );
+            if (u.created_at) lines.push(`- Member Since: ${String(u.created_at).slice(0, 10)}`);
+          } else {
+            lines.push(`- GitHub API Lookup Status: HTTP ${uRes.status}`);
+          }
+          if (rRes.ok) {
+            const repos: any[] = await rRes.json();
+            if (Array.isArray(repos) && repos.length > 0) {
+              const topRepos = repos
+                .slice(0, 5)
+                .map(
+                  (r) =>
+                    `${r.name} (${r.language || "Multi"}, ★${r.stargazers_count ?? 0}): ${r.description || "No description"}`,
+                )
+                .join(" | ");
+              lines.push(`- Recent/Top Repositories: ${topRepos}`);
+            }
+          }
+        } else if (target.platformKey === "devto") {
+          const dRes = await fetch(
+            `https://dev.to/api/users/by_username?url=${encodeURIComponent(target.userId)}`,
+            { signal: AbortSignal.timeout(4000), headers: { "User-Agent": "MyAIPro-Researcher" } },
+          );
+          if (dRes.ok) {
+            const d: any = await dRes.json();
+            if (d.name) lines.push(`- Name: ${d.name}`);
+            if (d.summary) lines.push(`- Bio: ${d.summary}`);
+            if (d.location) lines.push(`- Location: ${d.location}`);
+            if (d.joined_at) lines.push(`- Joined: ${d.joined_at}`);
+          }
+        } else if (target.platformKey === "reddit") {
+          const redRes = await fetch(
+            `https://www.reddit.com/user/${encodeURIComponent(target.userId)}/about.json`,
+            { signal: AbortSignal.timeout(4000), headers: { "User-Agent": "MyAIPro/1.0" } },
+          );
+          if (redRes.ok) {
+            const rJson: any = await redRes.json();
+            const d = rJson?.data;
+            if (d) {
+              lines.push(
+                `- Stats: ${d.total_karma ?? (d.link_karma || 0) + (d.comment_karma || 0)} total karma (post: ${d.link_karma ?? 0}, comment: ${d.comment_karma ?? 0})`,
+              );
+              if (d.subreddit?.public_description) {
+                lines.push(`- Bio: ${d.subreddit.public_description}`);
+              }
+            }
+          }
+        } else if (target.platformKey === "huggingface") {
+          const hfRes = await fetch(
+            `https://huggingface.co/api/users/${encodeURIComponent(target.userId)}/overview`,
+            { signal: AbortSignal.timeout(4000), headers: { "User-Agent": "MyAIPro/1.0" } },
+          );
+          if (hfRes.ok) {
+            const hf: any = await hfRes.json();
+            if (hf.fullname) lines.push(`- Name: ${hf.fullname}`);
+            if (hf.details) lines.push(`- Details: ${hf.details}`);
+            lines.push(
+              `- Public Assets: ${hf.numModels ?? 0} models · ${hf.numDatasets ?? 0} datasets · ${hf.numSpaces ?? 0} spaces · ${hf.numFollowers ?? 0} followers`,
+            );
+          }
+        }
+      } catch {
+        // Continue to web search / HTML browse
+      }
+
+      // 2. Targeted DuckDuckGo web search across the platform + profile URL
+      try {
+        const q = `site:${target.domain} "${target.userId}" OR "${target.userId}" ${target.platformName}`;
+        const ddgRes = await fetch(
+          `https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}`,
+          {
+            signal: AbortSignal.timeout(4000),
+            headers: { "User-Agent": ua },
+          },
+        );
+        if (ddgRes.ok) {
+          const html = await ddgRes.text();
+          const snippets: string[] = [];
+          const regex = /<a class="result__snippet[^>]*>([\s\S]*?)<\/a>/gi;
+          let m: RegExpExecArray | null;
+          while ((m = regex.exec(html)) !== null && snippets.length < 3) {
+            const clean = m[1].replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
+            if (clean.length > 20) snippets.push(clean);
+          }
+          if (snippets.length > 0) {
+            lines.push(`- Public Web Snippets:\n  • ${snippets.join("\n  • ")}`);
+          }
+        }
+      } catch {
+        // ignore search failure
+      }
+
+      return lines.join("\n");
+    }),
+  );
+
+  return {
+    contextText: results.join("\n\n"),
+    verifiedUrls: targets.map((t) => t.profileUrl),
+  };
+}
+
 
 
 

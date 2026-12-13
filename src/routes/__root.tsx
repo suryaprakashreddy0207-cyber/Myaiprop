@@ -42,29 +42,72 @@ function NotFoundComponent() {
   );
 }
 
+const CHUNK_RELOAD_KEY = "myaipro_chunk_reload_at";
+
+function isDynamicImportError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error ?? "");
+  return (
+    msg.includes("Failed to fetch dynamically imported module") ||
+    msg.includes("Importing a module script failed") ||
+    msg.includes("error loading dynamically imported module") ||
+    msg.includes("Loading chunk")
+  );
+}
+
+function tryGuardedChunkReload(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    const now = Date.now();
+    const last = Number(sessionStorage.getItem(CHUNK_RELOAD_KEY) || "0");
+    if (now - last > 15_000) {
+      sessionStorage.setItem(CHUNK_RELOAD_KEY, String(now));
+      window.location.reload();
+      return true;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return false;
+}
+
 function ErrorComponent({ error, reset }: ErrorComponentProps) {
   console.error(error);
   const router = useRouter();
+  const isChunkErr = isDynamicImportError(error);
+
   useEffect(() => {
+    if (isChunkErr && tryGuardedChunkReload()) {
+      return;
+    }
     reportLovableError(error, { boundary: "tanstack_root_error_component" });
-  }, [error]);
+  }, [error, isChunkErr]);
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-canvas px-4">
       <div className="max-w-md text-center">
-        <h1 className="font-serif text-3xl text-ink">Something broke</h1>
+        <h1 className="font-serif text-3xl text-ink">
+          {isChunkErr ? "Updating app module" : "Something broke"}
+        </h1>
         <p className="mt-2 text-sm text-muted-foreground">
-          {error instanceof Error ? error.message : "An unexpected error occurred."}
+          {isChunkErr
+            ? "A page module was refreshed. Reload to load the latest version."
+            : error instanceof Error
+              ? error.message
+              : "An unexpected error occurred."}
         </p>
         <div className="mt-6 flex justify-center gap-2">
           <button
             onClick={() => {
+              if (isChunkErr && typeof window !== "undefined") {
+                window.location.reload();
+                return;
+              }
               router.invalidate();
               reset();
             }}
             className="rounded-full bg-ink px-4 py-2 text-sm font-medium text-white"
           >
-            Try again
+            {isChunkErr ? "Reload page" : "Try again"}
           </button>
         </div>
       </div>
@@ -98,7 +141,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
           content:
             "All-in-one AI platform with code builder, chat, presentations, voice assistant, and project workspace.",
         },
-        { name: "theme-color", content: "#070e20" },
+        { name: "theme-color", content: "#141414" },
         { name: "mobile-web-app-capable", content: "yes" },
         { name: "apple-mobile-web-app-capable", content: "yes" },
         { name: "apple-mobile-web-app-status-bar-style", content: "black-translucent" },
@@ -233,35 +276,57 @@ function RootComponent() {
   }, []);
 
   useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handlePreloadError = (event: Event) => {
+      event.preventDefault();
+      tryGuardedChunkReload();
+    };
+    window.addEventListener("vite:preloadError", handlePreloadError);
+    return () => {
+      window.removeEventListener("vite:preloadError", handlePreloadError);
+    };
+  }, []);
+
+  useEffect(() => {
     initPWAInstallListener();
-    const ensureFallbackSW = () => {
-      if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
+    if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
+
+    const swUrl = withBasePath("/sw.js");
+    const scopeUrl = withBasePath("/");
+
+    const ensureSafeSW = () => {
       navigator.serviceWorker
-        .getRegistration(withBasePath("/"))
-        .then((reg) => {
-          if (!reg) {
-            return navigator.serviceWorker.register(withBasePath("/sw.js"), {
-              scope: withBasePath("/"),
-            });
+        .getRegistrations()
+        .then((registrations) => {
+          for (const reg of registrations) {
+            const scriptUrl = reg.active?.scriptURL || reg.installing?.scriptURL || reg.waiting?.scriptURL || "";
+            if (scriptUrl && !scriptUrl.endsWith("/sw.js")) {
+              void reg.unregister();
+            }
           }
-          return reg;
+          return navigator.serviceWorker.register(swUrl, { scope: scopeUrl });
         })
         .catch(() => {
-          // ignore if SW not supported in this context
+          // ignore if SW not supported in this browser context
         });
     };
+
+    if (import.meta.env.DEV) {
+      ensureSafeSW();
+      return;
+    }
 
     void import("virtual:pwa-register")
       .then(({ registerSW }) => {
         registerSW({
           immediate: true,
           onRegisterError: () => {
-            ensureFallbackSW();
+            ensureSafeSW();
           },
         });
       })
       .catch(() => {
-        ensureFallbackSW();
+        ensureSafeSW();
       });
   }, []);
 
@@ -269,7 +334,7 @@ function RootComponent() {
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
         <Outlet />
-        <Toaster position="top-center" />
+        <Toaster position="top-right" offset={56} duration={2600} />
         <OfflineIndicator />
       </AuthProvider>
     </QueryClientProvider>

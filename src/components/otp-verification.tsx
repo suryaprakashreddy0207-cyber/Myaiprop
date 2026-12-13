@@ -198,21 +198,21 @@ export function OtpVerification({
       {/* Header */}
       <div className="mb-5">
         <div className="flex items-center gap-2.5 mb-2">
-          <div className="flex size-9 items-center justify-center rounded-xl bg-blue-600/15 border border-blue-500/30 text-blue-400">
+          <div className="flex size-9 items-center justify-center rounded-xl bg-indigo-500/15 border border-indigo-400/30 text-indigo-300">
             <Mail className="size-5" />
           </div>
           <div>
-            <h2 className="text-xl font-bold tracking-tight text-white">Verify OTP Code</h2>
-            <p className="text-[11px] text-slate-400">Check your email inbox for your 6-digit code</p>
+            <h2 className="text-xl font-semibold tracking-tight text-white">Verify OTP Code</h2>
+            <p className="text-[11px] text-white/55">Check your email inbox for your 6-digit code</p>
           </div>
         </div>
 
-        <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-[#060c1d] px-3 py-2 text-xs text-slate-400 mt-3">
-          <span className="font-mono text-slate-200 truncate">{target}</span>
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.12] bg-black/45 px-3 py-2 text-xs text-white/60 mt-3">
+          <span className="font-mono text-white/90 truncate">{target}</span>
           <button
             type="button"
             onClick={onBack}
-            className="inline-flex items-center gap-1 text-blue-400 hover:text-blue-300 font-medium shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1 text-indigo-300 hover:text-indigo-200 font-medium shrink-0 cursor-pointer"
           >
             <Edit2 className="size-3" />
             <span>Change</span>
@@ -230,10 +230,10 @@ export function OtpVerification({
           </p>
         </div>
         {issuedPinPreview && /^[0-9]{6}$/.test(issuedPinPreview) && (
-          <div className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-blue-500/30 bg-[#060c1d]/80 px-3 py-2">
-            <div className="flex items-center gap-2 text-[11px] text-slate-300">
+          <div className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-indigo-400/30 bg-black/55 px-3 py-2">
+            <div className="flex items-center gap-2 text-[11px] text-white/75">
               <span>Issued 6-Digit PIN:</span>
-              <span className="font-mono text-sm font-bold tracking-[0.2em] text-blue-300">
+              <span className="font-mono text-sm font-bold tracking-[0.2em] text-indigo-300">
                 {issuedPinPreview}
               </span>
             </div>
@@ -247,7 +247,7 @@ export function OtpVerification({
                 onClearServerError?.();
                 validateAndSubmit(issuedPinPreview);
               }}
-              className="rounded-md bg-blue-600 hover:bg-blue-500 px-2.5 py-1 text-[11px] font-semibold text-white transition disabled:opacity-50 cursor-pointer"
+              className="rounded-md bg-white hover:bg-neutral-200 px-2.5 py-1 text-[11px] font-semibold text-neutral-950 transition disabled:opacity-50 cursor-pointer"
             >
               Fill &amp; Verify
             </button>
@@ -280,8 +280,8 @@ export function OtpVerification({
                 activeError
                   ? "border-2 border-red-500/70 bg-red-950/20 text-white focus:border-red-400"
                   : digit
-                    ? "border-2 border-blue-500 bg-blue-950/60 text-white"
-                    : "border border-slate-800 bg-[#060c1d] text-slate-200 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20",
+                    ? "border-2 border-indigo-400 bg-indigo-500/20 text-white"
+                    : "border border-white/[0.14] bg-black/45 text-white focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/25",
               )}
             />
           ))}
@@ -304,7 +304,7 @@ export function OtpVerification({
         type="button"
         onClick={() => validateAndSubmit()}
         disabled={verifying || !isComplete}
-        className="flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-semibold py-3 text-sm transition disabled:opacity-40 cursor-pointer"
+        className="flex w-full items-center justify-center gap-2 rounded-xl bg-white hover:bg-neutral-200 text-neutral-950 font-semibold py-3 text-sm transition disabled:opacity-40 cursor-pointer shadow-sm"
       >
         {verifying ? (
           <>
@@ -320,7 +320,7 @@ export function OtpVerification({
       </button>
 
       {/* Footer: Back + Live Countdown Timer */}
-      <div className="mt-5 flex items-center justify-between text-xs text-slate-400">
+      <div className="mt-5 flex items-center justify-between text-xs text-white/55">
         <button
           type="button"
           onClick={onBack}
@@ -336,8 +336,8 @@ export function OtpVerification({
           className={cn(
             "inline-flex items-center gap-1.5 font-medium transition tabular-nums",
             countdown > 0 || resendLoading
-              ? "text-slate-500 cursor-not-allowed"
-              : "text-blue-400 hover:text-blue-300 cursor-pointer",
+              ? "text-white/35 cursor-not-allowed"
+              : "text-indigo-300 hover:text-indigo-200 cursor-pointer",
           )}
         >
           {resendLoading ? (

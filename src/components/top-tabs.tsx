@@ -66,19 +66,19 @@ export function TopTabs() {
   }, []);
 
   return (
-    <nav className="scrollbar-none flex shrink-0 items-center justify-between gap-2 overflow-x-auto border-b border-blue-900/30 px-3.5 py-2 bg-[#060c1d]">
+    <nav className="scrollbar-none flex shrink-0 items-center justify-between gap-2 overflow-x-auto border-b border-white/[0.08] px-3.5 py-2 bg-[#141414]">
       <div className="flex shrink-0 items-center gap-2">
         <Link
           to="/build"
-          className="flex shrink-0 items-center gap-2.5 pr-3 border-r border-blue-800/40 group hover:opacity-90 transition"
+          className="flex shrink-0 items-center gap-2.5 pr-3 border-r border-white/[0.08] group hover:opacity-90 transition"
         >
           <img
             src={withBasePath("/logo.png")}
             alt="My AI Pro Logo"
-            className="size-8.5 object-cover rounded-xl shadow-md shadow-orange-500/30 group-hover:scale-105 transition"
+            className="size-8.5 object-cover rounded-xl ring-1 ring-white/15 group-hover:scale-105 transition"
           />
           <span className="text-sm font-bold text-white tracking-wide font-sans hidden sm:inline">
-            My AI <span className="text-amber-400">Pro</span>
+            My AI <span className="text-neutral-400 font-semibold">Pro</span>
           </span>
         </Link>
         <div className="flex shrink-0 items-center gap-1">
@@ -88,10 +88,10 @@ export function TopTabs() {
               <Link
                 key={t.id}
                 to={t.path as any}
-                className="flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium text-blue-300/70 transition hover:text-white hover:bg-blue-600/20"
+                className="flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium text-neutral-400 transition hover:text-white hover:bg-white/[0.06]"
                 activeProps={{
                   className:
-                    "bg-gradient-to-r from-blue-600 to-indigo-600 !text-white shadow-sm shadow-blue-500/30 hover:bg-blue-500",
+                    "bg-white !text-neutral-950 font-semibold shadow-sm hover:bg-neutral-200",
                 }}
               >
                 <Icon className="size-3.5" />

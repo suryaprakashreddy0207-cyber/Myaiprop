@@ -17,12 +17,29 @@ function ensureLoaded(): void {
     if (!fs.existsSync(MODELS_DISK_PATH)) return;
     const raw = fs.readFileSync(MODELS_DISK_PATH, "utf8");
     const parsed = JSON.parse(raw) as Record<string, TrainedImageModel>;
+    let mutated = false;
     if (parsed && typeof parsed === "object") {
       for (const [k, v] of Object.entries(parsed)) {
         if (v && typeof v === "object" && v.id) {
+          const normalizedBase: "qwen-2.1" | "myai-imagine-v2" =
+            v.baseModel === "myai-imagine-v2" ? "myai-imagine-v2" : "qwen-2.1";
+          if ((v.baseModel as string) !== normalizedBase) {
+            v.baseModel = normalizedBase;
+            mutated = true;
+          }
+          if (v.styleProfile?.promptAdapter && /flux(?:\.1)?(?:-schnell|-dev|-kontext)?/i.test(v.styleProfile.promptAdapter)) {
+            v.styleProfile.promptAdapter = v.styleProfile.promptAdapter.replace(
+              /flux(?:\.1)?(?:-schnell|-dev|-kontext)?/gi,
+              "qwen-2.1",
+            );
+            mutated = true;
+          }
           memoryModels.set(k, v);
         }
       }
+    }
+    if (mutated) {
+      persistToDisk();
     }
   } catch {
     // ignore read error
@@ -140,7 +157,7 @@ function heuristicStyleProfile(
 export async function trainImageModelServer(input: {
   name: string;
   triggerToken?: string;
-  baseModel: "flux-schnell" | "qwen-2.1" | "myai-imagine-v2";
+  baseModel: "qwen-2.1" | "myai-imagine-v2";
   trainingImages: string[];
   trainingNotes?: string;
   epochs?: number;
@@ -149,6 +166,8 @@ export async function trainImageModelServer(input: {
 }): Promise<TrainedImageModel> {
   ensureLoaded();
 
+  const normalizedBaseModel: "qwen-2.1" | "myai-imagine-v2" =
+    input.baseModel === "myai-imagine-v2" ? "myai-imagine-v2" : "qwen-2.1";
   const cleanName = input.name.trim().slice(0, 80) || "Custom Visual Model";
   const cleanToken =
     (input.triggerToken || "").trim().replace(/[^a-zA-Z0-9_-]/g, "") ||
@@ -159,7 +178,7 @@ export async function trainImageModelServer(input: {
     .filter((u) => typeof u === "string" && (u.startsWith("data:image/") || /^https?:\/\//i.test(u)))
     .slice(0, 6);
 
-  let styleProfile = heuristicStyleProfile(cleanName, notes, input.baseModel);
+  let styleProfile = heuristicStyleProfile(cleanName, notes, normalizedBaseModel);
 
   // Distill exact visual DNA from uploaded reference samples via multimodal vision reasoning when available
   if (validImages.some((u) => u.startsWith("data:image/") && !u.startsWith("data:image/svg+xml"))) {
@@ -169,7 +188,7 @@ export async function trainImageModelServer(input: {
         .filter((u) => u.startsWith("data:image/") && !u.startsWith("data:image/svg+xml"))
         .slice(0, 3);
       const sys = `You are an expert Diffusion & LoRA Dataset Curator.
-Analyze the attached training sample images and extract their shared visual DNA into compact JSON so our open-source image generator (${input.baseModel}) and Maya Imagine v2 can faithfully reproduce this exact aesthetic.
+Analyze the attached training sample images and extract their shared visual DNA into compact JSON so our open-source image generator (${normalizedBaseModel}) and Maya Imagine v2 can faithfully reproduce this exact aesthetic.
 Return ONLY valid JSON:
 {
   "palette": ["#hex1", "#hex2", "#hex3", "#hex4"],
@@ -182,7 +201,7 @@ Return ONLY valid JSON:
   "promptAdapter": "concise <40 word diffusion conditioning descriptor capturing this exact style",
   "negativeAdapter": "traits to avoid"
 }`;
-      const usr = `Model Name: "${cleanName}" (Trigger: ${cleanToken})\nBase Model: ${input.baseModel}\nUser Training Notes: "${notes || "Match uploaded visual style & color grading accurately"}"`;
+      const usr = `Model Name: "${cleanName}" (Trigger: ${cleanToken})\nBase Model: ${normalizedBaseModel}\nUser Training Notes: "${notes || "Match uploaded visual style & color grading accurately"}"`;
       const raw = await Promise.race([
         askVisionCode(sys, usr, rasterSamples, { jsonMode: true, allowTemplateFallback: false }),
         new Promise<string>((resolve) => setTimeout(() => resolve(""), 12000)),
@@ -224,7 +243,7 @@ Return ONLY valid JSON:
     id: `imgm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
     name: cleanName,
     triggerToken: cleanToken,
-    baseModel: input.baseModel,
+    baseModel: normalizedBaseModel,
     hfSpaceUrl: input.hfSpaceUrl?.trim() || undefined,
     hfRepoId: input.hfRepoId?.trim() || undefined,
     trainingNotes: notes || undefined,

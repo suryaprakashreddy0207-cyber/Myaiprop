@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { memo, useMemo, useState, useEffect, useRef, useCallback } from "react";
 import { createPortal } from "react-dom";
 import ReactMarkdown from "react-markdown";
 import {
@@ -62,39 +62,39 @@ function OrderCard({ raw }: { raw: string }) {
   const [address, setAddress] = useState(() => getUserAddress());
   const o = parseKeyValue(raw);
   return (
-    <div className="my-3 rounded-2xl border border-brand/30 bg-brand/5 p-4">
-      <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-brand">
+    <div className="my-3 rounded-2xl border border-blue-500/35 bg-[#0c1938] p-4 text-white">
+      <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-cyan-300">
         <ShoppingBag className="size-3.5" /> Draft order
       </div>
-      <p className="text-sm font-medium text-ink">{o.item ?? "Item"}</p>
-      <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-xs text-muted-foreground">
+      <p className="text-sm font-medium text-white">{o.item ?? "Item"}</p>
+      <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-xs text-blue-200/75">
         {o.qty && (
           <>
             <dt>Qty</dt>
-            <dd className="text-ink">{o.qty}</dd>
+            <dd className="text-white">{o.qty}</dd>
           </>
         )}
         {o.price && (
           <>
             <dt>Price</dt>
-            <dd className="text-ink">{o.price}</dd>
+            <dd className="text-white">{o.price}</dd>
           </>
         )}
         {o.retailer && (
           <>
             <dt>Retailer</dt>
-            <dd className="text-ink">{o.retailer}</dd>
+            <dd className="text-white">{o.retailer}</dd>
           </>
         )}
         {o.notes && (
           <>
             <dt>Notes</dt>
-            <dd className="text-ink">{o.notes}</dd>
+            <dd className="text-white">{o.notes}</dd>
           </>
         )}
       </dl>
       <div className="mt-3">
-        <div className="flex items-center justify-between pb-1 text-[11px] text-muted-foreground">
+        <div className="flex items-center justify-between pb-1 text-[11px] text-blue-200/75">
           <span>Shipping Address</span>
           <button
             type="button"
@@ -120,7 +120,7 @@ function OrderCard({ raw }: { raw: string }) {
                 toast.info("Saved shipping address auto-filled.");
               }
             }}
-            className="text-brand hover:underline font-medium cursor-pointer"
+            className="text-cyan-300 hover:underline font-medium cursor-pointer"
           >
             Auto-fill address
           </button>
@@ -133,7 +133,7 @@ function OrderCard({ raw }: { raw: string }) {
           }}
           placeholder="Shipping address (street, city, state, postal code)"
           rows={2}
-          className="w-full resize-none rounded-xl border border-border/60 bg-canvas px-3 py-2 text-xs outline-none focus:border-brand"
+          className="w-full resize-none rounded-xl border border-blue-500/30 bg-[#081226] px-3 py-2 text-xs text-white placeholder:text-blue-300/50 outline-none focus:border-cyan-400"
         />
       </div>
       <div className="mt-3 flex gap-2">
@@ -142,7 +142,7 @@ function OrderCard({ raw }: { raw: string }) {
             href={o.url}
             target="_blank"
             rel="noreferrer"
-            className="flex flex-1 items-center justify-center gap-1 rounded-full border border-border/60 py-2 text-xs font-medium text-ink hover:bg-surface"
+            className="flex flex-1 items-center justify-center gap-1 rounded-full border border-blue-400/30 py-2 text-xs font-medium text-blue-100 hover:bg-blue-600/20"
           >
             <ExternalLink className="size-3" /> Open on retailer
           </a>
@@ -155,7 +155,7 @@ function OrderCard({ raw }: { raw: string }) {
               "Order confirmed — complete checkout on the retailer's site.",
             );
           }}
-          className="flex-1 rounded-full bg-ink py-2 text-xs font-semibold text-white disabled:opacity-40"
+          className="flex-1 rounded-full bg-blue-600 py-2 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-40 cursor-pointer"
         >
           {confirmed ? "Confirmed ✓" : "Confirm order"}
         </button>
@@ -327,33 +327,33 @@ export function DeviceActionCard({ raw }: { raw: string }) {
   }, [action, executeAction]);
 
   return (
-    <div className="my-3 rounded-2xl border border-brand/30 bg-gradient-to-br from-brand/10 via-canvas to-surface p-4 shadow-sm ring-1 ring-black/5">
+    <div className="my-3 rounded-2xl border border-blue-500/35 bg-gradient-to-br from-[#0e1b3d] via-[#091229] to-[#060c1d] p-4 shadow-md text-white">
       <div className="flex items-center gap-3">
-        <div className="flex size-10 items-center justify-center rounded-2xl bg-brand text-brand-foreground shadow-sm">
+        <div className="flex size-10 items-center justify-center rounded-2xl bg-blue-600 text-white shadow-sm">
           <Icon className="size-5" />
         </div>
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-1.5">
-            <span className="rounded-full bg-brand/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-brand">
+            <span className="rounded-full bg-blue-500/20 border border-blue-400/30 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-cyan-300">
               {action === "open_url" ? "Website Link" : "Device Action"}
             </span>
             {batteryLevel && (
-              <span className="text-[11px] font-mono text-muted-foreground">{batteryLevel}</span>
+              <span className="text-[11px] font-mono text-blue-200/80">{batteryLevel}</span>
             )}
           </div>
-          <h4 className="truncate text-sm font-semibold text-ink mt-0.5">{title}</h4>
-          <p className="truncate text-xs text-muted-foreground">{details}</p>
+          <h4 className="truncate text-sm font-semibold text-white mt-0.5">{title}</h4>
+          <p className="truncate text-xs text-blue-200/75">{details}</p>
         </div>
       </div>
 
-      <div className="mt-3 flex items-center gap-2 pt-2 border-t border-black/5">
+      <div className="mt-3 flex items-center gap-2 pt-2 border-t border-blue-500/20">
         <button
           onClick={executeAction}
           className={cn(
             "flex flex-1 items-center justify-center gap-2 rounded-xl py-2.5 text-xs font-bold transition shadow-sm cursor-pointer",
             executed
-              ? "bg-surface text-ink border border-border"
-              : "bg-brand text-brand-foreground hover:opacity-90"
+              ? "bg-[#0c1938] text-white border border-blue-400/40"
+              : "bg-blue-600 text-white hover:bg-blue-500"
           )}
         >
           <Icon className="size-4" />
@@ -371,7 +371,7 @@ export function DeviceActionCard({ raw }: { raw: string }) {
             href={webFallback}
             target="_blank"
             rel="noreferrer"
-            className="flex items-center justify-center gap-1 rounded-xl border border-border bg-surface px-3 py-2.5 text-xs font-medium text-ink hover:bg-surface/80 transition"
+            className="flex items-center justify-center gap-1 rounded-xl border border-blue-500/30 bg-[#0c1938] px-3 py-2.5 text-xs font-medium text-blue-100 hover:bg-blue-600/25 transition"
           >
             <ExternalLink className="size-3.5" />
           </a>
@@ -585,6 +585,7 @@ function buildPreviewSrcDoc(lang: string, code: string): string {
       )
       .join("\n      ");
 
+    const usesThree = /\bTHREE\b|from\s+['"]three['"]/i.test(trimmed);
     return `<!DOCTYPE html>
 <html>
 <head>
@@ -594,6 +595,7 @@ function buildPreviewSrcDoc(lang: string, code: string): string {
   <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
   <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  ${usesThree ? '<script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>' : ""}
   <style>html,body,#root{margin:0;min-height:100vh;background:#090d16;color:#f8fafc;font-family:system-ui,-apple-system,sans-serif;}</style>
 </head>
 <body>
@@ -601,6 +603,7 @@ function buildPreviewSrcDoc(lang: string, code: string): string {
   ${errorReporterScript}
   <script type="text/babel" data-presets="react,typescript">
     const { useState, useEffect, useRef, useMemo, useCallback, Fragment } = React;
+    ${usesThree ? "const THREE = window.THREE || {};" : ""}
     ${iconStubs}
     try {
       ${safeScript}
@@ -645,7 +648,67 @@ function buildPreviewSrcDoc(lang: string, code: string): string {
 </html>`;
 }
 
-function CodeBlock({
+const CHAT_CODE_INITIAL_WINDOW = 360;
+
+const MemoizedCodeLines = memo(function MemoizedCodeLines({
+  lines,
+  showLineNumbers,
+  lineNumberClassName,
+}: {
+  lines: string[];
+  showLineNumbers: boolean;
+  lineNumberClassName: string;
+}) {
+  const [expanded, setExpanded] = useState(false);
+
+  useEffect(() => {
+    setExpanded(false);
+  }, [lines]);
+
+  const visibleLines = useMemo(
+    () => (expanded || lines.length <= CHAT_CODE_INITIAL_WINDOW ? lines : lines.slice(0, CHAT_CODE_INITIAL_WINDOW)),
+    [lines, expanded],
+  );
+
+  const renderedTokens = useMemo(() => {
+    if (visibleLines.length > 1500) return null;
+    return visibleLines.map((l) => tokenizeLine(l));
+  }, [visibleLines]);
+
+  const remaining = lines.length - visibleLines.length;
+
+  return (
+    <div className="space-y-2">
+      <div className="table w-full border-collapse">
+        {visibleLines.map((l, idx) => (
+          <div key={idx} className="table-row hover:bg-white/5 transition-colors">
+            {showLineNumbers && (
+              <span className={lineNumberClassName}>
+                {idx + 1}
+              </span>
+            )}
+            <span className="table-cell whitespace-pre font-mono">
+              {renderedTokens ? renderedTokens[idx] : l}
+            </span>
+          </div>
+        ))}
+      </div>
+      {remaining > 0 && (
+        <div className="pt-2 flex items-center justify-center">
+          <button
+            type="button"
+            onClick={() => setExpanded(true)}
+            className="rounded-xl border border-blue-500/35 bg-blue-600/20 hover:bg-blue-600/35 px-3.5 py-1.5 font-sans text-xs font-semibold text-cyan-200 transition cursor-pointer"
+          >
+            Show remaining {remaining} lines ({lines.length} total)
+          </button>
+        </div>
+      )}
+    </div>
+  );
+});
+
+const CodeBlock = memo(function CodeBlock({
   className,
   children,
 }: {
@@ -672,6 +735,9 @@ function CodeBlock({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [showPreview]);
 
+  const lines = useMemo(() => text.split("\n"), [text]);
+  const canPreview = useMemo(() => isCodePreviewable(lang, text), [lang, text]);
+
   if (lang === "youtube") {
     const d = parseKeyValue(text);
     const id = d.id || d.videoid || text.trim();
@@ -681,9 +747,9 @@ function CodeBlock({
   }
 
   if (lang === "google_images" || lang === "gallery") {
-    const lines = text.split("\n").filter((l) => l.trim().length > 0);
+    const galleryLines = text.split("\n").filter((l) => l.trim().length > 0);
     const items: { url: string; title: string }[] = [];
-    for (const l of lines) {
+    for (const l of galleryLines) {
       if (l.includes("http")) {
         const parts = l.split("|");
         const url = (parts[0] || "").trim();
@@ -701,9 +767,6 @@ function CodeBlock({
       );
     }
   }
-
-  const lines = text.split("\n");
-  const canPreview = isCodePreviewable(lang, text);
 
   // Derive smart filename
   let filename = "";
@@ -921,18 +984,11 @@ function CodeBlock({
                     </button>
                   </div>
                   <div className="flex-1 overflow-auto p-4 font-mono text-[12px] leading-relaxed text-zinc-100">
-                    <div className="table w-full border-collapse">
-                      {lines.map((l, idx) => (
-                        <div key={idx} className="table-row hover:bg-white/5 transition-colors">
-                          <span className="table-cell select-none pr-4 text-right text-zinc-500 font-mono text-[11px] w-8 tabular-nums">
-                            {idx + 1}
-                          </span>
-                          <span className="table-cell whitespace-pre font-mono">
-                            {tokenizeLine(l)}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
+                    <MemoizedCodeLines
+                      lines={lines}
+                      showLineNumbers
+                      lineNumberClassName="table-cell select-none pr-4 text-right text-zinc-500 font-mono text-[11px] w-8 tabular-nums"
+                    />
                   </div>
                 </aside>
               )}
@@ -1040,31 +1096,24 @@ function CodeBlock({
 
       {/* Code Body */}
       <div className="overflow-x-auto p-4 text-[12.5px] leading-relaxed text-zinc-100 selection:bg-purple-500/30">
-        <div className="table w-full border-collapse">
-          {lines.map((l, idx) => (
-            <div key={idx} className="table-row hover:bg-white/5 transition-colors">
-              {showLineNumbers && (
-                <span className="table-cell select-none pr-4 text-right text-zinc-600 font-mono text-[11px] w-8 tabular-nums">
-                  {idx + 1}
-                </span>
-              )}
-              <span className="table-cell whitespace-pre font-mono">
-                {tokenizeLine(l)}
-              </span>
-            </div>
-          ))}
-        </div>
+        <MemoizedCodeLines
+          lines={lines}
+          showLineNumbers={showLineNumbers}
+          lineNumberClassName="table-cell select-none pr-4 text-right text-zinc-600 font-mono text-[11px] w-8 tabular-nums"
+        />
       </div>
     </div>
   );
-}
+});
 
 export function RichMessage({
   content,
   variant = "dark",
+  showDocStudio = false,
 }: {
   content: string;
   variant?: "default" | "dark";
+  showDocStudio?: boolean;
 }) {
   const safeContent = typeof content === "string" ? content : String(content ?? "");
   const isDark = true;
@@ -1249,8 +1298,8 @@ export function RichMessage({
         <YouTubePlayerCard key={id} id={id} title={title} />
       ))}
 
-      {/* Interactive Document & Spreadsheet Action Bar + Live Editors */}
-      <DocumentAndSpreadsheetStudio content={safeContent} />
+      {/* Interactive Document & Spreadsheet Action Bar + Live Editors (explicit doc requests only) */}
+      {showDocStudio && <DocumentAndSpreadsheetStudio content={safeContent} />}
     </div>
   );
 }
@@ -1378,9 +1427,9 @@ function DocumentAndSpreadsheetStudio({ content = "" }: { content?: string | nul
         <button
           type="button"
           onClick={() => handleDownloadPdf()}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-border/80 bg-surface/90 px-2.5 py-1.5 text-[11px] font-medium text-ink hover:bg-surface transition shadow-2xs"
+          className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.12] bg-[#1b1b1b] px-2.5 py-1.5 text-[11px] font-medium text-neutral-100 hover:bg-white/[0.1] transition"
         >
-          <FileText className="size-3.5 text-red-500" />
+          <FileText className="size-3.5 text-red-400" />
           <span>Download PDF</span>
         </button>
 
@@ -1388,10 +1437,10 @@ function DocumentAndSpreadsheetStudio({ content = "" }: { content?: string | nul
           type="button"
           onClick={() => setPdfOpen((v) => !v)}
           className={cn(
-            "inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium transition shadow-2xs",
+            "inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium transition",
             pdfOpen
-              ? "border-ink bg-ink text-white"
-              : "border-border/80 bg-surface/90 text-ink hover:bg-surface",
+              ? "border-white bg-white text-[#141414]"
+              : "border-white/[0.12] bg-[#1b1b1b] text-neutral-100 hover:bg-white/[0.1]",
           )}
         >
           <Pencil className="size-3.5" />
@@ -1408,13 +1457,13 @@ function DocumentAndSpreadsheetStudio({ content = "" }: { content?: string | nul
             }
           }}
           className={cn(
-            "inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium transition shadow-2xs",
+            "inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium transition",
             sheetOpen
-              ? "border-emerald-700 bg-emerald-600 text-white"
-              : "border-border/80 bg-surface/90 text-ink hover:bg-surface",
+              ? "border-emerald-500 bg-emerald-600 text-white"
+              : "border-white/[0.12] bg-[#1b1b1b] text-neutral-100 hover:bg-white/[0.1]",
           )}
         >
-          <TableIcon className="size-3.5 text-emerald-500" />
+          <TableIcon className="size-3.5 text-emerald-400" />
           <span>{sheetOpen ? "Hide Spreadsheet" : "Open / Edit Spreadsheet"}</span>
         </button>
 
@@ -1426,7 +1475,7 @@ function DocumentAndSpreadsheetStudio({ content = "" }: { content?: string | nul
                 triggerSpreadsheetDownload(headers, rows, sheetTitle, "csv");
                 toast.success(`Downloaded ${sheetTitle}.csv`);
               }}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 transition"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/25 transition"
             >
               <Download className="size-3.5" />
               <span>CSV</span>
@@ -1437,7 +1486,7 @@ function DocumentAndSpreadsheetStudio({ content = "" }: { content?: string | nul
                 triggerSpreadsheetDownload(headers, rows, sheetTitle, "xls");
                 toast.success(`Downloaded ${sheetTitle}.xls (Excel)`);
               }}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 transition"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/25 transition"
             >
               <Download className="size-3.5" />
               <span>Excel (.xls)</span>
@@ -1448,54 +1497,54 @@ function DocumentAndSpreadsheetStudio({ content = "" }: { content?: string | nul
 
       {/* Interactive PDF Editor Card */}
       {pdfOpen && (
-        <div className="rounded-2xl border border-border bg-surface p-4 shadow-md space-y-3">
-          <div className="flex items-center justify-between gap-2 border-b border-border/60 pb-2.5">
+        <div className="rounded-2xl border border-white/[0.12] bg-[#1b1b1b] p-4 shadow-md space-y-3 text-neutral-100">
+          <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] pb-2.5">
             <div className="flex items-center gap-2">
-              <FileText className="size-4 text-red-500" />
-              <span className="text-xs font-semibold text-ink">Interactive PDF Studio (Edit &amp; Export)</span>
+              <FileText className="size-4 text-red-400" />
+              <span className="text-xs font-semibold text-white">Interactive PDF Studio (Edit &amp; Export)</span>
             </div>
             <button
               type="button"
               onClick={() => setPdfOpen(false)}
-              className="rounded-lg p-1 text-muted-foreground hover:text-ink"
+              className="rounded-lg p-1 text-neutral-400 hover:text-white"
             >
               <X className="size-3.5" />
             </button>
           </div>
 
           <div className="space-y-2">
-            <label className="block text-[11px] font-medium text-muted-foreground">
+            <label className="block text-[11px] font-medium text-neutral-400">
               PDF Document Title
             </label>
             <input
               type="text"
               value={pdfTitle}
               onChange={(e) => setPdfTitle(e.target.value)}
-              className="w-full rounded-xl border border-border bg-canvas px-3 py-1.5 text-xs font-semibold text-ink outline-none focus:ring-1 focus:ring-brand"
+              className="w-full rounded-xl border border-white/[0.12] bg-[#141414] px-3 py-1.5 text-xs font-semibold text-white outline-none focus:border-white/30"
             />
           </div>
 
           <div className="space-y-2">
-            <label className="block text-[11px] font-medium text-muted-foreground">
+            <label className="block text-[11px] font-medium text-neutral-400">
               Document Content (Edit headings, paragraphs, bullet points, or tables before exporting)
             </label>
             <textarea
               value={pdfBody}
               onChange={(e) => setPdfBody(e.target.value)}
               rows={8}
-              className="w-full rounded-xl border border-border bg-canvas p-3 text-xs font-mono leading-relaxed text-ink outline-none focus:ring-1 focus:ring-brand"
+              className="w-full rounded-xl border border-white/[0.12] bg-[#141414] p-3 text-xs font-mono leading-relaxed text-neutral-100 outline-none focus:border-white/30"
             />
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-            <span className="text-[11px] text-muted-foreground">
+            <span className="text-[11px] text-neutral-400">
               Changes are immediately compiled into a multi-page formatted PDF.
             </span>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => handleDownloadPdf(pdfBody)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-ink px-3.5 py-2 text-xs font-semibold text-white hover:opacity-90 transition"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3.5 py-2 text-xs font-semibold text-[#141414] hover:bg-neutral-200 transition"
               >
                 <Download className="size-3.5" />
                 <span>Download Edited PDF</span>
@@ -1507,18 +1556,18 @@ function DocumentAndSpreadsheetStudio({ content = "" }: { content?: string | nul
 
       {/* Interactive Editable Spreadsheet Studio */}
       {sheetOpen && (
-        <div className="rounded-2xl border border-border bg-surface p-4 shadow-md space-y-3 overflow-hidden">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2.5">
+        <div className="rounded-2xl border border-white/[0.12] bg-[#1b1b1b] p-4 shadow-md space-y-3 overflow-hidden text-neutral-100">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] pb-2.5">
             <div className="flex items-center gap-2 min-w-0">
-              <TableIcon className="size-4 text-emerald-600 shrink-0" />
+              <TableIcon className="size-4 text-emerald-400 shrink-0" />
               <input
                 type="text"
                 value={sheetTitle}
                 onChange={(e) => setSheetTitle(e.target.value)}
-                className="bg-transparent text-xs font-bold text-ink outline-none border-b border-transparent focus:border-emerald-500 truncate"
+                className="bg-transparent text-xs font-bold text-white outline-none border-b border-transparent focus:border-emerald-400 truncate"
                 title="Click to rename spreadsheet"
               />
-              <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+              <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
                 {rows.length} rows × {headers.length} cols
               </span>
             </div>
@@ -1527,14 +1576,14 @@ function DocumentAndSpreadsheetStudio({ content = "" }: { content?: string | nul
               <button
                 type="button"
                 onClick={addRow}
-                className="inline-flex items-center gap-1 rounded-lg border border-border bg-canvas px-2 py-1 text-[11px] font-medium text-ink hover:bg-surface"
+                className="inline-flex items-center gap-1 rounded-lg border border-white/[0.12] bg-[#141414] px-2 py-1 text-[11px] font-medium text-neutral-200 hover:bg-white/[0.08]"
               >
                 <Plus className="size-3" /> Row
               </button>
               <button
                 type="button"
                 onClick={addColumn}
-                className="inline-flex items-center gap-1 rounded-lg border border-border bg-canvas px-2 py-1 text-[11px] font-medium text-ink hover:bg-surface"
+                className="inline-flex items-center gap-1 rounded-lg border border-white/[0.12] bg-[#141414] px-2 py-1 text-[11px] font-medium text-neutral-200 hover:bg-white/[0.08]"
               >
                 <Plus className="size-3" /> Column
               </button>
@@ -1554,7 +1603,7 @@ function DocumentAndSpreadsheetStudio({ content = "" }: { content?: string | nul
                   triggerSpreadsheetDownload(headers, rows, sheetTitle, "xls");
                   toast.success(`Exported ${sheetTitle}.xls (Excel)`);
                 }}
-                className="inline-flex items-center gap-1 rounded-lg bg-zinc-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-zinc-800 transition"
+                className="inline-flex items-center gap-1 rounded-lg bg-white/15 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-white/25 transition"
               >
                 <Download className="size-3" /> Excel (.xls)
               </button>
@@ -1570,17 +1619,17 @@ function DocumentAndSpreadsheetStudio({ content = "" }: { content?: string | nul
                   ].join("\n");
                   handleDownloadPdf(mdTable);
                 }}
-                className="inline-flex items-center gap-1 rounded-lg border border-border bg-canvas px-2.5 py-1 text-[11px] font-semibold text-ink hover:bg-surface transition"
+                className="inline-flex items-center gap-1 rounded-lg border border-white/[0.12] bg-[#141414] px-2.5 py-1 text-[11px] font-semibold text-neutral-100 hover:bg-white/[0.08] transition"
               >
-                <FileText className="size-3 text-red-500" /> PDF
+                <FileText className="size-3 text-red-400" /> PDF
               </button>
             </div>
           </div>
 
-          <div className="max-h-80 overflow-auto rounded-xl border border-border">
+          <div className="max-h-80 overflow-auto rounded-xl border border-white/[0.12]">
             <table className="w-full border-collapse text-left text-xs">
               <thead>
-                <tr className="bg-zinc-900 text-white">
+                <tr className="bg-[#141414] text-white">
                   <th className="w-8 border-r border-white/15 px-2 py-2 text-center text-[10px] font-mono text-white/60">
                     #
                   </th>
@@ -1609,19 +1658,19 @@ function DocumentAndSpreadsheetStudio({ content = "" }: { content?: string | nul
                   <th className="w-8 px-2 py-2 text-center text-[10px] text-white/60">Del</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-border bg-canvas">
+              <tbody className="divide-y divide-white/[0.08] bg-[#181818]">
                 {rows.map((r, rIdx) => (
-                  <tr key={rIdx} className="hover:bg-surface/60">
-                    <td className="border-r border-border px-2 py-1.5 text-center font-mono text-[10px] text-muted-foreground">
+                  <tr key={rIdx} className="hover:bg-white/[0.04]">
+                    <td className="border-r border-white/[0.08] px-2 py-1.5 text-center font-mono text-[10px] text-neutral-400">
                       {rIdx + 1}
                     </td>
                     {headers.map((_, cIdx) => (
-                      <td key={cIdx} className="border-r border-border px-2 py-1">
+                      <td key={cIdx} className="border-r border-white/[0.08] px-2 py-1">
                         <input
                           type="text"
                           value={r[cIdx] ?? ""}
                           onChange={(e) => updateCell(rIdx, cIdx, e.target.value)}
-                          className="w-full bg-transparent text-xs text-ink outline-none focus:bg-surface px-1 py-0.5 rounded"
+                          className="w-full bg-transparent text-xs text-neutral-100 outline-none focus:bg-white/[0.06] px-1 py-0.5 rounded"
                         />
                       </td>
                     ))}
@@ -1629,7 +1678,7 @@ function DocumentAndSpreadsheetStudio({ content = "" }: { content?: string | nul
                       <button
                         type="button"
                         onClick={() => deleteRow(rIdx)}
-                        className="text-muted-foreground hover:text-red-500 p-0.5"
+                        className="text-neutral-400 hover:text-red-400 p-0.5"
                         title="Delete row"
                       >
                         <Trash2 className="size-3.5" />
@@ -1640,7 +1689,7 @@ function DocumentAndSpreadsheetStudio({ content = "" }: { content?: string | nul
               </tbody>
             </table>
           </div>
-          <p className="text-[11px] text-muted-foreground">
+          <p className="text-[11px] text-neutral-400">
             Click any cell or column header to edit values in real time, then export as CSV, Excel (.xls), or PDF.
           </p>
         </div>
@@ -1663,8 +1712,6 @@ export function SafeMarkdownImage({ src, alt }: { src: string; alt?: string }) {
 
   function handleError() {
     if (!failed) {
-      const cleanKeyword = encodeURIComponent((alt || "image").slice(0, 40));
-      setImgSrc(`https://image.pollinations.ai/prompt/${cleanKeyword}?width=800&height=500&nologo=true`);
       setFailed(true);
     }
   }
@@ -1686,13 +1733,30 @@ export function SafeMarkdownImage({ src, alt }: { src: string; alt?: string }) {
 
   const cleanCaption = (alt || "").replace(/^image\s*\d*$/i, "").trim();
 
+  if (failed) {
+    return (
+      <div className="my-3 flex max-w-md items-center justify-between gap-3 rounded-2xl border border-white/[0.1] bg-[#1b1b1b] px-3.5 py-2.5 text-xs text-neutral-300">
+        <span className="truncate">{cleanCaption || "Google Web Image"}</span>
+        <a
+          href={src}
+          target="_blank"
+          rel="noreferrer"
+          className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-white/20 transition"
+        >
+          <span>Open Source</span>
+          <ExternalLink className="size-3" />
+        </a>
+      </div>
+    );
+  }
+
   return (
     <>
       <figure
         onClick={() => setFullscreen(true)}
-        className="group relative my-3 block max-w-lg cursor-pointer overflow-hidden rounded-2xl border border-border/70 bg-surface/50 shadow-sm transition hover:shadow-md"
+        className="group relative my-3 block max-w-lg cursor-pointer overflow-hidden rounded-2xl border border-white/[0.12] bg-[#1b1b1b] shadow-sm transition hover:shadow-md"
       >
-        <div className="relative overflow-hidden bg-black/5">
+        <div className="relative overflow-hidden bg-black/20">
           <img
             src={imgSrc}
             alt={alt || "Google Web Image"}

@@ -170,32 +170,27 @@ function ProjectsIndexPage() {
   }
 
   return (
-    <div className="relative flex min-h-[100dvh] w-full flex-col bg-[#070e20] text-blue-100 font-sans overflow-x-hidden">
-      <div className="pointer-events-none absolute inset-0 overflow-hidden z-0">
-        <div className="absolute top-0 left-1/3 size-[420px] rounded-full bg-blue-600/10 blur-[140px]" />
-        <div className="absolute bottom-10 right-10 size-[360px] rounded-full bg-indigo-600/10 blur-[140px]" />
-      </div>
-
+    <div className="relative flex min-h-[100dvh] w-full flex-col bg-[#141414] text-neutral-100 font-sans overflow-x-hidden">
       {/* Top Header */}
-      <header className="sticky top-0 z-30 flex h-14 items-center justify-between px-4 bg-[#081226]/90 backdrop-blur-md border-b border-blue-500/20">
+      <header className="sticky top-0 z-30 flex h-14 items-center justify-between px-4 bg-[#1b1b1b]/95 backdrop-blur-md border-b border-white/[0.08]">
         <button
           type="button"
           onClick={() => navigate({ to: "/chat" })}
-          className="flex size-10 items-center justify-center rounded-full bg-blue-600/20 border border-blue-500/30 text-blue-200 hover:text-white hover:bg-blue-600/30 transition active:scale-95 cursor-pointer"
+          className="flex size-10 items-center justify-center rounded-full bg-[#242424] border border-white/[0.1] text-neutral-300 hover:text-white hover:bg-[#2a2a2a] transition active:scale-95 cursor-pointer"
           aria-label="Back to chat"
         >
           <ArrowLeft className="size-5" />
         </button>
 
         <h1 className="text-base font-semibold text-white">
-          Projects <span className="text-xs font-normal text-blue-300/80 tabular-nums">({projects.length})</span>
+          Projects <span className="text-xs font-normal text-neutral-400 tabular-nums">({projects.length})</span>
         </h1>
 
         <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={() => navigate({ to: "/projects/new" })}
-            className="flex size-10 items-center justify-center rounded-full bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-500/25 hover:from-blue-500 hover:to-indigo-500 transition active:scale-95 cursor-pointer"
+            className="flex size-10 items-center justify-center rounded-full bg-white text-neutral-950 shadow-sm hover:bg-neutral-200 transition active:scale-95 cursor-pointer"
             aria-label="New Project"
           >
             <Plus className="size-5" />
@@ -205,14 +200,14 @@ function ProjectsIndexPage() {
 
       {/* Filter Tabs */}
       <div className="relative z-10 flex items-center justify-between gap-2 px-4 pt-3 pb-2 overflow-x-auto scrollbar-none">
-        <div className="flex items-center gap-1 rounded-xl bg-[#0c1938] border border-blue-500/25 p-1 shadow-sm">
+        <div className="flex items-center gap-1 rounded-xl bg-[#1b1b1b] border border-white/[0.1] p-1 shadow-sm">
           <button
             type="button"
             onClick={() => setActiveTab("all")}
             className={`rounded-lg px-4 py-1.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${
               activeTab === "all"
-                ? "bg-blue-600 text-white shadow-sm"
-                : "text-blue-300/70 hover:text-white"
+                ? "bg-white text-neutral-950 shadow-sm"
+                : "text-neutral-400 hover:text-white"
             }`}
           >
             All
@@ -222,8 +217,8 @@ function ProjectsIndexPage() {
             onClick={() => setActiveTab("created")}
             className={`rounded-lg px-4 py-1.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${
               activeTab === "created"
-                ? "bg-blue-600 text-white shadow-sm"
-                : "text-blue-300/70 hover:text-white"
+                ? "bg-white text-neutral-950 shadow-sm"
+                : "text-neutral-400 hover:text-white"
             }`}
           >
             Created by you
@@ -233,8 +228,8 @@ function ProjectsIndexPage() {
             onClick={() => setActiveTab("shared")}
             className={`rounded-lg px-4 py-1.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${
               activeTab === "shared"
-                ? "bg-blue-600 text-white shadow-sm"
-                : "text-blue-300/70 hover:text-white"
+                ? "bg-white text-neutral-950 shadow-sm"
+                : "text-neutral-400 hover:text-white"
             }`}
           >
             Shared with you
@@ -246,7 +241,7 @@ function ProjectsIndexPage() {
       <main className="relative z-10 flex-1 flex flex-col px-4 py-6">
         {filteredProjects.length === 0 ? (
           <div className="my-auto flex flex-col items-center justify-center text-center px-4">
-            <div className="flex size-14 items-center justify-center rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white mb-4 shadow-lg shadow-blue-500/30">
+            <div className="flex size-14 items-center justify-center rounded-2xl bg-[#242424] border border-white/[0.1] text-white mb-4 shadow-sm">
               <Folder className="size-7" />
             </div>
 
@@ -258,7 +253,7 @@ function ProjectsIndexPage() {
                 : "No shared projects yet"}
             </h2>
 
-            <p className="max-w-xs text-xs text-blue-200/80 leading-relaxed mb-6">
+            <p className="max-w-xs text-xs text-neutral-400 leading-relaxed mb-6">
               {activeTab === "all"
                 ? "Projects help you organize chats, files, and tools in one place"
                 : activeTab === "created"
@@ -270,7 +265,7 @@ function ProjectsIndexPage() {
               <button
                 type="button"
                 onClick={() => navigate({ to: "/projects/new" })}
-                className="rounded-xl bg-blue-600 hover:bg-blue-500 px-6 py-2.5 text-xs font-semibold text-white transition shadow-lg shadow-blue-500/30 active:scale-95 cursor-pointer whitespace-nowrap"
+                className="rounded-xl bg-white hover:bg-neutral-200 px-6 py-2.5 text-xs font-semibold text-neutral-950 transition shadow-sm active:scale-95 cursor-pointer whitespace-nowrap"
               >
                 New project
               </button>
@@ -289,23 +284,23 @@ function ProjectsIndexPage() {
               return (
                 <div
                   key={project.id}
-                  className="flex items-center justify-between rounded-2xl bg-[#0c1938] p-4 hover:bg-[#0f1f45] transition border border-blue-500/25 hover:border-blue-400/50 shadow-md group gap-3"
+                  className="flex items-center justify-between rounded-2xl bg-[#1b1b1b] p-4 hover:bg-[#222222] transition border border-white/[0.08] hover:border-white/[0.16] shadow-sm group gap-3"
                 >
                   <Link
                     to="/projects/$projectId"
                     params={{ projectId: project.id }}
                     className="flex items-center gap-3.5 min-w-0 flex-1"
                   >
-                    <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-blue-600/20 border border-blue-500/30 text-blue-300 group-hover:text-white group-hover:bg-blue-600/30 transition">
+                    <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-[#242424] border border-white/[0.1] text-neutral-300 group-hover:text-white group-hover:bg-[#2a2a2a] transition">
                       <Folder className="size-5" />
                     </div>
                     <div className="min-w-0 flex-1">
-                      <h3 className="truncate text-sm font-semibold text-white group-hover:text-blue-200 transition">
+                      <h3 className="truncate text-sm font-semibold text-white group-hover:text-neutral-200 transition">
                         {project.title}
                       </h3>
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-blue-200/75 mt-0.5">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-neutral-400 mt-0.5">
                         {sharedToMe && senderLabel ? (
-                          <span className="text-cyan-300 font-medium">
+                          <span className="text-neutral-200 font-medium">
                             Shared by {senderLabel}
                             {project.sharedByEmail && project.sharedByName
                               ? ` (${project.sharedByEmail})`
@@ -342,7 +337,7 @@ function ProjectsIndexPage() {
                         e.stopPropagation();
                         setDeleteTarget(project);
                       }}
-                      className="flex size-8 items-center justify-center rounded-lg text-blue-300/70 hover:text-red-400 hover:bg-red-500/15 transition cursor-pointer"
+                      className="flex size-8 items-center justify-center rounded-lg text-neutral-400 hover:text-red-400 hover:bg-red-500/15 transition cursor-pointer"
                       title={`Delete ${project.title}`}
                       aria-label={`Delete ${project.title}`}
                     >
@@ -351,7 +346,7 @@ function ProjectsIndexPage() {
                     <Link
                       to="/projects/$projectId"
                       params={{ projectId: project.id }}
-                      className="flex size-8 items-center justify-center rounded-lg text-blue-400/70 group-hover:text-blue-200 transition"
+                      className="flex size-8 items-center justify-center rounded-lg text-neutral-500 group-hover:text-neutral-200 transition"
                       aria-label={`Open ${project.title}`}
                     >
                       <ChevronRight className="size-4" />
@@ -365,15 +360,15 @@ function ProjectsIndexPage() {
       </main>
 
       {/* Bottom Search Bar */}
-      <footer className="sticky bottom-0 z-20 px-4 pb-6 pt-2 bg-gradient-to-t from-[#070e20] via-[#070e20] to-transparent">
+      <footer className="sticky bottom-0 z-20 px-4 pb-6 pt-2 bg-gradient-to-t from-[#141414] via-[#141414] to-transparent">
         <div className="relative mx-auto max-w-xl">
-          <Search className="absolute left-4 top-3.5 size-4 text-blue-400 pointer-events-none" />
+          <Search className="absolute left-4 top-3.5 size-4 text-neutral-400 pointer-events-none" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search projects, senders, or sources…"
-            className="w-full rounded-full bg-[#0c1938] border border-blue-500/30 py-3 pl-11 pr-4 text-sm text-white placeholder:text-blue-300/40 focus:outline-none focus:border-blue-400 focus:ring-1 focus:ring-blue-400 transition shadow-lg"
+            className="w-full rounded-full bg-[#1b1b1b] border border-white/[0.1] py-3 pl-11 pr-4 text-sm text-white placeholder:text-neutral-500 focus:outline-none focus:border-white/30 transition shadow-lg"
           />
         </div>
       </footer>
@@ -381,18 +376,18 @@ function ProjectsIndexPage() {
       {/* In-app Delete Confirmation Modal */}
       {deleteTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-sm rounded-2xl border border-blue-500/30 bg-[#0c1938] p-5 text-white shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-blue-500/20 pb-3">
+          <div className="w-full max-w-sm rounded-2xl border border-white/[0.12] bg-[#1b1b1b] p-5 text-white shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
               <h3 className="text-sm font-semibold text-white">Delete Project</h3>
               <button
                 type="button"
                 onClick={() => !deleting && setDeleteTarget(null)}
-                className="rounded-lg p-1 text-blue-300 hover:bg-blue-600/20 hover:text-white cursor-pointer"
+                className="rounded-lg p-1 text-neutral-400 hover:bg-[#242424] hover:text-white cursor-pointer"
               >
                 <X className="size-4" />
               </button>
             </div>
-            <p className="text-xs text-blue-200/80 leading-relaxed">
+            <p className="text-xs text-neutral-300 leading-relaxed">
               Are you sure you want to delete{" "}
               <strong className="text-white">{deleteTarget.title}</strong>? All local messages and project references will be permanently removed.
             </p>
@@ -401,7 +396,7 @@ function ProjectsIndexPage() {
                 type="button"
                 disabled={deleting}
                 onClick={() => setDeleteTarget(null)}
-                className="rounded-xl border border-blue-500/30 px-4 py-2 text-xs font-medium text-blue-200 hover:text-white cursor-pointer whitespace-nowrap"
+                className="rounded-xl border border-white/[0.1] px-4 py-2 text-xs font-medium text-neutral-300 hover:text-white hover:bg-[#242424] cursor-pointer whitespace-nowrap"
               >
                 Cancel
               </button>

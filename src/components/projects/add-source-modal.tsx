@@ -263,31 +263,31 @@ export function AddSourceModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md animate-in fade-in duration-200">
-      <div className="relative flex h-[90vh] max-h-[640px] w-full max-w-xl flex-col rounded-3xl bg-[#0c1938] border border-blue-500/30 text-white shadow-2xl shadow-blue-950 overflow-hidden">
+      <div className="relative flex h-[90vh] max-h-[640px] w-full max-w-xl flex-col rounded-3xl bg-[#1b1b1b] border border-white/[0.12] text-white shadow-2xl overflow-hidden">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-blue-500/20 px-6 py-4 bg-[#081226]/90">
+        <div className="flex items-center justify-between border-b border-white/[0.08] px-6 py-4 bg-[#1b1b1b]">
           <div>
             <h3 className="font-semibold text-base text-white">Add Sources to Project</h3>
-            <p className="text-xs text-blue-200/80">
+            <p className="text-xs text-neutral-400">
               Connect Google Drive, Sheets, Gmail or upload local documents
             </p>
           </div>
           <button
             onClick={onClose}
-            className="rounded-full p-1.5 text-blue-300 hover:bg-blue-600/20 hover:text-white transition cursor-pointer"
+            className="rounded-full p-1.5 text-neutral-400 hover:bg-[#242424] hover:text-white transition cursor-pointer"
           >
             <X className="size-5" />
           </button>
         </div>
 
         {/* Integration Source Tabs */}
-        <div className="grid grid-cols-4 border-b border-blue-500/20 bg-[#070e20] p-2 gap-1.5">
+        <div className="grid grid-cols-4 border-b border-white/[0.08] bg-[#141414] p-2 gap-1.5">
           <button
             onClick={() => handleTabChange("drive")}
             className={`flex flex-col items-center justify-center gap-1.5 rounded-2xl py-2.5 px-2 text-xs font-medium transition cursor-pointer ${
               activeTab === "drive"
-                ? "bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-500/25"
-                : "text-blue-300/70 hover:bg-blue-600/15 hover:text-white"
+                ? "bg-white text-neutral-950 shadow-sm"
+                : "text-neutral-400 hover:bg-[#242424] hover:text-white"
             }`}
           >
             <GoogleDriveLogo className="size-5" />
@@ -298,8 +298,8 @@ export function AddSourceModal({
             onClick={() => handleTabChange("sheets")}
             className={`flex flex-col items-center justify-center gap-1.5 rounded-2xl py-2.5 px-2 text-xs font-medium transition cursor-pointer ${
               activeTab === "sheets"
-                ? "bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-500/25"
-                : "text-blue-300/70 hover:bg-blue-600/15 hover:text-white"
+                ? "bg-white text-neutral-950 shadow-sm"
+                : "text-neutral-400 hover:bg-[#242424] hover:text-white"
             }`}
           >
             <GoogleSheetsLogo className="size-5" />
@@ -310,8 +310,8 @@ export function AddSourceModal({
             onClick={() => handleTabChange("gmail")}
             className={`flex flex-col items-center justify-center gap-1.5 rounded-2xl py-2.5 px-2 text-xs font-medium transition cursor-pointer ${
               activeTab === "gmail"
-                ? "bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-500/25"
-                : "text-blue-300/70 hover:bg-blue-600/15 hover:text-white"
+                ? "bg-white text-neutral-950 shadow-sm"
+                : "text-neutral-400 hover:bg-[#242424] hover:text-white"
             }`}
           >
             <GmailLogo className="size-5" />
@@ -322,21 +322,21 @@ export function AddSourceModal({
             onClick={() => handleTabChange("file")}
             className={`flex flex-col items-center justify-center gap-1.5 rounded-2xl py-2.5 px-2 text-xs font-medium transition cursor-pointer ${
               activeTab === "file"
-                ? "bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-500/25"
-                : "text-blue-300/70 hover:bg-blue-600/15 hover:text-white"
+                ? "bg-white text-neutral-950 shadow-sm"
+                : "text-neutral-400 hover:bg-[#242424] hover:text-white"
             }`}
           >
-            <Upload className="size-5 text-cyan-400" />
+            <Upload className={`size-5 ${activeTab === "file" ? "text-neutral-950" : "text-neutral-300"}`} />
             <span>Upload File</span>
           </button>
         </div>
 
         {/* Content Body */}
-        <div className="flex-1 overflow-y-auto p-5 bg-[#070e20]">
+        <div className="flex-1 overflow-y-auto p-5 bg-[#141414]">
           {activeTab !== "file" && !token ? (
             /* Google OAuth & Account Login Callout */
             <div className="flex h-full flex-col items-center justify-center text-center p-4 space-y-4">
-              <div className="flex items-center gap-3 rounded-2xl bg-[#0c1938] border border-blue-500/30 px-5 py-3 shadow-lg">
+              <div className="flex items-center gap-3 rounded-2xl bg-[#1b1b1b] border border-white/[0.1] px-5 py-3 shadow-sm">
                 <GmailLogo className="size-7" />
                 <GoogleSheetsLogo className="size-7" />
                 <GoogleDriveLogo className="size-7" />
@@ -362,11 +362,11 @@ export function AddSourceModal({
                   type="button"
                   onClick={() => handleGoogleConnect()}
                   disabled={isConnecting}
-                  className="w-full flex items-center justify-center gap-3 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 py-3 px-5 text-sm font-semibold text-white transition shadow-lg shadow-blue-500/25 disabled:opacity-50 active:scale-[0.99] cursor-pointer"
+                  className="w-full flex items-center justify-center gap-3 rounded-2xl bg-white hover:bg-neutral-200 py-3 px-5 text-sm font-semibold text-neutral-950 transition shadow-sm disabled:opacity-50 active:scale-[0.99] cursor-pointer"
                 >
                   {isConnecting ? (
                     <>
-                      <Loader2 className="size-4 animate-spin text-white" />
+                      <Loader2 className="size-4 animate-spin text-neutral-950" />
                       <span>Authenticating with Google…</span>
                     </>
                   ) : (
@@ -378,10 +378,11 @@ export function AddSourceModal({
                 </button>
 
                 <div className="relative flex items-center justify-center py-1">
-                  <div className="border-t border-blue-500/20 w-full" />
-                  <span className="bg-[#0c1938] px-3 text-[11px] text-blue-300/70 uppercase tracking-wider">
+                  <div className="border-t border-white/[0.08] w-full" />
+                  <span className="bg-[#141414] px-3 text-[11px] text-neutral-400 uppercase tracking-wider whitespace-nowrap">
                     Or sign in with email
                   </span>
+                  <div className="border-t border-white/[0.08] w-full" />
                 </div>
 
                 <form
@@ -393,21 +394,21 @@ export function AddSourceModal({
                     }
                     handleGoogleConnect(googleEmailInput.trim());
                   }}
-                  className="rounded-2xl bg-[#0c1938] border border-blue-500/30 p-4 text-left space-y-3"
+                  className="rounded-2xl bg-[#1b1b1b] border border-white/[0.1] p-4 text-left space-y-3"
                 >
                   <div>
-                    <label className="block text-[11px] font-medium text-blue-200 mb-1">
+                    <label className="block text-[11px] font-medium text-neutral-300 mb-1">
                       Gmail / Google Account Email
                     </label>
                     <div className="relative">
-                      <Mail className="absolute left-3 top-2.5 size-4 text-blue-400" />
+                      <Mail className="absolute left-3 top-2.5 size-4 text-neutral-400" />
                       <input
                         type="email"
                         required
                         value={googleEmailInput}
                         onChange={(e) => setGoogleEmailInput(e.target.value)}
                         placeholder="you@gmail.com"
-                        className="w-full rounded-xl bg-[#070e20] border border-blue-500/30 py-2 pl-9 pr-3 text-xs text-white placeholder:text-blue-300/40 focus:border-blue-400 focus:outline-none"
+                        className="w-full rounded-xl bg-[#242424] border border-white/[0.1] py-2 pl-9 pr-3 text-xs text-white placeholder:text-neutral-500 focus:border-white/30 focus:outline-none"
                       />
                     </div>
                   </div>
@@ -415,7 +416,7 @@ export function AddSourceModal({
                   <button
                     type="submit"
                     disabled={isConnecting}
-                    className="w-full flex items-center justify-center gap-2 rounded-xl bg-blue-600/30 hover:bg-blue-600/40 border border-blue-500/30 py-2.5 px-4 text-xs font-semibold text-white transition shadow-xs disabled:opacity-50 cursor-pointer"
+                    className="w-full flex items-center justify-center gap-2 rounded-xl bg-[#242424] hover:bg-[#2a2a2a] border border-white/[0.12] py-2.5 px-4 text-xs font-semibold text-white transition shadow-xs disabled:opacity-50 cursor-pointer"
                   >
                     <span>Connect Google Account</span>
                   </button>
@@ -656,10 +657,10 @@ export function AddSourceModal({
         </div>
 
         {/* Footer Actions */}
-        <div className="flex items-center justify-between border-t border-blue-500/20 px-6 py-4 bg-[#081226]/90">
+        <div className="flex items-center justify-between border-t border-white/[0.08] px-6 py-4 bg-[#1b1b1b]">
           <button
             onClick={onClose}
-            className="rounded-full px-4 py-2 text-xs font-medium text-blue-300/70 hover:text-white hover:bg-blue-600/20 transition cursor-pointer"
+            className="rounded-full px-4 py-2 text-xs font-medium text-neutral-400 hover:text-white hover:bg-[#242424] transition cursor-pointer"
           >
             Cancel
           </button>
@@ -670,7 +671,7 @@ export function AddSourceModal({
               addingSources ||
               (activeTab === "file" ? !uploadFileContent : selectedIds.size === 0)
             }
-            className="flex items-center gap-2 rounded-full bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 px-5 py-2 text-xs font-semibold text-white transition shadow-md shadow-blue-500/25 disabled:opacity-40 active:scale-95 cursor-pointer"
+            className="flex items-center gap-2 rounded-full bg-white hover:bg-neutral-200 px-5 py-2 text-xs font-semibold text-neutral-950 transition shadow-sm disabled:opacity-40 active:scale-95 cursor-pointer"
           >
             {addingSources ? (
               <>

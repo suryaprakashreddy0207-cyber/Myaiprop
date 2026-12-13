@@ -10,28 +10,22 @@ import {
   CreditCard,
   Mail,
   History,
-  Settings,
   ChevronRight,
   ArrowLeft,
   Check,
   Plus,
   Trash2,
-  Eye,
-  EyeOff,
   Copy,
   ExternalLink,
   RefreshCw,
   Shield,
   Zap,
-  Globe,
   FileCode2,
   Rocket,
-  Lock,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import type { BuiltFile } from "@/lib/builder.functions";
-import { PWAInstallCard } from "@/components/pwa-install-card";
 
 export type ProjectControlView =
   | "menu"
@@ -42,8 +36,7 @@ export type ProjectControlView =
   | "ai"
   | "payments"
   | "email"
-  | "history"
-  | "settings";
+  | "history";
 
 export interface ProjectControlCenterProps {
   open: boolean;
@@ -171,16 +164,6 @@ export function ProjectControlCenter({
   const [emailApiKey, setEmailApiKey] = useState("");
   const [testRecipient, setTestRecipient] = useState("");
 
-  // Settings state
-  const [visibility, setVisibility] = useState<"public" | "private">("public");
-  const [envVars, setEnvVars] = useState<{ key: string; value: string }[]>([
-    { key: "VITE_SUPABASE_URL", value: "https://project.supabase.co" },
-    { key: "VITE_APP_NAME", value: projectName },
-  ]);
-  const [newEnvKey, setNewEnvKey] = useState("");
-  const [newEnvVal, setNewEnvVal] = useState("");
-  const [showSecrets, setShowSecrets] = useState(false);
-
   if (!open) return null;
 
   function handleSaveRename() {
@@ -195,15 +178,15 @@ export function ProjectControlCenter({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-[#f7f7f6] text-zinc-900 animate-in fade-in duration-150 overflow-hidden">
-      {/* Top Bar matching Screenshot 1 */}
-      <header className="flex h-16 shrink-0 items-center justify-between px-4 bg-[#f7f7f6] border-b border-black/5">
+    <div className="fixed inset-0 z-50 flex flex-col bg-[#141414] text-neutral-100 animate-in fade-in duration-150 overflow-hidden">
+      {/* Top Bar */}
+      <header className="flex h-16 shrink-0 items-center justify-between px-4 bg-[#1b1b1b] border-b border-white/[0.08]">
         <div className="flex items-center gap-2">
           {view !== "menu" ? (
             <button
               type="button"
               onClick={resetToMenu}
-              className="flex size-11 items-center justify-center rounded-full bg-white border border-black/8 text-zinc-800 shadow-2xs hover:bg-zinc-50 active:scale-95 transition"
+              className="flex size-10 items-center justify-center rounded-full bg-[#242424] border border-white/[0.1] text-neutral-200 hover:bg-[#2d2d2d] hover:text-white active:scale-95 transition cursor-pointer"
               title="Back to Project Menu"
             >
               <ArrowLeft className="size-5 stroke-[1.75]" />
@@ -212,7 +195,7 @@ export function ProjectControlCenter({
             <button
               type="button"
               onClick={onClose}
-              className="flex size-11 items-center justify-center rounded-full bg-white border border-black/8 text-zinc-800 shadow-2xs hover:bg-zinc-50 active:scale-95 transition"
+              className="flex size-10 items-center justify-center rounded-full bg-[#242424] border border-white/[0.1] text-neutral-200 hover:bg-[#2d2d2d] hover:text-white active:scale-95 transition cursor-pointer"
               title="Close menu"
             >
               <X className="size-5 stroke-[1.75]" />
@@ -224,9 +207,9 @@ export function ProjectControlCenter({
         <button
           type="button"
           onClick={onClose}
-          className="flex items-center gap-2 rounded-full bg-white border border-black/8 px-4 py-2.5 shadow-2xs hover:bg-zinc-50 transition max-w-[240px] sm:max-w-xs"
+          className="flex items-center gap-2 rounded-full bg-[#242424] border border-white/[0.1] px-4 py-2 hover:bg-[#2d2d2d] transition max-w-[240px] sm:max-w-xs cursor-pointer"
         >
-          <span className="truncate text-[15px] font-medium text-zinc-900">
+          <span className="truncate text-sm font-medium text-white">
             {projectName}
           </span>
         </button>
@@ -235,7 +218,7 @@ export function ProjectControlCenter({
         <button
           type="button"
           onClick={onClose}
-          className="flex size-11 items-center justify-center rounded-full bg-white border border-black/8 text-zinc-800 shadow-2xs hover:bg-zinc-50 active:scale-95 transition"
+          className="flex size-10 items-center justify-center rounded-full bg-[#242424] border border-white/[0.1] text-neutral-200 hover:bg-[#2d2d2d] hover:text-white active:scale-95 transition cursor-pointer"
           title="Back to Workspace"
         >
           <ChevronRight className="size-5 stroke-[1.75]" />
@@ -250,39 +233,39 @@ export function ProjectControlCenter({
               {/* Project Header Title + Edit Pencil */}
               <div className="px-1">
                 {editingName ? (
-                  <div className="rounded-2xl bg-white p-4 border border-black/10 shadow-xs space-y-3">
+                  <div className="rounded-2xl bg-[#1b1b1b] p-4 border border-white/[0.1] space-y-3">
                     <div>
-                      <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                      <label className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
                         Project Name
                       </label>
                       <input
                         value={tempName}
                         onChange={(e) => setTempName(e.target.value)}
-                        className="mt-1 w-full rounded-xl border border-zinc-200 px-3 py-2 text-sm font-semibold text-zinc-900 outline-none focus:border-zinc-900"
+                        className="mt-1 w-full rounded-xl border border-white/[0.1] bg-[#242424] px-3 py-2 text-sm font-semibold text-white outline-none focus:border-white/30"
                       />
                     </div>
                     <div>
-                      <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                      <label className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
                         Description
                       </label>
                       <input
                         value={tempDesc}
                         onChange={(e) => setTempDesc(e.target.value)}
-                        className="mt-1 w-full rounded-xl border border-zinc-200 px-3 py-2 text-xs text-zinc-700 outline-none focus:border-zinc-900"
+                        className="mt-1 w-full rounded-xl border border-white/[0.1] bg-[#242424] px-3 py-2 text-xs text-neutral-200 outline-none focus:border-white/30"
                       />
                     </div>
                     <div className="flex justify-end gap-2">
                       <button
                         type="button"
                         onClick={() => setEditingName(false)}
-                        className="rounded-xl px-3 py-1.5 text-xs font-medium text-zinc-600 hover:bg-zinc-100"
+                        className="rounded-xl px-3 py-1.5 text-xs font-medium text-neutral-300 hover:bg-white/[0.06] cursor-pointer"
                       >
                         Cancel
                       </button>
                       <button
                         type="button"
                         onClick={handleSaveRename}
-                        className="rounded-xl bg-zinc-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-zinc-800"
+                        className="rounded-xl bg-white px-3.5 py-1.5 text-xs font-semibold text-neutral-950 hover:bg-neutral-200 cursor-pointer"
                       >
                         Save
                       </button>
@@ -290,7 +273,7 @@ export function ProjectControlCenter({
                   </div>
                 ) : (
                   <div className="flex items-center justify-between">
-                    <h2 className="text-xl font-semibold text-zinc-900 truncate">
+                    <h2 className="text-xl font-semibold text-white truncate">
                       {projectName}
                     </h2>
                     <button
@@ -300,7 +283,7 @@ export function ProjectControlCenter({
                         setTempDesc(projectDescription);
                         setEditingName(true);
                       }}
-                      className="p-2 text-zinc-600 hover:text-zinc-900 rounded-full hover:bg-black/5 transition"
+                      className="p-2 text-neutral-400 hover:text-white rounded-full hover:bg-white/[0.06] transition cursor-pointer"
                       title="Rename project"
                     >
                       <Pencil className="size-4" />
@@ -311,12 +294,12 @@ export function ProjectControlCenter({
 
               {/* Section 1: Cloud */}
               <div className="space-y-1">
-                <div className="flex items-center gap-2 px-1 pb-2 text-zinc-500">
+                <div className="flex items-center gap-2 px-1 pb-2 text-neutral-400">
                   <Cloud className="size-4" />
-                  <span className="text-[15px] font-medium">Cloud</span>
+                  <span className="text-sm font-medium">Cloud</span>
                 </div>
 
-                <div className="divide-y divide-zinc-200/70 rounded-2xl bg-transparent">
+                <div className="divide-y divide-white/[0.06] rounded-2xl bg-[#1b1b1b] border border-white/[0.08] px-2">
                   {[
                     { id: "cloud_overview", label: "Overview", icon: Cloud },
                     { id: "database", label: "Database", icon: Database, badge: `${dbTables.length} tables` },
@@ -335,59 +318,47 @@ export function ProjectControlCenter({
                       key={item.id}
                       type="button"
                       onClick={() => setView(item.id as ProjectControlView)}
-                      className="flex w-full items-center justify-between py-3.5 px-2 text-left hover:bg-black/[0.03] rounded-xl transition group"
+                      className="flex w-full items-center justify-between py-3.5 px-2 text-left hover:bg-white/[0.04] rounded-xl transition group cursor-pointer"
                     >
-                      <span className="text-[16px] font-normal text-zinc-900">
+                      <span className="text-[15px] font-normal text-neutral-100">
                         {item.label}
                       </span>
                       <div className="flex items-center gap-2">
                         {item.badge && (
-                          <span className="text-xs text-zinc-400 group-hover:text-zinc-600">
+                          <span className="text-xs text-neutral-400 group-hover:text-neutral-200">
                             {item.badge}
                           </span>
                         )}
-                        <ChevronRight className="size-4 text-zinc-400 group-hover:text-zinc-800 transition" />
+                        <ChevronRight className="size-4 text-neutral-500 group-hover:text-white transition" />
                       </div>
                     </button>
                   ))}
                 </div>
               </div>
 
-              {/* Section 2: History & Settings */}
-              <div className="space-y-1 border-t border-zinc-200/80 pt-3">
+              {/* Section 2: History */}
+              <div className="space-y-1 rounded-2xl bg-[#1b1b1b] border border-white/[0.08] px-2 py-1">
                 <button
                   type="button"
                   onClick={() => setView("history")}
-                  className="flex w-full items-center justify-between py-3.5 px-2 text-left hover:bg-black/[0.03] rounded-xl transition group"
+                  className="flex w-full items-center justify-between py-3.5 px-2 text-left hover:bg-white/[0.04] rounded-xl transition group cursor-pointer"
                 >
                   <div className="flex items-center gap-3">
-                    <History className="size-5 text-zinc-700" />
-                    <span className="text-[16px] font-normal text-zinc-900">History</span>
+                    <History className="size-5 text-neutral-300" />
+                    <span className="text-[15px] font-normal text-neutral-100">History</span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className="text-xs text-zinc-400">{history.length} builds</span>
-                    <ChevronRight className="size-4 text-zinc-400 group-hover:text-zinc-800" />
+                    <span className="text-xs text-neutral-400">{history.length} builds</span>
+                    <ChevronRight className="size-4 text-neutral-500 group-hover:text-white" />
                   </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setView("settings")}
-                  className="flex w-full items-center justify-between py-3.5 px-2 text-left hover:bg-black/[0.03] rounded-xl transition group"
-                >
-                  <div className="flex items-center gap-3">
-                    <Settings className="size-5 text-zinc-700" />
-                    <span className="text-[16px] font-normal text-zinc-900">Settings</span>
-                  </div>
-                  <ChevronRight className="size-4 text-zinc-400 group-hover:text-zinc-800" />
                 </button>
               </div>
 
-              {/* Bottom Credits Left Card matching Screenshot 1 */}
-              <div className="pt-6">
-                <div className="rounded-3xl bg-white border border-black/8 p-5 shadow-2xs space-y-3">
+              {/* Bottom Credits Left Card */}
+              <div className="pt-4">
+                <div className="rounded-3xl bg-[#1b1b1b] border border-white/[0.08] p-5 space-y-3">
                   <div className="flex items-center justify-between">
-                    <span className="text-[16px] font-semibold text-zinc-900">
+                    <span className="text-[15px] font-semibold text-white tabular-nums">
                       {creditsLeft} credits left
                     </span>
                     <button
@@ -396,23 +367,23 @@ export function ProjectControlCenter({
                         setCreditsLeft((c) => c + 100);
                         toast.success("Added +100 AI Cloud Credits to your workspace!");
                       }}
-                      className="rounded-full border border-zinc-200 bg-white px-4 py-1.5 text-sm font-medium text-zinc-900 hover:bg-zinc-50 transition shadow-2xs"
+                      className="rounded-full border border-white/[0.12] bg-[#242424] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#2d2d2d] transition cursor-pointer"
                     >
                       Add credits
                     </button>
                   </div>
 
                   {/* Progress Bar */}
-                  <div className="h-2.5 w-full overflow-hidden rounded-full bg-zinc-100">
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-[#242424]">
                     <div
-                      className="h-full rounded-full bg-blue-600 transition-all duration-300"
+                      className="h-full rounded-full bg-white transition-all duration-300"
                       style={{ width: `${Math.min(100, Math.round((creditsLeft / creditsTotal) * 100))}%` }}
                     />
                   </div>
 
-                  <div className="flex items-center justify-between text-xs text-zinc-500">
+                  <div className="flex items-center justify-between text-xs text-neutral-400">
                     <span>Cloud AI & Full-Stack Build Engine</span>
-                    <span>{files.length} active project files</span>
+                    <span className="tabular-nums">{files.length} active project files</span>
                   </div>
                 </div>
               </div>
@@ -424,55 +395,55 @@ export function ProjectControlCenter({
             <div className="space-y-4">
               <div className="flex items-center justify-between">
                 <div>
-                  <h3 className="text-lg font-bold text-zinc-900">Cloud Overview</h3>
-                  <p className="text-xs text-zinc-500">
+                  <h3 className="text-lg font-bold text-white">Cloud Overview</h3>
+                  <p className="text-xs text-neutral-400">
                     Full-stack backend services provisioned for {projectName}
                   </p>
                 </div>
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-3 py-1 text-xs font-semibold text-emerald-700">
-                  <span className="size-2 rounded-full bg-emerald-500 animate-pulse" /> Healthy
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-3 py-1 text-xs font-semibold text-emerald-300">
+                  <span className="size-2 rounded-full bg-emerald-400" /> Healthy
                 </span>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
-                <div className="rounded-2xl bg-white p-4 border border-black/8 shadow-2xs">
-                  <span className="text-xs text-zinc-500">Database Tables</span>
-                  <p className="text-2xl font-bold text-zinc-900 mt-1">{dbTables.length}</p>
-                  <span className="text-[11px] text-emerald-600 font-medium">PostgreSQL + RLS</span>
+                <div className="rounded-2xl bg-[#1b1b1b] p-4 border border-white/[0.08]">
+                  <span className="text-xs text-neutral-400">Database Tables</span>
+                  <p className="text-2xl font-bold text-white mt-1 tabular-nums">{dbTables.length}</p>
+                  <span className="text-[11px] text-emerald-400 font-medium">PostgreSQL + RLS</span>
                 </div>
-                <div className="rounded-2xl bg-white p-4 border border-black/8 shadow-2xs">
-                  <span className="text-xs text-zinc-500">Registered Users</span>
-                  <p className="text-2xl font-bold text-zinc-900 mt-1">{authUsers.length}</p>
-                  <span className="text-[11px] text-blue-600 font-medium">Supabase Auth Active</span>
+                <div className="rounded-2xl bg-[#1b1b1b] p-4 border border-white/[0.08]">
+                  <span className="text-xs text-neutral-400">Registered Users</span>
+                  <p className="text-2xl font-bold text-white mt-1 tabular-nums">{authUsers.length}</p>
+                  <span className="text-[11px] text-neutral-300 font-medium">Auth Active</span>
                 </div>
-                <div className="rounded-2xl bg-white p-4 border border-black/8 shadow-2xs">
-                  <span className="text-xs text-zinc-500">Storage Buckets</span>
-                  <p className="text-2xl font-bold text-zinc-900 mt-1">{buckets.length}</p>
-                  <span className="text-[11px] text-zinc-600 font-medium">20.1 MB used</span>
+                <div className="rounded-2xl bg-[#1b1b1b] p-4 border border-white/[0.08]">
+                  <span className="text-xs text-neutral-400">Storage Buckets</span>
+                  <p className="text-2xl font-bold text-white mt-1 tabular-nums">{buckets.length}</p>
+                  <span className="text-[11px] text-neutral-300 font-medium">20.1 MB used</span>
                 </div>
-                <div className="rounded-2xl bg-white p-4 border border-black/8 shadow-2xs">
-                  <span className="text-xs text-zinc-500">Credits Remaining</span>
-                  <p className="text-2xl font-bold text-zinc-900 mt-1">{creditsLeft}</p>
-                  <span className="text-[11px] text-indigo-600 font-medium">Auto-scaling enabled</span>
+                <div className="rounded-2xl bg-[#1b1b1b] p-4 border border-white/[0.08]">
+                  <span className="text-xs text-neutral-400">Credits Remaining</span>
+                  <p className="text-2xl font-bold text-white mt-1 tabular-nums">{creditsLeft}</p>
+                  <span className="text-[11px] text-neutral-300 font-medium">Auto-scaling enabled</span>
                 </div>
               </div>
 
-              <div className="rounded-2xl bg-white p-4 border border-black/8 space-y-3">
-                <h4 className="text-sm font-semibold text-zinc-900">Quick Cloud Actions</h4>
+              <div className="rounded-2xl bg-[#1b1b1b] p-4 border border-white/[0.08] space-y-3">
+                <h4 className="text-sm font-semibold text-white">Quick Cloud Actions</h4>
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     onClick={() => setView("database")}
-                    className="flex items-center gap-2 rounded-xl border border-zinc-200 p-3 text-xs font-semibold text-zinc-800 hover:bg-zinc-50"
+                    className="flex items-center gap-2 rounded-xl border border-white/[0.08] bg-[#242424] p-3 text-xs font-semibold text-neutral-100 hover:bg-[#2d2d2d] cursor-pointer"
                   >
-                    <Database className="size-4 text-blue-600" /> Manage Tables
+                    <Database className="size-4 text-neutral-300" /> Manage Tables
                   </button>
                   <button
                     type="button"
                     onClick={() => setView("payments")}
-                    className="flex items-center gap-2 rounded-xl border border-zinc-200 p-3 text-xs font-semibold text-zinc-800 hover:bg-zinc-50"
+                    className="flex items-center gap-2 rounded-xl border border-white/[0.08] bg-[#242424] p-3 text-xs font-semibold text-neutral-100 hover:bg-[#2d2d2d] cursor-pointer"
                   >
-                    <CreditCard className="size-4 text-indigo-600" /> Connect Payments
+                    <CreditCard className="size-4 text-neutral-300" /> Connect Payments
                   </button>
                   <button
                     type="button"
@@ -480,16 +451,16 @@ export function ProjectControlCenter({
                       onClose();
                       onOpenPublish();
                     }}
-                    className="flex items-center gap-2 rounded-xl border border-zinc-200 p-3 text-xs font-semibold text-emerald-700 hover:bg-emerald-50"
+                    className="flex items-center gap-2 rounded-xl border border-white/[0.08] bg-[#242424] p-3 text-xs font-semibold text-emerald-300 hover:bg-[#2d2d2d] cursor-pointer"
                   >
                     <Rocket className="size-4" /> Publish App
                   </button>
                   <button
                     type="button"
-                    onClick={() => setView("settings")}
-                    className="flex items-center gap-2 rounded-xl border border-zinc-200 p-3 text-xs font-semibold text-zinc-800 hover:bg-zinc-50"
+                    onClick={() => setView("history")}
+                    className="flex items-center gap-2 rounded-xl border border-white/[0.08] bg-[#242424] p-3 text-xs font-semibold text-neutral-100 hover:bg-[#2d2d2d] cursor-pointer"
                   >
-                    <Settings className="size-4 text-zinc-600" /> Project Settings
+                    <History className="size-4 text-neutral-300" /> Build History
                   </button>
                 </div>
               </div>
@@ -500,8 +471,8 @@ export function ProjectControlCenter({
           {view === "database" && (
             <div className="space-y-4">
               <div>
-                <h3 className="text-lg font-bold text-zinc-900">Cloud Database</h3>
-                <p className="text-xs text-zinc-500">
+                <h3 className="text-lg font-bold text-white">Cloud Database</h3>
+                <p className="text-xs text-neutral-400">
                   Manage tables, schemas, and Row-Level Security (RLS) for {projectName}
                 </p>
               </div>
@@ -511,7 +482,7 @@ export function ProjectControlCenter({
                   value={newTableName}
                   onChange={(e) => setNewTableName(e.target.value)}
                   placeholder="New table name (e.g. orders, comments)..."
-                  className="flex-1 rounded-2xl border border-zinc-200 bg-white px-3.5 py-2.5 text-xs outline-none focus:border-zinc-900"
+                  className="flex-1 rounded-2xl border border-white/[0.1] bg-[#242424] px-3.5 py-2.5 text-xs text-white placeholder:text-neutral-500 outline-none focus:border-white/30"
                 />
                 <button
                   type="button"
@@ -529,24 +500,24 @@ export function ProjectControlCenter({
                     setNewTableName("");
                     toast.success("Created new database table!");
                   }}
-                  className="flex items-center gap-1.5 rounded-2xl bg-zinc-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-zinc-800"
+                  className="flex items-center gap-1.5 rounded-2xl bg-white px-4 py-2.5 text-xs font-semibold text-neutral-950 hover:bg-neutral-200 cursor-pointer whitespace-nowrap"
                 >
                   <Plus className="size-3.5" /> Create Table
                 </button>
               </div>
 
-              <div className="divide-y divide-zinc-100 rounded-2xl bg-white border border-black/8 overflow-hidden">
+              <div className="divide-y divide-white/[0.06] rounded-2xl bg-[#1b1b1b] border border-white/[0.08] overflow-hidden">
                 {dbTables.map((t, i) => (
                   <div key={i} className="flex items-center justify-between px-4 py-3.5">
                     <div>
                       <div className="flex items-center gap-2">
-                        <Database className="size-3.5 text-blue-600" />
-                        <span className="text-sm font-semibold text-zinc-900 font-mono">{t.name}</span>
-                        <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 border border-emerald-200">
+                        <Database className="size-3.5 text-neutral-300" />
+                        <span className="text-sm font-semibold text-white font-mono">{t.name}</span>
+                        <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 border border-emerald-500/30">
                           RLS {t.rls}
                         </span>
                       </div>
-                      <p className="text-[11px] text-zinc-500 mt-0.5">
+                      <p className="text-[11px] text-neutral-400 mt-0.5">
                         {t.rows} records · Updated {t.updated}
                       </p>
                     </div>
@@ -558,7 +529,7 @@ export function ProjectControlCenter({
                         );
                         toast.success(`Inserted sample row into "${t.name}"`);
                       }}
-                      className="rounded-xl border border-zinc-200 px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50"
+                      className="rounded-xl border border-white/[0.1] bg-[#242424] px-3 py-1.5 text-xs font-medium text-neutral-200 hover:bg-[#2d2d2d] cursor-pointer"
                     >
                       + Insert Row
                     </button>
@@ -572,33 +543,33 @@ export function ProjectControlCenter({
           {view === "users" && (
             <div className="space-y-4">
               <div>
-                <h3 className="text-lg font-bold text-zinc-900">Users & Authentication</h3>
-                <p className="text-xs text-zinc-500">
+                <h3 className="text-lg font-bold text-white">Users & Authentication</h3>
+                <p className="text-xs text-neutral-400">
                   Manage user accounts, login providers, and access roles for {projectName}
                 </p>
               </div>
 
-              <div className="rounded-2xl bg-white p-4 border border-black/8 space-y-3">
+              <div className="rounded-2xl bg-[#1b1b1b] p-4 border border-white/[0.08] space-y-3">
                 <div className="flex items-center justify-between">
                   <div>
-                    <p className="text-xs font-semibold text-zinc-900">Email & Password Sign-Up</p>
-                    <p className="text-[11px] text-zinc-500">Allow users to register and sign in</p>
+                    <p className="text-xs font-semibold text-white">Email & Password Sign-Up</p>
+                    <p className="text-[11px] text-neutral-400">Allow users to register and sign in</p>
                   </div>
-                  <span className="rounded-full bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-700">
+                  <span className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-1 text-[11px] font-semibold text-emerald-300">
                     Enabled
                   </span>
                 </div>
-                <div className="flex items-center justify-between border-t border-zinc-100 pt-3">
+                <div className="flex items-center justify-between border-t border-white/[0.06] pt-3">
                   <div>
-                    <p className="text-xs font-semibold text-zinc-900">Auto-Confirm User Emails</p>
-                    <p className="text-[11px] text-zinc-500">Let users log in immediately without waiting</p>
+                    <p className="text-xs font-semibold text-white">Auto-Confirm User Emails</p>
+                    <p className="text-[11px] text-neutral-400">Let users log in immediately without waiting</p>
                   </div>
                   <button
                     type="button"
                     onClick={() => setRequireEmailConfirm((v) => !v)}
                     className={cn(
-                      "rounded-full px-3 py-1 text-xs font-semibold transition",
-                      !requireEmailConfirm ? "bg-zinc-900 text-white" : "bg-zinc-100 text-zinc-600",
+                      "rounded-full px-3 py-1 text-xs font-semibold transition cursor-pointer",
+                      !requireEmailConfirm ? "bg-white text-neutral-950" : "bg-[#242424] text-neutral-300 border border-white/[0.1]",
                     )}
                   >
                     {!requireEmailConfirm ? "Auto-Confirm ON" : "Verification Required"}
@@ -611,7 +582,7 @@ export function ProjectControlCenter({
                   value={newUserEmail}
                   onChange={(e) => setNewUserEmail(e.target.value)}
                   placeholder="Invite or add user email..."
-                  className="flex-1 rounded-2xl border border-zinc-200 bg-white px-3.5 py-2.5 text-xs outline-none focus:border-zinc-900"
+                  className="flex-1 rounded-2xl border border-white/[0.1] bg-[#242424] px-3.5 py-2.5 text-xs text-white placeholder:text-neutral-500 outline-none focus:border-white/30"
                 />
                 <button
                   type="button"
@@ -630,22 +601,22 @@ export function ProjectControlCenter({
                     setNewUserEmail("");
                     toast.success("User added to project!");
                   }}
-                  className="flex items-center gap-1.5 rounded-2xl bg-zinc-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-zinc-800"
+                  className="flex items-center gap-1.5 rounded-2xl bg-white px-4 py-2.5 text-xs font-semibold text-neutral-950 hover:bg-neutral-200 cursor-pointer whitespace-nowrap"
                 >
                   <Plus className="size-3.5" /> Add User
                 </button>
               </div>
 
-              <div className="divide-y divide-zinc-100 rounded-2xl bg-white border border-black/8 overflow-hidden">
+              <div className="divide-y divide-white/[0.06] rounded-2xl bg-[#1b1b1b] border border-white/[0.08] overflow-hidden">
                 {authUsers.map((u) => (
                   <div key={u.id} className="flex items-center justify-between px-4 py-3">
                     <div>
-                      <p className="text-xs font-semibold text-zinc-900">{u.email}</p>
-                      <p className="text-[11px] text-zinc-500">
+                      <p className="text-xs font-semibold text-white">{u.email}</p>
+                      <p className="text-[11px] text-neutral-400">
                         {u.provider} · Joined {u.created}
                       </p>
                     </div>
-                    <span className="rounded-full bg-zinc-100 px-2.5 py-1 text-[10px] font-semibold text-zinc-700">
+                    <span className="rounded-full bg-[#242424] border border-white/[0.08] px-2.5 py-1 text-[10px] font-semibold text-neutral-300">
                       {u.role}
                     </span>
                   </div>
@@ -658,8 +629,8 @@ export function ProjectControlCenter({
           {view === "storage" && (
             <div className="space-y-4">
               <div>
-                <h3 className="text-lg font-bold text-zinc-900">Cloud Storage Buckets</h3>
-                <p className="text-xs text-zinc-500">
+                <h3 className="text-lg font-bold text-white">Cloud Storage Buckets</h3>
+                <p className="text-xs text-neutral-400">
                   Store user uploads, images, PDFs, and media assets
                 </p>
               </div>
@@ -669,7 +640,7 @@ export function ProjectControlCenter({
                   value={newBucketName}
                   onChange={(e) => setNewBucketName(e.target.value)}
                   placeholder="New bucket name (e.g. invoices, uploads)..."
-                  className="flex-1 rounded-2xl border border-zinc-200 bg-white px-3.5 py-2.5 text-xs outline-none focus:border-zinc-900"
+                  className="flex-1 rounded-2xl border border-white/[0.1] bg-[#242424] px-3.5 py-2.5 text-xs text-white placeholder:text-neutral-500 outline-none focus:border-white/30"
                 />
                 <button
                   type="button"
@@ -687,25 +658,25 @@ export function ProjectControlCenter({
                     setNewBucketName("");
                     toast.success("Created cloud storage bucket!");
                   }}
-                  className="flex items-center gap-1.5 rounded-2xl bg-zinc-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-zinc-800"
+                  className="flex items-center gap-1.5 rounded-2xl bg-white px-4 py-2.5 text-xs font-semibold text-neutral-950 hover:bg-neutral-200 cursor-pointer whitespace-nowrap"
                 >
                   <Plus className="size-3.5" /> New Bucket
                 </button>
               </div>
 
-              <div className="divide-y divide-zinc-100 rounded-2xl bg-white border border-black/8 overflow-hidden">
+              <div className="divide-y divide-white/[0.06] rounded-2xl bg-[#1b1b1b] border border-white/[0.08] overflow-hidden">
                 {buckets.map((b, idx) => (
                   <div key={idx} className="flex items-center justify-between px-4 py-3.5">
                     <div className="flex items-center gap-3">
-                      <HardDrive className="size-4 text-zinc-700" />
+                      <HardDrive className="size-4 text-neutral-300" />
                       <div>
-                        <p className="text-sm font-semibold text-zinc-900">{b.name}</p>
-                        <p className="text-[11px] text-zinc-500">
+                        <p className="text-sm font-semibold text-white">{b.name}</p>
+                        <p className="text-[11px] text-neutral-400">
                           {b.files} files · {b.size}
                         </p>
                       </div>
                     </div>
-                    <span className="rounded-full bg-zinc-100 px-2.5 py-1 text-[11px] font-medium text-zinc-700">
+                    <span className="rounded-full bg-[#242424] border border-white/[0.08] px-2.5 py-1 text-[11px] font-medium text-neutral-300">
                       {b.access}
                     </span>
                   </div>
@@ -718,17 +689,17 @@ export function ProjectControlCenter({
           {view === "ai" && (
             <div className="space-y-4">
               <div>
-                <h3 className="text-lg font-bold text-zinc-900">AI Models & Gateway</h3>
-                <p className="text-xs text-zinc-500">
+                <h3 className="text-lg font-bold text-white">AI Models & Gateway</h3>
+                <p className="text-xs text-neutral-400">
                   Configure AI capabilities, multimodal vision, and code generation for {projectName}
                 </p>
               </div>
 
-              <div className="rounded-2xl bg-white p-4 border border-black/8 space-y-4">
+              <div className="rounded-2xl bg-[#1b1b1b] p-4 border border-white/[0.08] space-y-4">
                 <div className="flex items-center justify-between">
                   <div>
-                    <p className="text-sm font-semibold text-zinc-900">My AI 1.1 Cloud Gateway</p>
-                    <p className="text-xs text-zinc-500">
+                    <p className="text-sm font-semibold text-white">My AI 1.1 Cloud Gateway</p>
+                    <p className="text-xs text-neutral-400">
                       Zero-config LLM, Vision UI Replication & Unlimited Folder Architect
                     </p>
                   </div>
@@ -736,26 +707,26 @@ export function ProjectControlCenter({
                     type="button"
                     onClick={() => setAiGatewayEnabled((v) => !v)}
                     className={cn(
-                      "rounded-full px-3 py-1 text-xs font-semibold transition",
-                      aiGatewayEnabled ? "bg-emerald-600 text-white" : "bg-zinc-200 text-zinc-700",
+                      "rounded-full px-3 py-1 text-xs font-semibold transition cursor-pointer",
+                      aiGatewayEnabled ? "bg-emerald-600 text-white" : "bg-[#242424] text-neutral-300 border border-white/[0.1]",
                     )}
                   >
                     {aiGatewayEnabled ? "Active" : "Paused"}
                   </button>
                 </div>
 
-                <div className="border-t border-zinc-100 pt-3 space-y-2 text-xs">
+                <div className="border-t border-white/[0.06] pt-3 space-y-2 text-xs">
                   <div className="flex justify-between">
-                    <span className="text-zinc-500">Screenshot-to-Exact-UI Engine</span>
-                    <span className="font-semibold text-emerald-700">Enabled (1:1 Match)</span>
+                    <span className="text-neutral-400">Screenshot-to-Exact-UI Engine</span>
+                    <span className="font-semibold text-emerald-400">Enabled (1:1 Match)</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-zinc-500">Multi-Folder Generation Authority</span>
-                    <span className="font-semibold text-zinc-900">Unlimited Folders & Files</span>
+                    <span className="text-neutral-400">Multi-Folder Generation Authority</span>
+                    <span className="font-semibold text-white">Unlimited Folders & Files</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-zinc-500">In-Place Code Editing</span>
-                    <span className="font-semibold text-zinc-900">Active</span>
+                    <span className="text-neutral-400">In-Place Code Editing</span>
+                    <span className="font-semibold text-white">Active</span>
                   </div>
                 </div>
               </div>
@@ -766,8 +737,8 @@ export function ProjectControlCenter({
           {view === "payments" && (
             <div className="space-y-4">
               <div>
-                <h3 className="text-lg font-bold text-zinc-900">Payment Gateways & Checkout</h3>
-                <p className="text-xs text-zinc-500">
+                <h3 className="text-lg font-bold text-white">Payment Gateways & Checkout</h3>
+                <p className="text-xs text-neutral-400">
                   Connect Stripe, Razorpay, PayPal, or Apple/Google Pay to accept payments in {projectName}
                 </p>
               </div>
@@ -779,7 +750,7 @@ export function ProjectControlCenter({
                   return (
                     <div
                       key={p.id}
-                      className="rounded-2xl bg-white border border-black/8 p-4 shadow-2xs space-y-3"
+                      className="rounded-2xl bg-[#1b1b1b] border border-white/[0.08] p-4 space-y-3"
                     >
                       <div className="flex items-center justify-between gap-3">
                         <div className="flex items-center gap-3">
@@ -793,12 +764,12 @@ export function ProjectControlCenter({
                           </div>
                           <div>
                             <div className="flex items-center gap-2">
-                              <h4 className="text-sm font-semibold text-zinc-900">{p.name}</h4>
-                              <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[10px] font-medium text-zinc-600">
+                              <h4 className="text-sm font-semibold text-white">{p.name}</h4>
+                              <span className="rounded-full bg-[#242424] border border-white/[0.08] px-2 py-0.5 text-[10px] font-medium text-neutral-300">
                                 {p.badge}
                               </span>
                             </div>
-                            <p className="text-xs text-zinc-500">{p.desc}</p>
+                            <p className="text-xs text-neutral-400">{p.desc}</p>
                           </div>
                         </div>
 
@@ -808,10 +779,10 @@ export function ProjectControlCenter({
                             setActivePaymentConfig(isConfiguring ? null : p.id)
                           }
                           className={cn(
-                            "shrink-0 rounded-xl px-3.5 py-2 text-xs font-semibold transition",
+                            "shrink-0 rounded-xl px-3.5 py-2 text-xs font-semibold transition cursor-pointer",
                             isConnected
-                              ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                              : "bg-zinc-900 text-white hover:bg-zinc-800",
+                              ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+                              : "bg-white text-neutral-950 hover:bg-neutral-200",
                           )}
                         >
                           {isConnected ? "Connected ✓" : "Connect"}
@@ -819,8 +790,8 @@ export function ProjectControlCenter({
                       </div>
 
                       {isConfiguring && (
-                        <div className="border-t border-zinc-100 pt-3 space-y-2.5">
-                          <label className="block text-[11px] font-semibold text-zinc-600">
+                        <div className="border-t border-white/[0.06] pt-3 space-y-2.5">
+                          <label className="block text-[11px] font-semibold text-neutral-300">
                             {p.name} API / Secret Key ({p.keyPrefix})
                           </label>
                           <div className="flex gap-2">
@@ -831,7 +802,7 @@ export function ProjectControlCenter({
                                 setPaymentKeys((prev) => ({ ...prev, [p.id]: e.target.value }))
                               }
                               placeholder={`Paste ${p.name} key (${p.keyPrefix})`}
-                              className="flex-1 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs font-mono outline-none focus:border-zinc-900"
+                              className="flex-1 rounded-xl border border-white/[0.1] bg-[#242424] px-3 py-2 text-xs font-mono text-white placeholder:text-neutral-500 outline-none focus:border-white/30"
                             />
                             <button
                               type="button"
@@ -840,7 +811,7 @@ export function ProjectControlCenter({
                                 setActivePaymentConfig(null);
                                 toast.success(`${p.name} payment gateway connected to ${projectName}!`);
                               }}
-                              className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500"
+                              className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500 cursor-pointer"
                             >
                               Save & Enable
                             </button>
@@ -853,7 +824,7 @@ export function ProjectControlCenter({
                                 setActivePaymentConfig(null);
                                 toast.info(`Disconnected ${p.name}`);
                               }}
-                              className="text-[11px] text-red-600 hover:underline"
+                              className="text-[11px] text-red-400 hover:underline cursor-pointer"
                             >
                               Disconnect {p.name}
                             </button>
@@ -871,8 +842,8 @@ export function ProjectControlCenter({
           {view === "email" && (
             <div className="space-y-4">
               <div>
-                <h3 className="text-lg font-bold text-zinc-900">Transactional Emails & SMTP</h3>
-                <p className="text-xs text-zinc-500">
+                <h3 className="text-lg font-bold text-white">Transactional Emails & SMTP</h3>
+                <p className="text-xs text-neutral-400">
                   Configure welcome emails, OTP verification, receipts, and notifications
                 </p>
               </div>
@@ -889,23 +860,23 @@ export function ProjectControlCenter({
                         toast.success(`Switched email provider to ${ep.name}`);
                       }}
                       className={cn(
-                        "flex w-full items-center justify-between rounded-2xl border p-4 text-left transition",
+                        "flex w-full items-center justify-between rounded-2xl border p-4 text-left transition cursor-pointer",
                         active
-                          ? "border-zinc-900 bg-white shadow-2xs"
-                          : "border-black/8 bg-white/70 hover:bg-white",
+                          ? "border-white/30 bg-[#242424]"
+                          : "border-white/[0.08] bg-[#1b1b1b] hover:bg-[#222222]",
                       )}
                     >
                       <div className="flex items-center gap-3">
-                        <Mail className="size-4 text-zinc-800" />
+                        <Mail className="size-4 text-neutral-300" />
                         <div>
-                          <p className="text-sm font-semibold text-zinc-900">{ep.name}</p>
-                          <p className="text-xs text-zinc-500">{ep.domain}</p>
+                          <p className="text-sm font-semibold text-white">{ep.name}</p>
+                          <p className="text-xs text-neutral-400">{ep.domain}</p>
                         </div>
                       </div>
                       <span
                         className={cn(
                           "rounded-full px-2.5 py-1 text-[11px] font-semibold",
-                          active ? "bg-zinc-900 text-white" : "bg-zinc-100 text-zinc-600",
+                          active ? "bg-white text-neutral-950" : "bg-[#242424] text-neutral-300 border border-white/[0.08]",
                         )}
                       >
                         {active ? "Active" : ep.status}
@@ -915,8 +886,8 @@ export function ProjectControlCenter({
                 })}
               </div>
 
-              <div className="rounded-2xl bg-white p-4 border border-black/8 space-y-3">
-                <h4 className="text-xs font-semibold uppercase tracking-wider text-zinc-500">
+              <div className="rounded-2xl bg-[#1b1b1b] p-4 border border-white/[0.08] space-y-3">
+                <h4 className="text-xs font-semibold uppercase tracking-wider text-neutral-400">
                   Send Test Email
                 </h4>
                 <div className="flex gap-2">
@@ -924,7 +895,7 @@ export function ProjectControlCenter({
                     value={testRecipient}
                     onChange={(e) => setTestRecipient(e.target.value)}
                     placeholder="Enter recipient email address..."
-                    className="flex-1 rounded-xl border border-zinc-200 px-3 py-2 text-xs outline-none focus:border-zinc-900"
+                    className="flex-1 rounded-xl border border-white/[0.1] bg-[#242424] px-3 py-2 text-xs text-white placeholder:text-neutral-500 outline-none focus:border-white/30"
                   />
                   <button
                     type="button"
@@ -936,7 +907,7 @@ export function ProjectControlCenter({
                       toast.success(`Test email dispatched to ${testRecipient.trim()}!`);
                       setTestRecipient("");
                     }}
-                    className="rounded-xl bg-zinc-900 px-4 py-2 text-xs font-semibold text-white hover:bg-zinc-800"
+                    className="rounded-xl bg-white px-4 py-2 text-xs font-semibold text-neutral-950 hover:bg-neutral-200 cursor-pointer whitespace-nowrap"
                   >
                     Send Test
                   </button>
@@ -949,15 +920,15 @@ export function ProjectControlCenter({
           {view === "history" && (
             <div className="space-y-4">
               <div>
-                <h3 className="text-lg font-bold text-zinc-900">Code & Build History</h3>
-                <p className="text-xs text-zinc-500">
+                <h3 className="text-lg font-bold text-white">Code & Build History</h3>
+                <p className="text-xs text-neutral-400">
                   Switch between projects or delete projects from history
                 </p>
               </div>
 
               <div className="space-y-2">
                 {history.length === 0 ? (
-                  <p className="text-xs text-zinc-500 py-6 text-center">No project history yet.</p>
+                  <p className="text-xs text-neutral-400 py-6 text-center">No project history yet.</p>
                 ) : (
                   history.map((h) => {
                     const isCurrent = h.id === currentProjectId || h.name === projectName;
@@ -966,7 +937,7 @@ export function ProjectControlCenter({
                         key={h.id}
                         className={cn(
                           "flex items-center justify-between gap-3 rounded-2xl border p-4 transition",
-                          isCurrent ? "border-zinc-900 bg-white shadow-xs" : "border-black/8 bg-white",
+                          isCurrent ? "border-white/30 bg-[#242424]" : "border-white/[0.08] bg-[#1b1b1b]",
                         )}
                       >
                         <button
@@ -975,27 +946,27 @@ export function ProjectControlCenter({
                             onSelectHistoryProject(h);
                             onClose();
                           }}
-                          className="flex-1 text-left min-w-0"
+                          className="flex-1 text-left min-w-0 cursor-pointer"
                         >
                           <div className="flex items-center gap-2">
-                            <span className="text-sm font-semibold text-zinc-900 truncate">
+                            <span className="text-sm font-semibold text-white truncate">
                               {h.name}
                             </span>
                             {isCurrent && (
-                              <span className="rounded-full bg-zinc-900 px-2 py-0.5 text-[10px] font-semibold text-white">
+                              <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-neutral-950">
                                 Current
                               </span>
                             )}
-                            <span className="text-xs text-zinc-400">
+                            <span className="text-xs text-neutral-400">
                               · {h.files?.length || 0} files
                             </span>
                           </div>
-                          <p className="text-xs text-zinc-500 truncate mt-0.5">{h.idea}</p>
+                          <p className="text-xs text-neutral-400 truncate mt-0.5">{h.idea}</p>
                         </button>
                         <button
                           type="button"
                           onClick={(e) => onDeleteHistoryProject(h, e)}
-                          className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-red-100 bg-red-50 text-red-600 hover:bg-red-100 transition"
+                          className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-red-500/30 bg-red-500/10 text-red-400 hover:bg-red-500/20 transition cursor-pointer"
                           title="Delete project"
                         >
                           <Trash2 className="size-4" />
@@ -1008,149 +979,6 @@ export function ProjectControlCenter({
             </div>
           )}
 
-          {/* ==================== SUBVIEW: SETTINGS ==================== */}
-          {view === "settings" && (
-            <div className="space-y-4">
-              <div>
-                <h3 className="text-lg font-bold text-zinc-900">Project Settings</h3>
-                <p className="text-xs text-zinc-500">
-                  General metadata, visibility, environment secrets, and custom domain settings
-                </p>
-              </div>
-
-              <PWAInstallCard variant="light" />
-
-              {/* General Info */}
-              <div className="rounded-2xl bg-white p-4 border border-black/8 space-y-3">
-                <h4 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                  General Information
-                </h4>
-                <div>
-                  <label className="block text-xs font-medium text-zinc-700 mb-1">
-                    Project Name
-                  </label>
-                  <input
-                    value={tempName}
-                    onChange={(e) => setTempName(e.target.value)}
-                    className="w-full rounded-xl border border-zinc-200 px-3 py-2 text-xs font-semibold text-zinc-900 outline-none focus:border-zinc-900"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-zinc-700 mb-1">
-                    Project Visibility
-                  </label>
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setVisibility("public")}
-                      className={cn(
-                        "flex items-center justify-center gap-2 rounded-xl border py-2 text-xs font-semibold transition",
-                        visibility === "public"
-                          ? "border-zinc-900 bg-zinc-900 text-white"
-                          : "border-zinc-200 text-zinc-700",
-                      )}
-                    >
-                      <Globe className="size-3.5" /> Public App
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setVisibility("private")}
-                      className={cn(
-                        "flex items-center justify-center gap-2 rounded-xl border py-2 text-xs font-semibold transition",
-                        visibility === "private"
-                          ? "border-zinc-900 bg-zinc-900 text-white"
-                          : "border-zinc-200 text-zinc-700",
-                      )}
-                    >
-                      <Lock className="size-3.5" /> Private Workspace
-                    </button>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleSaveRename}
-                  className="rounded-xl bg-zinc-900 px-4 py-2 text-xs font-semibold text-white hover:bg-zinc-800"
-                >
-                  Save Project Settings
-                </button>
-              </div>
-
-              {/* Environment Variables */}
-              <div className="rounded-2xl bg-white p-4 border border-black/8 space-y-3">
-                <div className="flex items-center justify-between">
-                  <h4 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                    Environment Variables & Secrets
-                  </h4>
-                  <button
-                    type="button"
-                    onClick={() => setShowSecrets((v) => !v)}
-                    className="text-xs text-zinc-500 hover:text-zinc-900 flex items-center gap-1"
-                  >
-                    {showSecrets ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
-                    <span>{showSecrets ? "Hide" : "Reveal"}</span>
-                  </button>
-                </div>
-
-                <div className="space-y-2">
-                  {envVars.map((ev, idx) => (
-                    <div
-                      key={idx}
-                      className="flex items-center justify-between gap-2 rounded-xl bg-zinc-50 px-3 py-2 text-xs font-mono border border-zinc-200"
-                    >
-                      <span className="font-semibold text-zinc-900">{ev.key}</span>
-                      <div className="flex items-center gap-2">
-                        <span className="text-zinc-500">
-                          {showSecrets ? ev.value : "••••••••••••"}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setEnvVars((prev) => prev.filter((_, i) => i !== idx))
-                          }
-                          className="text-zinc-400 hover:text-red-600"
-                        >
-                          <Trash2 className="size-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-                  <input
-                    value={newEnvKey}
-                    onChange={(e) => setNewEnvKey(e.target.value)}
-                    placeholder="KEY_NAME (e.g. STRIPE_KEY)"
-                    className="rounded-xl border border-zinc-200 px-3 py-2 text-xs font-mono outline-none focus:border-zinc-900"
-                  />
-                  <div className="flex gap-2">
-                    <input
-                      value={newEnvVal}
-                      onChange={(e) => setNewEnvVal(e.target.value)}
-                      placeholder="Secret value..."
-                      className="flex-1 rounded-xl border border-zinc-200 px-3 py-2 text-xs font-mono outline-none focus:border-zinc-900"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!newEnvKey.trim()) return;
-                        setEnvVars((prev) => [
-                          ...prev,
-                          { key: newEnvKey.trim().toUpperCase(), value: newEnvVal.trim() || "configured" },
-                        ]);
-                        setNewEnvKey("");
-                        setNewEnvVal("");
-                        toast.success("Added environment secret");
-                      }}
-                      className="rounded-xl bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-zinc-800"
-                    >
-                      Add
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
         </div>
       </div>
     </div>

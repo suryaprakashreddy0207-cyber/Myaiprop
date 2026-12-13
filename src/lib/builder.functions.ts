@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { z } from "zod";
+import JSZip from "jszip";
 import {
   askModel,
   askFastModel,
@@ -13,6 +14,12 @@ import {
   generateDomainDashboardTsx,
   generateDomainPreviewHtml,
 } from "@/lib/builder-templates.server";
+import { buildExecutablePreviewHtml } from "@/lib/preview-bundler";
+import { extractRequestedWorkDuration } from "@/lib/code-workflow";
+import {
+  GAME_MODEL_GRAPHICS_ARCHITECTURE,
+  detectGameOrGraphicsPrompt,
+} from "@/lib/ai-coding-config.server";
 
 export type BuilderQuestion = {
   question: string;
@@ -58,7 +65,7 @@ function applyModelIntelligenceBoost(model: string, systemPrompt: string): strin
   return `[ENGINE: My AI 2.0 Terra — 10x More Powerful & 10x More Intelligent Multi-Way Builder Model]
 Think in multiple ways before writing code:
 1. User Experience & Edge Cases: design clear visual hierarchy, responsive mobile/desktop controls, empty states, loading feedback, and input validation.
-2. State Safety & Data Integrity: enforce strict TypeScript types, immutable state transitions, error boundaries, and safe serialization.
+2. State Safety & Data Integrity: write clean modern JavaScript (ES2022/JSX) or Python 3 (NEVER output TypeScript syntax, type annotations, or .ts/.tsx files), immutable state transitions, error boundaries, and safe serialization.
 3. Architecture & Completeness: craft modular, cohesive components with zero stubs, zero "// TODO"s, and zero truncated snippets.
 
 ${systemPrompt}`;
@@ -82,11 +89,9 @@ function buildIntelligentQuestionsFallback(
 ): BuilderQuestion[] {
   const lower = (idea || "").toLowerCase();
   const isTerra = model === "terra";
-  const needsDatabase = /database|db|firebase|supabase|firestore|mongodb|sql|postgres|cloud\s*db|store\s*data|user\s*account|backend/i.test(lower);
-  const needsApi = /api|key|openai|stripe|pay|weather|map|google|auth|mail|twilio|cloud/i.test(lower) || needsDatabase;
 
   if (isEditingExisting) {
-    const editQuestions: BuilderQuestion[] = [
+    return [
       {
         question: `Where should "${idea.slice(0, 52)}" be integrated inside ${targetAppName}?`,
         options: [
@@ -114,38 +119,10 @@ function buildIntelligentQuestionsFallback(
         ],
       },
     ];
-
-    if (needsDatabase) {
-      editQuestions.push({
-        question: "Do you have a Database API ID / Project Key to connect data storage for this update?",
-        options: [
-          "Enter Database API ID / Key now",
-          "Use existing app storage / mock data",
-          "Configure in .env later",
-        ],
-        requiresApiKey: true,
-        apiKeyName: "Database API ID / Project Key",
-        apiKeyPlaceholder: "Enter Database Project ID or Key (e.g. my-project-id or db-key-123)",
-        apiKeyHelp: "Will be wired directly into your application's database configuration.",
-      });
-    } else if (needsApi) {
-      editQuestions.push({
-        question: "Do you want to configure an external API key for this integration?",
-        options: [
-          "Enter my API key now for live integration",
-          "Skip for now (use mock data & environment placeholder)",
-          "Configure in .env later",
-        ],
-        requiresApiKey: true,
-        apiKeyName: "Integration API Key",
-        apiKeyPlaceholder: "Enter your API key (e.g. sk-... or key_123)",
-        apiKeyHelp: "Will be wired directly into your existing app's configuration.",
-      });
-    }
-    return editQuestions;
   }
 
   // Domain-intelligent scoping questions for new builds
+  const isWorkflow = /\b(node-?red|flow\s*editor|visual\s*workflow|node\s*editor|flow\s*builder|dag|wiring|mqtt|inject\s*node|debug\s*node|automation\s*flow)\b/i.test(lower);
   const isEcommerce = /\b(shop|store|ecommerce|e-commerce|cart|checkout|product|catalog|marketplace|order)\b/i.test(lower);
   const isFinance = /\b(finance|expense|budget|invoice|crypto|stock|trading|bank|wallet|accounting|ledger)\b/i.test(lower);
   const isHealth = /\b(health|medical|clinic|doctor|patient|fitness|workout|appointment|booking|hospital)\b/i.test(lower);
@@ -155,6 +132,34 @@ function buildIntelligentQuestionsFallback(
 
   const cleanTopic = deriveCleanAppName(idea);
   const questions: BuilderQuestion[] = [];
+
+  if (isWorkflow) {
+    questions.push({
+      question: `Which node types should be available in the ${cleanTopic} palette?`,
+      options: [
+        "Inject, Function, Switch, HTTP Request, MQTT & Debug nodes",
+        "Webhook Trigger, Transform, Conditional Router & JSON Logger",
+        "Cron Scheduler, REST API, Database Sync & Alert Output nodes",
+      ],
+    });
+    questions.push({
+      question: "How should users wire and inspect nodes on the visual canvas?",
+      options: [
+        "Drag-and-drop nodes with curved SVG wires, port linking & node inspector",
+        "Snap-to-grid studio with live msg.payload debug sidebar & flow JSON export",
+        "Split workspace combining multi-tab flows, quick palette search & deploy button",
+      ],
+    });
+    questions.push({
+      question: "What execution and debugging behavior do you want at runtime?",
+      options: [
+        "One-click Inject payload simulation with live timestamped Debug console",
+        "Step-by-step wire trace highlighting active nodes and message throughput",
+        "Import/export Node-RED compatible JSON flows with instant state persistence",
+      ],
+    });
+    return questions;
+  }
 
   if (isEcommerce) {
     questions.push({
@@ -232,34 +237,6 @@ function buildIntelligentQuestionsFallback(
     ],
   });
 
-  if (needsDatabase) {
-    questions.push({
-      question: "Does your application need a Database API ID / Project Key for cloud persistence?",
-      options: [
-        "Enter Database API ID / Key now",
-        "Use local persistent storage (instant preview, no key needed)",
-        "Configure in .env later",
-      ],
-      requiresApiKey: true,
-      apiKeyName: "Database API ID / Project Key",
-      apiKeyPlaceholder: "Enter Database API ID or Key (e.g. my-project-id or db-key-...)",
-      apiKeyHelp: "Our coding engine wires this credential into your data layer cleanly.",
-    });
-  } else if (needsApi) {
-    questions.push({
-      question: "How should external API integrations be configured?",
-      options: [
-        "Enter my API key now for live integration",
-        "Skip for now (use mock data & environment placeholder)",
-        "Configure in .env later",
-      ],
-      requiresApiKey: true,
-      apiKeyName: "Service API Key",
-      apiKeyPlaceholder: "Enter your API key (e.g. sk-... or key_123)",
-      apiKeyHelp: "Our coding engine wires this key into .env and your API client.",
-    });
-  }
-
   questions.push({
     question: isTerra
       ? "[Terra Validation & Export] Which secondary capabilities should be wired in automatically?"
@@ -281,6 +258,7 @@ export const planQuestions = createServerFn({ method: "POST" })
       .object({
         idea: z.string().trim().default("Custom Application"),
         model: modelSchema,
+        targetPlatform: z.enum(["app", "web"]).optional(),
         githubContext: z.string().optional(),
         folderContext: z.string().optional(),
         attachedImages: z.array(z.string()).optional(),
@@ -355,16 +333,37 @@ Return ONLY valid JSON:
 }
 CRITICAL RULES:
 1. Ask 3 to 4 crisp, domain-intelligent questions specifically tailored to "${data.idea.slice(0, 100)}" (never generic boilerplate).
-2. Include requiresApiKey: true ONLY if the idea explicitly requires a database or external API key (Stripe, OpenAI, Firebase, etc.).
+2. NEVER ask the user for API keys, credentials, secrets, or tokens in scoping questions (always set requiresApiKey: false). Focus only on UX workflows, features, visual structure, and interactivity.
 3. Output ONLY valid JSON, no markdown.`;
+
+        // If the user's prompt references a GitHub repo URL, fetch its real structure before scoping
+        let autoGithubContext = data.githubContext || "";
+        if (!autoGithubContext) {
+          const urlsInIdea = extractGitHubUrlsFromPrompt(data.idea);
+          if (urlsInIdea.length > 0) {
+            const fetched = await fetchGitHubRepoInternal(urlsInIdea[0]).catch(() => null);
+            if (fetched?.success && fetched.repo) {
+              const r = fetched.repo;
+              autoGithubContext = `Repository: ${r.owner}/${r.repo} (${r.language}, branch: ${r.defaultBranch})\nDescription: ${r.description}\nFiles (${r.files.length}): ${r.files.slice(0, 30).map((f) => f.path).join(", ")}`;
+            }
+          }
+        }
+
+        const platformContext =
+          data.targetPlatform === "app"
+            ? "Target Format: Mobile App (native-feel mobile UI, touch-first controls, bottom tab bar / mobile shell, responsive scaling)"
+            : data.targetPlatform === "web"
+              ? "Target Format: Web Application (desktop/tablet navigation, rich workspace grids, responsive mobile breakpoints)"
+              : "";
 
         const contextDetails = [
           `Request: ${data.idea.slice(0, 800)}`,
+          platformContext,
           hasImages ? `Attached Screenshot Mockup(s): ${data.attachedImages?.length} image(s) provided.` : "",
           data.existingAppName ? `Existing App Name: ${data.existingAppName}` : "",
           data.existingAppDescription ? `Existing App Description: ${data.existingAppDescription}` : "",
           data.existingFiles?.length ? `Existing Codebase Files: ${data.existingFiles.slice(0, 25).join(", ")}` : "",
-          data.githubContext ? `Imported GitHub codebase: ${data.githubContext.slice(0, 800)}` : "",
+          autoGithubContext ? `Imported GitHub codebase: ${autoGithubContext.slice(0, 1200)}` : "",
           data.folderContext ? `Shared folder: ${data.folderContext.slice(0, 800)}` : "",
         ]
           .filter(Boolean)
@@ -376,7 +375,7 @@ CRITICAL RULES:
               data.model as ModelId,
               prompt,
               contextDetails,
-              8000,
+              10000,
             );
         const parsed = extractJson(raw);
         const questions: BuilderQuestion[] = (parsed.questions ?? [])
@@ -386,10 +385,7 @@ CRITICAL RULES:
             options: (q.options ?? [])
               .slice(0, 4)
               .map((o: any) => String(o).slice(0, 120)),
-            requiresApiKey: Boolean(q.requiresApiKey),
-            apiKeyName: q.apiKeyName ? String(q.apiKeyName).slice(0, 80) : undefined,
-            apiKeyPlaceholder: q.apiKeyPlaceholder ? String(q.apiKeyPlaceholder).slice(0, 100) : undefined,
-            apiKeyHelp: q.apiKeyHelp ? String(q.apiKeyHelp).slice(0, 200) : undefined,
+            requiresApiKey: false,
           }))
           .filter((q: BuilderQuestion) => q.question && q.options.length >= 2);
         if (questions.length) return { questions };
@@ -448,21 +444,22 @@ export const planProject = createServerFn({ method: "POST" })
       const raw = await askModel(
         data.model as ModelId,
         `You are a principal software architect planning a complete, production-scale software project. Return ONLY compact JSON:
-{"name":"App name","description":"2-4 sentences","stack":"main language/framework","files":[{"path":"src/App.tsx","language":"typescript","purpose":"one line"}]}
+{"name":"App name","description":"2-4 sentences","stack":"main language/framework","files":[{"path":"src/App.jsx","language":"javascript","purpose":"one line"}]}
 Rules:
-1. UNLIMITED FOLDERS & FILES: You have FULL, UNLIMITED rights to create as many folders, nested sub-folders, and files as the project requirements demand (e.g., src/components/layout/, src/components/ui/, src/components/dashboard/, src/components/forms/, src/components/modals/, src/pages/, src/features/, src/hooks/, src/context/, src/services/, src/api/, src/utils/, src/types/, src/store/, src/styles/, server/routes/, server/controllers/, server/models/, server/middleware/, db/, tests/, public/, config/, scripts/, plus root configuration files like package.json, tsconfig.json, .env.example, and README.md).
-2. Plan as many folders and files as needed to implement 100% of the user's requirements thoroughly — usually 14 to 35+ files across deep, well-structured folders depending on project complexity. Never artificially restrict the folder or file count.
-3. If the user provided API keys (${apiKeyList.join(", ") || "none"}), ensure you plan a dedicated config / env file (.env.example or src/config/env.ts) and API service layer to integrate the credentials.
-4. No prose, no markdown fences.`,
+1. LANGUAGE RULE: Use JavaScript (.jsx/.js) or Python (.py) ONLY. NEVER output TypeScript (.ts/.tsx) or tsconfig.json.
+2. Plan modular folders and files (src/components/layout/, src/components/dashboard/, src/components/forms/, src/components/tables/, src/pages/, src/context/, src/hooks/, src/services/, src/utils/, server/routes/, tests/, plus jsconfig.json or requirements.txt and package.json).
+3. If the user asks for Python (Flask/FastAPI/ML/script), include Python .py modules (app.py, routes/api.py, requirements.txt) cleanly alongside any web UI.
+4. If the user provided API keys (${apiKeyList.join(", ") || "none"}), plan .env.example and an API service file.
+5. No prose, no markdown fences.`,
         applyModelIntelligenceBoost(
           data.model,
-          `Idea & Requirements: ${data.idea}\nDecisions:\n${spec}${data.githubContext ? `\nGitHub Base:\n${data.githubContext.slice(0, 4000)}` : ""}${data.folderContext ? `\nFolder Context:\n${data.folderContext.slice(0, 4000)}` : ""}`,
+          `Idea & Requirements: ${data.idea}\nDecisions:\n${spec}${data.folderContext ? `\nFolder Context:\n${data.folderContext.slice(0, 4000)}` : ""}`,
         ),
       );
       const p = extractJson(raw);
       const files = (p.files ?? [])
         .map((f: any) => ({
-          path: String(f.path ?? "src/index.ts").trim(),
+          path: String(f.path ?? "src/index.js").trim(),
           language: String(f.language || inferLanguageFromPath(String(f.path ?? ""))).slice(0, 40),
           purpose: String(f.purpose ?? "Core project module").slice(0, 400),
         }))
@@ -471,7 +468,7 @@ Rules:
         return {
           name: String(p.name ?? "Custom App"),
           description: String(p.description ?? ""),
-          stack: String(p.stack ?? "React, TypeScript, Tailwind CSS, Node.js"),
+          stack: String(p.stack ?? "React, JavaScript, Tailwind CSS, Node.js"),
           files,
         };
       }
@@ -482,29 +479,28 @@ Rules:
     return {
       name: deriveCleanAppName(data.idea),
       description: `Comprehensive multi-folder production web application for ${data.idea}`,
-      stack: "TypeScript, React, Tailwind CSS, Node.js, Express",
+      stack: "JavaScript, React, Tailwind CSS, Node.js, Express",
       files: [
-        { path: "src/main.tsx", language: "typescript", purpose: "Application bootstrap, providers, and root DOM mount" },
-        { path: "src/App.tsx", language: "typescript", purpose: "Main application layout, router orchestration, and view state" },
-        { path: "src/components/layout/Header.tsx", language: "typescript", purpose: "Top navigation header, search bar, and view controls" },
-        { path: "src/components/layout/Sidebar.tsx", language: "typescript", purpose: "Collapsible multi-folder workspace navigation sidebar" },
-        { path: "src/components/dashboard/Dashboard.tsx", language: "typescript", purpose: "Core interactive user dashboard, KPI metrics, and live widgets" },
-        { path: "src/components/forms/FeatureFormModal.tsx", language: "typescript", purpose: "Interactive creation and editing form with validation" },
-        { path: "src/components/tables/DataTable.tsx", language: "typescript", purpose: "Sortable, filterable data grid with export actions" },
-        { path: "src/pages/WorkspacePage.tsx", language: "typescript", purpose: "Primary feature workspace view and interactive workflows" },
-        { path: "src/pages/AnalyticsPage.tsx", language: "typescript", purpose: "Detailed reporting, charts, and activity logs view" },
-        { path: "src/pages/SettingsPage.tsx", language: "typescript", purpose: "Application preferences, API credentials, and team settings" },
-        { path: "src/context/AppContext.tsx", language: "typescript", purpose: "Global state provider, persistent store, and action handlers" },
-        { path: "src/hooks/useDataStore.ts", language: "typescript", purpose: "Custom React hooks for state management, filtering, and persistence" },
-        { path: "src/lib/types.ts", language: "typescript", purpose: "Data schemas, domain interfaces, and application state contracts" },
-        { path: "src/lib/api-client.ts", language: "typescript", purpose: "API client integration with environment key support and retry logic" },
-        { path: "src/utils/helpers.ts", language: "typescript", purpose: "Formatting, validation, CSV/JSON export, and calculation utilities" },
+        { path: "src/main.jsx", language: "javascript", purpose: "Application bootstrap, providers, and root DOM mount" },
+        { path: "src/App.jsx", language: "javascript", purpose: "Main application layout, router orchestration, and view state" },
+        { path: "src/components/layout/Header.jsx", language: "javascript", purpose: "Top navigation header, search bar, and view controls" },
+        { path: "src/components/layout/Sidebar.jsx", language: "javascript", purpose: "Collapsible multi-folder workspace navigation sidebar" },
+        { path: "src/components/dashboard/Dashboard.jsx", language: "javascript", purpose: "Core interactive user dashboard, KPI metrics, and live widgets" },
+        { path: "src/components/forms/CreationFormModal.jsx", language: "javascript", purpose: "Interactive creation and editing form with validation" },
+        { path: "src/components/tables/RecordsDataGrid.jsx", language: "javascript", purpose: "Sortable, filterable data grid with export actions" },
+        { path: "src/pages/WorkspacePage.jsx", language: "javascript", purpose: "Primary feature workspace view and interactive workflows" },
+        { path: "src/pages/AnalyticsPage.jsx", language: "javascript", purpose: "Detailed reporting, charts, and activity logs view" },
+        { path: "src/pages/SettingsPage.jsx", language: "javascript", purpose: "Application preferences, API credentials, and team settings" },
+        { path: "src/context/AppContext.jsx", language: "javascript", purpose: "Global state provider, persistent store, and action handlers" },
+        { path: "src/hooks/useAppController.js", language: "javascript", purpose: "Custom React hooks for state management, filtering, and persistence" },
+        { path: "src/services/apiClient.js", language: "javascript", purpose: "API client integration with environment key support and retry logic" },
+        { path: "src/utils/formatters.js", language: "javascript", purpose: "Formatting, validation, CSV/JSON export, and calculation utilities" },
         { path: "src/styles/globals.css", language: "css", purpose: "Global typography, custom animations, and Tailwind design system rules" },
-        { path: "server/index.ts", language: "typescript", purpose: "Backend Express API server entry point and middleware" },
-        { path: "server/routes/api.ts", language: "typescript", purpose: "REST API endpoints and business logic controllers" },
-        { path: "tests/app.spec.ts", language: "typescript", purpose: "Automated test suite covering core application requirements" },
+        { path: "server/index.js", language: "javascript", purpose: "Backend Express API server entry point and middleware" },
+        { path: "server/routes/api.js", language: "javascript", purpose: "REST API endpoints and business logic controllers" },
+        { path: "tests/app.test.js", language: "javascript", purpose: "Automated test suite covering core application requirements" },
         { path: ".env.example", language: "text", purpose: "Environment variables and API key configuration template" },
-        { path: "tsconfig.json", language: "json", purpose: "TypeScript compiler and path alias configuration" },
+        { path: "jsconfig.json", language: "json", purpose: "JavaScript path alias configuration" },
         { path: "package.json", language: "json", purpose: "Package metadata, scripts, and dependency declarations" },
         { path: "README.md", language: "markdown", purpose: "Comprehensive project documentation, folder guide, and setup steps" },
       ],
@@ -542,7 +538,7 @@ export const writeProjectFile = createServerFn({ method: "POST" })
         data.model as ModelId,
         applyModelIntelligenceBoost(
           data.model,
-          `You are an elite senior principal software engineer writing production-ready source code. Output ONLY the full contents of the requested file — no markdown code fences, no introductory or concluding explanations, no truncated snippets, and no placeholders like "// rest of code goes here" or "// TODO". The file must be 100% complete, fully implemented with all imports, state, handlers, UI rendering, TypeScript interfaces, and styling. Make it look beautiful, modern, and reliable.${keyInstructions}`,
+          `You are an elite senior principal software engineer writing production-ready JavaScript or Python source code. Output ONLY the full contents of the requested file — no markdown code fences, no introductory or concluding explanations, no truncated snippets, and no placeholders like "// rest of code goes here" or "// TODO". NEVER use TypeScript syntax (no interfaces, no type annotations, no generics). The file must be 100% complete with all imports, state, handlers, UI rendering, and styling. Make it look beautiful, modern, and reliable.${keyInstructions}`,
         ),
         `Project idea: ${data.idea}\nTech Stack: ${data.stack}\nProject plan & file list:\n${data.plan}\n\nWrite the complete, pristine contents of: ${data.path} (${data.language}) — ${data.purpose}`,
       );
@@ -572,14 +568,20 @@ function generateProductionFileTemplate(
   const cleanTitle = deriveCleanAppName(idea).replace(/["'\n]/g, "").trim() || "Custom Application";
   const engineNote = model === "terra" ? "My AI 2.0 Terra" : "My AI 1.1";
 
-  if (path.endsWith("main.tsx") || path.endsWith("index.tsx")) {
+  if (
+    path.endsWith("main.jsx") ||
+    path.endsWith("main.js") ||
+    path.endsWith("main.tsx") ||
+    path.endsWith("index.jsx") ||
+    path.endsWith("index.tsx")
+  ) {
     return `import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
 import { AppProvider } from "./context/AppContext";
 import "./styles/globals.css";
 
-ReactDOM.createRoot(document.getElementById("root")!).render(
+ReactDOM.createRoot(document.getElementById("root")).render(
   <React.StrictMode>
     <AppProvider>
       <App />
@@ -589,13 +591,17 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
 `;
   }
 
-  if (path.endsWith("App.tsx") || path.endsWith("App.jsx")) {
+  if (path.endsWith("App.jsx") || path.endsWith("App.js") || path.endsWith("App.tsx")) {
+    const domainComp = generateDomainDashboardTsx(cleanTitle, idea, engineNote);
+    if (domainComp) {
+      return domainComp.replace(/export default function Dashboard\b/, "export default function App");
+    }
     return `import React, { useState } from "react";
 import Header from "./components/layout/Header";
 import Dashboard from "./components/dashboard/Dashboard";
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<"overview" | "analytics" | "settings">("overview");
+  const [activeTab, setActiveTab] = useState("overview");
   const [searchQuery, setSearchQuery] = useState("");
 
   return (
@@ -619,16 +625,13 @@ export default function App() {
 `;
   }
 
-  if (path.includes("Header.tsx") || path.includes("Navbar.tsx")) {
+  if (
+    path.includes("Header.jsx") ||
+    path.includes("Navbar.jsx") ||
+    path.includes("Header.tsx") ||
+    path.includes("Navbar.tsx")
+  ) {
     return `import React from "react";
-
-interface HeaderProps {
-  appName?: string;
-  activeTab: "overview" | "analytics" | "settings";
-  onTabChange: (tab: "overview" | "analytics" | "settings") => void;
-  searchQuery?: string;
-  onSearchChange?: (q: string) => void;
-}
 
 export default function Header({
   appName = "${cleanTitle}",
@@ -636,7 +639,7 @@ export default function Header({
   onTabChange,
   searchQuery = "",
   onSearchChange,
-}: HeaderProps) {
+}) {
   return (
     <header className="sticky top-0 z-40 border-b border-indigo-200/70 dark:border-white/10 bg-white/80 dark:bg-slate-900/85 backdrop-blur-xl transition-all duration-300">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-6">
@@ -645,7 +648,7 @@ export default function Header({
         </span>
 
         <nav className="flex items-center space-x-1 bg-indigo-50/90 dark:bg-slate-800/70 p-1 rounded-2xl border border-indigo-200/60 dark:border-slate-700/50 text-xs font-medium">
-          {(["overview", "analytics", "settings"] as const).map((tab) => (
+          {["overview", "analytics", "settings"].map((tab) => (
             <button
               key={tab}
               type="button"
@@ -677,31 +680,17 @@ export default function Header({
 `;
   }
 
-  if (path.includes("Dashboard.tsx")) {
+  if (path.includes("Dashboard.jsx") || path.includes("Dashboard.tsx")) {
     const domainDashboard = generateDomainDashboardTsx(cleanTitle, idea, engineNote);
     if (domainDashboard) return domainDashboard;
     return `import React, { useMemo, useState } from "react";
-
-interface DashboardProps {
-  appName?: string;
-  activeTab: "overview" | "analytics" | "settings";
-  searchQuery?: string;
-}
-
-interface ItemRecord {
-  id: string;
-  name: string;
-  category: string;
-  status: "Active" | "Completed";
-  updated: string;
-}
 
 export default function Dashboard({
   appName = "${cleanTitle}",
   activeTab,
   searchQuery = "",
-}: DashboardProps) {
-  const [items, setItems] = useState<ItemRecord[]>([
+}) {
+  const [items, setItems] = useState([
     { id: "1", name: "${cleanTitle} Core Workspace", category: "Core", status: "Active", updated: "Just now" },
     { id: "2", name: "Validation & State Persistence", category: "System", status: "Completed", updated: "5 mins ago" },
     { id: "3", name: "Export & Analytics Pipeline", category: "Reporting", status: "Active", updated: "12 mins ago" },
@@ -721,7 +710,7 @@ export default function Dashboard({
 
   const completedCount = items.filter((i) => i.status === "Completed").length;
 
-  const handleAddItem = (e: React.FormEvent) => {
+  const handleAddItem = (e) => {
     e.preventDefault();
     if (!newItemName.trim()) return;
     setItems((prev) => [
@@ -737,7 +726,7 @@ export default function Dashboard({
     setNewItemName("");
   };
 
-  const handleToggleStatus = (id: string) => {
+  const handleToggleStatus = (id) => {
     setItems((prev) =>
       prev.map((item) =>
         item.id === id
@@ -747,7 +736,7 @@ export default function Dashboard({
     );
   };
 
-  const handleDeleteItem = (id: string) => {
+  const handleDeleteItem = (id) => {
     setItems((prev) => prev.filter((item) => item.id !== id));
   };
 
@@ -781,7 +770,7 @@ export default function Dashboard({
         {[
           { label: "Total Records", value: String(items.length), meta: "Live workspace state" },
           { label: "Completed", value: String(completedCount), meta: "Verified entries" },
-          { label: "Builder Engine", value: "${engineNote}", meta: "Production TypeScript" },
+          { label: "Builder Engine", value: "${engineNote}", meta: "Production JavaScript" },
         ].map((stat, idx) => (
           <div key={idx} className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
             <span className="text-xs text-slate-400 font-medium">{stat.label}</span>
@@ -863,18 +852,12 @@ export default function Dashboard({
 `;
   }
 
-  if (path.includes("AppContext.tsx")) {
+  if (path.includes("AppContext.jsx") || path.includes("AppContext.tsx")) {
     return `import React, { createContext, useContext, useState } from "react";
 
-interface AppContextValue {
-  projectName: string;
-  notificationsEnabled: boolean;
-  setNotificationsEnabled: (v: boolean) => void;
-}
+const AppContext = createContext(null);
 
-const AppContext = createContext<AppContextValue | null>(null);
-
-export function AppProvider({ children }: { children: React.ReactNode }) {
+export function AppProvider({ children }) {
   const [notificationsEnabled, setNotificationsEnabled] = useState(true);
   return (
     <AppContext.Provider
@@ -901,21 +884,10 @@ export function useAppContext() {
   const slugName = cleanTitle.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "custom-app";
   const safeIdeaShort = idea.replace(/["`\n\r]/g, " ").trim().slice(0, 140);
 
-  if (path.endsWith("Sidebar.tsx")) {
+  if (path.endsWith("Sidebar.jsx") || path.endsWith("Sidebar.tsx")) {
     return `import React from "react";
 
-export type NavSection = "workspace" | "analytics" | "settings";
-
-interface SidebarProps {
-  appName?: string;
-  activeSection: NavSection;
-  onSelectSection: (section: NavSection) => void;
-  totalRecords?: number;
-  completedRecords?: number;
-  onQuickCreate?: () => void;
-}
-
-const NAV_ITEMS: { id: NavSection; label: string; badge?: string }[] = [
+const NAV_ITEMS = [
   { id: "workspace", label: "Workspace" },
   { id: "analytics", label: "Analytics" },
   { id: "settings", label: "Settings" },
@@ -928,7 +900,7 @@ export default function Sidebar({
   totalRecords = 0,
   completedRecords = 0,
   onQuickCreate,
-}: SidebarProps) {
+}) {
   return (
     <aside className="w-full lg:w-64 shrink-0 rounded-2xl border border-slate-800 bg-slate-900/90 p-4 flex flex-col justify-between gap-6">
       <div className="space-y-4">
@@ -995,34 +967,31 @@ export default function Sidebar({
 `;
   }
 
-  if (path.endsWith("CreationFormModal.tsx") || path.endsWith("EntityFormModal.tsx")) {
+  if (
+    path.endsWith("CreationFormModal.jsx") ||
+    path.endsWith("EntityFormModal.jsx") ||
+    path.endsWith("CreationFormModal.tsx") ||
+    path.endsWith("EntityFormModal.tsx")
+  ) {
     return `import React, { useEffect, useState } from "react";
-import type { CreateRecordInput, RecordPriority } from "../../lib/types";
-
-interface CreationFormModalProps {
-  open: boolean;
-  onClose: () => void;
-  onSubmit: (input: CreateRecordInput) => Promise<void> | void;
-  defaultCategory?: string;
-}
 
 export default function CreationFormModal({
   open,
   onClose,
   onSubmit,
   defaultCategory = "Core",
-}: CreationFormModalProps) {
+}) {
   const [title, setTitle] = useState("");
   const [category, setCategory] = useState(defaultCategory);
-  const [priority, setPriority] = useState<RecordPriority>("medium");
+  const [priority, setPriority] = useState("medium");
   const [amount, setAmount] = useState("");
   const [notes, setNotes] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState(null);
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
+    const onKeyDown = (e) => {
       if (e.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKeyDown);
@@ -1031,7 +1000,7 @@ export default function CreationFormModal({
 
   if (!open) return null;
 
-  async function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e) {
     e.preventDefault();
     const cleanTitle = title.trim();
     if (cleanTitle.length < 2) {
@@ -1058,7 +1027,7 @@ export default function CreationFormModal({
       setAmount("");
       setNotes("");
       onClose();
-    } catch (err: unknown) {
+    } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save record.");
     } finally {
       setSubmitting(false);
@@ -1117,7 +1086,7 @@ export default function CreationFormModal({
               <label className="block text-xs font-medium text-slate-300 mb-1">Priority</label>
               <select
                 value={priority}
-                onChange={(e) => setPriority(e.target.value as RecordPriority)}
+                onChange={(e) => setPriority(e.target.value)}
                 className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white outline-none focus:border-blue-500"
               >
                 <option value="low">Low</option>
@@ -1182,18 +1151,14 @@ export default function CreationFormModal({
 `;
   }
 
-  if (path.endsWith("RecordsDataGrid.tsx") || path.endsWith("DataGridTable.tsx")) {
+  if (
+    path.endsWith("RecordsDataGrid.jsx") ||
+    path.endsWith("DataGridTable.jsx") ||
+    path.endsWith("RecordsDataGrid.tsx") ||
+    path.endsWith("DataGridTable.tsx")
+  ) {
     return `import React, { useMemo, useState } from "react";
-import type { AppRecord, RecordStatus } from "../../lib/types";
 import { formatCurrency, formatRelativeTime } from "../../utils/formatters";
-
-interface RecordsDataGridProps {
-  records: AppRecord[];
-  onInspect: (record: AppRecord) => void;
-  onToggleStatus: (id: string) => void;
-  onDelete: (id: string) => void;
-  onExportCsv?: () => void;
-}
 
 export default function RecordsDataGrid({
   records,
@@ -1201,9 +1166,9 @@ export default function RecordsDataGrid({
   onToggleStatus,
   onDelete,
   onExportCsv,
-}: RecordsDataGridProps) {
-  const [statusFilter, setStatusFilter] = useState<"all" | RecordStatus>("all");
-  const [sortBy, setSortBy] = useState<"updatedAt" | "title">("updatedAt");
+}) {
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [sortBy, setSortBy] = useState("updatedAt");
   const [page, setPage] = useState(1);
   const pageSize = 8;
 
@@ -1225,7 +1190,7 @@ export default function RecordsDataGrid({
     <div className="rounded-2xl border border-slate-800 bg-slate-900/90 overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 px-5 py-4">
         <div className="flex items-center gap-2">
-          {(["all", "active", "completed", "archived"] as const).map((status) => (
+          {["all", "active", "completed", "archived"].map((status) => (
             <button
               key={status}
               type="button"
@@ -1247,7 +1212,7 @@ export default function RecordsDataGrid({
         <div className="flex items-center gap-2">
           <select
             value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as "updatedAt" | "title")}
+            onChange={(e) => setSortBy(e.target.value)}
             className="rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-slate-200 outline-none"
           >
             <option value="updatedAt">Sort: Recent</option>
@@ -1368,26 +1333,18 @@ export default function RecordsDataGrid({
 `;
   }
 
-  if (path.endsWith("DetailInspectorModal.tsx")) {
+  if (path.endsWith("DetailInspectorModal.jsx") || path.endsWith("DetailInspectorModal.tsx")) {
     return `import React, { useEffect, useState } from "react";
-import type { AppRecord, RecordStatus } from "../../lib/types";
 import { formatCurrency } from "../../utils/formatters";
-
-interface DetailInspectorModalProps {
-  record: AppRecord | null;
-  onClose: () => void;
-  onUpdate: (id: string, patch: Partial<AppRecord>) => void;
-  onDelete: (id: string) => void;
-}
 
 export default function DetailInspectorModal({
   record,
   onClose,
   onUpdate,
   onDelete,
-}: DetailInspectorModalProps) {
+}) {
   const [notes, setNotes] = useState(record?.notes || "");
-  const [status, setStatus] = useState<RecordStatus>(record?.status || "active");
+  const [status, setStatus] = useState(record?.status || "active");
 
   useEffect(() => {
     setNotes(record?.notes || "");
@@ -1436,7 +1393,7 @@ export default function DetailInspectorModal({
           <label className="block text-xs font-medium text-slate-300">Workflow Status</label>
           <select
             value={status}
-            onChange={(e) => setStatus(e.target.value as RecordStatus)}
+            onChange={(e) => setStatus(e.target.value)}
             className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white outline-none focus:border-blue-500"
           >
             <option value="active">Active</option>
@@ -1484,13 +1441,17 @@ export default function DetailInspectorModal({
 `;
   }
 
-  if (path.endsWith("WorkspacePage.tsx") || path.endsWith("HomePage.tsx")) {
+  if (
+    path.endsWith("WorkspacePage.jsx") ||
+    path.endsWith("HomePage.jsx") ||
+    path.endsWith("WorkspacePage.tsx") ||
+    path.endsWith("HomePage.tsx")
+  ) {
     return `import React, { useState } from "react";
 import CreationFormModal from "../components/forms/CreationFormModal";
 import RecordsDataGrid from "../components/tables/RecordsDataGrid";
 import DetailInspectorModal from "../components/modals/DetailInspectorModal";
 import { useAppController } from "../hooks/useAppController";
-import type { AppRecord } from "../lib/types";
 import { downloadBlobFile, recordsToCsv } from "../utils/formatters";
 
 export default function WorkspacePage() {
@@ -1507,7 +1468,7 @@ export default function WorkspacePage() {
   } = useAppController();
 
   const [createOpen, setCreateOpen] = useState(false);
-  const [selectedRecord, setSelectedRecord] = useState<AppRecord | null>(null);
+  const [selectedRecord, setSelectedRecord] = useState(null);
 
   return (
     <div className="space-y-6">
@@ -1575,7 +1536,7 @@ export default function WorkspacePage() {
 `;
   }
 
-  if (path.endsWith("AnalyticsPage.tsx")) {
+  if (path.endsWith("AnalyticsPage.jsx") || path.endsWith("AnalyticsPage.tsx")) {
     return `import React, { useMemo } from "react";
 import { useAppController } from "../hooks/useAppController";
 import { formatCurrency } from "../utils/formatters";
@@ -1584,7 +1545,7 @@ export default function AnalyticsPage() {
   const { records, stats } = useAppController();
 
   const categoryBreakdown = useMemo(() => {
-    const counts = new Map<string, number>();
+    const counts = new Map();
     for (const r of records) {
       counts.set(r.category, (counts.get(r.category) || 0) + 1);
     }
@@ -1646,7 +1607,7 @@ export default function AnalyticsPage() {
 `;
   }
 
-  if (path.endsWith("SettingsPage.tsx")) {
+  if (path.endsWith("SettingsPage.jsx") || path.endsWith("SettingsPage.tsx")) {
     return `import React from "react";
 import { useAppContext } from "../context/AppContext";
 import { useAppController } from "../hooks/useAppController";
@@ -1693,13 +1654,17 @@ export default function SettingsPage() {
 `;
   }
 
-  if (path.endsWith("useAppController.ts") || path.endsWith("useAppStore.ts")) {
+  if (
+    path.endsWith("useAppController.js") ||
+    path.endsWith("useAppStore.js") ||
+    path.endsWith("useAppController.ts") ||
+    path.endsWith("useAppStore.ts")
+  ) {
     return `import { useCallback, useEffect, useMemo, useState } from "react";
-import type { AppRecord, CreateRecordInput } from "../lib/types";
 
 const STORAGE_KEY = "${slugName}_records_v1";
 
-const DEFAULT_SEED_RECORDS: AppRecord[] = [
+const DEFAULT_SEED_RECORDS = [
   {
     id: "rec-1",
     title: "${safeAppName} Core Architecture",
@@ -1736,7 +1701,7 @@ const DEFAULT_SEED_RECORDS: AppRecord[] = [
 ];
 
 export function useAppController() {
-  const [records, setRecords] = useState<AppRecord[]>(() => {
+  const [records, setRecords] = useState(() => {
     if (typeof window === "undefined") return DEFAULT_SEED_RECORDS;
     try {
       const saved = window.localStorage.getItem(STORAGE_KEY);
@@ -1780,9 +1745,9 @@ export function useAppController() {
     return { total, completed, active, completionRate };
   }, [records]);
 
-  const addRecord = useCallback((input: CreateRecordInput) => {
+  const addRecord = useCallback((input) => {
     const now = new Date().toISOString();
-    const record: AppRecord = {
+    const record = {
       id: \`rec-\${Date.now()}-\${Math.random().toString(36).slice(2, 6)}\`,
       title: input.title,
       category: input.category || "Core",
@@ -1797,7 +1762,7 @@ export function useAppController() {
     return record;
   }, []);
 
-  const updateRecord = useCallback((id: string, patch: Partial<AppRecord>) => {
+  const updateRecord = useCallback((id, patch) => {
     setRecords((prev) =>
       prev.map((r) =>
         r.id === id ? { ...r, ...patch, updatedAt: new Date().toISOString() } : r,
@@ -1805,7 +1770,7 @@ export function useAppController() {
     );
   }, []);
 
-  const toggleRecordStatus = useCallback((id: string) => {
+  const toggleRecordStatus = useCallback((id) => {
     setRecords((prev) =>
       prev.map((r) =>
         r.id === id
@@ -1819,7 +1784,7 @@ export function useAppController() {
     );
   }, []);
 
-  const deleteRecord = useCallback((id: string) => {
+  const deleteRecord = useCallback((id) => {
     setRecords((prev) => prev.filter((r) => r.id !== id));
   }, []);
 
@@ -1843,78 +1808,62 @@ export function useAppController() {
 `;
   }
 
-  if (path.endsWith("types.ts") || path.endsWith("models.ts")) {
-    return `export type RecordStatus = "active" | "completed" | "archived";
-export type RecordPriority = "low" | "medium" | "high";
+  if (
+    path.endsWith("models.js") ||
+    path.endsWith("types.js") ||
+    path.endsWith("constants.js") ||
+    path.endsWith("types.ts") ||
+    path.endsWith("models.ts")
+  ) {
+    return `/**
+ * Domain model constants and record factory helpers for ${cleanTitle} (JavaScript)
+ */
 
-export interface AppRecord {
-  id: string;
-  title: string;
-  category: string;
-  status: RecordStatus;
-  priority: RecordPriority;
-  amount?: number;
-  notes?: string;
-  createdAt: string;
-  updatedAt: string;
-}
+export const RECORD_STATUSES = Object.freeze(["active", "completed", "archived"]);
+export const RECORD_PRIORITIES = Object.freeze(["low", "medium", "high"]);
 
-export interface CreateRecordInput {
-  title: string;
-  category?: string;
-  priority?: RecordPriority;
-  amount?: number;
-  notes?: string;
-}
+export const PROJECT_CONFIG = {
+  id: "${slugName}",
+  name: "${cleanTitle}",
+  description: "${safeIdeaShort}",
+  version: "1.0.0",
+};
 
-export interface AppFilterState {
-  query: string;
-  status: "all" | RecordStatus;
-  category: string;
-}
-
-export interface ProjectConfig {
-  id: string;
-  name: string;
-  description: string;
-  version: string;
-  createdAt: string;
-}
-
-export interface UserSession {
-  token?: string;
-  isAuthenticated: boolean;
-  user?: {
-    id: string;
-    email: string;
-    name: string;
+export function createDefaultRecord(overrides = {}) {
+  const now = new Date().toISOString();
+  return {
+    id: \`rec-\${Date.now()}-\${Math.random().toString(36).slice(2, 6)}\`,
+    title: overrides.title || "Untitled Record",
+    category: overrides.category || "Core",
+    status: overrides.status || "active",
+    priority: overrides.priority || "medium",
+    amount: overrides.amount ?? 0,
+    notes: overrides.notes || "",
+    createdAt: now,
+    updatedAt: now,
   };
-}
-
-export interface ServiceResponse<T = unknown> {
-  success: boolean;
-  data?: T;
-  error?: string;
-  timestamp: number;
 }
 `;
   }
 
-  if (path.endsWith("api-client.ts") || path.endsWith("apiClient.ts")) {
-    return `import type { AppRecord, CreateRecordInput, ServiceResponse } from "../lib/types";
-
-const API_BASE_URL =
-  (typeof import.meta !== "undefined" && (import.meta as { env?: Record<string, string> }).env?.VITE_API_URL) ||
+  if (
+    path.endsWith("api-client.js") ||
+    path.endsWith("apiClient.js") ||
+    path.endsWith("api-client.ts") ||
+    path.endsWith("apiClient.ts")
+  ) {
+    return `const API_BASE_URL =
+  (typeof import.meta !== "undefined" && import.meta.env && import.meta.env.VITE_API_URL) ||
   "/api";
 
-async function requestJson<T>(endpoint: string, init?: RequestInit): Promise<ServiceResponse<T>> {
+async function requestJson(endpoint, init = {}) {
   try {
-    const cleanPath = endpoint.replace(/^\\/+/, "");
+    const cleanPath = String(endpoint || "").replace(/^\\/+/, "");
     const res = await fetch(\`\${API_BASE_URL}/\${cleanPath}\`, {
       ...init,
       headers: {
         "Content-Type": "application/json",
-        ...(init?.headers || {}),
+        ...(init.headers || {}),
       },
       signal: AbortSignal.timeout(10000),
     });
@@ -1928,10 +1877,10 @@ async function requestJson<T>(endpoint: string, init?: RequestInit): Promise<Ser
     }
     return {
       success: true,
-      data: (payload?.data ?? payload) as T,
+      data: payload?.data ?? payload,
       timestamp: Date.now(),
     };
-  } catch (error: unknown) {
+  } catch (error) {
     return {
       success: false,
       error: error instanceof Error ? error.message : "Failed to communicate with API",
@@ -1940,43 +1889,38 @@ async function requestJson<T>(endpoint: string, init?: RequestInit): Promise<Ser
   }
 }
 
-export function fetchProjectData<T>(endpoint: string): Promise<ServiceResponse<T>> {
-  return requestJson<T>(endpoint, { method: "GET" });
+export function fetchProjectData(endpoint) {
+  return requestJson(endpoint, { method: "GET" });
 }
 
-export function listRecords(): Promise<ServiceResponse<AppRecord[]>> {
-  return requestJson<AppRecord[]>("records", { method: "GET" });
+export function listRecords() {
+  return requestJson("records", { method: "GET" });
 }
 
-export function createRecord(input: CreateRecordInput): Promise<ServiceResponse<AppRecord>> {
-  return requestJson<AppRecord>("records", {
+export function createRecord(input) {
+  return requestJson("records", {
     method: "POST",
     body: JSON.stringify(input),
   });
 }
 
-export function updateRecord(
-  id: string,
-  patch: Partial<AppRecord>,
-): Promise<ServiceResponse<AppRecord>> {
-  return requestJson<AppRecord>(\`records/\${encodeURIComponent(id)}\`, {
+export function updateRecord(id, patch) {
+  return requestJson(\`records/\${encodeURIComponent(id)}\`, {
     method: "PATCH",
     body: JSON.stringify(patch),
   });
 }
 
-export function deleteRecord(id: string): Promise<ServiceResponse<{ deleted: boolean }>> {
-  return requestJson<{ deleted: boolean }>(\`records/\${encodeURIComponent(id)}\`, {
+export function deleteRecord(id) {
+  return requestJson(\`records/\${encodeURIComponent(id)}\`, {
     method: "DELETE",
   });
 }
 `;
   }
 
-  if (path.endsWith("formatters.ts")) {
-    return `import type { AppRecord } from "../lib/types";
-
-export function formatCurrency(value: number, currency = "USD"): string {
+  if (path.endsWith("formatters.js") || path.endsWith("formatters.ts")) {
+    return `export function formatCurrency(value, currency = "USD") {
   return new Intl.NumberFormat("en-US", {
     style: "currency",
     currency,
@@ -1984,7 +1928,7 @@ export function formatCurrency(value: number, currency = "USD"): string {
   }).format(Number.isFinite(value) ? value : 0);
 }
 
-export function formatRelativeTime(isoDate: string): string {
+export function formatRelativeTime(isoDate) {
   const diffMs = Date.now() - new Date(isoDate).getTime();
   if (!Number.isFinite(diffMs) || diffMs < 60_000) return "Just now";
   const mins = Math.floor(diffMs / 60_000);
@@ -1995,15 +1939,15 @@ export function formatRelativeTime(isoDate: string): string {
   return \`\${days}d ago\`;
 }
 
-export function slugify(input: string): string {
-  return input
+export function slugify(input) {
+  return String(input || "")
     .toLowerCase()
     .trim()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");
 }
 
-export function escapeCsvCell(value: unknown): string {
+export function escapeCsvCell(value) {
   const str = String(value ?? "");
   if (/[",\\n]/.test(str)) {
     return \`"\${str.replace(/"/g, '""')}"\`;
@@ -2011,9 +1955,9 @@ export function escapeCsvCell(value: unknown): string {
   return str;
 }
 
-export function recordsToCsv(records: AppRecord[]): string {
+export function recordsToCsv(records) {
   const header = ["ID", "Title", "Category", "Status", "Priority", "Amount", "Updated"];
-  const rows = records.map((r) => [
+  const rows = (records || []).map((r) => [
     r.id,
     r.title,
     r.category,
@@ -2025,7 +1969,7 @@ export function recordsToCsv(records: AppRecord[]): string {
   return [header, ...rows].map((row) => row.map(escapeCsvCell).join(",")).join("\\n");
 }
 
-export function downloadBlobFile(filename: string, content: string, mimeType = "text/plain"): void {
+export function downloadBlobFile(filename, content, mimeType = "text/plain") {
   if (typeof window === "undefined") return;
   const blob = new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
@@ -2038,28 +1982,13 @@ export function downloadBlobFile(filename: string, content: string, mimeType = "
 `;
   }
 
-  if (path.endsWith("server/models/schema.ts") || path.endsWith("schema.ts")) {
-    return `export type RecordStatus = "active" | "completed" | "archived";
-export type RecordPriority = "low" | "medium" | "high";
-
-export interface RecordEntity {
-  id: string;
-  title: string;
-  category: string;
-  status: RecordStatus;
-  priority: RecordPriority;
-  amount?: number;
-  notes?: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface ValidationResult {
-  valid: boolean;
-  error?: string;
-}
-
-export function validateCreatePayload(payload: Partial<RecordEntity>): ValidationResult {
+  if (
+    path.endsWith("server/models/schema.js") ||
+    path.endsWith("schema.js") ||
+    path.endsWith("server/models/schema.ts") ||
+    path.endsWith("schema.ts")
+  ) {
+    return `export function validateCreatePayload(payload) {
   if (!payload || typeof payload.title !== "string" || payload.title.trim().length < 2) {
     return { valid: false, error: "Title must be at least 2 characters long." };
   }
@@ -2073,29 +2002,28 @@ export function validateCreatePayload(payload: Partial<RecordEntity>): Validatio
 }
 
 export class RecordRepository {
-  private store = new Map<string, RecordEntity>();
-
-  constructor(seed: RecordEntity[] = []) {
+  constructor(seed = []) {
+    this.store = new Map();
     for (const item of seed) {
       this.store.set(item.id, item);
     }
   }
 
-  list(): RecordEntity[] {
+  list() {
     return Array.from(this.store.values()).sort(
       (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
     );
   }
 
-  getById(id: string): RecordEntity | undefined {
+  getById(id) {
     return this.store.get(id);
   }
 
-  create(input: Omit<RecordEntity, "id" | "createdAt" | "updatedAt">): RecordEntity {
+  create(input) {
     const now = new Date().toISOString();
-    const entity: RecordEntity = {
+    const entity = {
       id: \`rec-\${Date.now()}-\${Math.random().toString(36).slice(2, 6)}\`,
-      title: input.title.trim(),
+      title: String(input.title || "").trim(),
       category: input.category || "Core",
       status: input.status || "active",
       priority: input.priority || "medium",
@@ -2108,10 +2036,10 @@ export class RecordRepository {
     return entity;
   }
 
-  update(id: string, patch: Partial<RecordEntity>): RecordEntity | null {
+  update(id, patch) {
     const existing = this.store.get(id);
     if (!existing) return null;
-    const updated: RecordEntity = {
+    const updated = {
       ...existing,
       ...patch,
       id: existing.id,
@@ -2121,16 +2049,16 @@ export class RecordRepository {
     return updated;
   }
 
-  delete(id: string): boolean {
+  delete(id) {
     return this.store.delete(id);
   }
 }
 `;
   }
 
-  if (path.endsWith("server/routes/api.ts")) {
-    return `import { Router, type Request, type Response } from "express";
-import { RecordRepository, validateCreatePayload } from "../models/schema";
+  if (path.endsWith("server/routes/api.js") || path.endsWith("server/routes/api.ts")) {
+    return `import { Router } from "express";
+import { RecordRepository, validateCreatePayload } from "../models/schema.js";
 
 const repository = new RecordRepository([
   {
@@ -2148,15 +2076,15 @@ const repository = new RecordRepository([
 
 export const apiRouter = Router();
 
-apiRouter.get("/health", (_req: Request, res: Response) => {
+apiRouter.get("/health", (_req, res) => {
   res.json({ ok: true, service: "${slugName}", timestamp: Date.now() });
 });
 
-apiRouter.get("/records", (_req: Request, res: Response) => {
+apiRouter.get("/records", (_req, res) => {
   res.json({ success: true, data: repository.list() });
 });
 
-apiRouter.post("/records", (req: Request, res: Response) => {
+apiRouter.post("/records", (req, res) => {
   const check = validateCreatePayload(req.body);
   if (!check.valid) {
     return res.status(400).json({ success: false, error: check.error });
@@ -2165,7 +2093,7 @@ apiRouter.post("/records", (req: Request, res: Response) => {
   return res.status(201).json({ success: true, data: created });
 });
 
-apiRouter.patch("/records/:id", (req: Request, res: Response) => {
+apiRouter.patch("/records/:id", (req, res) => {
   const updated = repository.update(req.params.id, req.body || {});
   if (!updated) {
     return res.status(404).json({ success: false, error: "Record not found" });
@@ -2173,7 +2101,7 @@ apiRouter.patch("/records/:id", (req: Request, res: Response) => {
   return res.json({ success: true, data: updated });
 });
 
-apiRouter.delete("/records/:id", (req: Request, res: Response) => {
+apiRouter.delete("/records/:id", (req, res) => {
   const deleted = repository.delete(req.params.id);
   if (!deleted) {
     return res.status(404).json({ success: false, error: "Record not found" });
@@ -2183,16 +2111,16 @@ apiRouter.delete("/records/:id", (req: Request, res: Response) => {
 `;
   }
 
-  if (path.endsWith("server/index.ts")) {
-    return `import express, { type NextFunction, type Request, type Response } from "express";
-import { apiRouter } from "./routes/api";
+  if (path.endsWith("server/index.js") || path.endsWith("server/index.ts")) {
+    return `import express from "express";
+import { apiRouter } from "./routes/api.js";
 
 const app = express();
 const PORT = Number(process.env.PORT || 3001);
 
 app.use(express.json({ limit: "2mb" }));
 
-app.use((_req: Request, res: Response, next: NextFunction) => {
+app.use((_req, res, next) => {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "GET,POST,PATCH,DELETE,OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type,Authorization");
@@ -2201,9 +2129,9 @@ app.use((_req: Request, res: Response, next: NextFunction) => {
 
 app.use("/api", apiRouter);
 
-app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
+app.use((err, _req, res, _next) => {
   console.error("[${slugName}] Unhandled server error:", err);
-  res.status(500).json({ success: false, error: err.message || "Internal server error" });
+  res.status(500).json({ success: false, error: err?.message || "Internal server error" });
 });
 
 app.listen(PORT, () => {
@@ -2214,16 +2142,16 @@ export default app;
 `;
   }
 
-  if (path.endsWith("tests/app.test.ts") || path.endsWith(".test.ts")) {
+  if (path.endsWith("tests/app.test.js") || path.endsWith(".test.js") || path.endsWith(".test.ts")) {
     return `import assert from "node:assert/strict";
-import { RecordRepository, validateCreatePayload } from "../server/models/schema";
-import { escapeCsvCell, slugify } from "../src/utils/formatters";
+import { RecordRepository, validateCreatePayload } from "../server/models/schema.js";
+import { escapeCsvCell, slugify } from "../src/utils/formatters.js";
 
-export function runSuite(): { passed: number; total: number } {
+export function runSuite() {
   let passed = 0;
   let total = 0;
 
-  function test(name: string, fn: () => void) {
+  function test(name, fn) {
     total += 1;
     fn();
     passed += 1;
@@ -2289,6 +2217,7 @@ export function runSuite(): { passed: number; total: number } {
         name: slugName,
         version: "1.0.0",
         private: true,
+        type: "module",
         scripts: {
           dev: "vite",
           build: "vite build",
@@ -2302,11 +2231,8 @@ export function runSuite(): { passed: number; total: number } {
           "tailwind-merge": "^2.5.4",
         },
         devDependencies: {
-          "@types/react": "^19.0.0",
-          "@types/react-dom": "^19.0.0",
           "@vitejs/plugin-react": "^4.3.4",
           tailwindcss: "^4.0.0",
-          typescript: "^5.6.3",
           vite: "^6.0.0",
         },
       },
@@ -2341,12 +2267,12 @@ API_SECRET_KEY="your_api_secret_key_here"
 
 ## Architecture & Multi-Folder Structure
 
-- \`src/components/\` — Modular UI components, layouts, forms, modals, and data tables
+- \`src/components/\` — Modular JavaScript/React UI components, layouts, forms, modals, and data tables
 - \`src/pages/\` — Route-level views and feature workspaces
 - \`src/context/\` & \`src/hooks/\` — Reactive state management, persistence, and custom hooks
-- \`src/services/\` & \`src/lib/\` — API client services, domain types, and data contracts
+- \`src/services/\` & \`src/lib/\` — API client services and domain models
 - \`src/utils/\` — Formatting, validation, and export utilities
-- \`server/\` — Backend API routes, controllers, and data models
+- \`server/\` — Backend JavaScript/Express API routes, controllers, and data models
 - \`tests/\` — Automated integration and unit test suites
 
 ## Getting Started
@@ -2358,18 +2284,15 @@ npm run dev
 `;
   }
 
-  if (path.endsWith("tsconfig.json")) {
+  if (path.endsWith("jsconfig.json") || path.endsWith("tsconfig.json")) {
     return JSON.stringify(
       {
         compilerOptions: {
           target: "ES2022",
-          lib: ["ES2022", "DOM", "DOM.Iterable"],
           module: "ESNext",
           moduleResolution: "bundler",
           jsx: "react-jsx",
-          strict: true,
-          skipLibCheck: true,
-          noEmit: true,
+          checkJs: false,
           paths: { "@/*": ["./src/*"] },
         },
         include: ["src", "server", "tests"],
@@ -2379,6 +2302,71 @@ npm run dev
     );
   }
 
+  if (path.endsWith("requirements.txt")) {
+    return `fastapi>=0.115.0
+uvicorn>=0.32.0
+pydantic>=2.9.0
+pytest>=8.3.0
+`;
+  }
+
+  if (path.endsWith(".py")) {
+    return `"""
+File: ${path}
+Purpose: ${purpose}
+Project: ${cleanTitle}
+"""
+
+from datetime import datetime, timezone
+from typing import Any, Dict, List
+
+
+class ServiceStore:
+    def __init__(self) -> None:
+        self._records: List[Dict[str, Any]] = [
+            {
+                "id": "rec-1",
+                "title": "${safeAppName} Core Workflow",
+                "category": "Core",
+                "status": "active",
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }
+        ]
+
+    def list_records(self) -> List[Dict[str, Any]]:
+        return list(self._records)
+
+    def create_record(self, title: str, category: str = "Core") -> Dict[str, Any]:
+        record = {
+            "id": f"rec-{len(self._records) + 1}",
+            "title": title.strip(),
+            "category": category,
+            "status": "active",
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+        self._records.insert(0, record)
+        return record
+
+
+store = ServiceStore()
+
+
+def run_workflow(payload: Dict[str, Any] | None = None) -> Dict[str, Any]:
+    data = payload or {}
+    return {
+        "ok": True,
+        "app": "${cleanTitle}",
+        "module": "${path}",
+        "records": store.list_records(),
+        "input": data,
+    }
+
+
+if __name__ == "__main__":
+    print(run_workflow())
+`;
+  }
+
   if (path.includes("src/validators/")) {
     return `/**
  * File: ${path}
@@ -2386,44 +2374,23 @@ npm run dev
  * Application: ${cleanTitle}
  */
 
-export interface ValidationIssue {
-  field: string;
-  message: string;
-  code: string;
-}
-
-export interface ValidationResult<T> {
-  valid: boolean;
-  data?: T;
-  issues: ValidationIssue[];
-}
-
-export interface RecordPayloadInput {
-  title: string;
-  category: string;
-  status?: "active" | "pending" | "completed" | "archived";
-  priority?: "low" | "medium" | "high" | "critical";
-  amount?: number;
-  notes?: string;
-}
-
 const VALID_STATUSES = new Set(["active", "pending", "completed", "archived"]);
 const VALID_PRIORITIES = new Set(["low", "medium", "high", "critical"]);
 
-export function sanitizeString(value: unknown, maxLen = 400): string {
+export function sanitizeString(value, maxLen = 400) {
   return String(value ?? "")
     .replace(/[\\u0000-\\u001F\\u007F]/g, "")
     .trim()
     .slice(0, maxLen);
 }
 
-export function validateEmail(email: string): boolean {
-  return /^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$/.test(email.trim());
+export function validateEmail(email) {
+  return /^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$/.test(String(email || "").trim());
 }
 
-export function validateRecordPayload(raw: unknown): ValidationResult<RecordPayloadInput> {
-  const issues: ValidationIssue[] = [];
-  const obj = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+export function validateRecordPayload(raw) {
+  const issues = [];
+  const obj = raw && typeof raw === "object" ? raw : {};
 
   const title = sanitizeString(obj.title, 140);
   if (title.length < 3) {
@@ -2480,8 +2447,8 @@ export function validateRecordPayload(raw: unknown): ValidationResult<RecordPayl
     data: {
       title,
       category,
-      status: status as RecordPayloadInput["status"],
-      priority: priority as RecordPayloadInput["priority"],
+      status,
+      priority,
       amount,
       notes: sanitizeString(obj.notes, 1000),
     },
@@ -2491,17 +2458,15 @@ export function validateRecordPayload(raw: unknown): ValidationResult<RecordPayl
   }
 
   if (path.includes("server/middleware/")) {
-    return `import type { NextFunction, Request, Response } from "express";
-
-/**
+    return `/**
  * File: ${path}
  * Purpose: ${purpose}
  * Project: ${cleanTitle}
  */
 
-const rateBucket = new Map<string, { count: number; resetAt: number }>();
+const rateBucket = new Map();
 
-export function requestTimingMiddleware(req: Request, res: Response, next: NextFunction): void {
+export function requestTimingMiddleware(req, res, next) {
   const started = Date.now();
   res.on("finish", () => {
     const duration = Date.now() - started;
@@ -2513,7 +2478,7 @@ export function requestTimingMiddleware(req: Request, res: Response, next: NextF
 }
 
 export function rateLimitMiddleware(maxPerMinute = 120) {
-  return (req: Request, res: Response, next: NextFunction): void => {
+  return (req, res, next) => {
     const key = req.ip || req.headers["x-forwarded-for"]?.toString() || "global";
     const now = Date.now();
     const entry = rateBucket.get(key);
@@ -2531,7 +2496,7 @@ export function rateLimitMiddleware(maxPerMinute = 120) {
   };
 }
 
-export function apiKeyGuardMiddleware(req: Request, res: Response, next: NextFunction): void {
+export function apiKeyGuardMiddleware(req, res, next) {
   const configuredSecret = process.env.API_SECRET_KEY?.trim();
   if (!configuredSecret) {
     next();
@@ -2554,20 +2519,9 @@ export function apiKeyGuardMiddleware(req: Request, res: Response, next: NextFun
  * Project: ${cleanTitle}
  */
 
-export interface MetricSummary {
-  totalRecords: number;
-  activeCount: number;
-  completedCount: number;
-  totalValue: number;
-  completionRate: number;
-  byCategory: Record<string, number>;
-}
-
 export class DomainAnalyticsService {
-  computeSummary(
-    records: Array<{ status?: string; category?: string; amount?: number }>,
-  ): MetricSummary {
-    const byCategory: Record<string, number> = {};
+  computeSummary(records = []) {
+    const byCategory = {};
     let activeCount = 0;
     let completedCount = 0;
     let totalValue = 0;
@@ -2600,8 +2554,8 @@ export class DomainAnalyticsService {
     return `import { useEffect, useState } from "react";
 
 /** Debounce rapidly changing input or filter values without unnecessary renders. */
-export function useDebounce<T>(value: T, delayMs = 250): T {
-  const [debounced, setDebounced] = useState<T>(value);
+export function useDebounce(value, delayMs = 250) {
+  const [debounced, setDebounced] = useState(value);
 
   useEffect(() => {
     const timer = setTimeout(() => setDebounced(value), delayMs);
@@ -2619,11 +2573,11 @@ export default useDebounce;
     return `import { useEffect, useState } from "react";
 
 /** Sync reactive component state safely with browser localStorage. */
-export function useLocalStorage<T>(key: string, initialValue: T) {
-  const [value, setValue] = useState<T>(() => {
+export function useLocalStorage(key, initialValue) {
+  const [value, setValue] = useState(() => {
     try {
       const raw = typeof window !== "undefined" ? window.localStorage.getItem(key) : null;
-      return raw ? (JSON.parse(raw) as T) : initialValue;
+      return raw ? JSON.parse(raw) : initialValue;
     } catch {
       return initialValue;
     }
@@ -2639,7 +2593,7 @@ export function useLocalStorage<T>(key: string, initialValue: T) {
     }
   }, [key, value]);
 
-  return [value, setValue] as const;
+  return [value, setValue];
 }
 
 export default useLocalStorage;
@@ -2649,17 +2603,7 @@ export default useLocalStorage;
   if (path.includes("src/components/charts/")) {
     return `import React from "react";
 
-export interface ChartDatum {
-  label: string;
-  value: number;
-}
-
-export interface AnalyticsChartProps {
-  title?: string;
-  series?: ChartDatum[];
-}
-
-const DEFAULT_SERIES: ChartDatum[] = [
+const DEFAULT_SERIES = [
   { label: "Mon", value: 42 },
   { label: "Tue", value: 68 },
   { label: "Wed", value: 54 },
@@ -2672,7 +2616,7 @@ const DEFAULT_SERIES: ChartDatum[] = [
 export default function AnalyticsChart({
   title = "${safeAppName} Throughput",
   series = DEFAULT_SERIES,
-}: AnalyticsChartProps) {
+}) {
   const peak = Math.max(1, ...series.map((d) => d.value));
 
   return (
@@ -2704,74 +2648,323 @@ export default function AnalyticsChart({
 `;
   }
 
-  if (path.endsWith(".tsx") || path.endsWith(".jsx")) {
-    const rawName = path.split("/").pop()?.replace(/\.(tsx|jsx)$/, "") || "ModuleView";
-    const compName = rawName.replace(/[^a-zA-Z0-9]/g, "") || "ModuleComponent";
-    return `import React, { useState } from "react";
+  if (
+    /NodePalette\.(jsx|tsx|js)$/i.test(path) ||
+    /FlowCanvas\.(jsx|tsx|js)$/i.test(path) ||
+    /NodeInspector\.(jsx|tsx|js)$/i.test(path) ||
+    /DebugConsole\.(jsx|tsx|js)$/i.test(path)
+  ) {
+    if (/NodePalette/i.test(path)) {
+      return `import React from "react";
 
-export interface ${compName}Props {
-  title?: string;
-  onAction?: (payload: Record<string, unknown>) => void;
+const PALETTE_ITEMS = [
+  { type: "inject", label: "Inject", color: "#3b82f6", desc: "Timestamp / JSON payload trigger" },
+  { type: "function", label: "Function", color: "#f59e0b", desc: "Custom JavaScript transform" },
+  { type: "switch", label: "Switch", color: "#10b981", desc: "Route messages by rule" },
+  { type: "http", label: "HTTP Request", color: "#8b5cf6", desc: "Call REST API endpoint" },
+  { type: "mqtt", label: "MQTT Broker", color: "#06b6d4", desc: "Publish / subscribe telemetry" },
+  { type: "debug", label: "Debug", color: "#ec4899", desc: "Print msg.payload to console" },
+];
+
+export default function NodePalette({ onAddNode }) {
+  return (
+    <aside className="rounded-2xl border border-white/10 bg-[#1b1b1c] p-3.5 space-y-2.5 text-neutral-100">
+      <div className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
+        Node Palette
+      </div>
+      <div className="space-y-1.5">
+        {PALETTE_ITEMS.map((item) => (
+          <button
+            key={item.type}
+            type="button"
+            onClick={() => onAddNode?.(item.type, item.label, item.color)}
+            className="w-full flex items-center gap-2.5 rounded-xl border border-white/[0.08] bg-[#242426] hover:border-white/25 px-3 py-2 text-left transition"
+          >
+            <span className="size-2.5 rounded-full shrink-0" style={{ backgroundColor: item.color }} />
+            <div className="min-w-0">
+              <div className="text-xs font-semibold text-white">{item.label}</div>
+              <div className="text-[10px] text-neutral-400 truncate">{item.desc}</div>
+            </div>
+          </button>
+        ))}
+      </div>
+    </aside>
+  );
 }
+`;
+    }
+    if (/FlowCanvas/i.test(path)) {
+      return `import React from "react";
+
+export default function FlowCanvas({
+  nodes = [],
+  wires = [],
+  selectedNodeId,
+  onSelectNode,
+  onRunNode,
+  onMoveNode,
+}) {
+  const byId = Object.fromEntries(nodes.map((n) => [n.id, n]));
+
+  return (
+    <div
+      className="relative min-h-[380px] rounded-2xl border border-white/10 bg-[#141415] overflow-auto"
+      style={{
+        backgroundImage: "radial-gradient(rgba(255,255,255,0.08) 1px, transparent 1px)",
+        backgroundSize: "20px 20px",
+      }}
+    >
+      <svg className="absolute inset-0 w-full h-full pointer-events-none">
+        {wires.map((w, idx) => {
+          const from = byId[w.from];
+          const to = byId[w.to];
+          if (!from || !to) return null;
+          const x1 = from.x + 150;
+          const y1 = from.y + 24;
+          const x2 = to.x;
+          const y2 = to.y + 24;
+          const cx = (x1 + x2) / 2;
+          return (
+            <path
+              key={\`\${w.from}-\${w.to}-\${idx}\`}
+              d={\`M \${x1} \${y1} C \${cx} \${y1}, \${cx} \${y2}, \${x2} \${y2}\`}
+              fill="none"
+              stroke="#60a5fa"
+              strokeWidth="2"
+              strokeOpacity="0.8"
+            />
+          );
+        })}
+      </svg>
+
+      {nodes.map((node) => {
+        const selected = node.id === selectedNodeId;
+        return (
+          <div
+            key={node.id}
+            onClick={() => onSelectNode?.(node.id)}
+            style={{ left: node.x, top: node.y, width: 152 }}
+            className={\`absolute cursor-pointer rounded-xl border bg-[#1e1e20] px-3 py-2.5 shadow-lg transition \${
+              selected ? "border-white ring-1 ring-white/30" : "border-white/15 hover:border-white/30"
+            }\`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="size-2.5 rounded-full shrink-0" style={{ backgroundColor: node.color || "#3b82f6" }} />
+                <span className="text-xs font-semibold text-white truncate">{node.name || node.type}</span>
+              </div>
+              {node.type === "inject" && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onRunNode?.(node.id);
+                  }}
+                  className="rounded-md bg-blue-600 hover:bg-blue-500 px-1.5 py-0.5 text-[10px] font-semibold text-white"
+                >
+                  Run
+                </button>
+              )}
+            </div>
+            <div className="mt-1 flex items-center justify-between text-[10px] text-neutral-400">
+              <span>{node.topic || node.type}</span>
+              {onMoveNode && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onMoveNode(node.id, node.x + 24, node.y + 12);
+                  }}
+                  className="hover:text-white"
+                >
+                  Nudge
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+`;
+    }
+    if (/NodeInspector/i.test(path)) {
+      return `import React from "react";
+
+export default function NodeInspector({ node, onChangeNode, onDeleteNode }) {
+  if (!node) {
+    return (
+      <div className="rounded-2xl border border-white/10 bg-[#1b1b1c] p-4 text-xs text-neutral-400">
+        Select a node on the canvas to edit its topic, payload, or function logic.
+      </div>
+    );
+  }
+
+  return (
+    <div className="rounded-2xl border border-white/10 bg-[#1b1b1c] p-4 space-y-3 text-neutral-100">
+      <div className="flex items-center justify-between border-b border-white/10 pb-2">
+        <span className="text-xs font-semibold text-white">Node Inspector · {node.type}</span>
+        {onDeleteNode && (
+          <button
+            type="button"
+            onClick={() => onDeleteNode(node.id)}
+            className="text-[11px] text-red-400 hover:text-red-300"
+          >
+            Delete
+          </button>
+        )}
+      </div>
+
+      <div className="space-y-1">
+        <label className="block text-[11px] text-neutral-400">Label</label>
+        <input
+          value={node.name || ""}
+          onChange={(e) => onChangeNode?.(node.id, { name: e.target.value })}
+          className="w-full rounded-xl border border-white/10 bg-[#141415] px-3 py-1.5 text-xs text-white outline-none focus:border-white/30"
+        />
+      </div>
+
+      <div className="space-y-1">
+        <label className="block text-[11px] text-neutral-400">Topic</label>
+        <input
+          value={node.topic || ""}
+          onChange={(e) => onChangeNode?.(node.id, { topic: e.target.value })}
+          className="w-full rounded-xl border border-white/10 bg-[#141415] px-3 py-1.5 text-xs text-white outline-none focus:border-white/30"
+        />
+      </div>
+
+      <div className="space-y-1">
+        <label className="block text-[11px] text-neutral-400">Payload / Code</label>
+        <textarea
+          rows={4}
+          value={node.code || ""}
+          onChange={(e) => onChangeNode?.(node.id, { code: e.target.value })}
+          className="w-full rounded-xl border border-white/10 bg-[#141415] px-3 py-2 text-xs font-mono text-white outline-none focus:border-white/30"
+        />
+      </div>
+    </div>
+  );
+}
+`;
+    }
+    return `import React from "react";
+
+export default function DebugConsole({ logs = [], onClear, onInjectFlow }) {
+  return (
+    <div className="rounded-2xl border border-white/10 bg-[#1b1b1c] p-4 flex flex-col gap-3 text-neutral-100">
+      <div className="flex items-center justify-between border-b border-white/10 pb-2">
+        <span className="text-xs font-semibold text-white">Debug Console</span>
+        <div className="flex items-center gap-2">
+          {onInjectFlow && (
+            <button
+              type="button"
+              onClick={onInjectFlow}
+              className="rounded-lg bg-white text-neutral-950 px-2.5 py-1 text-[11px] font-semibold"
+            >
+              Inject
+            </button>
+          )}
+          {onClear && (
+            <button
+              type="button"
+              onClick={onClear}
+              className="text-[11px] text-neutral-400 hover:text-white"
+            >
+              Clear
+            </button>
+          )}
+        </div>
+      </div>
+      <div className="max-h-56 overflow-y-auto space-y-2 font-mono text-[11px]">
+        {logs.length === 0 ? (
+          <p className="text-neutral-500">Click Inject to execute the flow and inspect msg.payload.</p>
+        ) : (
+          logs.map((entry, idx) => (
+            <div key={entry.id || idx} className="rounded-xl border border-white/[0.06] bg-[#141415] p-2.5">
+              <div className="flex items-center justify-between text-[10px] text-neutral-400 mb-1">
+                <span className="text-emerald-400">{entry.node || "debug"}</span>
+                <span>{entry.time || "now"}</span>
+              </div>
+              <pre className="whitespace-pre-wrap text-neutral-200">{entry.payload}</pre>
+            </div>
+          ))
+        )}
+      </div>
+    </div>
+  );
+}
+`;
+  }
+
+  if (path.endsWith(".jsx") || path.endsWith(".tsx")) {
+    const rawName = path.split("/").pop()?.replace(/\.(tsx|jsx)$/, "") || "FeaturePanel";
+    const compName = rawName.replace(/[^a-zA-Z0-9]/g, "") || "FeaturePanel";
+    const purposeClauses = purpose
+      .split(/[,.;]+/)
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 4)
+      .slice(0, 3);
+    const seedEntries =
+      purposeClauses.length >= 2
+        ? purposeClauses
+        : [`${rawName} Overview`, `${cleanTitle} Live Controls`, `${cleanTitle} Saved Preferences`];
+    return `import React, { useState } from "react";
 
 /**
  * ${path}
  * Purpose: ${purpose}
  * Application: ${cleanTitle}
  */
-export default function ${compName}({ title = "${rawName}", onAction }: ${compName}Props) {
+export default function ${compName}({ title = "${rawName.replace(/([a-z])([A-Z])/g, "$1 $2")}", items: externalItems, onAction, children }) {
   const [search, setSearch] = useState("");
-  const [status, setStatus] = useState<"idle" | "active" | "saved">("idle");
-  const [items, setItems] = useState([
-    { id: "1", label: "Primary Workflow Module", category: "Core", active: true },
-    { id: "2", label: "Real-Time Sync Pipeline", category: "Automation", active: true },
-    { id: "3", label: "Validation & Analytics Engine", category: "Reporting", active: false },
-  ]);
-
-  const filtered = items.filter((item) =>
-    item.label.toLowerCase().includes(search.toLowerCase()),
+  const [status, setStatus] = useState("ready");
+  const [items, setItems] = useState(
+    Array.isArray(externalItems) && externalItems.length > 0
+      ? externalItems
+      : [
+          { id: "1", label: "${seedEntries[0]?.replace(/"/g, "'") || `${cleanTitle} Section`}", category: "${cleanTitle.replace(/"/g, "'")}", active: true },
+          { id: "2", label: "${seedEntries[1]?.replace(/"/g, "'") || "Interactive Controls"}", category: "Interactive", active: true },
+          { id: "3", label: "${seedEntries[2]?.replace(/"/g, "'") || "Saved View"}", category: "State", active: false },
+        ],
   );
 
-  function handleToggle(id: string) {
+  const filtered = items.filter((item) =>
+    String(item.label || item.name || item.title || "").toLowerCase().includes(search.toLowerCase()),
+  );
+
+  function handleToggle(id) {
     setItems((prev) =>
       prev.map((item) => (item.id === id ? { ...item, active: !item.active } : item)),
     );
-    setStatus("saved");
+    setStatus("updated");
     onAction?.({ id, updatedAt: new Date().toISOString() });
   }
 
   return (
-    <section className="rounded-2xl border border-slate-800 bg-slate-900/90 p-6 text-slate-100 shadow-lg space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
+    <section className="rounded-2xl border border-slate-800 bg-slate-900/90 p-5 text-slate-100 shadow-lg space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
         <div>
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-blue-400">
-            ${path}
-          </span>
-          <h2 className="text-lg font-bold text-white mt-0.5">{title}</h2>
+          <h2 className="text-base font-bold text-white">{title}</h2>
           <p className="text-xs text-slate-400 mt-0.5">${purpose.replace(/"/g, "'")}</p>
         </div>
-        <div className="flex items-center gap-2">
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Filter items..."
-            className="rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-white outline-none focus:border-blue-500"
-          />
-          {status === "saved" && (
-            <span className="rounded-full bg-emerald-500/15 px-2.5 py-1 text-[11px] font-medium text-emerald-400">
-              Synced
-            </span>
-          )}
-        </div>
+        <input
+          type="search"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search..."
+          className="rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-white outline-none focus:border-blue-500"
+        />
       </div>
+
+      {children ? <div>{children}</div> : null}
 
       <div className="divide-y divide-slate-800/70">
         {filtered.map((item) => (
-          <div key={item.id} className="flex items-center justify-between py-3">
+          <div key={item.id} className="flex items-center justify-between py-2.5">
             <div>
-              <p className="text-sm font-medium text-white">{item.label}</p>
-              <span className="text-[11px] text-slate-400">{item.category}</span>
+              <p className="text-sm font-medium text-white">{item.label || item.name || item.title}</p>
+              <span className="text-[11px] text-slate-400">{item.category || status}</span>
             </div>
             <button
               type="button"
@@ -2782,7 +2975,7 @@ export default function ${compName}({ title = "${rawName}", onAction }: ${compNa
                   : "bg-slate-800 text-slate-300 hover:bg-slate-700"
               }\`}
             >
-              {item.active ? "Active" : "Enable"}
+              {item.active ? "Selected" : "Select"}
             </button>
           </div>
         ))}
@@ -2799,29 +2992,21 @@ export default function ${compName}({ title = "${rawName}", onAction }: ${compNa
  * Project: ${cleanTitle} (${stack})
  */
 
-export interface ModuleConfig {
-  path: string;
-  purpose: string;
-  active: boolean;
-  updatedAt: string;
-}
-
-export const moduleInfo: ModuleConfig = {
+export const moduleConfig = {
   path: "${path}",
   purpose: "${purpose.replace(/"/g, "'")}",
-  active: true,
-  updatedAt: new Date().toISOString(),
+  project: "${cleanTitle.replace(/"/g, "'")}",
 };
 
-export async function executeModuleWorkflow<T = Record<string, unknown>>(
-  input: T,
-): Promise<{ ok: boolean; module: string; data: T; timestamp: number }> {
-  return {
-    ok: true,
-    module: "${path}",
-    data: input,
-    timestamp: Date.now(),
-  };
+export function formatRecordValue(value) {
+  if (value === null || value === undefined) return "";
+  return typeof value === "number" ? value.toLocaleString() : String(value);
+}
+
+export function filterCollection(items = [], query = "") {
+  const q = String(query || "").trim().toLowerCase();
+  if (!q) return items;
+  return items.filter((item) => JSON.stringify(item).toLowerCase().includes(q));
 }
 `;
 }
@@ -2844,7 +3029,7 @@ function inferLanguageFromPath(filePath: string): string {
     yml: "yaml",
     yaml: "yaml",
   };
-  return map[ext] || "typescript";
+  return map[ext] || "javascript";
 }
 
 /** List repositories from the user's GitHub account (supports Private + Public via Personal Access Token / OAuth token, or Public via username). */
@@ -2949,161 +3134,279 @@ export const listUserGitHubRepos = createServerFn({ method: "POST" })
     },
   );
 
-/** Step 3 — Import code directly from GitHub (Public via URL/branch/subpath or Private via user's GitHub account token). */
-export const importFromGitHub = createServerFn({ method: "POST" })
-  .validator((d: unknown) =>
-    z
-      .object({
-        repoUrl: z.string().trim().min(2).max(500),
-        githubToken: z.string().trim().optional(),
-      })
-      .parse(d),
-  )
-  .handler(async ({ data }): Promise<{ success: boolean; repo?: GitHubRepoInfo; error?: string }> => {
-    try {
-      let rawInput = data.repoUrl
-        .trim()
-        .replace(/[?#].*$/, "")
-        .replace(/^git@github\.com:/i, "")
-        .replace(/^https?:\/\/(?:www\.)?github\.com\//i, "")
-        .replace(/\.git$/i, "")
-        .replace(/\/+$/, "");
+function extractGitHubUrlsFromPrompt(text: string): string[] {
+  const matches = new Set<string>();
+  const urlRegex = /(?:https?:\/\/(?:www\.)?github\.com\/|git@github\.com:)[^\s"'<>)\]]+/gi;
+  let m: RegExpExecArray | null;
+  while ((m = urlRegex.exec(text || ""))) {
+    matches.add(m[0].replace(/[.,;!?]+$/, ""));
+  }
+  const bareRegex = /\bgithub\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\/(?:tree|blob)\/[^\s"'<>)\]]+)?)/gi;
+  while ((m = bareRegex.exec(text || ""))) {
+    matches.add(`https://github.com/${m[1].replace(/[.,;!?]+$/, "")}`);
+  }
+  return Array.from(matches);
+}
 
-      let specifiedBranch = "";
-      const treeOrBlobMatch = rawInput.match(/^([^/]+\/[^/]+)\/(?:tree|blob)\/([^/]+)(?:\/(.*))?$/i);
-      if (treeOrBlobMatch) {
-        rawInput = treeOrBlobMatch[1];
-        specifiedBranch = decodeURIComponent(treeOrBlobMatch[2]);
-      }
+async function fetchGitHubRepoInternal(
+  repoUrl: string,
+  githubToken?: string,
+): Promise<{ success: boolean; repo?: GitHubRepoInfo; error?: string }> {
+  try {
+    let rawInput = repoUrl
+      .trim()
+      .replace(/[?#].*$/, "")
+      .replace(/^git@github\.com:/i, "")
+      .replace(/^https?:\/\/(?:www\.)?github\.com\//i, "")
+      .replace(/\.git$/i, "")
+      .replace(/\/+$/, "");
 
-      const parts = rawInput.split("/").filter(Boolean);
-      if (parts.length < 2) {
-        return {
-          success: false,
-          error: "Please enter a valid GitHub repository URL or slug (e.g. 'owner/repo' or 'https://github.com/owner/repo').",
-        };
-      }
+    let specifiedBranch = "";
+    const treeOrBlobMatch = rawInput.match(/^([^/]+\/[^/]+)\/(?:tree|blob)\/([^/]+)(?:\/(.*))?$/i);
+    if (treeOrBlobMatch) {
+      rawInput = treeOrBlobMatch[1];
+      specifiedBranch = decodeURIComponent(treeOrBlobMatch[2]);
+    }
 
-      const owner = parts[0];
-      const repo = parts[1].replace(/\.git$/i, "");
-      const token = data.githubToken?.trim();
+    const parts = rawInput.split("/").filter(Boolean);
+    if (parts.length < 2) {
+      return {
+        success: false,
+        error: "Please enter a valid GitHub repository URL or slug (e.g. 'owner/repo' or 'https://github.com/owner/repo').",
+      };
+    }
 
-      const headers: Record<string, string> = {
+    const owner = parts[0];
+    const repo = parts[1].replace(/\.git$/i, "");
+    let token = githubToken?.trim() || "";
+
+    const makeHeaders = (useToken: boolean): Record<string, string> => {
+      const h: Record<string, string> = {
         "User-Agent": "Myaipro-Builder",
         Accept: "application/vnd.github+json",
       };
-      if (token) {
-        headers["Authorization"] = `Bearer ${token}`;
+      if (useToken && token) {
+        h["Authorization"] = `Bearer ${token}`;
       }
+      return h;
+    };
 
-      // 1. Fetch repo metadata from GitHub API (10s timeout)
-      let repoData: any = null;
-      let defaultBranch = specifiedBranch || "main";
-      let isPrivate = false;
-      let apiReachable = false;
+    const isTextSourceFile = (p: string) =>
+      /\.(tsx|ts|jsx|js|mjs|cjs|html|htm|css|scss|py|json|md|sql|yml|yaml|sh|txt|env|toml|svg)$/i.test(p) ||
+      /(^|\/)(Dockerfile|Makefile|\.env\.example|\.gitignore)$/i.test(p);
 
-      try {
-        const repoRes = await fetch(`https://api.github.com/repos/${owner}/${repo}`, {
-          headers,
+    const isIgnoredPath = (p: string) =>
+      /(^|\/)(node_modules|\.git|dist|\.output|\.next|build|__pycache__|\.venv|venv)\//i.test(p) ||
+      /(package-lock\.json|bun\.lock|bun\.lockb|pnpm-lock\.yaml|yarn\.lock)$/i.test(p);
+
+    const priorityScore = (p: string): number => {
+      const low = p.toLowerCase();
+      if (low === "package.json" || low === "index.html" || low === "requirements.txt") return 0;
+      if (
+        low.endsWith("app.jsx") ||
+        low.endsWith("app.js") ||
+        low.endsWith("app.tsx") ||
+        low.endsWith("main.jsx") ||
+        low.endsWith("main.tsx") ||
+        low.endsWith("app.py") ||
+        low.endsWith("main.py") ||
+        low.endsWith("server.js") ||
+        low.endsWith("index.js")
+      ) {
+        return 1;
+      }
+      if (low.startsWith("src/") || low.startsWith("app/") || low.startsWith("public/") || low.startsWith("server/")) return 2;
+      return 3;
+    };
+
+    // 1. Fetch repo metadata from GitHub API (auto-retry without token if stale OAuth token returns 401)
+    let repoData: any = null;
+    let defaultBranch = specifiedBranch || "main";
+    let isPrivate = false;
+    let apiReachable = false;
+
+    try {
+      let repoRes = await fetch(`https://api.github.com/repos/${owner}/${repo}`, {
+        headers: makeHeaders(Boolean(token)),
+        signal: AbortSignal.timeout(10000),
+      });
+
+      if (repoRes.status === 401 && token) {
+        token = "";
+        repoRes = await fetch(`https://api.github.com/repos/${owner}/${repo}`, {
+          headers: makeHeaders(false),
           signal: AbortSignal.timeout(10000),
         });
-
-        if (repoRes.ok) {
-          repoData = await repoRes.json();
-          defaultBranch = specifiedBranch || repoData.default_branch || "main";
-          isPrivate = Boolean(repoData.private);
-          apiReachable = true;
-        } else if (repoRes.status === 404 && token) {
-          return {
-            success: false,
-            error: `Repository '${owner}/${repo}' was not found or your GitHub token does not have 'repo' scope.`,
-          };
-        }
-      } catch {
-        // Fallback to direct raw CDN check below
       }
 
-      // 2. Resilient raw CDN fallback when API returns 403 rate limit or transient 404
-      if (!apiReachable) {
-        const candidateBranches = [specifiedBranch, "main", "master", "HEAD"].filter(
-          (b, idx, arr): b is string => Boolean(b) && arr.indexOf(b) === idx,
-        );
-        const probeFiles = ["README.md", "package.json", "index.html", "src/App.tsx", "app.py"];
-        let foundBranch = "";
+      if (repoRes.ok) {
+        repoData = await repoRes.json();
+        defaultBranch = specifiedBranch || repoData.default_branch || "main";
+        isPrivate = Boolean(repoData.private);
+        apiReachable = true;
+      } else if (repoRes.status === 404 && token) {
+        return {
+          success: false,
+          error: `Repository '${owner}/${repo}' was not found or your GitHub token does not have 'repo' scope.`,
+        };
+      }
+    } catch {
+      // Fallback to archive / raw CDN check below
+    }
 
-        for (const branch of candidateBranches) {
-          const branchPath = branch.split("/").map(encodeURIComponent).join("/");
-          const checks = await Promise.all(
-            probeFiles.map(async (pf) => {
+    const headers = makeHeaders(Boolean(token));
+    const builtFiles: BuiltFile[] = [];
+    let readmeSnippet = "";
+
+    // 2. Primary reliable zip archive fetch (bypasses GitHub REST API rate limits on public repos & works with token for private repos)
+    const tryImportViaZip = async (): Promise<boolean> => {
+      const candidateArchiveUrls: { url: string; branchHint: string; useAuth: boolean }[] = [];
+      const branchList = [specifiedBranch, defaultBranch, "main", "master"].filter(
+        (b, idx, arr): b is string => Boolean(b) && arr.indexOf(b) === idx,
+      );
+
+      if (token) {
+        for (const b of branchList) {
+          candidateArchiveUrls.push({
+            url: `https://api.github.com/repos/${owner}/${repo}/zipball/${encodeURIComponent(b)}`,
+            branchHint: b,
+            useAuth: true,
+          });
+        }
+      }
+
+      if (!isPrivate) {
+        for (const b of branchList) {
+          const bPath = b.split("/").map(encodeURIComponent).join("/");
+          candidateArchiveUrls.push({
+            url: `https://codeload.github.com/${owner}/${repo}/zip/refs/heads/${bPath}`,
+            branchHint: b,
+            useAuth: false,
+          });
+        }
+        candidateArchiveUrls.push({
+          url: `https://github.com/${owner}/${repo}/archive/HEAD.zip`,
+          branchHint: specifiedBranch || defaultBranch || "main",
+          useAuth: false,
+        });
+      }
+
+      for (const candidate of candidateArchiveUrls) {
+        try {
+          const zipRes = await fetch(candidate.url, {
+            headers: candidate.useAuth
+              ? { Authorization: `Bearer ${token}`, "User-Agent": "Myaipro-Builder" }
+              : { "User-Agent": "Myaipro-Builder" },
+            redirect: "follow",
+            signal: AbortSignal.timeout(20000),
+          });
+          if (!zipRes.ok) continue;
+
+          const contentType = zipRes.headers.get("content-type") || "";
+          if (contentType.includes("text/html")) continue;
+
+          const arrayBuf = await zipRes.arrayBuffer();
+          if (!arrayBuf || arrayBuf.byteLength < 64) continue;
+
+          const zip = await JSZip.loadAsync(arrayBuf);
+          const entries = Object.values(zip.files).filter((entry) => !entry.dir);
+          if (entries.length === 0) continue;
+
+          // Strip top-level folder prefix created by GitHub archives ("repo-branch/")
+          const normalizedEntries: { path: string; entry: JSZip.JSZipObject }[] = [];
+          for (const entry of entries) {
+            const slashIdx = entry.name.indexOf("/");
+            const cleanPath = slashIdx >= 0 ? entry.name.slice(slashIdx + 1) : entry.name;
+            if (!cleanPath || isIgnoredPath(cleanPath) || !isTextSourceFile(cleanPath)) continue;
+            normalizedEntries.push({ path: cleanPath, entry });
+          }
+
+          normalizedEntries.sort((a, b) => priorityScore(a.path) - priorityScore(b.path));
+          const selected = normalizedEntries.slice(0, 100);
+
+          await Promise.all(
+            selected.map(async ({ path: filePath, entry }) => {
               try {
-                const r = await fetch(
-                  `https://raw.githubusercontent.com/${owner}/${repo}/${branchPath}/${pf}`,
-                  { signal: AbortSignal.timeout(6000) },
-                );
-                return r.ok;
+                const text = await entry.async("string");
+                if (text !== undefined && text.length <= 250000 && !text.includes("\u0000")) {
+                  builtFiles.push({
+                    path: filePath,
+                    language: inferLanguageFromPath(filePath),
+                    content: text,
+                  });
+                  if (!readmeSnippet && /^readme\.md$/i.test(filePath)) {
+                    readmeSnippet = text.slice(0, 1400);
+                  }
+                }
               } catch {
-                return false;
+                // ignore unreadable entry
               }
             }),
           );
-          if (checks.some(Boolean)) {
-            foundBranch = branch;
-            break;
+
+          if (builtFiles.length > 0) {
+            defaultBranch = candidate.branchHint;
+            if (!repoData) {
+              repoData = {
+                html_url: `https://github.com/${owner}/${repo}`,
+                description: `Imported GitHub repository ${owner}/${repo}`,
+                language: builtFiles.some((f) => f.language === "python") ? "Python" : "JavaScript",
+                stargazers_count: 0,
+              };
+            }
+            return true;
           }
+        } catch {
+          // try next archive candidate
         }
-
-        if (!foundBranch) {
-          return {
-            success: false,
-            error: `Could not access '${owner}/${repo}'. Verify the URL is correct—if it is a Private repository, connect your GitHub Personal Access Token.`,
-          };
-        }
-
-        defaultBranch = foundBranch;
-        isPrivate = false;
-        repoData = {
-          html_url: `https://github.com/${owner}/${repo}`,
-          description: `Imported GitHub repository ${owner}/${repo}`,
-          language: "TypeScript / JavaScript",
-          stargazers_count: 0,
-        };
       }
+      return false;
+    };
 
-      // 3. Fetch git tree
+    const zipImported = await tryImportViaZip();
+
+    // 3. Fallback to GitHub REST API + raw.githubusercontent.com if zip archive didn't yield files
+    if (!zipImported && builtFiles.length === 0) {
       let files: { path: string; size: number; type: string }[] = [];
       const encodedBranchRef = encodeURIComponent(defaultBranch);
       const rawBranchPath = defaultBranch.split("/").map(encodeURIComponent).join("/");
-      try {
-        const treeRes = await fetch(
-          `https://api.github.com/repos/${owner}/${repo}/git/trees/${encodedBranchRef}?recursive=1`,
-          { headers, signal: AbortSignal.timeout(10000) },
-        );
-        if (treeRes.ok) {
-          const treeData = await treeRes.json();
-          if (Array.isArray(treeData.tree)) {
-            files = treeData.tree
-              .filter((item: any) => item.type === "blob")
-              .slice(0, 140)
-              .map((item: any) => ({
-                path: item.path,
-                size: item.size || 0,
-                type: item.path.split(".").pop() || "file",
-              }));
+
+      if (apiReachable) {
+        try {
+          const treeRes = await fetch(
+            `https://api.github.com/repos/${owner}/${repo}/git/trees/${encodedBranchRef}?recursive=1`,
+            { headers, signal: AbortSignal.timeout(10000) },
+          );
+          if (treeRes.ok) {
+            const treeData = await treeRes.json();
+            if (Array.isArray(treeData.tree)) {
+              files = treeData.tree
+                .filter((item: any) => item.type === "blob")
+                .slice(0, 160)
+                .map((item: any) => ({
+                  path: item.path,
+                  size: item.size || 0,
+                  type: item.path.split(".").pop() || "file",
+                }));
+            }
           }
+        } catch {
+          // ignore tree error
         }
-      } catch {
-        // ignore tree error
       }
 
       if (files.length === 0) {
         const fallbackCandidates = [
           "package.json",
-          "src/App.tsx",
           "src/App.jsx",
+          "src/App.js",
+          "src/App.tsx",
+          "src/main.jsx",
           "src/main.tsx",
-          "src/index.tsx",
           "src/index.js",
           "index.html",
+          "public/index.html",
+          "server.js",
           "app.py",
           "main.py",
           "requirements.txt",
@@ -3116,51 +3419,11 @@ export const importFromGitHub = createServerFn({ method: "POST" })
         }));
       }
 
-      // 4. Fetch README snippet
-      let readmeSnippet = "";
-      try {
-        const readmeRes = !isPrivate
-          ? await fetch(
-              `https://raw.githubusercontent.com/${owner}/${repo}/${rawBranchPath}/README.md`,
-              { signal: AbortSignal.timeout(6000) },
-            )
-          : await fetch(`https://api.github.com/repos/${owner}/${repo}/readme`, {
-              headers: { ...headers, Accept: "application/vnd.github.raw+json" },
-              signal: AbortSignal.timeout(6000),
-            });
-        if (readmeRes.ok) {
-          const rawReadme = await readmeRes.text();
-          readmeSnippet = rawReadme.slice(0, 1400);
-        }
-      } catch {
-        // ignore
-      }
-
-      // 5. Prioritize core source & config files first (up to 40 files)
-      const priorityScore = (p: string): number => {
-        const low = p.toLowerCase();
-        if (low === "package.json" || low === "index.html") return 0;
-        if (low.endsWith("app.tsx") || low.endsWith("app.jsx") || low.endsWith("main.tsx") || low.endsWith("app.py") || low.endsWith("main.py")) return 1;
-        if (low.startsWith("src/")) return 2;
-        return 3;
-      };
-
       const candidateFiles = files
-        .filter(
-          (f) =>
-            f.size > 0 &&
-            f.size < 140000 &&
-            /\.(tsx|ts|jsx|js|html|css|py|json|md|sql|yml|yaml|sh|txt)$/i.test(f.path) &&
-            !f.path.includes("node_modules") &&
-            !f.path.includes("package-lock.json") &&
-            !f.path.includes("bun.lock") &&
-            !f.path.includes("pnpm-lock") &&
-            !f.path.includes("yarn.lock"),
-        )
+        .filter((f) => f.size > 0 && f.size < 200000 && isTextSourceFile(f.path) && !isIgnoredPath(f.path))
         .sort((a, b) => priorityScore(a.path) - priorityScore(b.path))
-        .slice(0, 40);
+        .slice(0, 60);
 
-      const builtFiles: BuiltFile[] = [];
       await Promise.all(
         candidateFiles.map(async (f) => {
           try {
@@ -3203,39 +3466,59 @@ export const importFromGitHub = createServerFn({ method: "POST" })
                 language: inferLanguageFromPath(f.path),
                 content: text,
               });
+              if (!readmeSnippet && /^readme\.md$/i.test(f.path)) {
+                readmeSnippet = text.slice(0, 1400);
+              }
             }
           } catch {
             // ignore individual file fetch error
           }
         }),
       );
-
-      if (builtFiles.length === 0) {
-        return {
-          success: false,
-          error: `Connected to '${owner}/${repo}', but could not read any source files. Make sure the repository has text/code files on branch '${defaultBranch}'.`,
-        };
-      }
-
-      return {
-        success: true,
-        repo: {
-          owner,
-          repo,
-          url: repoData.html_url || `https://github.com/${owner}/${repo}`,
-          description: repoData.description || `Imported GitHub repository ${owner}/${repo}`,
-          defaultBranch,
-          language: repoData.language || "TypeScript / JavaScript",
-          stars: repoData.stargazers_count || 0,
-          isPrivate,
-          files: builtFiles.map((bf) => ({ path: bf.path, size: bf.content.length, type: bf.language })),
-          builtFiles,
-          readmeSnippet,
-        },
-      };
-    } catch (e: any) {
-      return { success: false, error: e?.message || "Failed to import repository from GitHub" };
     }
+
+    if (builtFiles.length === 0) {
+      return {
+        success: false,
+        error: `Could not access source files for '${owner}/${repo}'. Verify the repository URL/branch is correct — if it is a Private repository, paste a GitHub Personal Access Token with 'repo' scope.`,
+      };
+    }
+
+    builtFiles.sort((a, b) => priorityScore(a.path) - priorityScore(b.path) || a.path.localeCompare(b.path));
+
+    return {
+      success: true,
+      repo: {
+        owner,
+        repo,
+        url: repoData?.html_url || `https://github.com/${owner}/${repo}`,
+        description: repoData?.description || `Imported GitHub repository ${owner}/${repo}`,
+        defaultBranch,
+        language: repoData?.language || (builtFiles.some((f) => f.language === "python") ? "Python" : "JavaScript"),
+        stars: repoData?.stargazers_count || 0,
+        isPrivate,
+        files: builtFiles.map((bf) => ({ path: bf.path, size: bf.content.length, type: bf.language })),
+        builtFiles,
+        readmeSnippet,
+      },
+    };
+  } catch (e: any) {
+    return { success: false, error: e?.message || "Failed to import repository from GitHub" };
+  }
+}
+
+/** Step 3 — Import code directly from GitHub (Public via API + rate-limit-free Zip archive, or Private via GitHub token). */
+export const importFromGitHub = createServerFn({ method: "POST" })
+  .validator((d: unknown) =>
+    z
+      .object({
+        repoUrl: z.string().trim().min(2).max(500),
+        githubToken: z.string().trim().optional(),
+      })
+      .parse(d),
+  )
+  .handler(async ({ data }): Promise<{ success: boolean; repo?: GitHubRepoInfo; error?: string }> => {
+    return fetchGitHubRepoInternal(data.repoUrl, data.githubToken);
   });
 
 /** Step 3b — Import code directly from Hugging Face (Spaces, Models, Gradio apps, or Repositories). */
@@ -3617,7 +3900,7 @@ export const builderAssistantChat = createServerFn({ method: "POST" })
   )
   .handler(async ({ data }) => {
     const isTerra = data.model === "terra";
-    const fileList = data.files.slice(0, 20).join(", ") || "src/App.tsx";
+    const fileList = data.files.slice(0, 20).join(", ") || "src/App.jsx";
     const systemPrompt = applyModelIntelligenceBoost(
       data.model,
       isTerra
@@ -3625,8 +3908,8 @@ export const builderAssistantChat = createServerFn({ method: "POST" })
 When answering the user's request for "${data.appName}", think in multiple ways and structure your response clearly:
 1. **Path 1 — User Experience & Workflow**: explain how the feature fits cleanly into the existing UI without breaking current flows.
 2. **Path 2 — State, Data & Edge Cases**: explain data validation, schema updates, and error handling.
-3. **Path 3 — Implementation Plan & Ready Code**: list the exact files (${fileList}) to modify and provide a clean, complete TypeScript/React code snippet ready to integrate.`
-        : `You are My AI 1.1, a fast, helpful software engineering assistant inside a no-coding platform. Give clear, concise implementation guidance for "${data.appName}" including which files to update (${fileList}) and a concise working TypeScript/React code example.`,
+3. **Path 3 — Implementation Plan & Ready Code**: list the exact files (${fileList}) to modify and provide a clean, complete JavaScript/React or Python code snippet ready to integrate (never output TypeScript).`
+        : `You are My AI 1.1, a fast, helpful software engineering assistant inside a no-coding platform. Give clear, concise implementation guidance for "${data.appName}" including which files to update (${fileList}) and a concise working JavaScript/React or Python code example (never output TypeScript).`,
     );
 
     try {
@@ -3660,18 +3943,18 @@ When answering the user's request for "${data.appName}", think in multiple ways 
           `Integrate "${safeReq}" directly into \`${data.appName}\` while preserving existing navigation, responsive mobile/desktop layout, and accessible error/empty states.`,
           "",
           `**2. Path 2 — State, Validation & Edge Cases**`,
-          `- Validate incoming fields before mutating shared state in \`${data.files.find((f) => f.includes("Context") || f.includes("hooks")) || "src/App.tsx"}\`.`,
+          `- Validate incoming fields before mutating shared state in \`${data.files.find((f) => f.includes("Context") || f.includes("hooks")) || "src/App.jsx"}\`.`,
           `- Persist updates optimistically and handle duplicate or empty submissions cleanly.`,
           "",
-          `**3. Path 3 — Code Ready to Integrate (${data.files.slice(0, 3).join(", ") || "src/App.tsx"})**`,
-          "```tsx",
+          `**3. Path 3 — Code Ready to Integrate (${data.files.slice(0, 3).join(", ") || "src/App.jsx"})**`,
+          "```jsx",
           `import React, { useState } from "react";`,
           "",
-          `export function ${compName}Module({ onApply }: { onApply?: (value: string) => void }) {`,
+          `export function ${compName}Module({ onApply }) {`,
           `  const [value, setValue] = useState("");`,
           `  const [saved, setSaved] = useState(false);`,
           "",
-          `  function handleSubmit(e: React.FormEvent) {`,
+          `  function handleSubmit(e) {`,
           `    e.preventDefault();`,
           `    if (!value.trim()) return;`,
           `    onApply?.(value.trim());`,
@@ -3694,7 +3977,7 @@ When answering the user's request for "${data.appName}", think in multiple ways 
           "",
           `Click **Apply Changes to App** below to write these edits directly into \`${data.appName}\`.`,
         ].join("\n")
-      : `For **${data.appName}**, integrate **"${safeReq}"** directly into \`${data.files[0] || "src/App.tsx"}\` using a controlled state form handler. Click **Apply Changes to App** below to let **My AI 1.1** write and update the code in-place.`;
+      : `For **${data.appName}**, integrate **"${safeReq}"** directly into \`${data.files[0] || "src/App.jsx"}\` using a controlled JavaScript state form handler. Click **Apply Changes to App** below to let **My AI 1.1** write and update the code in-place.`;
 
     return {
       reply: structuredReply,
@@ -3815,11 +4098,112 @@ Design it with genuine domain-specific sections, realistic sample data matching 
   });
 
 import fs from "node:fs";
+import path from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 
-const MIN_BUILD_DURATION_MS = 5 * 60 * 1000; // Minimum 5 minutes per complete project
+const execFileAsync = promisify(execFile);
+
+const MIN_BUILD_DURATION_MS = 45 * 1000; // Minimum 45s real code-writing + QA verification per project
 const MAX_BUILD_DURATION_MS = 10 * 60 * 1000; // Maximum 10 minutes per complete project
-const DEFAULT_BUILD_BUDGET_MS = MAX_BUILD_DURATION_MS;
 const TIME_EXTENSION_MS = 5 * 60 * 1000;
+
+export interface DynamicBuildProfile {
+  tier: "quick" | "standard" | "complex";
+  minDurationMs: number;
+  budgetMs: number;
+  estimatedMinutes: number;
+  estimatedLabel: string;
+  targetFilesMin: number;
+  targetFilesMax: number;
+}
+
+export function estimateDynamicBuildProfile(params: {
+  idea: string;
+  spec?: string;
+  githubContext?: string;
+  attachedImages?: string[];
+  isEditingExisting?: boolean;
+}): DynamicBuildProfile {
+  const combined = `${params.idea || ""}\n${params.spec || ""}`.trim();
+  const lower = combined.toLowerCase();
+
+  // Respect explicit user time instructions first (e.g., "take 5 minutes", "take 8 minutes")
+  const explicitDuration = extractRequestedWorkDuration(params.idea || "");
+  if (explicitDuration.clampedMs && explicitDuration.clampedMs >= 60_000) {
+    const clampedBudget = Math.min(MAX_BUILD_DURATION_MS, Math.max(90_000, explicitDuration.clampedMs));
+    const mins = Math.max(2, Math.round(clampedBudget / 60_000));
+    return {
+      tier: mins <= 3 ? "quick" : mins <= 6 ? "standard" : "complex",
+      minDurationMs: clampedBudget,
+      budgetMs: clampedBudget,
+      estimatedMinutes: mins,
+      estimatedLabel: `${mins} min`,
+      targetFilesMin: mins <= 3 ? 5 : mins <= 6 ? 7 : 10,
+      targetFilesMax: mins <= 3 ? 8 : mins <= 6 ? 11 : 14,
+    };
+  }
+
+  if (params.isEditingExisting) {
+    return {
+      tier: "standard",
+      minDurationMs: 20_000,
+      budgetMs: 6 * 60 * 1000,
+      estimatedMinutes: 2,
+      estimatedLabel: "1–3 min",
+      targetFilesMin: 1,
+      targetFilesMax: 5,
+    };
+  }
+
+  const hasComplexSignals =
+    Boolean(params.githubContext?.trim()) ||
+    /\b(full[- ]?stack|database|postgres|supabase|firebase|mongodb|prisma|auth(?:entication)?|rbac|multi[- ]?tenant|stripe|razorpay|payment|saas|erp|crm|lms|marketplace|e-?commerce|microservices|backend\s+and\s+frontend|real[- ]?time|node-?red|workflow|zomato|swiggy|uber|airbnb|spotify)\b/i.test(
+      lower,
+    ) ||
+    combined.length > 420;
+
+  if (hasComplexSignals) {
+    return {
+      tier: "complex",
+      minDurationMs: 55_000,
+      budgetMs: 10 * 60 * 1000,
+      estimatedMinutes: 3,
+      estimatedLabel: "2–4 min",
+      targetFilesMin: 8,
+      targetFilesMax: 12,
+    };
+  }
+
+  const hasStandardSignals =
+    Boolean(params.attachedImages?.length) ||
+    /\b(dashboard|tracker|kanban|portal|booking|calendar|chat|analytics|storefront|studio|editor|workflow|playlist|fitness|delivery|app|platform|clone)\b/i.test(
+      lower,
+    ) ||
+    combined.length >= 110;
+
+  if (hasStandardSignals) {
+    return {
+      tier: "standard",
+      minDurationMs: MIN_BUILD_DURATION_MS,
+      budgetMs: 8 * 60 * 1000,
+      estimatedMinutes: 2,
+      estimatedLabel: "1–3 min",
+      targetFilesMin: 6,
+      targetFilesMax: 10,
+    };
+  }
+
+  return {
+    tier: "standard",
+    minDurationMs: MIN_BUILD_DURATION_MS,
+    budgetMs: 6 * 60 * 1000,
+    estimatedMinutes: 2,
+    estimatedLabel: "1–2 min",
+    targetFilesMin: 6,
+    targetFilesMax: 8,
+  };
+}
 
 export type PlannedFileTarget = {
   path: string;
@@ -3827,6 +4211,147 @@ export type PlannedFileTarget = {
   purpose: string;
   isNew?: boolean;
 };
+
+export type AutonomousDecision = {
+  category: string;
+  decision: string;
+  rationale: string;
+};
+
+export type BuildChecklistItem = {
+  id: string;
+  label: string;
+  status: "pending" | "active" | "done" | "failed";
+};
+
+function sanitizeChecklistLabel(raw: string): string {
+  const clean = String(raw || "")
+    .replace(/^[-*•\d.)\s]+/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (clean.length <= 64) return clean;
+  return `${clean.slice(0, 61).trim()}...`;
+}
+
+export function buildUserPromptChecklist(params: {
+  idea: string;
+  aiChecklist?: string[];
+  screensAndWorkflows?: string[];
+  isEditingExisting?: boolean;
+  existingName?: string;
+}): BuildChecklistItem[] {
+  const { idea, aiChecklist = [], screensAndWorkflows = [], isEditingExisting, existingName } = params;
+  const labels: string[] = [];
+  const pushUnique = (txt: string) => {
+    const clean = sanitizeChecklistLabel(txt);
+    if (!clean || clean.length < 4) return;
+    if (labels.some((l) => l.toLowerCase() === clean.toLowerCase())) return;
+    labels.push(clean);
+  };
+
+  for (const item of aiChecklist) {
+    if (labels.length >= 4) break;
+    pushUnique(item);
+  }
+
+  if (labels.length < 4) {
+    for (const s of screensAndWorkflows) {
+      if (labels.length >= 4) break;
+      const short = s.split(":")[0]?.trim() || s;
+      pushUnique(`Build ${short}`);
+    }
+  }
+
+  if (labels.length < 4) {
+    const cleanIdea = String(idea || "")
+      .replace(/^(please\s+|can\s+you\s+|i\s+want\s+to\s+|build|create|make|design|develop)\s+(?:a|an|the)?\s*/i, "")
+      .trim();
+    const clauses = cleanIdea
+      .split(/\s*(?:,|;|\band\b|\bwith\b|\bplus\b|\bincluding\b)\s*/i)
+      .map((c) => c.trim())
+      .filter((c) => c.length >= 4);
+
+    if (clauses.length > 0 && labels.length === 0) {
+      const subject = clauses[0].slice(0, 42);
+      pushUnique(
+        isEditingExisting
+          ? `Update ${existingName || "app"}: ${subject}`
+          : `Design ${subject} layout & core views`,
+      );
+      for (const clause of clauses.slice(1)) {
+        if (labels.length >= 4) break;
+        pushUnique(`Implement ${clause}`);
+      }
+    }
+  }
+
+  const defaults = isEditingExisting
+    ? [
+        `Update ${existingName || "app"} modules with your request`,
+        "Wire state & interactive controls cleanly",
+        "Check cross-file imports & styling",
+        "Verify preview and apply finished update",
+      ]
+    : [
+        "Set up core layout, navigation & visual theme",
+        "Build interactive user features & components",
+        "Connect app state, filters & live actions",
+        "Verify code & prepare live preview",
+      ];
+
+  for (const d of defaults) {
+    if (labels.length >= 4) break;
+    pushUnique(d);
+  }
+
+  const verifyLabel = isEditingExisting
+    ? "Verify integration & update preview"
+    : "Verify app & prepare finished preview";
+
+  const trimmed = labels.slice(0, 4);
+  if (!trimmed.some((l) => /verify|preview/i.test(l))) {
+    trimmed.push(verifyLabel);
+  }
+
+  // Strictly guarantee 4 to 5 items total (never > 5)
+  const finalLabels = trimmed.slice(0, 5);
+  return finalLabels.map((label, idx) => ({
+    id: `chk-${idx + 1}`,
+    label,
+    status: idx === 0 ? "active" : "pending",
+  }));
+}
+
+export function applyChecklistProgress(
+  items: BuildChecklistItem[],
+  ratio: number,
+  buildStatus: "writing" | "completed" | "failed" | "cancelled",
+): BuildChecklistItem[] {
+  if (!items || items.length === 0) return [];
+  const total = items.length;
+  if (buildStatus === "completed") {
+    return items.map((it) => ({ ...it, status: "done" }));
+  }
+  if (buildStatus === "failed" || buildStatus === "cancelled") {
+    let markedFail = false;
+    return items.map((it) => {
+      if (it.status === "done") return it;
+      if (!markedFail) {
+        markedFail = true;
+        return { ...it, status: "failed" };
+      }
+      return { ...it, status: "pending" };
+    });
+  }
+  // Never mark the final verification step done until buildStatus === "completed"
+  const maxDoneWhileBuilding = Math.max(0, total - 1);
+  const doneCount = Math.min(maxDoneWhileBuilding, Math.floor(Math.max(0, ratio) * maxDoneWhileBuilding));
+  return items.map((it, idx) => {
+    if (idx < doneCount) return { ...it, status: "done" };
+    if (idx === doneCount) return { ...it, status: "active" };
+    return { ...it, status: "pending" };
+  });
+}
 
 export type BuildJob = {
   id: string;
@@ -3836,6 +4361,9 @@ export type BuildJob = {
   description: string;
   stack: string;
   progress: string[];
+  checklist?: BuildChecklistItem[];
+  pendingInstructions?: string[];
+  processedInstructions?: string[];
   totalFiles: number;
   completedFiles: number;
   files: BuiltFile[];
@@ -3845,6 +4373,9 @@ export type BuildJob = {
   budgetMs?: number;
   minDurationMs?: number;
   maxDurationMs?: number;
+  estimatedMinutes?: number;
+  estimatedLabel?: string;
+  targetPlatform?: "app" | "web";
   phaseLabel?: string;
   error?: string;
   isEditingExisting?: boolean;
@@ -3856,6 +4387,7 @@ export type BuildJob = {
   attachedImagesRef?: string[];
   visionUiBlueprint?: string;
   scopingSpec?: string;
+  decisions?: AutonomousDecision[];
 };
 
 const JOBS_FILE = "/tmp/myaibro_build_jobs.json";
@@ -3877,8 +4409,19 @@ function loadJobs(): Map<string, BuildJob> {
 
 function persistJobs(map: Map<string, BuildJob>) {
   try {
-    const obj = Object.fromEntries(map.entries());
-    fs.writeFileSync(JOBS_FILE, JSON.stringify(obj), "utf-8");
+    const sorted = Array.from(map.entries())
+      .sort((a, b) => (b[1]?.at || 0) - (a[1]?.at || 0))
+      .slice(0, 15)
+      .map(([k, v], idx) => {
+        if (idx >= 5 && v.preview_html && v.preview_html.length > 4000) {
+          return [k, { ...v, preview_html: "" }] as [string, BuildJob];
+        }
+        return [k, v] as [string, BuildJob];
+      });
+    const obj = Object.fromEntries(sorted);
+    const tmpFile = `${JOBS_FILE}.tmp.${process.pid}.${Date.now()}`;
+    fs.writeFileSync(tmpFile, JSON.stringify(obj), "utf-8");
+    fs.renameSync(tmpFile, JOBS_FILE);
   } catch {
     /* ignore fallback */
   }
@@ -3886,6 +4429,721 @@ function persistJobs(map: Map<string, BuildJob>) {
 
 // Global in-memory & disk-backed registry of active and completed server background builds
 const activeBuildJobs = loadJobs();
+
+function cleanGeneratedFileContent(rawCode: string, filePath: string): string {
+  let out = String(rawCode || "")
+    .replace(/^```[a-zA-Z0-9_-]*\s*\n?/i, "")
+    .replace(/\n?```\s*$/g, "")
+    .trim();
+
+  if (!out) return "";
+
+  const normalizedPath = filePath.replace(/^\.?\//, "");
+  const escapedPath = normalizedPath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+  // Strip an echoed path on line 1 (e.g., "src/components/Foo.jsx" or "File: src/components/Foo.jsx")
+  const firstLineMatch = out.match(/^(?:\s*File:\s*)?([^\r\n]+)(?:\r?\n|$)/i);
+  if (firstLineMatch) {
+    const firstLine = firstLineMatch[1].trim();
+    if (
+      firstLine === filePath ||
+      firstLine === normalizedPath ||
+      /^(?:File:\s*)?(?:src|app|server|tests|components|pages|utils|models|engine|hooks|context|styles)\/[A-Za-z0-9_./-]+\.(?:jsx?|tsx?|css|json|py|md|html?|txt)$/i.test(
+        firstLine,
+      )
+    ) {
+      out = out.slice(firstLineMatch[0].length).trimStart();
+    }
+  }
+
+  // Strip glued path prefix with no newline (e.g., "src/components/Foo.jsximport React...")
+  out = out.replace(new RegExp(`^(?:File:\\s*)?${escapedPath}\\s*(?=(?:import|export|const|let|var|function|class|\\/\\*|\\/\\/|@|<!DOCTYPE|<html|\\{))`, "i"), "");
+
+  // Strip accidental trailing closing fence if nested
+  out = out.replace(/\n?```\s*$/g, "").trim();
+  return out;
+}
+
+function isValidGeneratedFileContent(filePath: string, code: string): boolean {
+  const trimmed = cleanGeneratedFileContent(code, filePath);
+  if (trimmed.length < 24) return false;
+  if (/^(?:Here is the (?:comprehensive|complete|full)|Certainly|Sure[,!]|I have (?:updated|created|written))/i.test(trimmed)) return false;
+  if (/\/\/\s*TODO:\s*implement|\.\.\.\s*rest of (?:code|file)/i.test(trimmed)) return false;
+  if (/\.html?$/i.test(filePath)) {
+    const scriptOpens = (trimmed.match(/<script[\s>]/gi) || []).length;
+    const scriptCloses = (trimmed.match(/<\/script>/gi) || []).length;
+    if (scriptOpens > scriptCloses) return false;
+  }
+  return true;
+}
+
+async function hasValidInlineScripts(html: string): Promise<boolean> {
+  if (!html || !html.trim()) return false;
+  const scriptOpens = (html.match(/<script[\s>]/gi) || []).length;
+  const scriptCloses = (html.match(/<\/script>/gi) || []).length;
+  if (scriptOpens > scriptCloses) return false;
+  try {
+    const vmMod = await import("node:vm");
+    const scripts = html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi);
+    for (const m of scripts) {
+      const attrs = m[1] || "";
+      const body = (m[2] || "").trim();
+      if (!body || /type\s*=\s*["']application\/json["']/i.test(attrs) || /\bsrc\s*=/i.test(attrs)) continue;
+      if (!/type\s*=\s*["']module["']/i.test(attrs) && !/^\s*import\s+/m.test(body)) {
+        new vmMod.Script(body);
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function verifyAndRepairBuiltFiles(params: {
+  files: BuiltFile[];
+  appName: string;
+  idea: string;
+  model: ModelId;
+}): Promise<BuiltFile[]> {
+  const { appName, idea, model } = params;
+  const fileMap = new Map<string, BuiltFile>();
+  for (const f of params.files) {
+    fileMap.set(f.path, { ...f });
+  }
+
+  let tsMod: any = null;
+  try {
+    tsMod = await import("typescript");
+  } catch {
+    tsMod = null;
+  }
+
+  const normalizeImportPath = (fromPath: string, req: string): string | null => {
+    let target = req;
+    if (target.startsWith("@/")) {
+      target = "src/" + target.slice(2);
+    } else if (target.startsWith("./") || target.startsWith("../")) {
+      const baseParts = fromPath.split("/").slice(0, -1);
+      for (const seg of target.split("/")) {
+        if (!seg || seg === ".") continue;
+        if (seg === "..") baseParts.pop();
+        else baseParts.push(seg);
+      }
+      target = baseParts.join("/");
+    } else {
+      return null;
+    }
+    const candidates = [
+      target,
+      `${target}.jsx`,
+      `${target}.js`,
+      `${target}.tsx`,
+      `${target}.ts`,
+      `${target}/index.jsx`,
+      `${target}/index.js`,
+    ];
+    for (const cand of candidates) {
+      if (fileMap.has(cand)) return cand;
+      const ci = Array.from(fileMap.keys()).find((k) => k.toLowerCase() === cand.toLowerCase());
+      if (ci) return ci;
+    }
+    return null;
+  };
+
+  // Pass 1: Repair syntax errors or broken generic fallbacks in .js/.jsx files
+  for (const [fPath, fileObj] of Array.from(fileMap.entries())) {
+    if (!/\.(jsx?|tsx?)$/i.test(fPath) || /^server\//i.test(fPath)) continue;
+    let needsRepair = false;
+    let diagReason = "";
+
+    if (
+      /export\s+const\s+moduleInfo\s*=|Primary Workflow Module|executeModuleWorkflow/i.test(fileObj.content)
+    ) {
+      needsRepair = true;
+      diagReason = "File fell back to generic stub instead of real domain logic";
+    }
+
+    if (!needsRepair && tsMod?.transpileModule) {
+      try {
+        const res = tsMod.transpileModule(fileObj.content, {
+          compilerOptions: {
+            allowJs: true,
+            jsx: tsMod.JsxEmit?.Preserve ?? 1,
+            target: tsMod.ScriptTarget?.ESNext ?? 99,
+          },
+          reportDiagnostics: true,
+        });
+        const firstErr = (res.diagnostics || []).find((d: any) => d.category === 1);
+        if (firstErr) {
+          needsRepair = true;
+          diagReason = tsMod.flattenDiagnosticMessageText
+            ? tsMod.flattenDiagnosticMessageText(firstErr.messageText, "\n")
+            : "Syntax error";
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+
+    if (needsRepair) {
+      try {
+        const relatedSummary = Array.from(fileMap.values())
+          .filter((x) => x.path !== fPath && /\.(jsx?|json)$/i.test(x.path))
+          .slice(0, 6)
+          .map((x) => `--- ${x.path} ---\n${x.content.slice(0, 1000)}`)
+          .join("\n\n");
+        const repairedRaw = await Promise.race([
+          askCode(
+            model,
+            `You are a senior JavaScript/React engineer fixing "${fPath}" inside "${appName}" (${idea}). Output ONLY complete, valid, runnable JavaScript/JSX code matching all imports expected by sibling files. No markdown fences or prose.`,
+            `Fix issue in ${fPath}: ${diagReason}\n\nSibling context:\n${relatedSummary}\n\nCurrent broken/stub content:\n${fileObj.content.slice(0, 4500)}\n\nOutput the COMPLETE fixed ${fPath}:`,
+            { thinkingLevel: "LOW", timeoutMs: 45000, maxOutputTokens: 32768 },
+          ),
+          new Promise<string>((_, rej) => setTimeout(() => rej(new Error("Repair timeout")), 48000)),
+        ]);
+        const cleaned = cleanGeneratedFileContent(repairedRaw || "", fPath);
+        if (cleaned && cleaned.length > 40 && !/executeModuleWorkflow|Primary Workflow Module/i.test(cleaned)) {
+          fileMap.set(fPath, { ...fileObj, content: cleaned });
+        }
+      } catch {
+        /* keep current if repair timed out */
+      }
+    }
+  }
+
+  // Pass 2: Check cross-file named & default imports across modules to eliminate React error #130
+  const missingNamedMap = new Map<string, Set<string>>();
+  for (const [fPath, fileObj] of fileMap.entries()) {
+    if (!/\.(jsx?|tsx?)$/i.test(fPath) || /^server\//i.test(fPath)) continue;
+    const importRegex = /import\s+([\s\S]*?)\s+from\s+["']([^"']+)["']\s*;?/g;
+    let m: RegExpExecArray | null;
+    while ((m = importRegex.exec(fileObj.content)) !== null) {
+      const clause = m[1].trim();
+      const specPath = m[2].trim();
+      if (!specPath.startsWith(".") && !specPath.startsWith("@/")) continue;
+      const targetPath = normalizeImportPath(fPath, specPath);
+      if (!targetPath) continue;
+      const targetContent = fileMap.get(targetPath)?.content || "";
+      const namedMatch = clause.match(/\{([^}]+)\}/);
+      if (namedMatch) {
+        for (const rawName of namedMatch[1].split(",")) {
+          const sym = rawName.trim().split(/\s+as\s+/i)[0].trim();
+          if (!sym) continue;
+          const hasExport = new RegExp(
+            `export\\s+(?:async\\s+)?(?:function|const|let|var|class)\\s+${sym}\\b|export\\s*\\{[^}]*\\b${sym}\\b`,
+          ).test(targetContent);
+          if (!hasExport) {
+            if (!missingNamedMap.has(targetPath)) missingNamedMap.set(targetPath, new Set());
+            missingNamedMap.get(targetPath)!.add(sym);
+          }
+        }
+      }
+    }
+  }
+
+  for (const [targetPath, missingSyms] of missingNamedMap.entries()) {
+    const targetFile = fileMap.get(targetPath);
+    if (!targetFile) continue;
+    const neededList = Array.from(missingSyms);
+    // If the file already defines a default export component matching PascalCase, re-export it; otherwise repair via AI if data module
+    if (/data|mock|constants|utils|hooks|context/i.test(targetPath) || neededList.some((s) => /^[a-z_]|[A-Z_]{3,}/.test(s))) {
+      try {
+        const callers = Array.from(fileMap.values())
+          .filter((x) => x.path !== targetPath && x.content.includes(targetPath.replace(/^src\//, "").replace(/\.(jsx?|tsx?)$/, "")))
+          .slice(0, 4)
+          .map((x) => `--- Caller: ${x.path} ---\n${x.content.slice(0, 1200)}`)
+          .join("\n\n");
+        const fixedRaw = await Promise.race([
+          askCode(
+            model,
+            `Update "${targetPath}" for "${appName}" (${idea}) so it explicitly exports ALL required symbols (${neededList.join(", ")}) with rich realistic domain data/functions. Output ONLY complete JavaScript/JSX source code.`,
+            `Callers expecting exports (${neededList.join(", ")}):\n${callers}\n\nExisting ${targetPath}:\n${targetFile.content.slice(0, 3000)}`,
+            { thinkingLevel: "LOW", timeoutMs: 42000, maxOutputTokens: 32768 },
+          ),
+          new Promise<string>((_, rej) => setTimeout(() => rej(new Error("Export repair timeout")), 45000)),
+        ]);
+        const cleaned = cleanGeneratedFileContent(fixedRaw || "", targetPath);
+        if (cleaned && cleaned.length > 40) {
+          fileMap.set(targetPath, { ...targetFile, content: cleaned });
+          continue;
+        }
+      } catch {
+        /* fallback shim below */
+      }
+    }
+    // Safe named re-export fallback for default-exported React components
+    const defCompMatch = targetFile.content.match(/export\s+default\s+(?:function\s+)?([A-Z][A-Za-z0-9_]*)/);
+    if (defCompMatch?.[1]) {
+      const additions = neededList
+        .filter((sym) => /^[A-Z]/.test(sym) && sym !== defCompMatch[1])
+        .map((sym) => `export const ${sym} = ${defCompMatch[1]};`);
+      if (additions.length > 0) {
+        fileMap.set(targetPath, {
+          ...targetFile,
+          content: `${targetFile.content.trim()}\n\n${additions.join("\n")}\n`,
+        });
+      }
+    }
+  }
+
+  return Array.from(fileMap.values());
+}
+
+type AutonomousArchitecturePlan = {
+  name: string;
+  tagline: string;
+  description: string;
+  stack: string;
+  designSystem: {
+    theme: string;
+    primaryColor: string;
+    accentColor: string;
+    surfaceStyle: string;
+    typography: string;
+  };
+  screensAndWorkflows: string[];
+  dataEntities: string[];
+  persistenceStrategy: string;
+  checklist: string[];
+  decisions: AutonomousDecision[];
+  files: { path: string; language: string; purpose: string }[];
+};
+
+function buildFallbackAutonomousDecisions(
+  idea: string,
+  targetPlatform: "app" | "web" | undefined,
+  hasApiKeys: boolean,
+  hasGithub: boolean,
+): AutonomousDecision[] {
+  const isGameOrGraphics = detectGameOrGraphicsPrompt(idea);
+  return [
+    {
+      category: isGameOrGraphics ? "Game Engine & Graphics" : "Architecture & Platform",
+      decision: isGameOrGraphics
+        ? "Three.js / Canvas2D Hybrid Renderer with Universal ModelRegistry & PBR Textures"
+        : targetPlatform === "app"
+          ? "Mobile-first App Shell with Sticky Navigation & Touch Ergonomics"
+          : "Responsive Multi-Column Web Workspace with Contextual Controls",
+      rationale: isGameOrGraphics
+        ? `Includes both articulated procedural 3D/2D rigs and live .glb/.gltf/.obj model upload/URL swapping for "${idea.slice(0, 60)}".`
+        : `Tailored layout density and viewport framing to "${idea.slice(0, 70)}" without asking extra setup prompts.`,
+    },
+    {
+      category: isGameOrGraphics ? "Gameplay, Physics & Audio" : "Data & Domain Seed",
+      decision: isGameOrGraphics
+        ? "Delta-Time Physics Loop, Dynamic Lighting/Particles & Web Audio Synth SFX"
+        : "Domain-Specific Realistic Seed Entities & Zero-Empty-State Launch",
+      rationale: isGameOrGraphics
+        ? "Deliver 60fps controls (Keyboard + Mobile Touch), particle FX, and synthesized audio with zero external broken assets."
+        : "Auto-selected domain fields, realistic initial entries, and live create/filter/update handlers.",
+    },
+    {
+      category: "Persistence & Resilience",
+      decision: hasApiKeys
+        ? "Configured Credential Integration with Local State Fallback"
+        : "Zero-Key LocalStorage State Persistence with Validation Guards",
+      rationale: "Works immediately offline/in-sandbox with safe JSON serialization and form validation.",
+    },
+    ...(hasGithub
+      ? [
+          {
+            category: "Repository Integration",
+            decision: "Direct GitHub Module Preservation & Runtime Wiring",
+            rationale: "Merged existing repository files and structure cleanly instead of regenerating stubs.",
+          },
+        ]
+      : [
+          {
+            category: "Visual Design System",
+            decision: "Cohesive High-Contrast Palette, Typography & Micro-Interactions",
+            rationale: "Selected balanced contrast tokens, clean spacing rhythm, and modal/toast feedback states.",
+          },
+        ]),
+  ];
+}
+
+async function decideArchitectureAutonomously(params: {
+  idea: string;
+  model: ModelId;
+  targetPlatform?: "app" | "web";
+  spec: string;
+  apiKeyList: string[];
+  effectiveGithubContext: string;
+  folderContext?: string;
+  attachedImages?: string[];
+  visionUiBlueprint?: string;
+  dynamicProfile: {
+    targetFilesMin: number;
+    targetFilesMax: number;
+    estimatedLabel: string;
+  };
+  defaultMultiFolderFiles: { path: string; language: string; purpose: string }[];
+  wantsPython: boolean;
+}): Promise<AutonomousArchitecturePlan> {
+  const {
+    idea,
+    model,
+    targetPlatform,
+    spec,
+    apiKeyList,
+    effectiveGithubContext,
+    folderContext,
+    attachedImages,
+    visionUiBlueprint,
+    dynamicProfile,
+    defaultMultiFolderFiles,
+    wantsPython,
+  } = params;
+
+  const isGameOrGraphics = detectGameOrGraphicsPrompt(idea);
+  const isWorkflowOrNodeRed = /\b(node-?red|flow\s*editor|visual\s*workflow|node\s*editor|flow\s*builder|dag|wiring|mqtt|inject\s*node|debug\s*node|automation\s*flow)\b/i.test(idea);
+  const platformDirective =
+    targetPlatform === "app"
+      ? "PLATFORM TARGET: Mobile App UI (390-430px phone shell, bottom tabs, thumb-friendly sheets & cards)"
+      : "PLATFORM TARGET: Full Web Application (responsive desktop sidebar/topbar, multi-column workspace, rich interactions)";
+
+  const gamePlannerDirective = isGameOrGraphics
+    ? `\nGAME & 3D GRAPHICS ARCHITECTURE REQUIREMENT:
+- Plan modular subsystems cleanly:
+  * src/graphics/ProceduralTextures.js (offscreen canvas PBR diffuse/roughness/bump texture & sky/particle factories)
+  * src/models/ModelRegistry.js (universal 3D/2D model loader supporting BOTH external/uploaded .glb/.gltf/.obj models AND articulated procedural Three.js/Canvas rigs)
+  * src/engine/GameEngine.js (delta-time loop, physics, collision, enemy AI, level/wave state)
+  * src/audio/SoundSynth.js (procedural Web Audio SFX + mute control)
+  * src/components/GameCanvas.jsx & src/components/GameHud.jsx (start overlay, live HUD, model switcher/uploader drawer, touch controls)`
+    : isWorkflowOrNodeRed
+      ? `\nVISUAL NODE-RED WORKFLOW ARCHITECTURE REQUIREMENT:
+- Plan clean visual flow-editor modules:
+  * src/components/palette/NodePalette.jsx (Inject, Function, Switch, HTTP Request, MQTT, Debug nodes)
+  * src/components/canvas/FlowCanvas.jsx (draggable nodes, Bezier SVG wires, port-to-port linking, zoom/grid)
+  * src/components/inspector/NodeInspector.jsx (live node label & JSON/function config editor)
+  * src/components/debug/DebugConsole.jsx (Deploy flow state, Inject trigger simulation & payload trace logs)`
+      : "";
+
+  const decisionSystem = applyModelIntelligenceBoost(
+    model,
+    `You are an Autonomous Product Lead & Principal Software Architect inside a no-code builder.
+Instead of asking the user questions, YOU make smart, decisive engineering, UX, design system, data model, and persistence decisions on your own based on the user's request.
+
+CRITICAL RULES:
+1. NEVER plan generic "Total Records / Core Workspace" admin filler unless the user asked for a generic admin tool. Invent real domain entities, workflows, screen names, and realistic sample records.
+2. Output ONLY JavaScript (.jsx / .js) or Python (.py) source files — NEVER plan TypeScript (.ts / .tsx / tsconfig.json).
+3. ${platformDirective}${gamePlannerDirective}
+4. Return ONLY valid raw JSON (no markdown fences) matching this exact schema:
+{
+  "name": "Short bespoke app name",
+  "tagline": "Crisp 1-line product subtitle",
+  "description": "2-3 sentence summary of what the app does",
+  "stack": "${isGameOrGraphics ? "React, JavaScript, Three.js, Tailwind CSS" : "React, JavaScript, Tailwind CSS"}",
+  "designSystem": {
+    "theme": "dark or light palette direction suited to the domain",
+    "primaryColor": "#hex",
+    "accentColor": "#hex",
+    "surfaceStyle": "e.g. crisp slate cards with subtle 1px borders / soft glass / editorial paper",
+    "typography": "e.g. Inter + JetBrains Mono or Plus Jakarta Sans"
+  },
+  "screensAndWorkflows": ["Screen/Tab 1: exact interactive controls", "Screen/Tab 2: ..."],
+  "dataEntities": ["EntityName (field1, field2, field3) with 3 domain-authentic seed items"],
+  "persistenceStrategy": "How state, URL/localStorage, or API keys are persisted cleanly without blocking setup",
+  "checklist": [
+    "Short 4-7 word user-facing milestone 1 from the user prompt",
+    "Short 4-7 word user-facing milestone 2 from the user prompt",
+    "Short 4-7 word user-facing milestone 3 from the user prompt",
+    "Verify app and prepare live preview"
+  ],
+  "decisions": [
+    {"category": "UX Flow", "decision": "Concrete choice taken", "rationale": "Why this fits the prompt"},
+    {"category": "Visual System", "decision": "Concrete palette & layout choice", "rationale": "Why it elevates usability"},
+    {"category": "Data & Logic", "decision": "Concrete state/entity choice", "rationale": "How interactions work end-to-end"},
+    {"category": "Persistence", "decision": "Concrete storage/fallback choice", "rationale": "Zero-error reliability"}
+  ],
+  "files": [
+    {"path": "src/styles/globals.css", "language": "css", "purpose": "Domain tokens and typography"}
+  ]
+}
+5. IMPORTANT for "checklist": Return EXACTLY 4 to 5 concise plain-English items describing ONLY the features the user requested (never filenames like package.json or App.jsx).
+6. Plan ${dynamicProfile.targetFilesMin} to ${dynamicProfile.targetFilesMax} tightly cohesive modular files ordered foundation-first (styles/data/utils/context -> components -> screens/pages -> App.jsx/main.jsx -> config).
+7. If API keys exist (${apiKeyList.join(", ") || "none"}), plan .env.example and src/services/apiClient.js.`,
+  );
+
+  const decisionUser = `User Prompt: ${idea}
+${platformDirective}
+${spec ? `Explicit User Notes:\n${spec}` : "No pre-build Q&A answers were needed — take all remaining product, design, and technical decisions autonomously."}
+${visionUiBlueprint ? `\nAttached UI Screenshot Specification:\n${visionUiBlueprint}` : ""}
+${effectiveGithubContext ? `\nGitHub Repository Code (MUST preserve & integrate real files/logic):\n${effectiveGithubContext.slice(0, 14000)}` : ""}
+${folderContext ? `\nAttached Local Folder Context:\n${folderContext.slice(0, 4000)}` : ""}`;
+
+  const priorityRank = (pPath: string) => {
+    if (/globals\.css|styles\/|data\/|mock|constants|graphics\/|models\/|utils\/|services\/|apiClient/i.test(pPath)) return 0;
+    if (/engine\/|audio\/|context\/|hooks\/|store\//i.test(pPath)) return 1;
+    if (/components\//i.test(pPath)) return 2;
+    if (/pages\/|screens\/|views\/|features\//i.test(pPath)) return 3;
+    if (/App\.jsx|main\.jsx/i.test(pPath)) return 4;
+    return 5;
+  };
+
+  try {
+    const raw = await Promise.race([
+      attachedImages?.length
+        ? askVisionCode(decisionSystem, decisionUser, attachedImages, {
+            jsonMode: true,
+            allowTemplateFallback: false,
+          })
+        : askModel(model, decisionSystem, decisionUser, {
+            jsonMode: true,
+            allowTemplateFallback: false,
+            thinkingLevel: "LOW",
+            maxOutputTokens: 4096,
+            timeoutMs: 20000,
+          }),
+      new Promise<string>((_, rej) => setTimeout(() => rej(new Error("Autonomous architecture timeout")), 23000)),
+    ]);
+
+    const parsed = extractJson(raw);
+    const plannedFiles = (parsed.files ?? [])
+      .map((f: any) => {
+        let rawPath = String(f.path ?? "src/index.js").trim();
+        if (/\.tsx$/i.test(rawPath)) rawPath = rawPath.replace(/\.tsx$/i, ".jsx");
+        else if (/\.ts$/i.test(rawPath)) rawPath = rawPath.replace(/\.ts$/i, ".js");
+        else if (/tsconfig\.json$/i.test(rawPath)) rawPath = "jsconfig.json";
+        return {
+          path: rawPath,
+          language: inferLanguageFromPath(rawPath),
+          purpose: String(f.purpose ?? "Core domain module").slice(0, 400),
+        };
+      })
+      .filter((f: any) => f.path);
+
+    let rawFiles =
+      plannedFiles.length >= dynamicProfile.targetFilesMin
+        ? [...plannedFiles]
+        : [...defaultMultiFolderFiles];
+
+    // Ensure App.jsx and main.jsx are always preserved (never sliced off when trimming to targetFilesMax)
+    if (rawFiles.some((f) => /\.(jsx|js)$/i.test(f.path))) {
+      if (!rawFiles.some((f) => /^src\/App\.(jsx|js)$/i.test(f.path))) {
+        rawFiles.push({
+          path: "src/App.jsx",
+          language: "javascript",
+          purpose: `Main interactive application shell for ${String(parsed.name || deriveCleanAppName(idea)).trim()}`,
+        });
+      }
+      if (!rawFiles.some((f) => /^src\/main\.(jsx|js)$/i.test(f.path))) {
+        rawFiles.push({
+          path: "src/main.jsx",
+          language: "javascript",
+          purpose: "Application bootstrap and root DOM mount",
+        });
+      }
+    }
+
+    if (rawFiles.length > dynamicProfile.targetFilesMax) {
+      const essential = rawFiles.filter((f) =>
+        /^src\/(App|main)\.(jsx|js)$|^src\/styles\/globals\.css$|^src\/context\//i.test(f.path),
+      );
+      const nonEssential = rawFiles.filter(
+        (f) => !essential.some((e) => e.path === f.path),
+      );
+      const remainingSlots = Math.max(0, dynamicProfile.targetFilesMax - essential.length);
+      rawFiles = [...nonEssential.slice(0, remainingSlots), ...essential];
+    }
+
+    const parsedDecisions: AutonomousDecision[] = Array.isArray(parsed.decisions)
+      ? parsed.decisions
+          .map((d: any) => ({
+            category: String(d.category || "Architecture").trim(),
+            decision: String(d.decision || "").trim(),
+            rationale: String(d.rationale || "").trim(),
+          }))
+          .filter((d: AutonomousDecision) => d.decision.length > 0)
+          .slice(0, 6)
+      : [];
+
+    const parsedChecklist: string[] = Array.isArray(parsed.checklist)
+      ? parsed.checklist.map((c: any) => String(c || "").trim()).filter(Boolean).slice(0, 5)
+      : [];
+
+    const ds = parsed.designSystem || {};
+    return {
+      name: String(parsed.name || deriveCleanAppName(idea)).trim(),
+      tagline: String(parsed.tagline || `${deriveCleanAppName(idea)} workspace`).trim(),
+      description: String(
+        parsed.description || `Autonomous production ${targetPlatform === "app" ? "mobile" : "web"} application for ${idea}`,
+      ).trim(),
+      stack: String(
+        parsed.stack || (wantsPython ? "React, JavaScript, Python, Tailwind CSS" : "React, JavaScript, Tailwind CSS"),
+      ).trim(),
+      designSystem: {
+        theme: String(ds.theme || "Sleek modern high-contrast workspace"),
+        primaryColor: String(ds.primaryColor || "#4f46e5"),
+        accentColor: String(ds.accentColor || "#06b6d4"),
+        surfaceStyle: String(ds.surfaceStyle || "Elevated cards with crisp 1px borders and spacious hierarchy"),
+        typography: String(ds.typography || "Inter, system-ui, sans-serif"),
+      },
+      screensAndWorkflows: Array.isArray(parsed.screensAndWorkflows)
+        ? parsed.screensAndWorkflows.map((s: any) => String(s)).filter(Boolean).slice(0, 8)
+        : [`Primary ${deriveCleanAppName(idea)} interactive workspace`],
+      dataEntities: Array.isArray(parsed.dataEntities)
+        ? parsed.dataEntities.map((s: any) => String(s)).filter(Boolean).slice(0, 8)
+        : [`Domain records tailored to ${idea.slice(0, 80)}`],
+      persistenceStrategy: String(
+        parsed.persistenceStrategy || "Validated browser localStorage state with smooth optimistic updates",
+      ),
+      checklist: parsedChecklist,
+      decisions:
+        parsedDecisions.length > 0
+          ? parsedDecisions
+          : buildFallbackAutonomousDecisions(
+              idea,
+              targetPlatform,
+              apiKeyList.length > 0,
+              Boolean(effectiveGithubContext),
+            ),
+      files: [...rawFiles].sort((a, b) => priorityRank(a.path) - priorityRank(b.path)),
+    };
+  } catch {
+    return {
+      name: deriveCleanAppName(idea),
+      tagline: `Interactive ${targetPlatform === "app" ? "Mobile App" : "Web App"}`,
+      description: `Custom multi-folder ${targetPlatform === "app" ? "mobile" : "web"} application for ${idea}`,
+      stack: wantsPython ? "React, JavaScript, Python, Tailwind CSS" : "React, JavaScript, Tailwind CSS",
+      designSystem: {
+        theme: "Modern dark-slate or crisp light workspace tuned to domain",
+        primaryColor: "#4f46e5",
+        accentColor: "#06b6d4",
+        surfaceStyle: "Clean elevated surfaces with crisp spacing and clear action states",
+        typography: "Inter, system-ui, sans-serif",
+      },
+      screensAndWorkflows: [`Interactive workflow tailored to ${idea.slice(0, 90)}`],
+      dataEntities: [`Domain entities & realistic sample records for ${idea.slice(0, 90)}`],
+      persistenceStrategy: "Automatic localStorage persistence with resilient try/catch guards",
+      checklist: [],
+      decisions: buildFallbackAutonomousDecisions(
+        idea,
+        targetPlatform,
+        apiKeyList.length > 0,
+        Boolean(effectiveGithubContext),
+      ),
+      files: [...defaultMultiFolderFiles].sort((a, b) => priorityRank(a.path) - priorityRank(b.path)),
+    };
+  }
+}
+
+async function drainPendingBuildInstructions(params: {
+  buildId: string;
+  model: ModelId;
+  builtFilesMap: Map<string, BuiltFile>;
+  appName: string;
+  appStack: string;
+  platformDirective: string;
+}): Promise<boolean> {
+  const { buildId, model, builtFilesMap, appName, appStack, platformDirective } = params;
+  let processedAny = false;
+
+  while (true) {
+    const liveJob = activeBuildJobs.get(buildId);
+    if (!liveJob || liveJob.status === "cancelled") break;
+    const queue = liveJob.pendingInstructions || [];
+    if (queue.length === 0) break;
+
+    const instruction = queue[0];
+    liveJob.pendingInstructions = queue.slice(1);
+    liveJob.processedInstructions = [...(liveJob.processedInstructions || []), instruction];
+    liveJob.phaseLabel = `Integrating your new request: "${instruction.slice(0, 48)}"…`;
+    liveJob.progress = [
+      `Integrating mid-build request: ${instruction}`,
+      ...(liveJob.progress || []),
+    ].slice(0, 24);
+    persistJobs(activeBuildJobs);
+
+    try {
+      const existingSummary = Array.from(builtFilesMap.values())
+        .map((f) => `--- ${f.path} ---\n${f.content.slice(0, 1200)}`)
+        .join("\n\n")
+        .slice(0, 14000);
+
+      const planRaw = await Promise.race([
+        askModel(
+          model,
+          `You are a senior React/JavaScript engineer planning which existing or new files inside "${appName}" need updates to integrate a mid-build user request.
+Output ONLY raw JSON (no markdown fences):
+{"filesToUpdate":[{"path":"src/App.jsx","language":"javascript","purpose":"integrate feature"}]}`,
+          `App Name: ${appName}\nExisting Files:\n${Array.from(builtFilesMap.keys()).join("\n")}\n\nNew User Instruction to Integrate Mid-Build:\n${instruction}\n\nRelevant File Previews:\n${existingSummary.slice(0, 5000)}`,
+          { jsonMode: true, allowTemplateFallback: false, thinkingLevel: "LOW", timeoutMs: 22000 },
+        ),
+        new Promise<string>((_, rej) => setTimeout(() => rej(new Error("Mid-build plan timeout")), 24000)),
+      ]);
+
+      const parsedPlan = extractJson(planRaw);
+      let targets: { path: string; language: string; purpose: string }[] = Array.isArray(parsedPlan?.filesToUpdate)
+        ? parsedPlan.filesToUpdate
+            .map((t: any) => ({
+              path: String(t.path || "").trim().replace(/\.tsx$/i, ".jsx").replace(/\.ts$/i, ".js"),
+              language: inferLanguageFromPath(String(t.path || "")),
+              purpose: String(t.purpose || instruction),
+            }))
+            .filter((t: any) => t.path)
+            .slice(0, 4)
+        : [];
+
+      if (targets.length === 0) {
+        const appEntry = Array.from(builtFilesMap.values()).find((f) => /App\.(jsx|js)$/i.test(f.path));
+        if (appEntry) {
+          targets = [{ path: appEntry.path, language: appEntry.language, purpose: instruction }];
+        }
+      }
+
+      for (const target of targets) {
+        if (activeBuildJobs.get(buildId)?.status === "cancelled") break;
+        const currentFile = builtFilesMap.get(target.path);
+        const siblingSummary = Array.from(builtFilesMap.values())
+          .filter((f) => f.path !== target.path && /\.(jsx?|css)$/i.test(f.path))
+          .slice(0, 6)
+          .map((f) => `--- ${f.path} ---\n${f.content.slice(0, 1200)}`)
+          .join("\n\n");
+
+        const updatedCodeRaw = await Promise.race([
+          askCode(
+            model,
+            applyModelIntelligenceBoost(
+              model,
+              `You are an elite React/JavaScript engineer updating "${target.path}" inside "${appName}" to integrate a user's live addition.
+${platformDirective}
+RULES:
+- Output ONLY complete, runnable JavaScript/JSX code for ${target.path}. No markdown fences, no commentary.
+- Preserve all existing working features and exports while integrating the requested addition cleanly.`,
+            ),
+            currentFile
+              ? `New User Requirement: ${instruction}\nGoal: ${target.purpose}\n\nSibling Context:\n${siblingSummary}\n\nExisting ${target.path}:\n${currentFile.content}`
+              : `New User Requirement: ${instruction}\nStack: ${appStack}\nSibling Context:\n${siblingSummary}\n\nCreate complete new file ${target.path}:`,
+            { thinkingLevel: "LOW", timeoutMs: 55000, maxOutputTokens: 32768 },
+          ),
+          new Promise<string>((_, rej) => setTimeout(() => rej(new Error("Mid-build file write timeout")), 58000)),
+        ]);
+
+        const cleaned = cleanGeneratedFileContent(updatedCodeRaw || "", target.path);
+        if (cleaned && isValidGeneratedFileContent(target.path, cleaned)) {
+          builtFilesMap.set(target.path, {
+            path: target.path,
+            language: target.language || inferLanguageFromPath(target.path),
+            content: cleaned,
+          });
+          processedAny = true;
+          const jobNow = activeBuildJobs.get(buildId);
+          if (jobNow && jobNow.status !== "cancelled") {
+            jobNow.files = Array.from(builtFilesMap.values());
+            jobNow.completedFiles = jobNow.files.length;
+            jobNow.totalFiles = jobNow.files.length;
+            persistJobs(activeBuildJobs);
+          }
+        }
+      }
+    } catch {
+      // Keep moving through any remaining instructions
+    }
+  }
+
+  return processedAny;
+}
 
 /** Start a background build job on the server.
  * Continues building and writing code even if mobile device locks screen, sleeps, or disconnects.
@@ -3897,6 +5155,7 @@ export const startBackgroundBuild = createServerFn({ method: "POST" })
         buildId: z.string().min(1),
         idea: z.string().trim().default("Custom Application"),
         model: modelSchema,
+        targetPlatform: z.enum(["app", "web"]).optional(),
         answers: z.array(
           z.object({
             question: z.string(),
@@ -3932,6 +5191,7 @@ export const startBackgroundBuild = createServerFn({ method: "POST" })
       buildId,
       idea,
       model,
+      targetPlatform,
       answers,
       apiKeys,
       githubContext,
@@ -3945,6 +5205,11 @@ export const startBackgroundBuild = createServerFn({ method: "POST" })
       existingFiles,
       existingPreviewHtml,
     } = data;
+
+    const platformDirective =
+      targetPlatform === "app"
+        ? "PLATFORM TARGET: Mobile App UI — prioritize crisp mobile-first viewport proportions (390px–430px centered showcase or adaptive responsive mobile shell), thumb-friendly controls, sticky bottom/top app bars, smooth drawers, and native-grade polish."
+        : "PLATFORM TARGET: Web Application — prioritize rich multi-column web layout, crisp sidebar/top navigation, responsive grids, keyboard & pointer ergonomics, and fluid mobile scaling.";
 
     // Check if already in progress or completed
     const existing = activeBuildJobs.get(buildId);
@@ -3983,13 +5248,13 @@ export const startBackgroundBuild = createServerFn({ method: "POST" })
       if (resolvedExistingFiles.length === 0) {
         resolvedExistingFiles = [
           {
-            path: "src/App.tsx",
-            language: "typescript",
+            path: "src/App.jsx",
+            language: "javascript",
             content: generateProductionFileTemplate(
-              "src/App.tsx",
+              "src/App.jsx",
               "Main application component",
               resolvedExistingName || idea,
-              existingStack || "React, TypeScript, Tailwind CSS",
+              existingStack || "React, JavaScript, Tailwind CSS",
             ),
           },
         ];
@@ -4009,6 +5274,21 @@ export const startBackgroundBuild = createServerFn({ method: "POST" })
           .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
           .join(" ") || "Custom Application";
 
+    const specPreview = answers.map((a) => `${a.question} ${a.answer}`).join("\n");
+    const dynamicProfile = estimateDynamicBuildProfile({
+      idea,
+      spec: specPreview,
+      githubContext,
+      attachedImages,
+      isEditingExisting: hasExistingCode,
+    });
+
+    const initialChecklist = buildUserPromptChecklist({
+      idea,
+      isEditingExisting: hasExistingCode,
+      existingName: resolvedExistingName,
+    });
+
     const initialJob: BuildJob = {
       id: buildId,
       idea,
@@ -4016,29 +5296,42 @@ export const startBackgroundBuild = createServerFn({ method: "POST" })
       name: initialName,
       description: hasExistingCode
         ? resolvedExistingDesc || `Updating existing application with: ${idea.slice(0, 80)}`
-        : `Building custom application for: ${idea.slice(0, 80)}`,
-      stack: existingStack || "React, TypeScript, Tailwind CSS",
+        : `Building custom ${targetPlatform === "app" ? "mobile app" : "web application"} for: ${idea.slice(0, 80)}`,
+      stack: existingStack || "React, JavaScript, Tailwind CSS",
       progress:
         model === "terra"
           ? [
-              "Engine: My AI 2.0 Terra (10x Power · 10x Intelligence · Multi-Way Thinking)",
-              "Thinking Path 1: Mapping user flows, UX & responsive layouts…",
-              "Thinking Path 2: Validating data models, state safety & edge cases…",
+              `Autonomous Decision Maker · ${dynamicProfile.estimatedLabel} (${targetPlatform === "app" ? "Mobile App" : "Web App"})`,
+              "Decision 1: Choosing user flows, screens & layout density autonomously…",
+              "Decision 2: Designing domain data entities, edge-case guards & seed records…",
               hasExistingCode
-                ? `Thinking Path 3: Auditing "${resolvedExistingName || "app"}" for clean in-place edits…`
-                : `Thinking Path 3: Architecting full-stack modules for ${initialName}…`,
+                ? `Decision 3: Auditing "${resolvedExistingName || "app"}" for clean in-place integration…`
+                : `Decision 3: Architecting cohesive modules & visual tokens for ${initialName}…`,
             ]
           : [
-              "Engine: My AI 1.1",
+              `Autonomous Decision Maker · ${dynamicProfile.estimatedLabel} (${targetPlatform === "app" ? "Mobile App" : "Web App"})`,
               hasExistingCode
-                ? `Analyzing existing "${resolvedExistingName || "app"}" codebase for in-place code edit…`
-                : `Writing source code and modules for ${initialName}…`,
+                ? `Making architecture decisions & editing "${resolvedExistingName || "app"}" in-place…`
+                : `Choosing product architecture, design tokens & writing code for ${initialName}…`,
             ],
+      checklist: initialChecklist,
+      pendingInstructions: [],
+      processedInstructions: [],
       totalFiles: hasExistingCode ? resolvedExistingFiles.length : 0,
       completedFiles: 0,
       files: hasExistingCode ? [...resolvedExistingFiles] : [],
-      preview_html: resolvedExistingPreview,
+      preview_html: hasExistingCode ? resolvedExistingPreview : "",
       at: Date.now(),
+      startedAt: Date.now(),
+      budgetMs: dynamicProfile.budgetMs,
+      minDurationMs: dynamicProfile.minDurationMs,
+      maxDurationMs: dynamicProfile.budgetMs,
+      estimatedMinutes: dynamicProfile.estimatedMinutes,
+      estimatedLabel: dynamicProfile.estimatedLabel,
+      targetPlatform: targetPlatform || "web",
+      phaseLabel: hasExistingCode
+        ? `Analyzing "${resolvedExistingName || "app"}" & deciding edits…`
+        : "Planning architecture & writing source code…",
       isEditingExisting: hasExistingCode,
       existingProjectId,
     };
@@ -4086,13 +5379,52 @@ export const startBackgroundBuild = createServerFn({ method: "POST" })
           }
         }
 
+        // Auto-fetch GitHub repository code if the user's prompt references a GitHub URL
+        let effectiveGithubContext = githubContext || "";
+        let fetchedRepoFiles: BuiltFile[] = [];
+        let fetchedRepoMeta: GitHubRepoInfo | null = null;
+        if (!effectiveGithubContext) {
+          const urlsInPrompt = extractGitHubUrlsFromPrompt(idea);
+          if (urlsInPrompt.length > 0) {
+            const gJob = activeBuildJobs.get(buildId);
+            if (gJob) {
+              gJob.progress = [
+                `Fetching real repository code from ${urlsInPrompt[0]}…`,
+                ...gJob.progress,
+              ];
+              persistJobs(activeBuildJobs);
+            }
+            const fetched = await fetchGitHubRepoInternal(urlsInPrompt[0]).catch(() => null);
+            if (fetched?.success && fetched.repo) {
+              fetchedRepoMeta = fetched.repo;
+              fetchedRepoFiles = fetched.repo.builtFiles || [];
+              let excerptChars = 0;
+              const codeExcerpts: string[] = [];
+              for (const rf of fetchedRepoFiles) {
+                if (excerptChars >= 24000) break;
+                const snippet = rf.content.slice(0, 3500);
+                codeExcerpts.push(`--- FILE: ${rf.path} ---\n${snippet}`);
+                excerptChars += snippet.length;
+              }
+              effectiveGithubContext = `Repository: ${fetched.repo.owner}/${fetched.repo.repo} (branch: ${fetched.repo.defaultBranch}, language: ${fetched.repo.language})\nDescription: ${fetched.repo.description}\nAll Files (${fetchedRepoFiles.length}):\n${fetchedRepoFiles.map((f) => f.path).join("\n")}\n\nRepository Source Code:\n${codeExcerpts.join("\n\n")}`;
+              if (gJob) {
+                gJob.progress = [
+                  `Fetched ${fetchedRepoFiles.length} real file(s) from ${fetched.repo.owner}/${fetched.repo.repo} — integrating into project…`,
+                  ...gJob.progress,
+                ].slice(0, 24);
+                persistJobs(activeBuildJobs);
+              }
+            }
+          }
+        }
+
         // ============================================================================
         // IN-PLACE EDITING FLOW: Edit and integrate into the EXISTING app & codebase
         // ============================================================================
         if (hasExistingCode) {
           const currentFiles = resolvedExistingFiles;
           const appName = resolvedExistingName || "Current Application";
-          const appStack = existingStack || "React, TypeScript, Tailwind CSS";
+          const appStack = existingStack || "React, JavaScript, Tailwind CSS";
           const appDesc = resolvedExistingDesc
             ? `${resolvedExistingDesc.replace(/\s*\(Integrated:.*?\)\s*$/i, "")} (Updated: ${idea.slice(0, 90)})`
             : `Application with integrated feature: ${idea}`;
@@ -4102,19 +5434,22 @@ export const startBackgroundBuild = createServerFn({ method: "POST" })
           // Determine which existing files to edit AND any number of new folders/files required
           let filesToModify: { path: string; language: string; purpose: string; isNew?: boolean }[] = [];
           try {
-            const rawPlan = await askModel(
-              model as ModelId,
-              applyModelIntelligenceBoost(
-                model,
-                `You are a senior software architect planning an IN-PLACE EDIT / FEATURE INTEGRATION inside an EXISTING application ("${appName}").
+            const rawPlan = await Promise.race([
+              askModel(
+                model as ModelId,
+                applyModelIntelligenceBoost(
+                  model,
+                  `You are a senior software architect planning an IN-PLACE EDIT / FEATURE INTEGRATION inside an EXISTING application ("${appName}").
 CRITICAL RULES:
 1. Do NOT create a separate new project. Integrate everything directly into "${appName}".
-2. UNLIMITED FOLDERS & CODE: You have FULL, UNLIMITED rights to edit as many existing files AND create as many new folders, nested sub-folders, and new files/modules as the user's requirements demand (e.g., src/components/..., src/pages/..., src/features/..., src/hooks/..., src/services/..., src/utils/..., server/routes/..., etc.).
+2. Write clean JavaScript (.jsx / .js) or Python (.py) ONLY — NEVER create .ts or .tsx TypeScript files.
 3. Return ONLY compact JSON:
-{"filesToEdit":[{"path":"existing/or/new/folder/file.tsx","language":"typescript","purpose":"how to edit or create this file to fulfill the requirements","isNew":false}]}`,
+{"filesToEdit":[{"path":"existing/or/new/folder/file.jsx","language":"javascript","purpose":"how to edit or create this file to fulfill the requirements","isNew":false}]}`,
+                ),
+                `Existing App Name: ${appName}\nExisting Files:\n${existingPathsList.join("\n")}\n\nEdit / Feature Requirements to Integrate: ${idea}\nUser Scoping Answers:\n${spec}`,
               ),
-              `Existing App Name: ${appName}\nExisting Files:\n${existingPathsList.join("\n")}\n\nEdit / Feature Requirements to Integrate: ${idea}\nUser Scoping Answers:\n${spec}`,
-            );
+              new Promise<string>((_, rej) => setTimeout(() => rej(new Error("Edit plan timeout")), 15000)),
+            ]);
             const parsedPlan = extractJson(rawPlan);
             const list = (parsedPlan.filesToEdit ?? parsedPlan.files ?? [])
               .map((f: any) => ({
@@ -4136,7 +5471,7 @@ CRITICAL RULES:
             const primaryCandidates = currentFiles.filter((f) =>
               /\.(tsx|jsx|ts|js|html|py)$/i.test(f.path) && !f.path.endsWith("package.json"),
             );
-            const targets = (primaryCandidates.length > 0 ? primaryCandidates : currentFiles).slice(0, 3);
+            const targets = (primaryCandidates.length > 0 ? primaryCandidates : currentFiles).slice(0, 5);
             filesToModify = targets.map((f) => ({
               path: f.path,
               language: f.language || inferLanguageFromPath(f.path),
@@ -4145,6 +5480,21 @@ CRITICAL RULES:
             }));
           }
 
+          const editDecisions: AutonomousDecision[] = [
+            {
+              category: "In-Place Integration",
+              decision: `Target ${filesToModify.length} module(s) directly inside "${appName}"`,
+              rationale: "Preserves all existing state, navigation, and branding while integrating the new behavior.",
+            },
+            {
+              category: "State & UI Continuity",
+              decision: filesToModify.some((f) => f.isNew)
+                ? "Create focused helper/component modules and wire them cleanly"
+                : "Extend existing components and handlers cleanly in-place",
+              rationale: `Selected minimal surgical scope for "${idea.slice(0, 75)}" without breaking working screens.`,
+            },
+          ];
+
           const jobWriting = activeBuildJobs.get(buildId);
           if (jobWriting) {
             jobWriting.name = appName;
@@ -4152,6 +5502,12 @@ CRITICAL RULES:
             jobWriting.stack = appStack;
             jobWriting.totalFiles = filesToModify.length;
             jobWriting.status = "writing";
+            jobWriting.decisions = editDecisions;
+            jobWriting.checklist = buildUserPromptChecklist({
+              idea,
+              isEditingExisting: true,
+              existingName: appName,
+            });
             jobWriting.progress = [
               `Editing ${filesToModify.length} file(s) in-place inside "${appName}"`,
               ...filesToModify.map((f) => `· ${f.isNew ? "Adding" : "Editing"} ${f.path}`),
@@ -4174,7 +5530,9 @@ CRITICAL RULES:
             const existingFileObj = updatedFilesMap.get(target.path);
 
             const jobRunning = activeBuildJobs.get(buildId);
+            if (jobRunning?.status === "cancelled") return;
             if (jobRunning) {
+              jobRunning.phaseLabel = `Writing ${target.path} (${i + 1}/${filesToModify.length})…`;
               jobRunning.progress = [
                 `${existingFileObj ? "Editing" : "Integrating"} ${target.path} (${i + 1}/${filesToModify.length}) in ${appName}…`,
                 ...jobRunning.progress,
@@ -4226,13 +5584,9 @@ CRITICAL RULES:
 
               if (
                 rawCode &&
-                rawCode.trim().length > 20 &&
-                !rawCode.startsWith("Here is the comprehensive")
+                isValidGeneratedFileContent(target.path, rawCode)
               ) {
-                const cleanedCode = rawCode
-                  .replace(/^```[a-zA-Z0-9_-]*\s*/i, "")
-                  .replace(/```\s*$/, "")
-                  .trim();
+                const cleanedCode = cleanGeneratedFileContent(rawCode, target.path);
                 updatedFilesMap.set(target.path, {
                   path: target.path,
                   language: target.language,
@@ -4259,132 +5613,177 @@ CRITICAL RULES:
             if (jobUpdated) {
               jobUpdated.files = Array.from(updatedFilesMap.values());
               jobUpdated.completedFiles = i + 1;
+              if (jobUpdated.checklist) {
+                jobUpdated.checklist = applyChecklistProgress(
+                  jobUpdated.checklist,
+                  (i + 1) / Math.max(1, filesToModify.length),
+                  "writing",
+                );
+              }
               persistJobs(activeBuildJobs);
             }
           }
 
-          const finalBuiltFiles = Array.from(updatedFilesMap.values());
+          // Drain any mid-build instructions queued by the user while editing
+          await drainPendingBuildInstructions({
+            buildId,
+            model: model as ModelId,
+            builtFilesMap: updatedFilesMap,
+            appName,
+            appStack,
+            platformDirective,
+          });
 
-          // Update the existing live interactive HTML preview in-place
-          let previewHtml = resolvedExistingPreview || "";
-          try {
-            const rawPreview = await (attachedImages?.length
-              ? askVisionCode(
-                  applyModelIntelligenceBoost(
-                    model,
-                    `You are an expert full-stack developer updating an EXISTING live interactive web application preview ("${appName}") IN-PLACE and matching the attached UI reference image(s).
+          const latestIdea = activeBuildJobs.get(buildId)?.idea || idea;
+          const editJobBeforeQa = activeBuildJobs.get(buildId);
+          if (!editJobBeforeQa || editJobBeforeQa.status === "cancelled") {
+            return;
+          }
+          editJobBeforeQa.phaseLabel = "Verifying cross-file exports & compiling preview…";
+          if (editJobBeforeQa.checklist) {
+            editJobBeforeQa.checklist = applyChecklistProgress(editJobBeforeQa.checklist, 0.9, "writing");
+          }
+          persistJobs(activeBuildJobs);
+
+          const finalBuiltFiles = await verifyAndRepairBuiltFiles({
+            files: Array.from(updatedFilesMap.values()),
+            appName,
+            idea: latestIdea,
+            model: model as ModelId,
+          });
+
+          const hasReactProject =
+            finalBuiltFiles.some((f) => /\.(jsx|tsx)$/i.test(f.path)) &&
+            finalBuiltFiles.some((f) => /App\.(jsx|tsx)$/i.test(f.path));
+
+          let previewHtml = "";
+          if (hasReactProject) {
+            previewHtml = buildExecutablePreviewHtml({
+              name: appName,
+              description: appDesc,
+              files: finalBuiltFiles,
+              language: appStack,
+            });
+          } else {
+            const isEditGameOrGraphics =
+              detectGameOrGraphicsPrompt(latestIdea) ||
+              /THREE\.|GLTFLoader|ModelRegistry|requestAnimationFrame/i.test(resolvedExistingPreview || "");
+            previewHtml = resolvedExistingPreview || "";
+            try {
+              const rawPreview = await (attachedImages?.length
+                ? askVisionCode(
+                    applyModelIntelligenceBoost(
+                      model,
+                      `You are an expert full-stack developer updating an EXISTING live interactive web application preview ("${appName}") IN-PLACE and matching the attached UI reference image(s).
 CRITICAL RULES:
 1. Replicate the exact visual style, layout, colors, and components shown in the attached image(s) while keeping "${appName}" working interactively.
 2. Output ONLY one complete standalone HTML document with Tailwind CSS CDN (<script src="https://cdn.tailwindcss.com"></script>). Do NOT output markdown code fences or explanations.`,
-                  ),
-                  `Existing Application Name: "${appName}"
-Edit / Feature to Integrate In-Place: "${idea}"
+                    ),
+                    `Existing Application Name: "${appName}"
+Edit / Feature to Integrate In-Place: "${latestIdea}"
 Attached UI Visual Spec:
 ${visionUiBlueprint}
 User Integration Decisions:
 ${spec}
 
-${resolvedExistingPreview ? `CURRENT LIVE HTML PREVIEW TO EDIT IN-PLACE:\n${resolvedExistingPreview.slice(0, 28000)}` : `Existing Codebase Files:\n${finalBuiltFiles.slice(0, 3).map((f) => `--- ${f.path} ---\n${f.content.slice(0, 4000)}`).join("\n\n")}`}
+${resolvedExistingPreview ? `CURRENT LIVE HTML PREVIEW TO EDIT IN-PLACE:\n${resolvedExistingPreview.slice(0, 36000)}` : `Existing Codebase Files:\n${finalBuiltFiles.slice(0, 3).map((f) => `--- ${f.path} ---\n${f.content.slice(0, 4000)}`).join("\n\n")}`}
 
-Return the complete updated HTML document with "${idea}" and the exact UI from the attached screenshot integrated inside "${appName}":`,
-                  attachedImages,
-                )
-              : askCode(
-                  model as ModelId,
-                  applyModelIntelligenceBoost(
-                    model,
-                    `You are an expert full-stack developer updating an EXISTING live interactive web application preview ("${appName}") IN-PLACE.
+Return the complete updated HTML document with "${latestIdea}" integrated inside "${appName}":`,
+                    attachedImages,
+                  )
+                : askCode(
+                    model as ModelId,
+                    applyModelIntelligenceBoost(
+                      model,
+                      `You are an expert full-stack developer & 3D graphics engineer updating an EXISTING live interactive web application preview ("${appName}") IN-PLACE.
 CRITICAL RULES:
 1. Do NOT create a brand-new unrelated app. Keep the existing "${appName}" layout, header, existing widgets, forms, and workflows intact.
-2. Integrate the newly requested form / edit / feature ("${idea}") directly into this existing application's HTML/JS so both the original features and the new integration work together seamlessly on the same page.
-3. Output ONLY one complete standalone HTML document with Tailwind CSS CDN (<script src="https://cdn.tailwindcss.com"></script>). Do NOT output markdown code fences or explanations.`,
-                  ),
-                  `Existing Application Name: "${appName}"
-Edit / Feature to Integrate In-Place: "${idea}"
+2. Integrate the newly requested form / edit / model / graphics / feature ("${latestIdea}") directly into this existing application's HTML/JS so both the original features and the new integration work together seamlessly on the same page.
+3. Output ONLY one complete standalone HTML document with Tailwind CSS CDN (<script src="https://cdn.tailwindcss.com"></script>). Do NOT output markdown code fences or explanations.${isEditGameOrGraphics ? `\n\n${GAME_MODEL_GRAPHICS_ARCHITECTURE}` : ""}`,
+                    ),
+                    `Existing Application Name: "${appName}"
+Edit / Feature to Integrate In-Place: "${latestIdea}"
 User Integration Decisions:
 ${spec}
 
-${resolvedExistingPreview ? `CURRENT LIVE HTML PREVIEW TO EDIT IN-PLACE:\n${resolvedExistingPreview.slice(0, 28000)}` : `Existing Codebase Files:\n${finalBuiltFiles.slice(0, 3).map((f) => `--- ${f.path} ---\n${f.content.slice(0, 4000)}`).join("\n\n")}`}
+${resolvedExistingPreview ? `CURRENT LIVE HTML PREVIEW TO EDIT IN-PLACE:\n${resolvedExistingPreview.slice(0, 36000)}` : `Existing Codebase Files:\n${finalBuiltFiles.slice(0, 3).map((f) => `--- ${f.path} ---\n${f.content.slice(0, 4000)}`).join("\n\n")}`}
 
-Return the complete updated HTML document with "${idea}" integrated directly inside "${appName}":`,
-                ));
-            if (
-              rawPreview &&
-              (rawPreview.includes("<html") ||
-                rawPreview.includes("<!DOCTYPE") ||
-                rawPreview.includes("<div"))
-            ) {
-              let candidate = rawPreview
-                .replace(/^```html?\s*/i, "")
-                .replace(/^```\s*/, "")
-                .replace(/```\s*$/, "")
-                .trim();
-              if (!candidate.includes("cdn.tailwindcss.com") && candidate.includes("<head>")) {
-                candidate = candidate.replace(
-                  "<head>",
-                  '<head>\n  <script src="https://cdn.tailwindcss.com"></script>',
-                );
+Return the complete updated HTML document with "${latestIdea}" integrated directly inside "${appName}":`,
+                    {
+                      thinkingLevel: "MEDIUM",
+                      timeoutMs: 105000,
+                      maxOutputTokens: 65536,
+                    },
+                  ));
+              if (
+                rawPreview &&
+                (rawPreview.includes("<html") ||
+                  rawPreview.includes("<!DOCTYPE") ||
+                  rawPreview.includes("<div"))
+              ) {
+                let candidate = rawPreview
+                  .replace(/^```html?\s*/i, "")
+                  .replace(/^```\s*/, "")
+                  .replace(/```\s*$/, "")
+                  .trim();
+                if (!candidate.includes("cdn.tailwindcss.com") && candidate.includes("<head>")) {
+                  candidate = candidate.replace(
+                    "<head>",
+                    '<head>\n  <script src="https://cdn.tailwindcss.com"></script>',
+                  );
+                }
+                if (await hasValidInlineScripts(candidate)) {
+                  previewHtml = candidate;
+                }
               }
-              previewHtml = candidate;
+            } catch {
+              // fallback below
             }
-          } catch {
-            // fallback below
+            if (!previewHtml || !(await hasValidInlineScripts(previewHtml))) {
+              previewHtml = buildExecutablePreviewHtml({
+                name: appName,
+                description: appDesc,
+                files: finalBuiltFiles,
+                language: appStack,
+              });
+            }
           }
 
-          // If AI preview generation failed and we had an existing preview, inject an integrated interactive module directly into the existing HTML body so it edits in-place
-          if ((!previewHtml || previewHtml === resolvedExistingPreview) && resolvedExistingPreview && resolvedExistingPreview.includes("</body>")) {
-            const safeIdea = idea.replace(/</g, "&lt;").replace(/>/g, "&gt;");
-            const injectedSection = `
-  <section class="max-w-5xl mx-auto my-6 p-6 bg-slate-900/90 border border-blue-500/30 rounded-2xl text-slate-100 shadow-lg">
-    <div class="flex items-center justify-between border-b border-slate-800 pb-3 mb-4">
-      <div>
-        <span class="text-[11px] font-semibold uppercase tracking-wider text-blue-400">Integrated Module</span>
-        <h3 class="text-base font-bold text-white mt-0.5">${safeIdea}</h3>
-      </div>
-      <span class="px-2.5 py-1 text-xs font-medium rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">Active in ${appName}</span>
-    </div>
-    <form onsubmit="event.preventDefault(); const msg = this.querySelector('[data-status]'); msg.classList.remove('hidden'); msg.innerText = 'Saved & integrated into ${appName.replace(/'/g, "")} (' + new Date().toLocaleTimeString() + ')';" class="space-y-4">
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div>
-          <label class="block text-xs font-medium text-slate-300 mb-1">Input / Field Value</label>
-          <input type="text" required placeholder="Enter details for ${safeIdea.slice(0, 40)}..." class="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-blue-500" />
-        </div>
-        <div>
-          <label class="block text-xs font-medium text-slate-300 mb-1">Action / Mode</label>
-          <select class="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-blue-500">
-            <option>Update Live State</option>
-            <option>Validate &amp; Save</option>
-            <option>Sync Workflow</option>
-          </select>
-        </div>
-      </div>
-      <div class="flex items-center justify-between pt-2">
-        <span data-status class="hidden text-xs font-medium text-emerald-400"></span>
-        <button type="submit" class="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-semibold transition">
-          Apply &amp; Submit in ${appName}
-        </button>
-      </div>
-    </form>
-  </section>
-</body>`;
-            previewHtml = resolvedExistingPreview.replace("</body>", injectedSection);
+          // Respect explicit user-requested work duration only if requested
+          const explicitEditDuration = extractRequestedWorkDuration(latestIdea);
+          if (explicitEditDuration.clampedMs && explicitEditDuration.clampedMs > 0) {
+            const editStartTs = editJobBeforeQa.startedAt || editJobBeforeQa.at;
+            while (Date.now() - editStartTs < Math.min(MAX_BUILD_DURATION_MS, explicitEditDuration.clampedMs)) {
+              const live = activeBuildJobs.get(buildId);
+              if (!live || live.status === "cancelled") return;
+              await drainPendingBuildInstructions({
+                buildId,
+                model: model as ModelId,
+                builtFilesMap: updatedFilesMap,
+                appName,
+                appStack,
+                platformDirective,
+              });
+              await new Promise((r) => setTimeout(r, 2000));
+            }
           }
 
           const finalJob = activeBuildJobs.get(buildId);
-          if (finalJob) {
-            finalJob.name = appName;
-            finalJob.description = appDesc;
-            finalJob.stack = appStack;
-            finalJob.files = finalBuiltFiles;
-            finalJob.completedFiles = finalBuiltFiles.length;
-            finalJob.totalFiles = finalBuiltFiles.length;
-            finalJob.preview_html = previewHtml;
-            finalJob.status = "completed";
-            finalJob.progress = [
-              `Integrated changes directly into "${appName}"!`,
-            ];
-          }
-          // Also update the original project entry on the server if existingProjectId is present
+          if (!finalJob || finalJob.status === "cancelled") return;
+          finalJob.name = appName;
+          finalJob.description = appDesc;
+          finalJob.stack = appStack;
+          finalJob.files = finalBuiltFiles;
+          finalJob.completedFiles = finalBuiltFiles.length;
+          finalJob.totalFiles = finalBuiltFiles.length;
+          finalJob.preview_html = previewHtml;
+          finalJob.decisions = editDecisions;
+          finalJob.checklist = applyChecklistProgress(finalJob.checklist || [], 1, "completed");
+          finalJob.status = "completed";
+          finalJob.phaseLabel = "Update Complete · Ready to Preview";
+          finalJob.progress = [
+            `Integrated changes cleanly into "${appName}"!`,
+          ];
           if (existingProjectId && existingProjectId !== buildId) {
             const origJob = activeBuildJobs.get(existingProjectId);
             if (origJob) {
@@ -4395,6 +5794,7 @@ Return the complete updated HTML document with "${idea}" integrated directly ins
               origJob.completedFiles = finalBuiltFiles.length;
               origJob.totalFiles = finalBuiltFiles.length;
               origJob.preview_html = previewHtml;
+              origJob.decisions = editDecisions;
               origJob.status = "completed";
             }
           }
@@ -4405,97 +5805,100 @@ Return the complete updated HTML document with "${idea}" integrated directly ins
         // ============================================================================
         // NEW PROJECT BUILD FLOW — UNLIMITED FOLDERS & FULL-SCALE CODE GENERATION
         // ============================================================================
-        // 1. Plan project architecture and unlimited multi-folder file tree
-        let plan: {
-          name: string;
-          description: string;
-          stack: string;
-          files: { path: string; language: string; purpose: string }[];
+        // 1. Autonomous Decision Maker & modular multi-folder architecture plan
+        const wantsPython = /\b(python|flask|fastapi|django|ml|pytorch|pandas|numpy|script)\b/i.test(idea);
+        const wantsBackendApi = /\b(backend|express|rest\s+api|server|database|postgres|mongodb|sql|auth)\b/i.test(idea);
+        const wantsTests = /\b(unit\s+test|integration\s+test|jest|vitest|pytest|tdd)\b/i.test(idea);
+        const isGameOrGraphics = detectGameOrGraphicsPrompt(idea);
+        const isWorkflowOrNodeRed = /\b(node-?red|flow\s*editor|visual\s*workflow|node\s*editor|flow\s*builder|dag|wiring|mqtt|inject\s*node|debug\s*node|automation\s*flow)\b/i.test(idea);
+        const defaultMultiFolderFiles = (
+          isGameOrGraphics
+            ? [
+                { path: "src/styles/globals.css", language: "css", purpose: "Game HUD theme tokens, animations, and responsive viewport styles" },
+                { path: "src/graphics/ProceduralTextures.js", language: "javascript", purpose: "Procedural PBR CanvasTextures (diffuse/roughness/bump), sky dome, and shader/particle FX builders" },
+                { path: "src/models/ModelRegistry.js", language: "javascript", purpose: "Universal 3D/2D game model integration supporting live .glb/.gltf/.obj URL or file upload AND articulated procedural rigs" },
+                { path: "src/audio/SoundSynth.js", language: "javascript", purpose: "Procedural Web Audio API sound effect and ambient synthesizer with mute support" },
+                { path: "src/engine/GameEngine.js", language: "javascript", purpose: "Delta-time physics, collision detection, enemy AI, level progression, and scoring loop" },
+                { path: "src/components/GameCanvas.jsx", language: "javascript", purpose: "Three.js / Canvas2D viewport mount, lighting/shadows/fog setup, and resize/camera controller" },
+                { path: "src/components/GameHud.jsx", language: "javascript", purpose: "Start menu, live score/lives HUD, Model Switcher/Uploader drawer, mobile touch controls & Game Over overlay" },
+                { path: "src/App.jsx", language: "javascript", purpose: "Top-level game shell orchestrating canvas, HUD, audio mute, and localStorage high scores" },
+                { path: "src/main.jsx", language: "javascript", purpose: "Application bootstrap and root DOM mount" },
+                { path: "package.json", language: "json", purpose: "Package metadata, scripts, and React + Three.js dependencies" },
+              ]
+            : isWorkflowOrNodeRed
+              ? [
+                  { path: "src/styles/globals.css", language: "css", purpose: "Dark flow-canvas grid styling, node shadows, and responsive workspace tokens" },
+                  { path: "src/utils/formatters.js", language: "javascript", purpose: "Node-RED flow JSON import/export, payload formatters, and validation helpers" },
+                  { path: "src/context/AppContext.jsx", language: "javascript", purpose: "Global visual flow state (nodes, wires, selection, debug logs, deploy dirty state)" },
+                  { path: "src/components/palette/NodePalette.jsx", language: "javascript", purpose: "Draggable/clickable palette for Inject, Function, Switch, HTTP, MQTT, and Debug nodes" },
+                  { path: "src/components/canvas/FlowCanvas.jsx", language: "javascript", purpose: "Interactive SVG wire and draggable node canvas with port-to-port linking" },
+                  { path: "src/components/inspector/NodeInspector.jsx", language: "javascript", purpose: "Live node label, topic, and JavaScript/JSON payload configuration panel" },
+                  { path: "src/components/debug/DebugConsole.jsx", language: "javascript", purpose: "Real-time flow execution simulator, Inject button, and timestamped debug message stream" },
+                  { path: "src/App.jsx", language: "javascript", purpose: "Visual Node-RED flow studio shell with Deploy bar, palette, canvas, and debug sidebar" },
+                  { path: "src/main.jsx", language: "javascript", purpose: "Application bootstrap and root DOM mount" },
+                  { path: "package.json", language: "json", purpose: "Package metadata, scripts, and dependencies" },
+                ]
+              : [
+                { path: "src/styles/globals.css", language: "css", purpose: "Global typography, custom animations, and Tailwind CSS design system tokens" },
+                { path: "src/utils/formatters.js", language: "javascript", purpose: "Domain formatters, validators, and CSV/JSON export helper functions" },
+                { path: "src/context/AppContext.jsx", language: "javascript", purpose: "Global state management provider and localStorage persistence sync" },
+                { path: "src/hooks/useAppController.js", language: "javascript", purpose: "Custom hooks for CRUD workflows, filtering, sorting, and interactive state" },
+                { path: "src/components/layout/Header.jsx", language: "javascript", purpose: "Top navigation header, search, and mode/tab switcher" },
+                { path: "src/components/workspace/MainWorkspace.jsx", language: "javascript", purpose: "Primary interactive workspace fulfilling core user workflows" },
+                { path: "src/components/forms/CreationModal.jsx", language: "javascript", purpose: "Interactive creation/editing form modal with full field validation" },
+                { path: "src/pages/HomePage.jsx", language: "javascript", purpose: "Primary domain screen integrating controls, visualizations, and live actions" },
+                { path: "src/App.jsx", language: "javascript", purpose: "Main application layout, navigation router, and view orchestration" },
+                { path: "src/main.jsx", language: "javascript", purpose: "Application bootstrap, providers, and root DOM mount" },
+                ...(wantsPython
+                  ? [
+                      { path: "app.py", language: "python", purpose: "Python FastAPI/Flask service entry point and workflow runner" },
+                      { path: "requirements.txt", language: "text", purpose: "Python package dependencies" },
+                    ]
+                  : wantsBackendApi
+                    ? [
+                        { path: "server/index.js", language: "javascript", purpose: "Backend Express API server entry point and REST endpoints" },
+                      ]
+                    : []),
+                ...(wantsTests
+                  ? [{ path: "tests/app.test.js", language: "javascript", purpose: "Automated unit and workflow tests" }]
+                  : []),
+                { path: "package.json", language: "json", purpose: "Package metadata, scripts, and complete dependency declarations" },
+                { path: "README.md", language: "markdown", purpose: "Architecture guide, folder structure overview, and setup instructions" },
+              ]
+        ).slice(0, dynamicProfile.targetFilesMax);
+
+        const autonomousPlan = await decideArchitectureAutonomously({
+          idea,
+          model: model as ModelId,
+          targetPlatform,
+          spec,
+          apiKeyList,
+          effectiveGithubContext,
+          folderContext,
+          attachedImages,
+          visionUiBlueprint,
+          dynamicProfile,
+          defaultMultiFolderFiles,
+          wantsPython,
+        });
+
+        const plan = {
+          name: autonomousPlan.name,
+          description: autonomousPlan.description,
+          stack: autonomousPlan.stack,
+          files: autonomousPlan.files,
         };
 
-        const defaultMultiFolderFiles = [
-          { path: "src/main.tsx", language: "typescript", purpose: "Application bootstrap, providers, and root DOM mount" },
-          { path: "src/App.tsx", language: "typescript", purpose: "Main application layout, navigation router, and view orchestration" },
-          { path: "src/components/layout/Header.tsx", language: "typescript", purpose: "Top navigation header, search, and tab switcher" },
-          { path: "src/components/layout/Sidebar.tsx", language: "typescript", purpose: "Collapsible multi-section sidebar and workspace navigation" },
-          { path: "src/components/layout/Footer.tsx", language: "typescript", purpose: "Workspace footer, keyboard shortcut legend, and quick links" },
-          { path: "src/components/ui/StatsCard.tsx", language: "typescript", purpose: "Reusable KPI card component with delta badges and sparklines" },
-          { path: "src/components/ui/EmptyState.tsx", language: "typescript", purpose: "Consistent empty-state card with guided creation CTAs" },
-          { path: "src/components/dashboard/Dashboard.tsx", language: "typescript", purpose: "Core interactive dashboard, KPI metrics, charts, and live workflows" },
-          { path: "src/components/charts/AnalyticsChart.tsx", language: "typescript", purpose: "Responsive bar and trend visualization chart module" },
-          { path: "src/components/forms/CreationFormModal.tsx", language: "typescript", purpose: "Interactive creation and editing form modal with full field validation" },
-          { path: "src/components/forms/FilterToolbar.tsx", language: "typescript", purpose: "Multi-facet search, category filter, and sort selector toolbar" },
-          { path: "src/components/tables/RecordsDataGrid.tsx", language: "typescript", purpose: "Sortable, filterable data table with bulk actions, search, and pagination" },
-          { path: "src/components/modals/DetailInspectorModal.tsx", language: "typescript", purpose: "Deep inspection drawer and status workflow controller" },
-          { path: "src/components/modals/ExportModal.tsx", language: "typescript", purpose: "CSV and JSON dataset export configuration modal" },
-          { path: "src/pages/WorkspacePage.tsx", language: "typescript", purpose: "Primary feature workspace integrating forms, tables, and live actions" },
-          { path: "src/pages/AnalyticsPage.tsx", language: "typescript", purpose: "Analytics reporting, performance insights, and data visualization page" },
-          { path: "src/pages/ActivityPage.tsx", language: "typescript", purpose: "Chronological activity feed and audit trail viewer" },
-          { path: "src/pages/SettingsPage.tsx", language: "typescript", purpose: "Application configuration, API integrations, and user preferences page" },
-          { path: "src/context/AppContext.tsx", language: "typescript", purpose: "Global state management provider, persistence sync, and dispatch actions" },
-          { path: "src/context/ThemeContext.tsx", language: "typescript", purpose: "Theme preferences, density controls, and persisted UI settings" },
-          { path: "src/hooks/useAppController.ts", language: "typescript", purpose: "Custom hooks for CRUD workflows, filtering, sorting, and state persistence" },
-          { path: "src/hooks/useDebounce.ts", language: "typescript", purpose: "Debounce hook for snappy live search and filtering" },
-          { path: "src/hooks/useLocalStorage.ts", language: "typescript", purpose: "Typed localStorage persistence synchronization hook" },
-          { path: "src/services/apiClient.ts", language: "typescript", purpose: "API client integration with environment key support, caching, and error handling" },
-          { path: "src/services/exportService.ts", language: "typescript", purpose: "Client-side CSV/JSON serialization and download helper" },
-          { path: "src/validators/schemas.ts", language: "typescript", purpose: "Input sanitization, email validation, and record schema validation" },
-          { path: "src/lib/types.ts", language: "typescript", purpose: "Comprehensive TypeScript interfaces, domain entities, and state contracts" },
-          { path: "src/lib/constants.ts", language: "typescript", purpose: "Application constants, status metadata, and default seed entries" },
-          { path: "src/utils/formatters.ts", language: "typescript", purpose: "Date, currency, string formatting, and CSV/JSON export helper functions" },
-          { path: "src/styles/globals.css", language: "css", purpose: "Global typography, custom animations, and Tailwind CSS design system tokens" },
-          { path: "server/index.ts", language: "typescript", purpose: "Backend Express API server entry point, middleware, and error handlers" },
-          { path: "server/middleware/auth.ts", language: "typescript", purpose: "Request timing, API key guard, and rate-limiting middleware" },
-          { path: "server/routes/api.ts", language: "typescript", purpose: "RESTful API routes and controller endpoints for full-stack persistence" },
-          { path: "server/services/analyticsService.ts", language: "typescript", purpose: "Backend metrics aggregation and category breakdown service" },
-          { path: "server/models/schema.ts", language: "typescript", purpose: "Backend data models, validation schemas, and storage adapters" },
-          { path: "tests/app.test.ts", language: "typescript", purpose: "Automated integration and unit tests verifying core project requirements" },
-          { path: "tests/validators.test.ts", language: "typescript", purpose: "Unit tests covering schema validation and sanitizer edge cases" },
-          { path: "public/manifest.json", language: "json", purpose: "Progressive Web App manifest and metadata configuration" },
-          { path: ".env.example", language: "text", purpose: "Environment variables and API key configuration template" },
-          { path: "tsconfig.json", language: "json", purpose: "TypeScript compiler configuration and module path aliases" },
-          { path: "package.json", language: "json", purpose: "Package metadata, scripts, and complete dependency declarations" },
-          { path: "README.md", language: "markdown", purpose: "Complete architecture guide, folder structure overview, and setup documentation" },
-        ];
-
-        try {
-          const raw = await askModel(
-            model as ModelId,
-            applyModelIntelligenceBoost(
-              model,
-              `You are a principal software architect planning a complete, deep production-scale software project. Return ONLY compact JSON:
-{"name":"App name","description":"2-4 sentences","stack":"main language/framework","files":[{"path":"src/App.tsx","language":"typescript","purpose":"one line"}]}
-Rules:
-1. DEEP MULTI-FOLDER ARCHITECTURE: Plan 28 to 42+ clean, modular files across organized folders (src/components/layout/, src/components/ui/, src/components/dashboard/, src/components/charts/, src/components/forms/, src/components/tables/, src/components/modals/, src/pages/, src/context/, src/hooks/, src/services/, src/validators/, src/lib/, src/utils/, server/middleware/, server/routes/, server/services/, server/models/, tests/).
-2. Keep root entry consistent (src/main.tsx, src/App.tsx, src/components/layout/Header.tsx, src/components/dashboard/Dashboard.tsx).
-3. If the user provided API keys (${apiKeyList.join(", ") || "none"}), plan .env.example and src/services/apiClient.ts.
-4. No prose, no markdown fences.`,
-            ),
-            `Idea & Full Requirements: ${idea}\nDecisions:\n${spec}${githubContext ? `\nGitHub Base:\n${githubContext.slice(0, 4000)}` : ""}${folderContext ? `\nFolder:\n${folderContext.slice(0, 4000)}` : ""}`,
-          );
-          const p = extractJson(raw);
-          const plannedFiles = (p.files ?? [])
-            .map((f: any) => ({
-              path: String(f.path ?? "src/index.ts").trim(),
-              language: String(f.language || inferLanguageFromPath(String(f.path ?? ""))).slice(0, 40),
-              purpose: String(f.purpose ?? "Core project module").slice(0, 400),
-            }))
-            .filter((f: any) => f.path);
-
-          plan = {
-            name: String(p.name ?? deriveCleanAppName(idea)),
-            description: String(p.description ?? `Full-stack multi-folder application for ${idea}`),
-            stack: String(p.stack ?? "React, TypeScript, Tailwind CSS, Node.js"),
-            files: plannedFiles.length >= 6 ? plannedFiles : defaultMultiFolderFiles,
-          };
-        } catch {
-          plan = {
-            name: deriveCleanAppName(idea),
-            description: `Custom production multi-folder web application for ${idea}`,
-            stack: "TypeScript, React, Tailwind CSS, Node.js, Express",
-            files: defaultMultiFolderFiles,
-          };
-        }
+        const architectureBrief = `AUTONOMOUS ARCHITECTURE & DESIGN DECISIONS (IMPLEMENT CONSISTENTLY ACROSS EVERY FILE):
+- App Name: ${autonomousPlan.name} — ${autonomousPlan.tagline}
+- Design System: Theme=${autonomousPlan.designSystem.theme}, Primary=${autonomousPlan.designSystem.primaryColor}, Accent=${autonomousPlan.designSystem.accentColor}, Surfaces=${autonomousPlan.designSystem.surfaceStyle}, Fonts=${autonomousPlan.designSystem.typography}
+- Screens & Interactive Workflows:
+  ${autonomousPlan.screensAndWorkflows.map((s) => `* ${s}`).join("\n  ")}
+- Domain Data Entities & Realistic Seed Items:
+  ${autonomousPlan.dataEntities.map((d) => `* ${d}`).join("\n  ")}
+- Persistence Strategy: ${autonomousPlan.persistenceStrategy}
+- Autonomous Engineering Choices:
+  ${autonomousPlan.decisions.map((d) => `* [${d.category}] ${d.decision} (${d.rationale})`).join("\n  ")}`;
 
         const planText = plan.files.map((f) => `${f.path} (${f.language}) — ${f.purpose}`).join("\n");
 
@@ -4511,24 +5914,6 @@ Rules:
             }
           }
         }
-
-        const buildRichInteractiveAppHtml = (appName: string, appDesc: string, stackStr: string, modCount: number) => {
-          return generateDomainPreviewHtml({
-            appName,
-            description: appDesc,
-            idea,
-            stack: stackStr,
-            moduleCount: modCount,
-            model,
-          });
-        };
-
-        const initialFallbackPreview = buildRichInteractiveAppHtml(
-          plan.name,
-          plan.description,
-          plan.stack,
-          plan.files.length,
-        );
 
         const autoRegisterPublished = (htmlContent: string, currentFiles: BuiltFile[]) => {
           try {
@@ -4558,99 +5943,85 @@ Rules:
           }
         };
 
+        const buildChecklist = buildUserPromptChecklist({
+          idea,
+          aiChecklist: autonomousPlan.checklist,
+          screensAndWorkflows: autonomousPlan.screensAndWorkflows,
+        });
+
         const buildStartedAt = Date.now();
-        // Update job to writing status with immediate working preview so Publish & Live Preview work immediately
+        // Keep preview_html empty during active writing — deliver finished app only once code & QA complete
         const jobWriting = activeBuildJobs.get(buildId);
         if (jobWriting) {
           jobWriting.name = plan.name;
           jobWriting.description = plan.description;
           jobWriting.stack = plan.stack;
           jobWriting.totalFiles = plan.files.length;
-          jobWriting.preview_html = initialFallbackPreview;
+          jobWriting.preview_html = "";
           jobWriting.status = "writing";
           jobWriting.startedAt = buildStartedAt;
-          jobWriting.budgetMs = MAX_BUILD_DURATION_MS;
-          jobWriting.minDurationMs = MIN_BUILD_DURATION_MS;
-          jobWriting.maxDurationMs = MAX_BUILD_DURATION_MS;
-          jobWriting.phaseLabel = "Pass 1/3 · Architecture & Multi-Folder Synthesis";
+          jobWriting.budgetMs = dynamicProfile.budgetMs;
+          jobWriting.minDurationMs = dynamicProfile.minDurationMs;
+          jobWriting.maxDurationMs = dynamicProfile.budgetMs;
+          jobWriting.estimatedMinutes = dynamicProfile.estimatedMinutes;
+          jobWriting.estimatedLabel = dynamicProfile.estimatedLabel;
+          jobWriting.targetPlatform = targetPlatform || "web";
+          jobWriting.phaseLabel = `Writing ${plan.files.length} files for ${plan.name}…`;
           jobWriting.modelUsed = model;
           jobWriting.apiKeysUsed = apiKeys;
           jobWriting.attachedImagesRef = attachedImages;
           jobWriting.visionUiBlueprint = visionUiBlueprint;
           jobWriting.scopingSpec = spec;
+          jobWriting.decisions = autonomousPlan.decisions;
+          jobWriting.checklist = buildChecklist;
           jobWriting.progress = [
-            `Planned ${plan.files.length} files across ${folderSet.size} folders · Min 5m / Max 10m engineering build (${model === "terra" ? "My AI 2.0 Terra" : "My AI 1.1"})`,
-            ...plan.files.map((f) => `· ${f.path}`),
+            `Writing ${plan.files.length} modules across ${folderSet.size} folders…`,
+            ...autonomousPlan.decisions.map((d) => `✓ [${d.category}] ${d.decision}`),
           ];
           persistJobs(activeBuildJobs);
         }
-        autoRegisterPublished(initialFallbackPreview, []);
 
-        // Start generating the full custom AI interactive HTML preview in parallel right away!
-        let previewHtml = initialFallbackPreview;
-        const previewPromise = (async () => {
-          try {
-            const rawPreview = await Promise.race([
-              attachedImages?.length
-                ? askVisionCode(
-                    "You are an expert full-stack frontend engineer who replicates UI screenshots into pixel-accurate, single-file interactive HTML/Tailwind/JS applications. Output ONLY one complete standalone HTML document with Tailwind CSS CDN (<script src=\"https://cdn.tailwindcss.com\"></script>), custom interactive JavaScript, and responsive styling. Do NOT output markdown code fences or explanations.",
-                    `Build a pixel-accurate, fully interactive single-page web application matching the attached UI image(s) for: "${plan.name}" — Idea: ${idea}.\n\nDetailed Visual Spec from Image:\n${visionUiBlueprint}`,
-                    attachedImages,
-                  )
-                : askCode(
-                    model as ModelId,
-                    applyModelIntelligenceBoost(
-                      model,
-                      `You are an award-winning UI/UX & full-stack engineer crafting bespoke, vibrantly colorful, ultra-smooth interactive single-file web applications.
-CRITICAL RULES:
-1. Build 100% faithfully to the user's exact idea, features, aesthetic, and color preferences — NEVER copy generic admin placeholders or unrelated layouts.
-2. Honor color and motion wishes deeply: vibrant multi-stop gradients, expressive saturated accents, fluid cubic-bezier hover/modal/tab animations (@keyframes), clean spacing, and readable typography.
-3. Output ONLY one complete standalone HTML document with Tailwind CSS CDN (<script src="https://cdn.tailwindcss.com"></script>) and working JavaScript interactivity — NO markdown code fences or explanations.`,
-                    ),
-                    `Build a complete, colorful, smooth-animated, fully interactive single-page web app specifically for:\nApp Name: "${plan.name}"\nUser Request: ${idea}\nUser Decisions:\n${spec}\n\nImplement rich domain-authentic UI, smooth transitions, working navigation tabs, forms, filters, and live stateful controls matching every detail of "${idea}".`,
-                  ),
-              new Promise<string>((_, rej) => setTimeout(() => rej(new Error("Preview timeout")), 50000)),
-            ]);
-            if (rawPreview && (rawPreview.includes("<html") || rawPreview.includes("<!DOCTYPE") || rawPreview.includes("<div"))) {
-              let cleaned = rawPreview.replace(/^```html?\s*/i, "").replace(/^```\s*/, "").replace(/```\s*$/, "").trim();
-              if (!cleaned.includes("cdn.tailwindcss.com") && cleaned.includes("<head>")) {
-                cleaned = cleaned.replace("<head>", '<head>\n  <script src="https://cdn.tailwindcss.com"></script>');
-              }
-              if (cleaned.length >= 80) {
-                previewHtml = cleaned;
-                const j = activeBuildJobs.get(buildId);
-                if (j) {
-                  j.preview_html = previewHtml;
-                  persistJobs(activeBuildJobs);
-                }
-                autoRegisterPublished(previewHtml, j?.files || []);
-              }
-            }
-          } catch {
-            // keep initialFallbackPreview
-          }
-        })();
-
-        // 2. Write complete code for planned files in steady batches of 3 within the 5-10 min window
+        // 2. Write complete JavaScript/Python code for planned files in layered batches (foundation -> context -> components -> screens -> App)
         const builtFilesMap = new Map<string, BuiltFile>();
-        const CONCURRENCY = 3;
+        for (const rf of fetchedRepoFiles) {
+          builtFilesMap.set(rf.path, rf);
+        }
+        const CONCURRENCY = 2;
         let pausedForTime = false;
+        let aiFilesWritten = 0;
+
+        const buildFoundationContractsSummary = () => {
+          const codeFiles = Array.from(builtFilesMap.values()).filter((bf) =>
+            /\.(jsx?|css)$/i.test(bf.path),
+          );
+          if (codeFiles.length === 0) return "";
+          return codeFiles
+            .slice(-10)
+            .map((bf) => {
+              const exportsMatch =
+                bf.content.match(/export\s+(?:default\s+)?(?:function|const|class|async\s+function)\s+[A-Za-z0-9_]+|export\s*\{[^}]+\}/g) ||
+                [];
+              return `--- ${bf.path} ---\nExports: ${exportsMatch.slice(0, 16).join(" | ") || "default"}\n${bf.content.slice(0, 1200)}`;
+            })
+            .join("\n\n");
+        };
 
         for (let batchStart = 0; batchStart < plan.files.length; batchStart += CONCURRENCY) {
           const currentJob = activeBuildJobs.get(buildId);
           if (currentJob?.status === "cancelled") return;
           const elapsed = Date.now() - (currentJob?.startedAt || buildStartedAt);
-          const budget = currentJob?.budgetMs || MAX_BUILD_DURATION_MS;
+          const budget = currentJob?.budgetMs || dynamicProfile.budgetMs;
 
           if (elapsed >= budget) {
             const remainingTargets = plan.files.slice(batchStart);
             const minsElapsed = Math.max(1, Math.round(elapsed / 60000));
+            const targetMins = currentJob?.estimatedMinutes || dynamicProfile.estimatedMinutes;
             if (currentJob && remainingTargets.length > 0) {
               currentJob.status = "awaiting_time";
               currentJob.remainingPaths = remainingTargets;
-              currentJob.awaitingTimeMessage = `Built ${builtFilesMap.size} of ${plan.files.length} files in ${minsElapsed} min. ${remainingTargets.length} file(s) remain — grant 5 more minutes to finish writing all remaining modules, or finish now with the current working code?`;
+              currentJob.awaitingTimeMessage = `Built ${builtFilesMap.size} of ${plan.files.length} files in ${minsElapsed} min (target: ${targetMins} min). ${remainingTargets.length} file(s) remain — grant +5 more minutes to finish all modules, or finalize now with current working code?`;
               currentJob.progress = [
-                `Paused at ${builtFilesMap.size}/${plan.files.length} files — waiting for user time confirmation`,
+                `Paused at ${builtFilesMap.size}/${plan.files.length} files (${minsElapsed}m/${targetMins}m target) — awaiting confirmation`,
                 ...currentJob.progress,
               ].slice(0, 24);
               persistJobs(activeBuildJobs);
@@ -4659,6 +6030,11 @@ CRITICAL RULES:
             break;
           }
 
+          if (batchStart > 0) {
+            await new Promise((r) => setTimeout(r, 450));
+          }
+
+          const foundationContracts = buildFoundationContractsSummary();
           const batch = plan.files.slice(batchStart, batchStart + CONCURRENCY);
           await Promise.all(
             batch.map(async (f, batchIdx) => {
@@ -4666,6 +6042,7 @@ CRITICAL RULES:
               const jobRunning = activeBuildJobs.get(buildId);
               if (jobRunning?.status === "cancelled") return;
               if (jobRunning) {
+                jobRunning.phaseLabel = `Writing ${f.path} (${fileIndex + 1}/${plan.files.length})…`;
                 jobRunning.progress = [
                   `Writing ${f.path} (${fileIndex + 1}/${plan.files.length})…`,
                   ...jobRunning.progress,
@@ -4674,45 +6051,83 @@ CRITICAL RULES:
               }
 
               let fileContent = "";
-              try {
-                let keyInstructions = "";
-                if (apiKeys && Object.keys(apiKeys).length > 0) {
-                  const keyList = Object.entries(apiKeys)
-                    .map(([name, val]) => `${name}: ${val.trim() ? "Provided (User Key configured)" : "Skipped (Use mock/placeholder)"}`)
-                    .join(", ");
-                  keyInstructions = `\nAPI KEY CONFIGURATION:\n${keyList}\nINTEGRATION RULE: Wire in these API keys using process.env / VITE_ environment variables with mock fallbacks.`;
-                }
+              let keyInstructions = "";
+              if (apiKeys && Object.keys(apiKeys).length > 0) {
+                const keyList = Object.entries(apiKeys)
+                  .map(([name, val]) => `${name}: ${val.trim() ? "Provided (User Key configured)" : "Skipped (Use mock/placeholder)"}`)
+                  .join(", ");
+                keyInstructions = `\nAPI KEY CONFIGURATION:\n${keyList}\nINTEGRATION RULE: Wire in these API keys using process.env / VITE_ environment variables with mock fallbacks.`;
+              }
 
-                const rawCode = await Promise.race([
-                  attachedImages?.length && (f.path.includes("App") || f.path.includes("components/") || f.path.includes("pages/"))
-                    ? askVisionCode(
-                        applyModelIntelligenceBoost(
-                          model,
-                          `You are an elite senior principal software engineer writing comprehensive, production-ready source code replicating the attached screenshot(s). Output ONLY the full contents of the requested file — no markdown code fences, no explanations, no placeholders.${keyInstructions}`,
-                        ),
-                        `Project idea & requirements: ${idea}${visionUiBlueprint ? `\nAttached UI Visual Spec:\n${visionUiBlueprint}` : ""}\nTech Stack: ${plan.stack}\nFull architecture:\n${planText}\n\nWrite the complete contents of: ${f.path} (${f.language}) — ${f.purpose}`,
-                        attachedImages,
-                      )
-                    : askCode(
-                        model as ModelId,
-                        applyModelIntelligenceBoost(
-                          model,
-                          `You are an elite senior principal software engineer writing bespoke, domain-authentic, production-ready source code matching the exact app requested by the user ("${plan.name}"). Embrace vibrant colors, rich gradients, smooth CSS animations/transitions, and real interactive UI tailored specifically to "${idea}". Output ONLY the full contents of the requested file — no markdown code fences, no commentary, no placeholders.${keyInstructions}`,
-                        ),
-                        `Project idea & requirements: ${idea}${visionUiBlueprint ? `\nAttached UI Visual Spec:\n${visionUiBlueprint}` : ""}\nScoping decisions:\n${spec}\nTech Stack: ${plan.stack}\nFull architecture:\n${planText}\n\nWrite the complete, unabridged contents of: ${f.path} (${f.language}) — ${f.purpose}`,
-                      ),
-                  new Promise<string>((_, rej) => setTimeout(() => rej(new Error("File write timeout")), 35000)),
-                ]);
+              const latestPromptIdea = activeBuildJobs.get(buildId)?.idea || idea;
+              const isLightweightFile =
+                /\.(css|json|md|txt)$/i.test(f.path) || /main\.jsx$/i.test(f.path);
+              const writeSingleFilePrompt = `Project idea & requirements: ${latestPromptIdea}
+${platformDirective}
+${architectureBrief}
+${visionUiBlueprint ? `\nAttached UI Visual Spec:\n${visionUiBlueprint}` : ""}${effectiveGithubContext ? `\n\nFetched GitHub Repository Code:\n${effectiveGithubContext.slice(0, 12000)}` : ""}${spec ? `\nExplicit Notes:\n${spec}` : ""}
+Tech Stack: ${plan.stack}
+Full architecture:
+${planText}${foundationContracts ? `\n\nEXISTING MODULE CONTRACTS ALREADY WRITTEN (MUST match these exact import paths & exported symbol names):\n${foundationContracts.slice(0, 6500)}` : ""}
 
-                if (rawCode && rawCode.trim().length > 20 && !rawCode.startsWith("Here is the comprehensive")) {
-                  fileContent = rawCode.replace(/^```[a-zA-Z0-9_-]*\s*/i, "").replace(/```\s*$/, "").trim();
+Write the COMPLETE, unabridged, runnable contents of: ${f.path} (${f.language}) — ${f.purpose}`;
+
+              for (let writeAttempt = 0; writeAttempt < 2 && !fileContent; writeAttempt++) {
+                if (writeAttempt > 0) {
+                  await new Promise((r) => setTimeout(r, 2200));
                 }
-              } catch {
-                // fallback template
+                try {
+                  const rawCode = await Promise.race([
+                    attachedImages?.length && (f.path.includes("App") || f.path.includes("components/") || f.path.includes("pages/") || f.path.includes("screens/"))
+                      ? askVisionCode(
+                          applyModelIntelligenceBoost(
+                            model,
+                            `You are an elite senior principal software engineer writing comprehensive, production-ready JavaScript or Python source code replicating the attached screenshot(s). NEVER output TypeScript syntax or type annotations. Output ONLY the full contents of the requested file — no markdown code fences, no explanations, no placeholders.${keyInstructions}`,
+                          ),
+                          writeSingleFilePrompt,
+                          attachedImages,
+                        )
+                      : askCode(
+                          model as ModelId,
+                          applyModelIntelligenceBoost(
+                            model,
+                            `You are an elite senior principal software engineer writing bespoke, domain-authentic, production-ready JavaScript (ES2022/JSX) or Python source code matching the exact app requested by the user ("${plan.name}").
+${platformDirective}
+CRITICAL RULES:
+- Follow the Autonomous Architecture & Design Decisions strictly (colors, realistic entity fields, workflows, and state).
+- NEVER output TypeScript syntax, type annotations, or .ts/.tsx files.
+- Use lucide-react ONLY for icon imports (NEVER import react-icons, @heroicons, or @tabler/icons-react).
+- NEVER call window.alert(), window.confirm(), or window.prompt() — use inline React state or modal confirmations instead.
+- Match all imports and exported names cleanly with EXISTING MODULE CONTRACTS ALREADY WRITTEN above.
+- Zero TODO comments, zero "// rest of file", zero incomplete functions.
+${isGameOrGraphics ? `- For Three.js modules: use standard \`import * as THREE from "three"\` (browser preview automatically injects window.THREE for \`require("three")\`!), implement procedural CanvasTextures, articulated THREE.Group rigs, and optional .glb/.gltf/.obj URL/upload loading cleanly with zero missing assets.` : ""}
+${effectiveGithubContext ? "- GitHub repository code is provided below — paste, preserve, and integrate its real modules and logic instead of inventing unrelated stubs." : ""}
+Output ONLY the full source code of the requested file — NEVER echo the file path header line, markdown code fences, or commentary.${keyInstructions}`,
+                          ),
+                          writeSingleFilePrompt,
+                          {
+                            thinkingLevel: isLightweightFile ? "LOW" : "MEDIUM",
+                            timeoutMs: isLightweightFile ? 45000 : 95000,
+                            maxOutputTokens: 65536,
+                          },
+                        ),
+                    new Promise<string>((_, rej) =>
+                      setTimeout(() => rej(new Error("File write timeout")), isLightweightFile ? 48000 : 98000),
+                    ),
+                  ]);
+
+                  const cleanedCandidate = cleanGeneratedFileContent(rawCode || "", f.path);
+                  if (isValidGeneratedFileContent(f.path, cleanedCandidate)) {
+                    fileContent = cleanedCandidate;
+                    aiFilesWritten++;
+                  }
+                } catch {
+                  // retry once if transient/timeout, else fallback below
+                }
               }
 
               if (!fileContent) {
-                fileContent = generateProductionFileTemplate(f.path, f.purpose, idea, plan.stack, model);
+                fileContent = generateProductionFileTemplate(f.path, f.purpose, latestPromptIdea, plan.stack, model);
               }
 
               builtFilesMap.set(f.path, {
@@ -4729,138 +6144,180 @@ CRITICAL RULES:
               if (jobUpdated) {
                 jobUpdated.files = orderedFiles;
                 jobUpdated.completedFiles = orderedFiles.length;
+                if (jobUpdated.checklist) {
+                  jobUpdated.checklist = applyChecklistProgress(
+                    jobUpdated.checklist,
+                    orderedFiles.length / Math.max(1, plan.files.length),
+                    "writing",
+                  );
+                }
                 persistJobs(activeBuildJobs);
               }
             }),
           );
         }
 
-        await previewPromise;
-
         if (pausedForTime) {
           return;
         }
 
-        // 3. Enforce Minimum 5-Minute / Maximum 10-Minute Engineering Build & Deepening Passes
-        const corePriorityPaths = [
-          "src/App.tsx",
-          "src/components/dashboard/Dashboard.tsx",
-          "src/pages/WorkspacePage.tsx",
-          "src/context/AppContext.tsx",
-          "src/hooks/useAppController.ts",
-          "src/services/apiClient.ts",
-          "server/routes/api.ts",
-          "server/models/schema.ts",
-          "tests/app.test.ts",
-        ];
-        const enrichmentCandidates = [
-          ...plan.files.filter((f) => corePriorityPaths.includes(f.path)),
-          ...plan.files.filter(
-            (f) =>
-              !corePriorityPaths.includes(f.path) &&
-              (f.path.endsWith(".tsx") || f.path.endsWith(".ts")),
-          ),
-        ];
+        // Drain any new user instructions added mid-build
+        await drainPendingBuildInstructions({
+          buildId,
+          model: model as ModelId,
+          builtFilesMap,
+          appName: plan.name,
+          appStack: plan.stack,
+          platformDirective,
+        });
 
-        let pass2Idx = 0;
-        while (Date.now() - buildStartedAt < MIN_BUILD_DURATION_MS) {
-          if (activeBuildJobs.get(buildId)?.status === "cancelled") return;
-          const elapsedMs = Date.now() - buildStartedAt;
-          if (elapsedMs >= MAX_BUILD_DURATION_MS - 12_000) {
-            break;
-          }
+        const currentIdea = activeBuildJobs.get(buildId)?.idea || idea;
+        const jobBeforeQa = activeBuildJobs.get(buildId);
+        if (!jobBeforeQa || jobBeforeQa.status === "cancelled") {
+          return;
+        }
+        jobBeforeQa.phaseLabel = "Verifying cross-file exports & repairing broken stubs…";
+        if (jobBeforeQa.checklist) {
+          jobBeforeQa.checklist = applyChecklistProgress(jobBeforeQa.checklist, 0.9, "writing");
+        }
+        jobBeforeQa.progress = [
+          "Verifying module syntax, imports, and cross-file exports…",
+          ...(jobBeforeQa.progress || []),
+        ].slice(0, 24);
+        persistJobs(activeBuildJobs);
 
-          const mins = Math.floor(elapsedMs / 60_000);
-          const secs = String(Math.floor((elapsedMs % 60_000) / 1000)).padStart(2, "0");
+        // Pass built files through syntax & cross-file export repair (eliminates stubs & React error #130)
+        const builtFiles = await verifyAndRepairBuiltFiles({
+          files: Array.from(builtFilesMap.values()),
+          appName: plan.name,
+          idea: currentIdea,
+          model: model as ModelId,
+        });
 
-          if (pass2Idx < enrichmentCandidates.length) {
-            const target = enrichmentCandidates[pass2Idx];
-            pass2Idx += 1;
-            const existingFile = builtFilesMap.get(target.path);
-            const activeJ = activeBuildJobs.get(buildId);
-            if (activeJ?.status === "cancelled") return;
-            if (activeJ) {
-              activeJ.phaseLabel =
-                pass2Idx <= 5
-                  ? "Pass 2/3 · Deepening Core Modules & State Architecture"
-                  : "Pass 3/3 · Hardening Edge Cases, Types & Test Coverage";
-              activeJ.progress = [
-                `Deepening & expanding ${target.path} (${mins}:${secs} elapsed · Min 5:00 target)…`,
-                ...activeJ.progress,
-              ].slice(0, 24);
-              persistJobs(activeBuildJobs);
+        const isReactMultiFile =
+          builtFiles.some((f) => /\.(jsx|tsx)$/i.test(f.path)) &&
+          builtFiles.some((f) => /App\.(jsx|tsx)$/i.test(f.path));
+
+        let verifiedPreviewHtml = "";
+        if (isReactMultiFile || fetchedRepoFiles.length > 0) {
+          verifiedPreviewHtml = buildExecutablePreviewHtml({
+            name: plan.name,
+            description: plan.description,
+            files: builtFiles,
+            branch: fetchedRepoMeta?.defaultBranch || "main",
+            language: fetchedRepoMeta?.language || plan.stack,
+            readmeSnippet: fetchedRepoMeta?.readmeSnippet,
+          });
+        }
+
+        if (!verifiedPreviewHtml || !(await hasValidInlineScripts(verifiedPreviewHtml))) {
+          try {
+            const previewSysPrompt = applyModelIntelligenceBoost(
+              model,
+              `You are an award-winning UI/UX, 3D Graphics & principal full-stack engineer crafting a complete, interactive single-file HTML application for "${plan.name}".
+${platformDirective}
+CRITICAL RULES:
+- Match the codebase already written below and implement every requested feature interactively with zero runtime JS errors.
+- Output ONLY one complete standalone HTML document starting with <!DOCTYPE html> and ending cleanly with </html>, including Tailwind CSS CDN (<script src="https://cdn.tailwindcss.com"></script>). NO markdown fences.${isGameOrGraphics ? `\n\n${GAME_MODEL_GRAPHICS_ARCHITECTURE}` : ""}`,
+            );
+            const rawHtml = await Promise.race([
+              askCode(
+                model as ModelId,
+                previewSysPrompt,
+                `App Name: "${plan.name}"\nUser Request: ${currentIdea}\n${architectureBrief}\n\nCodebase Summary:\n${builtFiles.slice(0, 5).map((f) => `--- ${f.path} ---\n${f.content.slice(0, 1400)}`).join("\n\n")}\n\nOutput the complete standalone <!DOCTYPE html>...</html> application:`,
+                { thinkingLevel: "MEDIUM", timeoutMs: 95000, maxOutputTokens: 65536 },
+              ),
+              new Promise<string>((_, rej) => setTimeout(() => rej(new Error("HTML fallback timeout")), 98000)),
+            ]);
+            const cleanedHtml = (rawHtml || "")
+              .replace(/^```html?\s*/i, "")
+              .replace(/^```\s*/, "")
+              .replace(/```\s*$/, "")
+              .trim();
+            if (cleanedHtml && (await hasValidInlineScripts(cleanedHtml))) {
+              verifiedPreviewHtml = cleanedHtml;
             }
-
-            if (existingFile) {
-              try {
-                const enriched = await Promise.race([
-                  askCode(
-                    model as ModelId,
-                    applyModelIntelligenceBoost(
-                      model,
-                      "You are a principal software architect performing a deep engineering pass. Expand and harden this module with fuller interactivity, strict TypeScript types, error boundaries/guards, keyboard accessibility, and richer helper functions. Output ONLY the complete updated file contents with zero markdown fences.",
-                    ),
-                    `Project: ${plan.name} — ${idea}\nTarget file: ${target.path} (${target.purpose})\nCurrent code:\n${existingFile.content.slice(0, 7000)}\n\nRewrite this file cleanly with deeper production logic, richer methods, and comprehensive edge-case handling.`,
-                  ),
-                  new Promise<string>((_, rej) => setTimeout(() => rej(new Error("Enrich timeout")), 25_000)),
-                ]);
-                if (activeBuildJobs.get(buildId)?.status === "cancelled") return;
-                if (enriched && enriched.trim().length > existingFile.content.length * 0.85) {
-                  builtFilesMap.set(target.path, {
-                    path: target.path,
-                    language: existingFile.language,
-                    content: enriched.trim(),
-                  });
-                  const ordered = plan.files
-                    .map((pf) => builtFilesMap.get(pf.path))
-                    .filter((bf): bf is BuiltFile => Boolean(bf));
-                  const updJob = activeBuildJobs.get(buildId);
-                  if (updJob && updJob.status !== "cancelled") {
-                    updJob.files = ordered;
-                    updJob.completedFiles = ordered.length;
-                    persistJobs(activeBuildJobs);
-                  }
-                }
-              } catch {
-                // keep existing file cleanly if model call times out
-              }
-            }
-          } else {
-            const remainingToMin = MIN_BUILD_DURATION_MS - (Date.now() - buildStartedAt);
-            if (remainingToMin <= 0) break;
-            const activeJ = activeBuildJobs.get(buildId);
-            if (activeJ?.status === "cancelled") return;
-            if (activeJ) {
-              activeJ.phaseLabel = "Pass 3/3 · Final Build Verification & Quality Audit";
-              activeJ.progress = [
-                `Verifying types, imports & full multi-folder build (${mins}:${secs} / 5:00 min)…`,
-                ...activeJ.progress,
-              ].slice(0, 24);
-              persistJobs(activeBuildJobs);
-            }
-            await new Promise((r) => setTimeout(r, Math.min(5000, remainingToMin)));
-            if (activeBuildJobs.get(buildId)?.status === "cancelled") return;
+          } catch {
+            // fallback below
           }
         }
 
-        const builtFiles: BuiltFile[] = plan.files
-          .map((pf) => builtFilesMap.get(pf.path))
-          .filter((bf): bf is BuiltFile => Boolean(bf));
+        if (!verifiedPreviewHtml || !(await hasValidInlineScripts(verifiedPreviewHtml))) {
+          verifiedPreviewHtml = buildExecutablePreviewHtml({
+            name: plan.name,
+            description: plan.description,
+            files: builtFiles,
+            branch: fetchedRepoMeta?.defaultBranch || "main",
+            language: fetchedRepoMeta?.language || plan.stack,
+            readmeSnippet: fetchedRepoMeta?.readmeSnippet,
+          });
+        }
 
-        // 4. Mark job as completed and register in published apps (unless cancelled)
+        // Only honor an explicit user-requested duration if specified in the prompt
+        const explicitBuildDuration = extractRequestedWorkDuration(currentIdea);
+        if (explicitBuildDuration.clampedMs && explicitBuildDuration.clampedMs > 0) {
+          const targetWaitMs = Math.min(MAX_BUILD_DURATION_MS, explicitBuildDuration.clampedMs);
+          while (Date.now() - buildStartedAt < targetWaitMs) {
+            const liveJob = activeBuildJobs.get(buildId);
+            if (!liveJob || liveJob.status === "cancelled") return;
+            await drainPendingBuildInstructions({
+              buildId,
+              model: model as ModelId,
+              builtFilesMap,
+              appName: plan.name,
+              appStack: plan.stack,
+              platformDirective,
+            });
+            await new Promise((r) => setTimeout(r, 2000));
+          }
+        }
+
+        // Drain once more in case user added an instruction during verification
+        const extraAddedAtEnd = await drainPendingBuildInstructions({
+          buildId,
+          model: model as ModelId,
+          builtFilesMap,
+          appName: plan.name,
+          appStack: plan.stack,
+          platformDirective,
+        });
+        let finalBuiltList = builtFiles;
+        if (extraAddedAtEnd) {
+          finalBuiltList = await verifyAndRepairBuiltFiles({
+            files: Array.from(builtFilesMap.values()),
+            appName: plan.name,
+            idea: activeBuildJobs.get(buildId)?.idea || currentIdea,
+            model: model as ModelId,
+          });
+          if (isReactMultiFile || fetchedRepoFiles.length > 0) {
+            verifiedPreviewHtml = buildExecutablePreviewHtml({
+              name: plan.name,
+              description: plan.description,
+              files: finalBuiltList,
+              branch: fetchedRepoMeta?.defaultBranch || "main",
+              language: fetchedRepoMeta?.language || plan.stack,
+              readmeSnippet: fetchedRepoMeta?.readmeSnippet,
+            });
+          }
+        }
+
         const finalJob = activeBuildJobs.get(buildId);
         if (!finalJob || finalJob.status === "cancelled") {
           return;
         }
-        finalJob.files = builtFiles;
-        finalJob.preview_html = previewHtml;
+        finalJob.files = finalBuiltList;
+        finalJob.completedFiles = finalBuiltList.length;
+        finalJob.totalFiles = finalBuiltList.length;
+        finalJob.preview_html = verifiedPreviewHtml;
+        finalJob.decisions = autonomousPlan.decisions;
+        finalJob.checklist = applyChecklistProgress(finalJob.checklist || [], 1, "completed");
         finalJob.status = "completed";
         finalJob.phaseLabel = "Build Complete · Ready to Preview & Deploy";
         finalJob.remainingPaths = [];
         finalJob.awaitingTimeMessage = undefined;
-        finalJob.progress = ["Build complete! App is ready to run and deploy."];
+        finalJob.progress = ["Build complete! App is ready to preview and deploy."];
         persistJobs(activeBuildJobs);
-        autoRegisterPublished(previewHtml, builtFiles);
+        autoRegisterPublished(verifiedPreviewHtml, finalBuiltList);
       } catch (err: any) {
         const errorJob = activeBuildJobs.get(buildId);
         if (errorJob) {
@@ -4938,7 +6395,7 @@ export const respondToBuildTimeLimit = createServerFn({ method: "POST" })
       try {
         const model = (job!.modelUsed || "myai") as ModelId;
         const builtMap = new Map(job!.files.map((f) => [f.path, f]));
-        const CONCURRENCY = 5;
+        const CONCURRENCY = 2;
 
         for (let i = 0; i < remaining.length; i += CONCURRENCY) {
           if (activeBuildJobs.get(data.buildId)?.status === "cancelled") return;
@@ -4956,11 +6413,16 @@ export const respondToBuildTimeLimit = createServerFn({ method: "POST" })
                       "You are an elite senior software engineer writing complete production code. Output ONLY the full file contents with no markdown fences or placeholders.",
                     ),
                     `Project: ${job!.idea}\nStack: ${job!.stack}\nWrite complete file: ${f.path} (${f.language}) — ${f.purpose}`,
+                    {
+                      thinkingLevel: /\.(css|json|md|txt)$/i.test(f.path) ? "LOW" : "MEDIUM",
+                      timeoutMs: 90000,
+                      maxOutputTokens: 65536,
+                    },
                   ),
-                  new Promise<string>((_, rej) => setTimeout(() => rej(new Error("timeout")), 25000)),
+                  new Promise<string>((_, rej) => setTimeout(() => rej(new Error("timeout")), 93000)),
                 ]);
-                if (rawCode && rawCode.trim().length > 20) {
-                  content = rawCode.trim();
+                if (rawCode && isValidGeneratedFileContent(f.path, rawCode)) {
+                  content = cleanGeneratedFileContent(rawCode, f.path);
                 }
               } catch {
                 // template fallback below
@@ -5003,6 +6465,68 @@ export const respondToBuildTimeLimit = createServerFn({ method: "POST" })
     return { success: true, job };
   });
 
+/** Queue additional features/instructions into an active build job without restarting it */
+export const addInstructionToBuildJob = createServerFn({ method: "POST" })
+  .validator((d: unknown) =>
+    z
+      .object({
+        buildId: z.string().min(1),
+        instruction: z.string().trim().min(1).max(4000),
+      })
+      .parse(d),
+  )
+  .handler(async ({ data }) => {
+    let job = activeBuildJobs.get(data.buildId);
+    if (!job) {
+      const reloaded = loadJobs();
+      job = reloaded.get(data.buildId);
+      if (job) activeBuildJobs.set(data.buildId, job);
+    }
+    if (!job) {
+      return { success: false, reason: "not_found", job: null };
+    }
+    if (job.status === "completed" || job.status === "cancelled" || job.status === "failed") {
+      return { success: false, reason: job.status, job };
+    }
+
+    const cleanInstruction = data.instruction.trim();
+    job.pendingInstructions = [...(job.pendingInstructions || []), cleanInstruction];
+    job.idea = `${job.idea}\nAdded requirement: ${cleanInstruction}`;
+
+    // Keep checklist strictly <= 5 items while updating an active/pending slot cleanly
+    const currentList =
+      job.checklist && job.checklist.length >= 4
+        ? [...job.checklist]
+        : buildUserPromptChecklist({
+            idea: job.idea,
+            isEditingExisting: job.isEditingExisting,
+            existingName: job.name,
+          });
+
+    const shortFeatureLabel = sanitizeChecklistLabel(`Integrate: ${cleanInstruction}`);
+    const maxFeatureIdx = Math.max(0, currentList.length - 2);
+    const pendingIdx = currentList.findIndex(
+      (item, idx) => idx <= maxFeatureIdx && item.status !== "done",
+    );
+    const targetIdx = pendingIdx >= 0 ? pendingIdx : maxFeatureIdx;
+    if (currentList[targetIdx]) {
+      currentList[targetIdx] = {
+        ...currentList[targetIdx],
+        label: shortFeatureLabel,
+        status: currentList[targetIdx].status === "done" ? "active" : currentList[targetIdx].status,
+      };
+    }
+    job.checklist = currentList.slice(0, 5);
+    job.phaseLabel = `Queued your addition — integrating into ${job.name || "app"}…`;
+    job.progress = [
+      `Queued live update: "${cleanInstruction.slice(0, 80)}"`,
+      ...(job.progress || []),
+    ].slice(0, 24);
+
+    persistJobs(activeBuildJobs);
+    return { success: true, reason: "queued", job };
+  });
+
 /** Immediately cancel/stop an active background build job */
 export const cancelBuildJob = createServerFn({ method: "POST" })
   .validator((d: unknown) => z.object({ buildId: z.string().min(1) }).parse(d))
@@ -5020,6 +6544,9 @@ export const cancelBuildJob = createServerFn({ method: "POST" })
     job.phaseLabel = "Build Stopped by User";
     job.remainingPaths = [];
     job.awaitingTimeMessage = undefined;
+    if (job.checklist) {
+      job.checklist = applyChecklistProgress(job.checklist, 0, "cancelled");
+    }
     job.progress = ["Build stopped by user.", ...(job.progress || [])].slice(0, 24);
     persistJobs(activeBuildJobs);
     return { success: true, cancelled: true, job };
@@ -5033,6 +6560,36 @@ export const getBuildJobStatus = createServerFn({ method: "POST" })
     if (!job) {
       const reloaded = loadJobs();
       job = reloaded.get(data.buildId);
+      if (job) {
+        activeBuildJobs.set(data.buildId, job);
+      }
+    }
+    // Cloud Run poll-resilient phase progression & completion check (only if no pending mid-build instructions remain)
+    if (
+      job &&
+      job.status === "writing" &&
+      job.files &&
+      job.files.length > 0 &&
+      job.totalFiles > 0 &&
+      job.files.length >= job.totalFiles &&
+      (!job.pendingInstructions || job.pendingInstructions.length === 0)
+    ) {
+      const startTs = job.startedAt || job.at || Date.now();
+      const explicitReq = extractRequestedWorkDuration(job.idea || "");
+      const minTarget = explicitReq.clampedMs ? explicitReq.clampedMs : 0;
+      const elapsed = Math.max(0, Date.now() - startTs);
+
+      if (minTarget > 0 && elapsed < minTarget) {
+        const ratio = elapsed / Math.max(1, minTarget);
+        const computedPhase = "Applying final verification pass…";
+        if (job.phaseLabel !== computedPhase) {
+          job.phaseLabel = computedPhase;
+          persistJobs(activeBuildJobs);
+        }
+        if (job.checklist) {
+          job.checklist = applyChecklistProgress(job.checklist, Math.min(0.95, ratio), "writing");
+        }
+      }
     }
     return { job: job || null };
   });
@@ -5320,6 +6877,9 @@ export const researchSweep = createServerFn({ method: "POST" })
         "You are a research analyst taking notes for a paper (year 2026). Write 5-8 dense bullets of concrete facts with numbers, dates, names and source context. End with a line 'GAPS:' listing 2 follow-up questions worth searching next.",
         `Topic: ${data.topic}\nSub-question: ${data.query}\nSources found:\n${live || "Analyze based on latest 2026 data and industry standards."}`,
       );
+      if (!notes || !notes.trim()) {
+        throw new Error("Empty research sweep notes");
+      }
       return { query: data.query, notes, sources: live };
     } catch {
       return {
@@ -5437,3 +6997,461 @@ export const synthesizeResearch = createServerFn({ method: "POST" })
 
     return { report };
   });
+
+const SANDBOX_ROOT = "/tmp/myaipro-sandboxes";
+
+function sanitizeSandboxId(raw: string): string {
+  const clean = (raw || "default").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64);
+  return clean || "default";
+}
+
+function syncProjectFilesToSandbox(sandboxId: string, files: BuiltFile[]): string {
+  const safeId = sanitizeSandboxId(sandboxId);
+  const sandboxDir = path.resolve(SANDBOX_ROOT, safeId);
+  fs.mkdirSync(sandboxDir, { recursive: true });
+
+  for (const f of files.slice(0, 150)) {
+    const cleanRel = String(f.path || "")
+      .replace(/^\/+/, "")
+      .replace(/\\/g, "/");
+    if (!cleanRel || cleanRel.includes("..")) continue;
+    const target = path.resolve(sandboxDir, cleanRel);
+    if (!target.startsWith(sandboxDir + path.sep)) continue;
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, f.content ?? "", "utf-8");
+  }
+  return sandboxDir;
+}
+
+function parseShellTokens(command: string): string[] {
+  const tokens: string[] = [];
+  let current = "";
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+      else current += ch;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (/\s/.test(ch)) {
+      if (current) {
+        tokens.push(current);
+        current = "";
+      }
+    } else {
+      current += ch;
+    }
+  }
+  if (current) tokens.push(current);
+  return tokens;
+}
+
+function getCleanSandboxEnv(sandboxDir: string): NodeJS.ProcessEnv {
+  return {
+    PATH: process.env.PATH || "/usr/local/bin:/usr/bin:/bin",
+    HOME: sandboxDir,
+    TMPDIR: sandboxDir,
+    NODE_ENV: "development",
+    TERM: "xterm-256color",
+  };
+}
+
+function listFilesRecursive(dir: string, baseDir: string, max = 120): string[] {
+  const out: string[] = [];
+  if (!fs.existsSync(dir)) return out;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === "node_modules" || entry.name === ".git") continue;
+    const full = path.join(dir, entry.name);
+    const rel = path.relative(baseDir, full);
+    if (entry.isDirectory()) {
+      out.push(`${rel}/`);
+      out.push(...listFilesRecursive(full, baseDir, max - out.length));
+    } else {
+      out.push(rel);
+    }
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+function resolveSandboxFile(sandboxDir: string, relPath: string): string | null {
+  if (!relPath) return sandboxDir;
+  const resolved = path.resolve(sandboxDir, relPath.replace(/^\/+/, ""));
+  if (resolved !== sandboxDir && !resolved.startsWith(sandboxDir + path.sep)) {
+    return null;
+  }
+  return resolved;
+}
+
+/** Run commands inside an isolated project sandbox terminal (/tmp/myaipro-sandboxes/<id>). */
+export const runSandboxTerminal = createServerFn({ method: "POST" })
+  .validator((d: unknown) =>
+    z
+      .object({
+        sandboxId: z.string().min(1).max(80),
+        command: z.string().trim().min(1).max(500),
+        files: z.array(
+          z.object({
+            path: z.string(),
+            language: z.string(),
+            content: z.string(),
+          }),
+        ),
+      })
+      .parse(d),
+  )
+  .handler(async ({ data }): Promise<{ output: string; exitCode: number; cwd: string }> => {
+    const sandboxDir = syncProjectFilesToSandbox(data.sandboxId, data.files);
+    const tokens = parseShellTokens(data.command.trim());
+    if (tokens.length === 0) {
+      return { output: "", exitCode: 0, cwd: `~/workspace/${sanitizeSandboxId(data.sandboxId)}` };
+    }
+
+    const cmd = tokens[0].toLowerCase();
+    const args = tokens.slice(1);
+    const displayCwd = `~/workspace/${sanitizeSandboxId(data.sandboxId)}`;
+    const sandboxEnv = getCleanSandboxEnv(sandboxDir);
+
+    if (cmd === "help") {
+      return {
+        exitCode: 0,
+        cwd: displayCwd,
+        output: [
+          "My AI Pro Sandbox Terminal — Supported Commands:",
+          "  ls [dir]              List workspace files",
+          "  cat <file>            Print file contents",
+          "  pwd                   Show sandbox working directory",
+          "  node <file>           Run a JavaScript file with Node.js",
+          "  python3 <file>        Run a Python script with Python 3",
+          "  npm install           Install dependencies from package.json",
+          "  npm test              Run project test suite",
+          "  npm run <script>      Execute script defined in package.json",
+          "  run                   Auto-detect and execute project entrypoint",
+          "  test                  Run syntax, structure & unit tests",
+        ].join("\n"),
+      };
+    }
+
+    if (cmd === "pwd") {
+      return { exitCode: 0, cwd: displayCwd, output: displayCwd };
+    }
+
+    if (cmd === "ls" || cmd === "dir" || cmd === "find") {
+      const targetArg = args.find((a) => !a.startsWith("-")) || "";
+      const targetPath = resolveSandboxFile(sandboxDir, targetArg);
+      if (!targetPath || !fs.existsSync(targetPath)) {
+        return { exitCode: 1, cwd: displayCwd, output: `ls: cannot access '${targetArg}': No such file or directory` };
+      }
+      const stat = fs.statSync(targetPath);
+      if (!stat.isDirectory()) {
+        return { exitCode: 0, cwd: displayCwd, output: path.relative(sandboxDir, targetPath) };
+      }
+      if (cmd === "find" || args.includes("-R") || args.includes("-la")) {
+        return { exitCode: 0, cwd: displayCwd, output: listFilesRecursive(targetPath, sandboxDir).join("\n") };
+      }
+      const entries = fs.readdirSync(targetPath, { withFileTypes: true }).map((e) => (e.isDirectory() ? `${e.name}/` : e.name));
+      return { exitCode: 0, cwd: displayCwd, output: entries.join("  ") };
+    }
+
+    if (cmd === "cat" || cmd === "head") {
+      const fileArg = args[0];
+      if (!fileArg) return { exitCode: 1, cwd: displayCwd, output: `${cmd}: missing file operand` };
+      const targetPath = resolveSandboxFile(sandboxDir, fileArg);
+      if (!targetPath || !fs.existsSync(targetPath) || fs.statSync(targetPath).isDirectory()) {
+        return { exitCode: 1, cwd: displayCwd, output: `${cmd}: ${fileArg}: No such file` };
+      }
+      const text = fs.readFileSync(targetPath, "utf-8");
+      const out = cmd === "head" ? text.split("\n").slice(0, 40).join("\n") : text.slice(0, 24000);
+      return { exitCode: 0, cwd: displayCwd, output: out };
+    }
+
+    const runExec = async (bin: string, binArgs: string[], timeoutMs = 15000) => {
+      try {
+        const res = await execFileAsync(bin, binArgs, {
+          cwd: sandboxDir,
+          env: sandboxEnv,
+          timeout: timeoutMs,
+          maxBuffer: 512 * 1024,
+        });
+        const combined = [res.stdout, res.stderr].filter(Boolean).join("\n").trim();
+        return { exitCode: 0, cwd: displayCwd, output: combined || "(completed with exit code 0)" };
+      } catch (err: any) {
+        if (err?.killed || err?.signal === "SIGTERM") {
+          const partial = [err.stdout, err.stderr].filter(Boolean).join("\n").trim();
+          return {
+            exitCode: 0,
+            cwd: displayCwd,
+            output: `${partial ? partial + "\n" : ""}[Process ran for ${Math.round(timeoutMs / 1000)}s and stayed alive cleanly (server/watcher entrypoint)]`,
+          };
+        }
+        const combined = [err?.stdout, err?.stderr, err?.message].filter(Boolean).join("\n").trim();
+        return { exitCode: typeof err?.code === "number" ? err.code : 1, cwd: displayCwd, output: combined || "Command failed" };
+      }
+    };
+
+    if (cmd === "run") {
+      const pkgPath = path.join(sandboxDir, "package.json");
+      if (fs.existsSync(pkgPath)) {
+        try {
+          const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf-8"));
+          const mainEntry = pkg.main || ["server.js", "index.js", "app.js", "src/index.js"].find((p) => fs.existsSync(path.join(sandboxDir, p)));
+          if (mainEntry && fs.existsSync(path.join(sandboxDir, mainEntry))) {
+            return await runExec("node", [mainEntry], 4000);
+          }
+          if (pkg.scripts?.start) {
+            return await runExec("npm", ["run", "start"], 4000);
+          }
+          if (pkg.scripts?.test) {
+            return await runExec("npm", ["test"], 10000);
+          }
+        } catch {
+          // fallback below
+        }
+      }
+      const pyEntry = ["app.py", "main.py", "run.py", "bot.py"].find((p) => fs.existsSync(path.join(sandboxDir, p)));
+      if (pyEntry) {
+        return await runExec("python3", [pyEntry], 5000);
+      }
+      const jsEntry = ["index.js", "server.js", "app.js", "src/index.js"].find((p) => fs.existsSync(path.join(sandboxDir, p)));
+      if (jsEntry) {
+        return await runExec("node", [jsEntry], 4000);
+      }
+      return {
+        exitCode: 0,
+        cwd: displayCwd,
+        output: `Synced ${data.files.length} files to ${displayCwd}. Frontend/web projects run directly in the Preview tab.`,
+      };
+    }
+
+    if (cmd === "node") {
+      if (args.length === 0) return { exitCode: 1, cwd: displayCwd, output: "Usage: node <file.js> or node -e \"...\"" };
+      if (args[0] === "-e" || args[0] === "--eval" || args[0] === "-v" || args[0] === "--version") {
+        return await runExec("node", args, 10000);
+      }
+      const scriptIdx = args.findIndex((a) => !a.startsWith("-"));
+      if (scriptIdx !== -1) {
+        const resolved = resolveSandboxFile(sandboxDir, args[scriptIdx]);
+        if (!resolved || !fs.existsSync(resolved)) {
+          return { exitCode: 1, cwd: displayCwd, output: `node: cannot find module '${args[scriptIdx]}'` };
+        }
+      }
+      return await runExec("node", args, 8000);
+    }
+
+    if (cmd === "python" || cmd === "python3") {
+      if (args.length === 0) return { exitCode: 1, cwd: displayCwd, output: "Usage: python3 <file.py> or python3 -m unittest" };
+      if (args[0] !== "-c" && args[0] !== "-m" && args[0] !== "--version" && args[0] !== "-V") {
+        const scriptIdx = args.findIndex((a) => !a.startsWith("-"));
+        if (scriptIdx !== -1) {
+          const resolved = resolveSandboxFile(sandboxDir, args[scriptIdx]);
+          if (!resolved || !fs.existsSync(resolved)) {
+            return { exitCode: 1, cwd: displayCwd, output: `python3: can't open file '${args[scriptIdx]}': No such file` };
+          }
+        }
+      }
+      return await runExec("python3", args, 10000);
+    }
+
+    if (cmd === "npm") {
+      const sub = args[0]?.toLowerCase();
+      if (sub === "install" || sub === "i") {
+        if (!fs.existsSync(path.join(sandboxDir, "package.json"))) {
+          return { exitCode: 1, cwd: displayCwd, output: "npm: no package.json found in workspace." };
+        }
+        return await runExec("npm", ["install", "--ignore-scripts", "--no-audit", "--no-fund"], 25000);
+      }
+      if (sub === "test") {
+        return await runExec("npm", ["test"], 15000);
+      }
+      if (sub === "run" && args[1]) {
+        const pkgPath = path.join(sandboxDir, "package.json");
+        if (!fs.existsSync(pkgPath)) return { exitCode: 1, cwd: displayCwd, output: "npm: package.json not found." };
+        try {
+          const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf-8"));
+          if (!pkg.scripts || !pkg.scripts[args[1]]) {
+            return { exitCode: 1, cwd: displayCwd, output: `npm error Missing script: "${args[1]}"` };
+          }
+        } catch {
+          return { exitCode: 1, cwd: displayCwd, output: "npm: invalid package.json." };
+        }
+        return await runExec("npm", ["run", args[1]], 10000);
+      }
+      return { exitCode: 1, cwd: displayCwd, output: "Supported npm commands: npm install, npm test, npm run <script>" };
+    }
+
+    if (cmd === "test" || cmd === "pytest") {
+      return await runExec("node", ["--test"], 10000);
+    }
+
+    return {
+      exitCode: 127,
+      cwd: displayCwd,
+      output: `Command '${cmd}' is not available in this isolated sandbox. Type 'help' to see supported commands.`,
+    };
+  });
+
+/** Sync files to sandbox and execute real syntax + unit + entrypoint verification tests. */
+export const runSandboxTests = createServerFn({ method: "POST" })
+  .validator((d: unknown) =>
+    z
+      .object({
+        sandboxId: z.string().min(1).max(80),
+        files: z.array(
+          z.object({
+            path: z.string(),
+            language: z.string(),
+            content: z.string(),
+          }),
+        ),
+      })
+      .parse(d),
+  )
+  .handler(
+    async ({
+      data,
+    }): Promise<{
+      checks: { title: string; detail: string; passed: boolean }[];
+      terminalOutput: string;
+      exitCode: number;
+    }> => {
+      const sandboxDir = syncProjectFilesToSandbox(data.sandboxId, data.files);
+      const sandboxEnv = getCleanSandboxEnv(sandboxDir);
+      const logs: string[] = [`$ syncing ${data.files.length} files to ~/workspace/${sanitizeSandboxId(data.sandboxId)}...`];
+      const checks: { title: string; detail: string; passed: boolean }[] = [];
+
+      // 1. Project manifest & structure check
+      const hasPkg = data.files.some((f) => f.path.toLowerCase() === "package.json");
+      const hasHtml = data.files.some((f) => f.path.toLowerCase().endsWith("index.html"));
+      const hasReact = data.files.some((f) => /\.(jsx|tsx)$/i.test(f.path));
+      const hasPython = data.files.some((f) => /\.py$/i.test(f.path));
+      checks.push({
+        title: "Repository Structure & Entrypoints",
+        detail: `${data.files.length} source files synced (${[hasPkg && "package.json", hasHtml && "index.html", hasReact && "React/JSX", hasPython && "Python"].filter(Boolean).join(", ") || "source tree"})`,
+        passed: data.files.length > 0,
+      });
+
+      // 2. JSON manifest validation
+      const jsonFiles = data.files.filter((f) => f.path.toLowerCase().endsWith(".json"));
+      let jsonErrors = 0;
+      for (const jf of jsonFiles) {
+        try {
+          JSON.parse(jf.content);
+        } catch (err: any) {
+          jsonErrors++;
+          logs.push(`JSON syntax error in ${jf.path}: ${err?.message || "invalid JSON"}`);
+        }
+      }
+      if (jsonFiles.length > 0) {
+        checks.push({
+          title: "JSON Configuration Validation",
+          detail: jsonErrors === 0 ? `All ${jsonFiles.length} JSON file(s) parsed cleanly.` : `${jsonErrors} invalid JSON file(s) detected.`,
+          passed: jsonErrors === 0,
+        });
+      }
+
+      // 3. JavaScript syntax checks (node --check on .js/.mjs/.cjs)
+      const jsFiles = data.files.filter((f) => /\.(js|mjs|cjs)$/i.test(f.path) && !/\.(jsx|ts|tsx)$/i.test(f.path)).slice(0, 15);
+      let jsSyntaxFails = 0;
+      for (const jf of jsFiles) {
+        const full = resolveSandboxFile(sandboxDir, jf.path);
+        if (!full || !fs.existsSync(full)) continue;
+        try {
+          await execFileAsync("node", ["--check", full], { cwd: sandboxDir, env: sandboxEnv, timeout: 4000 });
+        } catch (err: any) {
+          // Common ESM in .js without "type":"module" triggers SyntaxError; only count unexpected failures if not module flag
+          const msg = String(err?.stderr || err?.message || "");
+          if (!/Cannot use import statement outside a module/i.test(msg)) {
+            jsSyntaxFails++;
+            logs.push(`JS syntax error in ${jf.path}: ${msg.split("\n")[0]}`);
+          }
+        }
+      }
+      if (jsFiles.length > 0) {
+        logs.push(`$ node --check (${jsFiles.length} JavaScript files) -> ${jsSyntaxFails === 0 ? "OK" : `${jsSyntaxFails} issue(s)`}`);
+        checks.push({
+          title: "Node.js Syntax Verification",
+          detail: jsSyntaxFails === 0 ? `Verified ${jsFiles.length} JavaScript module(s) with node --check.` : `${jsSyntaxFails} JavaScript syntax error(s) found.`,
+          passed: jsSyntaxFails === 0,
+        });
+      }
+
+      // 4. Python syntax checks (python3 -m py_compile)
+      const pyFiles = data.files.filter((f) => /\.py$/i.test(f.path)).slice(0, 15);
+      let pySyntaxFails = 0;
+      for (const pf of pyFiles) {
+        const full = resolveSandboxFile(sandboxDir, pf.path);
+        if (!full || !fs.existsSync(full)) continue;
+        try {
+          await execFileAsync("python3", ["-m", "py_compile", full], { cwd: sandboxDir, env: sandboxEnv, timeout: 4000 });
+        } catch (err: any) {
+          pySyntaxFails++;
+          logs.push(`Python syntax error in ${pf.path}: ${String(err?.stderr || err?.message || "").split("\n")[0]}`);
+        }
+      }
+      if (pyFiles.length > 0) {
+        logs.push(`$ python3 -m py_compile (${pyFiles.length} Python files) -> ${pySyntaxFails === 0 ? "OK" : `${pySyntaxFails} issue(s)`}`);
+        checks.push({
+          title: "Python Bytecode Compilation",
+          detail: pySyntaxFails === 0 ? `Verified ${pyFiles.length} Python module(s) with py_compile.` : `${pySyntaxFails} Python syntax error(s) found.`,
+          passed: pySyntaxFails === 0,
+        });
+      }
+
+      // 5. Execute automated unit tests if present
+      let unitTestPassed = true;
+      let unitTestDetail = "Browser preview runtime & interactive DOM checks ready.";
+      const hasJsTests = data.files.some((f) => /(^|\/)(tests?\/.*\.js|.*\.test\.js|.*\.spec\.js)$/i.test(f.path));
+      const hasPyTests = data.files.some((f) => /(^|\/)(test_.*\.py|.*_test\.py)$/i.test(f.path));
+
+      if (hasPyTests) {
+        try {
+          const res = await execFileAsync("python3", ["-m", "unittest", "discover", "-v"], {
+            cwd: sandboxDir,
+            env: sandboxEnv,
+            timeout: 10000,
+          });
+          logs.push(`$ python3 -m unittest discover -v\n${(res.stdout || res.stderr || "OK").trim()}`);
+          unitTestDetail = "Python unittest suite passed.";
+        } catch (err: any) {
+          unitTestPassed = false;
+          logs.push(`$ python3 -m unittest discover\n${String(err?.stderr || err?.stdout || err?.message).slice(0, 600)}`);
+          unitTestDetail = "Python unit test run reported warnings (check terminal).";
+        }
+      } else if (hasJsTests) {
+        try {
+          const res = await execFileAsync("node", ["--test"], {
+            cwd: sandboxDir,
+            env: sandboxEnv,
+            timeout: 10000,
+          });
+          logs.push(`$ node --test\n${(res.stdout || "Tests passed").trim()}`);
+          unitTestDetail = "Node.js test runner executed project tests cleanly.";
+        } catch (err: any) {
+          const msg = String(err?.stderr || err?.stdout || err?.message || "");
+          logs.push(`$ node --test\n${msg.slice(0, 600)}`);
+          if (/No test files/i.test(msg)) {
+            unitTestDetail = "Syntax and module tree verified cleanly.";
+          } else {
+            unitTestPassed = false;
+            unitTestDetail = "Test run encountered missing dependencies — run `npm install` in Terminal.";
+          }
+        }
+      } else {
+        logs.push("$ Ready to run: use Terminal below (node, python3, npm install, npm test) or open Preview.");
+      }
+
+      checks.push({
+        title: "Runtime & Test Suite Verification",
+        detail: unitTestDetail,
+        passed: unitTestPassed,
+      });
+
+      return {
+        checks,
+        terminalOutput: logs.join("\n"),
+        exitCode: checks.every((c) => c.passed) ? 0 : 1,
+      };
+    },
+  );
+

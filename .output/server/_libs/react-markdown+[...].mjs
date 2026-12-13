@@ -1,12 +1,12 @@
 import { o as __toESM } from "../_runtime.mjs";
 import { a as require_jsx_runtime, o as require_react } from "./react+tanstack__react-query.mjs";
-import { u as require_extend } from "./@google-cloud/firestore+[...].mjs";
 import "./devlop.mjs";
 import { n as VFileMessage, t as toJsxRuntime } from "./hast-util-to-jsx-runtime+[...].mjs";
 import { t as urlAttributes } from "./html-url-attributes.mjs";
 import { t as fromMarkdown } from "./mdast-util-from-markdown+[...].mjs";
 import { n as visit, t as toHast } from "./mdast-util-to-hast+[...].mjs";
 import { t as bail } from "./bail.mjs";
+import { a as require_extend } from "./@google/genai.mjs";
 import { t as isPlainObject } from "./is-plain-obj.mjs";
 import { fileURLToPath as urlToPath } from "node:url";
 import minpath from "node:path";

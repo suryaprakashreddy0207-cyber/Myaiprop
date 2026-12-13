@@ -69,14 +69,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const initialLoggedOut =
       typeof window !== "undefined" && localStorage.getItem("myaipro_user_logged_out") === "true";
+    let hasImmediateAuth = false;
     if (!initialLoggedOut) {
       if (auth.currentUser) {
         setUser(auth.currentUser);
+        hasImmediateAuth = true;
       }
       const localSess = getActiveUserSession();
       if (localSess) {
         setSession(localSess);
+        hasImmediateAuth = true;
       }
+    }
+
+    if (hasImmediateAuth) {
+      settled = true;
+      setLoading(false);
     }
 
     const failsafeTimer = setTimeout(() => {
@@ -135,27 +143,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         });
         setSession(sess);
 
-        try {
-          setDoc(
-            doc(db, "users", currentUser.uid),
-            {
-              id: currentUser.uid,
-              email: currentUser.email || cleanEmail,
-              displayName: name,
-              photoURL: currentUser.photoURL || "",
-              lastLoginAt: new Date().toISOString(),
-            },
-            { merge: true },
-          ).catch((error) => {
-            try {
-              handleFirestoreError(error, OperationType.WRITE, `users/${currentUser.uid}`);
-            } catch {
-              // Logged via handleFirestoreError; keep auth hydration resilient
-            }
+        void currentUser
+          .getIdToken()
+          .then(() =>
+            setDoc(
+              doc(db, "users", currentUser.uid),
+              {
+                id: currentUser.uid,
+                email: currentUser.email || cleanEmail,
+                displayName: name,
+                photoURL: currentUser.photoURL || "",
+                lastLoginAt: new Date().toISOString(),
+              },
+              { merge: true },
+            ),
+          )
+          .catch(() => {
+            // Non-fatal background profile sync; never block auth hydration
           });
-        } catch {
-          // Non-fatal background sync
-        }
       } else {
         setUser(null);
         setSession(isLoggedOut ? null : getActiveUserSession());

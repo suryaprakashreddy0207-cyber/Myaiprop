@@ -18,13 +18,28 @@ export const Route = createFileRoute("/_authenticated")({
       return;
     }
 
+    const isExplicitlyLoggedOut = localStorage.getItem("myaipro_user_logged_out") === "true";
+    if (isExplicitlyLoggedOut) {
+      const cleanPath = stripBasePath(location.pathname || "/");
+      throw redirect({
+        to: "/auth",
+        search: {
+          redirect: cleanPath && cleanPath !== "/" ? cleanPath : undefined,
+        },
+      });
+    }
+
+    if (auth.currentUser || getActiveUserSession()) {
+      void ensureAuthReady();
+      return;
+    }
+
     await ensureAuthReady();
 
-    const isExplicitlyLoggedOut = localStorage.getItem("myaipro_user_logged_out") === "true";
     const hasFirebaseUser = Boolean(auth.currentUser);
     const hasLocalSession = Boolean(getActiveUserSession());
 
-    if (isExplicitlyLoggedOut || (!hasFirebaseUser && !hasLocalSession)) {
+    if (!hasFirebaseUser && !hasLocalSession) {
       const cleanPath = stripBasePath(location.pathname || "/");
       throw redirect({
         to: "/auth",
@@ -47,14 +62,15 @@ function ProtectedContent() {
     setMounted(true);
   }, []);
 
+  const liveAuthenticated =
+    typeof window !== "undefined" &&
+    localStorage.getItem("myaipro_user_logged_out") !== "true" &&
+    Boolean(isAuthenticated || user || auth.currentUser || session || getActiveUserSession());
+
   useEffect(() => {
     if (!mounted || loading) return;
 
-    const isExplicitlyLoggedOut =
-      typeof window !== "undefined" && localStorage.getItem("myaipro_user_logged_out") === "true";
-    const hasActiveAuth = !isExplicitlyLoggedOut && Boolean(user || auth.currentUser || session || getActiveUserSession() || isAuthenticated);
-
-    if (!hasActiveAuth) {
+    if (!liveAuthenticated) {
       const cleanPath = stripBasePath(pathname || "/");
       navigate({
         to: "/auth",
@@ -62,19 +78,19 @@ function ProtectedContent() {
         replace: true,
       });
     }
-  }, [mounted, loading, isAuthenticated, user, session, navigate, pathname]);
+  }, [mounted, loading, liveAuthenticated, navigate, pathname]);
 
-  if (!mounted || loading || !isAuthenticated) {
+  if (!mounted || (loading && !liveAuthenticated) || !liveAuthenticated) {
     return (
-      <div className="flex min-h-screen w-full flex-col items-center justify-center bg-[#060c1d] font-sans text-blue-100 select-none">
+      <div className="flex min-h-[100dvh] w-full flex-col items-center justify-center bg-[#141414] font-sans text-neutral-200 select-none">
         <div className="relative flex flex-col items-center space-y-4">
-          <div className="relative flex size-14 items-center justify-center rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 shadow-[0_0_35px_rgba(59,130,246,0.5)] animate-pulse">
-            <Sparkles className="size-7 fill-white text-white" />
+          <div className="flex size-12 items-center justify-center rounded-2xl bg-white text-[#141414] shadow-lg">
+            <Sparkles className="size-6" />
           </div>
-          <div className="flex items-center space-x-2 text-blue-300">
-            <Loader2 className="size-4 animate-spin text-blue-400" />
+          <div className="flex items-center space-x-2 text-neutral-400">
+            <Loader2 className="size-4 animate-spin text-neutral-300" />
             <span className="text-sm font-medium tracking-wide">
-              Verifying Firebase session…
+              Verifying session…
             </span>
           </div>
         </div>
@@ -83,7 +99,7 @@ function ProtectedContent() {
   }
 
   return (
-    <div className="flex flex-col min-h-screen w-full bg-canvas text-ink">
+    <div className="flex flex-col min-h-[100dvh] w-full bg-[#141414] text-neutral-100">
       <div className="flex-1 flex flex-col min-h-0">
         <Outlet />
       </div>

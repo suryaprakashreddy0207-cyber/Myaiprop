@@ -75,7 +75,7 @@ export function ImageModelTrainerModal({
   const [tab, setTab] = useState<"models" | "train" | "test">("train");
   const [name, setName] = useState("Midnight Visual Style");
   const [triggerToken, setTriggerToken] = useState("sks_midnight");
-  const [baseModel, setBaseModel] = useState<"flux-schnell" | "qwen-2.1" | "myai-imagine-v2">("flux-schnell");
+  const [baseModel, setBaseModel] = useState<"qwen-2.1" | "myai-imagine-v2">("qwen-2.1");
   const [epochs, setEpochs] = useState(40);
   const [trainingNotes, setTrainingNotes] = useState(
     "Crisp editorial lighting, midnight sapphire shadows, glowing cyan highlights, high contrast",
@@ -263,23 +263,23 @@ export function ImageModelTrainerModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl border border-blue-500/25 bg-[#081226] text-slate-100 shadow-2xl"
+        className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl border border-white/[0.12] bg-[#1b1b1b] text-neutral-100 shadow-2xl"
         role="dialog"
         aria-modal="true"
         aria-label="Image Model Studio & Trainer"
       >
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-blue-500/15 px-5 py-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] px-5 py-4">
           <div className="flex items-center gap-3">
-            <div className="flex size-10 items-center justify-center rounded-xl bg-blue-600/20 border border-blue-400/30 text-sky-300">
+            <div className="flex size-10 items-center justify-center rounded-xl bg-[#242424] border border-white/[0.1] text-neutral-200">
               <Cpu className="size-5" />
             </div>
             <div>
               <h2 className="text-base sm:text-lg font-semibold text-white tracking-tight">
                 Image Generation &amp; Model Training Studio
               </h2>
-              <p className="text-xs text-slate-400">
-                Open-source FLUX.1 Schnell, Qwen 2.1, Maya Imagine v2, or train your own style LoRA
+              <p className="text-xs text-neutral-400">
+                Open-source Qwen 2.1, Maya Imagine v2, or train your own style LoRA
               </p>
             </div>
           </div>
@@ -299,8 +299,8 @@ export function ImageModelTrainerModal({
                 className={cn(
                   "rounded-xl px-3 py-1.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap",
                   tab === t.id
-                    ? "bg-blue-600 text-white"
-                    : "border border-blue-500/20 bg-[#0b1833] text-slate-300 hover:text-white",
+                    ? "bg-white text-neutral-950"
+                    : "border border-white/[0.1] bg-[#242424] text-neutral-300 hover:text-white",
                 )}
               >
                 {t.label}
@@ -309,7 +309,7 @@ export function ImageModelTrainerModal({
             <button
               type="button"
               onClick={onClose}
-              className="ml-1 flex size-9 items-center justify-center rounded-xl text-slate-400 hover:bg-white/5 hover:text-white cursor-pointer"
+              className="ml-1 flex size-9 items-center justify-center rounded-xl text-neutral-400 hover:bg-[#242424] hover:text-white cursor-pointer"
               aria-label="Close"
             >
               <X className="size-4" />
@@ -318,7 +318,7 @@ export function ImageModelTrainerModal({
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-5">
+        <div className="flex-1 overflow-y-auto p-5 space-y-5 bg-[#141414]">
           {tab === "train" && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
               {/* Dataset Uploader */}
@@ -330,7 +330,7 @@ export function ImageModelTrainerModal({
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    className="flex items-center gap-1.5 rounded-lg border border-blue-500/30 bg-[#0b1833] px-2.5 py-1 text-[11px] font-semibold text-sky-300 hover:bg-blue-600/20 cursor-pointer"
+                    className="flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#242424] px-2.5 py-1 text-[11px] font-semibold text-neutral-200 hover:bg-[#2a2a2a] cursor-pointer"
                   >
                     <Upload className="size-3.5" /> Add Samples
                   </button>
@@ -346,15 +346,15 @@ export function ImageModelTrainerModal({
 
                 <div
                   onClick={() => fileInputRef.current?.click()}
-                  className="grid grid-cols-3 gap-2 rounded-2xl border border-dashed border-blue-500/35 bg-[#070e20] p-3 min-h-[168px] cursor-pointer hover:border-sky-400/60 transition"
+                  className="grid grid-cols-3 gap-2 rounded-2xl border border-dashed border-white/[0.16] bg-[#1b1b1b] p-3 min-h-[168px] cursor-pointer hover:border-white/35 transition"
                 >
                   {samples.length === 0 ? (
                     <div className="col-span-3 flex flex-col items-center justify-center text-center py-6 space-y-1.5">
-                      <Upload className="size-6 text-sky-400/80" />
-                      <p className="text-xs font-medium text-slate-200">
+                      <Upload className="size-6 text-neutral-400" />
+                      <p className="text-xs font-medium text-neutral-200">
                         Upload 1–6 sample images to learn style &amp; palette
                       </p>
-                      <p className="text-[11px] text-slate-400">
+                      <p className="text-[11px] text-neutral-400">
                         Optional if training purely from style description
                       </p>
                     </div>
@@ -363,7 +363,7 @@ export function ImageModelTrainerModal({
                       <div
                         key={idx}
                         onClick={(e) => e.stopPropagation()}
-                        className="relative aspect-square rounded-xl overflow-hidden border border-blue-500/30 bg-black"
+                        className="relative aspect-square rounded-xl overflow-hidden border border-white/[0.12] bg-black"
                       >
                         <img src={src} alt={`Sample ${idx + 1}`} className="size-full object-cover" />
                         <button
@@ -379,12 +379,12 @@ export function ImageModelTrainerModal({
                   )}
                 </div>
 
-                <div className="rounded-xl border border-blue-500/20 bg-[#0b1833] p-3 text-[11px] text-slate-300 space-y-1.5">
+                <div className="rounded-xl border border-white/[0.08] bg-[#1b1b1b] p-3 text-[11px] text-neutral-300 space-y-1.5">
                   <div className="font-semibold text-white flex items-center gap-1.5">
-                    <Code2 className="size-3.5 text-sky-400" /> Open-Source Python LoRA Export
+                    <Code2 className="size-3.5 text-neutral-300" /> Open-Source Python LoRA Export
                   </div>
-                  <p className="text-slate-400 leading-relaxed">
-                    Every trained model distills a live visual adapter usable immediately in chat AND lets you export a ready-to-run Python <code className="text-sky-300">diffusers + peft</code> LoRA training script.
+                  <p className="text-neutral-400 leading-relaxed">
+                    Every trained model distills a live visual adapter usable immediately in chat AND lets you export a ready-to-run Python <code className="text-neutral-200">diffusers + peft</code> LoRA training script.
                   </p>
                 </div>
               </div>
@@ -393,31 +393,30 @@ export function ImageModelTrainerModal({
               <div className="lg:col-span-7 space-y-3.5">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <label className="space-y-1 block">
-                    <span className="text-xs font-medium text-slate-300">Model Name</span>
+                    <span className="text-xs font-medium text-neutral-300">Model Name</span>
                     <input
                       value={name}
                       onChange={(e) => setName(e.target.value)}
-                      placeholder="e.g. Studio Indigo Product"
-                      className="w-full rounded-xl border border-blue-500/25 bg-[#070e20] px-3 py-2 text-xs text-white outline-none focus:border-sky-400"
+                      placeholder="e.g. Studio Monochrome Product"
+                      className="w-full rounded-xl border border-white/[0.1] bg-[#242424] px-3 py-2 text-xs text-white outline-none focus:border-white/30"
                     />
                   </label>
                   <label className="space-y-1 block">
-                    <span className="text-xs font-medium text-slate-300">Trigger Token</span>
+                    <span className="text-xs font-medium text-neutral-300">Trigger Token</span>
                     <input
                       value={triggerToken}
                       onChange={(e) => setTriggerToken(e.target.value)}
                       placeholder="e.g. sks_indigo"
-                      className="w-full rounded-xl border border-blue-500/25 bg-[#070e20] px-3 py-2 text-xs font-mono text-sky-300 outline-none focus:border-sky-400"
+                      className="w-full rounded-xl border border-white/[0.1] bg-[#242424] px-3 py-2 text-xs font-mono text-neutral-200 outline-none focus:border-white/30"
                     />
                   </label>
                 </div>
 
                 <div className="space-y-1.5">
-                  <span className="text-xs font-medium text-slate-300">Base Model Architecture</span>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <span className="text-xs font-medium text-neutral-300">Base Model Architecture</span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     {(
                       [
-                        { id: "flux-schnell", label: "FLUX.1 Schnell", sub: "Open-Source Diffusion" },
                         { id: "qwen-2.1", label: "Qwen 2.1 Image", sub: "Open-Source + Edit" },
                         { id: "myai-imagine-v2", label: "Maya Imagine v2", sub: "Fast Local Engine" },
                       ] as const
@@ -429,19 +428,19 @@ export function ImageModelTrainerModal({
                         className={cn(
                           "rounded-xl border p-2.5 text-left transition cursor-pointer",
                           baseModel === b.id
-                            ? "border-sky-400 bg-blue-600/25 text-white"
-                            : "border-blue-500/20 bg-[#0b1833] text-slate-300 hover:border-blue-400/50",
+                            ? "border-white/50 bg-[#2a2a2a] text-white"
+                            : "border-white/[0.08] bg-[#1b1b1b] text-neutral-300 hover:border-white/25",
                         )}
                       >
                         <div className="text-xs font-semibold">{b.label}</div>
-                        <div className="text-[10px] text-slate-400">{b.sub}</div>
+                        <div className="text-[10px] text-neutral-400">{b.sub}</div>
                       </button>
                     ))}
                   </div>
                 </div>
 
                 <label className="space-y-1 block">
-                  <span className="text-xs font-medium text-slate-300">
+                  <span className="text-xs font-medium text-neutral-300">
                     Style / Subject Training Notes
                   </span>
                   <textarea
@@ -449,15 +448,15 @@ export function ImageModelTrainerModal({
                     value={trainingNotes}
                     onChange={(e) => setTrainingNotes(e.target.value)}
                     placeholder="Describe brushwork, lighting, color grading, or subject consistency rules..."
-                    className="w-full rounded-xl border border-blue-500/25 bg-[#070e20] p-2.5 text-xs text-white outline-none focus:border-sky-400"
+                    className="w-full rounded-xl border border-white/[0.1] bg-[#242424] p-2.5 text-xs text-white outline-none focus:border-white/30"
                   />
                 </label>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
                   <label className="space-y-1 block">
                     <div className="flex justify-between text-xs">
-                      <span className="text-slate-300">Training Epochs</span>
-                      <span className="font-mono text-sky-300 tabular-nums">{epochs}</span>
+                      <span className="text-neutral-300">Training Epochs</span>
+                      <span className="font-mono text-white tabular-nums">{epochs}</span>
                     </div>
                     <input
                       type="range"
@@ -466,19 +465,19 @@ export function ImageModelTrainerModal({
                       step={5}
                       value={epochs}
                       onChange={(e) => setEpochs(Number(e.target.value))}
-                      className="w-full accent-sky-400 cursor-pointer"
+                      className="w-full accent-white cursor-pointer"
                     />
                   </label>
 
                   <label className="space-y-1 block">
-                    <span className="text-xs font-medium text-slate-300">
+                    <span className="text-xs font-medium text-neutral-300">
                       Custom Gradio / HF Space URL (Optional)
                     </span>
                     <input
                       value={hfSpaceUrl}
                       onChange={(e) => setHfSpaceUrl(e.target.value)}
                       placeholder="https://user-my-lora.hf.space"
-                      className="w-full rounded-xl border border-blue-500/25 bg-[#070e20] px-3 py-1.5 text-xs text-white outline-none focus:border-sky-400"
+                      className="w-full rounded-xl border border-white/[0.1] bg-[#242424] px-3 py-1.5 text-xs text-white outline-none focus:border-white/30"
                     />
                   </label>
                 </div>
@@ -488,7 +487,7 @@ export function ImageModelTrainerModal({
                     type="button"
                     disabled={trainingBusy}
                     onClick={() => void handleStartTraining()}
-                    className="flex flex-1 min-h-[42px] items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50 cursor-pointer"
+                    className="flex flex-1 min-h-[42px] items-center justify-center gap-2 rounded-xl bg-white px-4 py-2 text-xs font-semibold text-neutral-950 hover:bg-neutral-200 disabled:opacity-50 cursor-pointer"
                   >
                     {trainingBusy ? (
                       <>
@@ -506,10 +505,10 @@ export function ImageModelTrainerModal({
                   <button
                     type="button"
                     onClick={() => void handleDownloadPythonScript()}
-                    className="flex min-h-[42px] items-center gap-1.5 rounded-xl border border-blue-500/30 bg-[#0b1833] px-3.5 py-2 text-xs font-semibold text-slate-200 hover:text-white hover:border-sky-400 cursor-pointer"
+                    className="flex min-h-[42px] items-center gap-1.5 rounded-xl border border-white/[0.12] bg-[#242424] px-3.5 py-2 text-xs font-semibold text-neutral-200 hover:text-white hover:bg-[#2a2a2a] cursor-pointer whitespace-nowrap"
                     title="Download Python LoRA fine-tuning script"
                   >
-                    <Download className="size-3.5 text-sky-400" />
+                    <Download className="size-3.5 text-neutral-300" />
                     <span>Python Script (.py)</span>
                   </button>
                 </div>
@@ -521,7 +520,7 @@ export function ImageModelTrainerModal({
             <div className="space-y-4">
               {trainedModels.length > 0 && (
                 <div className="space-y-2">
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-sky-300">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-300">
                     Your Trained Custom Models ({trainedModels.length})
                   </h3>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -534,26 +533,26 @@ export function ImageModelTrainerModal({
                           className={cn(
                             "rounded-2xl border p-3.5 space-y-2.5 transition",
                             isActive
-                              ? "border-sky-400 bg-blue-600/15"
-                              : "border-blue-500/20 bg-[#0b1833]",
+                              ? "border-white/40 bg-[#242424]"
+                              : "border-white/[0.08] bg-[#1b1b1b]",
                           )}
                         >
                           <div className="flex items-start justify-between gap-2">
                             <div className="min-w-0">
                               <div className="flex items-center gap-2">
                                 <span className="text-sm font-semibold text-white truncate">{m.name}</span>
-                                <span className="rounded bg-[#070e20] px-1.5 py-0.5 font-mono text-[10px] text-sky-300 border border-blue-500/25">
+                                <span className="rounded bg-[#141414] px-1.5 py-0.5 font-mono text-[10px] text-neutral-300 border border-white/[0.1]">
                                   {m.triggerToken}
                                 </span>
                               </div>
-                              <p className="text-[11px] text-slate-400 mt-0.5">
+                              <p className="text-[11px] text-neutral-400 mt-0.5">
                                 Base: {m.baseModel} · {m.epochs} epochs · {m.metrics.consistencyScore}% fit · loss {m.metrics.trainingLoss}
                               </p>
                             </div>
                             <button
                               type="button"
                               onClick={() => void handleDeleteTrained(m.id)}
-                              className="p-1 text-slate-400 hover:text-red-400 cursor-pointer"
+                              className="p-1 text-neutral-400 hover:text-red-400 cursor-pointer"
                               title="Delete model"
                             >
                               <Trash2 className="size-3.5" />
@@ -569,7 +568,7 @@ export function ImageModelTrainerModal({
                                 title={hex}
                               />
                             ))}
-                            <span className="ml-1 text-[11px] text-slate-300 truncate">
+                            <span className="ml-1 text-[11px] text-neutral-300 truncate">
                               {m.styleProfile.mood}
                             </span>
                           </div>
@@ -586,7 +585,7 @@ export function ImageModelTrainerModal({
                                 "flex-1 rounded-xl py-1.5 text-xs font-semibold transition cursor-pointer flex items-center justify-center gap-1.5",
                                 isActive
                                   ? "bg-emerald-600 text-white"
-                                  : "bg-blue-600 hover:bg-blue-500 text-white",
+                                  : "bg-white hover:bg-neutral-200 text-neutral-950",
                               )}
                             >
                               {isActive && <Check className="size-3.5" />}
@@ -595,7 +594,7 @@ export function ImageModelTrainerModal({
                             <button
                               type="button"
                               onClick={() => void handleDownloadPythonScript(m)}
-                              className="rounded-xl border border-blue-500/30 bg-[#070e20] px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:text-white cursor-pointer"
+                              className="rounded-xl border border-white/[0.1] bg-[#141414] px-2.5 py-1.5 text-[11px] font-medium text-neutral-200 hover:text-white cursor-pointer"
                               title="Download Python LoRA training script"
                             >
                               .py
@@ -609,7 +608,7 @@ export function ImageModelTrainerModal({
               )}
 
               <div className="space-y-2">
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-400">
                   Built-in Open-Source &amp; Proprietary Models
                 </h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
@@ -627,17 +626,17 @@ export function ImageModelTrainerModal({
                         className={cn(
                           "rounded-2xl border p-3.5 text-left transition cursor-pointer space-y-1",
                           isActive
-                            ? "border-sky-400 bg-blue-600/20"
-                            : "border-blue-500/20 bg-[#0b1833] hover:border-blue-400/50",
+                            ? "border-white/40 bg-[#242424]"
+                            : "border-white/[0.08] bg-[#1b1b1b] hover:border-white/25",
                         )}
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-xs font-semibold text-white">{entry.name}</span>
-                          <span className="rounded-md border border-blue-500/25 bg-[#070e20] px-2 py-0.5 text-[10px] font-medium text-sky-300">
+                          <span className="rounded-md border border-white/[0.1] bg-[#141414] px-2 py-0.5 text-[10px] font-medium text-neutral-300">
                             {isActive ? "Active" : entry.badge}
                           </span>
                         </div>
-                        <p className="text-[11px] text-slate-400 leading-relaxed">{entry.description}</p>
+                        <p className="text-[11px] text-neutral-400 leading-relaxed">{entry.description}</p>
                       </button>
                     );
                   })}
@@ -648,14 +647,14 @@ export function ImageModelTrainerModal({
 
           {tab === "test" && (
             <div className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-blue-500/20 bg-[#0b1833] p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/[0.08] bg-[#1b1b1b] p-3">
                 <div className="flex items-center gap-2 text-xs">
-                  <Sliders className="size-4 text-sky-400" />
-                  <span className="text-slate-300">Active Model:</span>
+                  <Sliders className="size-4 text-neutral-300" />
+                  <span className="text-neutral-300">Active Model:</span>
                   <select
                     value={activeModelId}
                     onChange={(e) => selectModel(e.target.value)}
-                    className="rounded-lg border border-blue-500/30 bg-[#070e20] px-2.5 py-1 text-xs font-semibold text-white outline-none"
+                    className="rounded-lg border border-white/[0.1] bg-[#242424] px-2.5 py-1 text-xs font-semibold text-white outline-none"
                   >
                     {trainedModels.map((m) => (
                       <option key={m.id} value={`trained:${m.id}`}>
@@ -669,8 +668,8 @@ export function ImageModelTrainerModal({
                     ))}
                   </select>
                 </div>
-                <span className="text-[11px] text-slate-400">
-                  Tip: Mention a trigger token (e.g. <code className="text-sky-300">{triggerToken}</code>) in any chat prompt!
+                <span className="text-[11px] text-neutral-400">
+                  Tip: Mention a trigger token (e.g. <code className="text-neutral-200">{triggerToken}</code>) in any chat prompt!
                 </span>
               </div>
 
@@ -685,13 +684,13 @@ export function ImageModelTrainerModal({
                     }
                   }}
                   placeholder="Describe an image to test with your active/trained model..."
-                  className="flex-1 rounded-xl border border-blue-500/25 bg-[#070e20] px-3.5 py-2.5 text-xs text-white outline-none focus:border-sky-400"
+                  className="flex-1 rounded-xl border border-white/[0.1] bg-[#242424] px-3.5 py-2.5 text-xs text-white outline-none focus:border-white/30"
                 />
                 <button
                   type="button"
                   disabled={testBusy || !testPrompt.trim()}
                   onClick={() => void handleTestGenerate()}
-                  className="flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                  className="flex items-center gap-1.5 rounded-xl bg-white px-4 py-2.5 text-xs font-semibold text-neutral-950 hover:bg-neutral-200 disabled:opacity-50 cursor-pointer whitespace-nowrap"
                 >
                   {testBusy ? <Loader2 className="size-4 animate-spin" /> : <Wand2 className="size-4" />}
                   <span>{testBusy ? "Generating..." : "Test Generate"}</span>
@@ -699,18 +698,18 @@ export function ImageModelTrainerModal({
               </div>
 
               {testResult && (
-                <div className="overflow-hidden rounded-2xl border border-blue-500/25 bg-[#070e20]">
+                <div className="overflow-hidden rounded-2xl border border-white/[0.1] bg-[#1b1b1b]">
                   <img
                     src={testResult.imageUrl}
                     alt={testPrompt}
                     className="w-full max-h-[360px] object-contain bg-black"
                   />
-                  <div className="flex items-center justify-between border-t border-blue-500/15 px-4 py-2 text-xs">
-                    <span className="text-sky-300 font-medium">{testResult.engineLabel}</span>
+                  <div className="flex items-center justify-between border-t border-white/[0.08] px-4 py-2 text-xs">
+                    <span className="text-neutral-200 font-medium">{testResult.engineLabel}</span>
                     <a
                       href={testResult.imageUrl}
                       download={`maya-model-test-${Date.now()}.png`}
-                      className="flex items-center gap-1 text-slate-300 hover:text-white"
+                      className="flex items-center gap-1 text-neutral-300 hover:text-white"
                     >
                       <Download className="size-3.5" /> Save Image
                     </a>

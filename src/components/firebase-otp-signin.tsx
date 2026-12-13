@@ -8,11 +8,17 @@ import {
   signUpWithEmailFirebase,
 } from "@/lib/firebase";
 import { signInWithCustomToken } from "firebase/auth";
-import { normalizeEmailKey } from "@/lib/user-session";
+import {
+  getLastRememberedAccount,
+  getRegisteredAccounts,
+  normalizeEmailKey,
+  type RememberedAccount,
+} from "@/lib/user-session";
 import { withBasePath } from "@/lib/base-path";
 import { OtpVerification } from "@/components/otp-verification";
 import {
   AlertCircle,
+  ArrowLeft,
   ArrowRight,
   Eye,
   EyeOff,
@@ -40,6 +46,7 @@ export interface FirebaseOtpSignInProps {
   onAuthenticated: (payload: AuthenticatedUserPayload) => Promise<void> | void;
   onPendingOtpChange?: (pending: boolean) => void;
   onSubmittingAuthChange?: (submitting: boolean) => void;
+  onViewModeChange?: (mode: "quick" | "credentials" | "otp") => void;
 }
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
@@ -112,11 +119,27 @@ function GoogleIcon({ className = "size-4" }: { className?: string }) {
   );
 }
 
+function getAvatarInitials(account: RememberedAccount): string {
+  const source = (account.displayName || account.email.split("@")[0] || "U").trim();
+  const words = source.split(/\s+/).filter(Boolean);
+  if (words.length >= 2) {
+    return `${words[0][0] || ""}${words[1][0] || ""}`.toUpperCase();
+  }
+  const alnum = source.replace(/[^a-zA-Z0-9]/g, "");
+  return (alnum.slice(0, 2) || "MY").toUpperCase();
+}
+
 export function FirebaseOtpSignIn({
   onAuthenticated,
   onPendingOtpChange,
   onSubmittingAuthChange,
+  onViewModeChange,
 }: FirebaseOtpSignInProps) {
+  // High-level screen: "quick" (3-pill quick login) | "credentials" (email/password)
+  const [viewMode, setViewMode] = useState<"quick" | "credentials">("quick");
+  const [rememberedAccount, setRememberedAccount] = useState<RememberedAccount | null>(null);
+  const [quickAccountLoading, setQuickAccountLoading] = useState(false);
+
   // Mode: "signin" | "signup"
   const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
 
@@ -190,16 +213,100 @@ export function FirebaseOtpSignIn({
     return () => clearInterval(timer);
   }, [forgotModalOpen, forgotStep, forgotOtpCountdown]);
 
+  // Load remembered account for quick 1-tap login
+  useEffect(() => {
+    setRememberedAccount(getLastRememberedAccount());
+  }, []);
+
+  // Notify parent layout about active view state
+  useEffect(() => {
+    if (step === "otp") {
+      onViewModeChange?.("otp");
+    } else {
+      onViewModeChange?.(viewMode);
+    }
+  }, [viewMode, step, onViewModeChange]);
+
   // Load server email OTP readiness
   useEffect(() => {
-    if (step !== "credentials") return;
+    if (viewMode !== "credentials" || step !== "credentials") return;
     fetch(withBasePath("/api/otp"))
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (data) setTransportStatus(data);
       })
       .catch(() => {});
-  }, [step]);
+  }, [viewMode, step]);
+
+  async function handleContinueWithRememberedAccount() {
+    if (!rememberedAccount) return;
+    setQuickAccountLoading(true);
+    setFormError(null);
+    onSubmittingAuthChange?.(true);
+    try {
+      if (typeof window !== "undefined") {
+        localStorage.removeItem("myaipro_user_logged_out");
+      }
+
+      const activeFb = auth.currentUser;
+      const matchesActive =
+        activeFb &&
+        (activeFb.uid === rememberedAccount.uid ||
+          (activeFb.email &&
+            normalizeEmailKey(activeFb.email) === normalizeEmailKey(rememberedAccount.email)));
+
+      if (matchesActive && activeFb) {
+        await onAuthenticated({
+          email: activeFb.email || rememberedAccount.email,
+          displayName: activeFb.displayName || rememberedAccount.displayName,
+          photoURL: activeFb.photoURL ?? rememberedAccount.photoURL,
+          firebaseUid: activeFb.uid,
+          modeHint: rememberedAccount.provider === "google" ? "google" : "signin",
+          otpVerified: true,
+        });
+        return;
+      }
+
+      const savedRecord = getRegisteredAccounts()[normalizeEmailKey(rememberedAccount.email)];
+      if (rememberedAccount.provider === "email" && savedRecord?.password) {
+        try {
+          const cred = await withTimeout(
+            signInWithEmailFirebase(rememberedAccount.email, savedRecord.password),
+            3500,
+          );
+          await onAuthenticated({
+            email: cred.user.email || rememberedAccount.email,
+            displayName: cred.user.displayName || rememberedAccount.displayName,
+            photoURL: cred.user.photoURL ?? rememberedAccount.photoURL,
+            firebaseUid: cred.user.uid,
+            password: savedRecord.password,
+            modeHint: "signin",
+            otpVerified: true,
+          });
+          return;
+        } catch {
+          // Fall through cleanly to session resume
+        }
+      }
+
+      await onAuthenticated({
+        email: rememberedAccount.email,
+        displayName: rememberedAccount.displayName,
+        photoURL: rememberedAccount.photoURL,
+        firebaseUid: rememberedAccount.uid,
+        password: savedRecord?.password,
+        modeHint: rememberedAccount.provider === "google" ? "google" : "signin",
+        otpVerified: true,
+      });
+    } catch (err: any) {
+      const msg = formatFirebaseAuthError(err, "Could not continue with remembered account.");
+      setFormError(msg);
+      toast.error(msg);
+    } finally {
+      setQuickAccountLoading(false);
+      onSubmittingAuthChange?.(false);
+    }
+  }
 
   async function handleContinueWithGoogle() {
     setGoogleLoading(true);
@@ -461,6 +568,9 @@ export function FirebaseOtpSignIn({
       // 1) Prefer server-minted Custom Token (`{ otpVerified: true }`) when Admin SDK is configured
       if (data.customToken) {
         try {
+          if (typeof window !== "undefined") {
+            localStorage.removeItem("myaipro_user_logged_out");
+          }
           const cred = await withTimeout(signInWithCustomToken(auth, data.customToken), 6000);
           firebaseUid = cred.user.uid;
           fbDisplayName = cred.user.displayName || fbDisplayName;
@@ -758,55 +868,161 @@ export function FirebaseOtpSignIn({
 
   return (
     <>
-      {step === "credentials" && (
-        <div>
-          <div className="mb-6">
-            <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-blue-300 mb-2">
-              <ShieldCheck className="size-3.5 text-blue-400" />
-              <span>Firebase Auth + 6-Digit PIN Verification</span>
+      {step === "credentials" && viewMode === "quick" && (
+        <div className="w-full space-y-3">
+          {formError && (
+            <div
+              role="alert"
+              className="mb-2 flex items-start gap-2 rounded-2xl border border-red-500/35 bg-red-500/15 px-4 py-3 text-xs text-red-200"
+            >
+              <AlertCircle className="size-4 shrink-0 mt-0.5 text-red-400" />
+              <span>{formError}</span>
             </div>
-            <h2 className="text-2xl font-bold tracking-tight text-white">
-              {authMode === "signin" ? "Sign in" : "Create account"}
-            </h2>
-            <p className="mt-1 text-sm text-slate-400">
-              {authMode === "signin"
-                ? "Access your My AI Pro workspace"
-                : "Register your new My AI Pro workspace"}
-            </p>
-          </div>
+          )}
 
-          {/* Social Auth Provider: Continue with Google (Firebase GoogleAuthProvider) */}
-          <div>
+          {rememberedAccount ? (
+            <>
+              {/* Pill 1: Solid white "Continue with this account" */}
+              <button
+                type="button"
+                onClick={handleContinueWithRememberedAccount}
+                disabled={quickAccountLoading || googleLoading || loading}
+                className="flex w-full min-h-[58px] items-center gap-3.5 rounded-full bg-white hover:bg-neutral-200 active:scale-[0.99] px-5 py-2.5 text-left text-neutral-950 shadow-lg transition disabled:opacity-60 cursor-pointer"
+              >
+                <div className="relative size-9 shrink-0">
+                  {rememberedAccount.photoURL ? (
+                    <img
+                      src={rememberedAccount.photoURL}
+                      alt={rememberedAccount.displayName}
+                      className="size-9 rounded-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex size-9 items-center justify-center rounded-full bg-[#9b59b6] text-xs font-semibold tracking-wide text-white">
+                      {getAvatarInitials(rememberedAccount)}
+                    </div>
+                  )}
+                  {rememberedAccount.provider === "google" && (
+                    <span className="absolute -bottom-0.5 -right-0.5 flex size-[17px] items-center justify-center rounded-full bg-white shadow-sm ring-1 ring-black/10">
+                      <GoogleIcon className="size-2.5" />
+                    </span>
+                  )}
+                </div>
+
+                <div className="min-w-0 flex-1">
+                  <div className="text-[15px] font-semibold leading-tight text-neutral-950 truncate">
+                    Continue with this account
+                  </div>
+                  <div className="mt-0.5 text-[13px] font-normal leading-tight text-neutral-600 truncate">
+                    {rememberedAccount.email}
+                  </div>
+                </div>
+
+                {quickAccountLoading && (
+                  <Loader2 className="size-4 shrink-0 animate-spin text-neutral-700" />
+                )}
+              </button>
+
+              {/* Pill 2: Outlined dark "Continue with Google" */}
+              <button
+                type="button"
+                onClick={handleContinueWithGoogle}
+                disabled={quickAccountLoading || googleLoading || loading}
+                className="flex w-full min-h-[54px] items-center justify-center gap-3 rounded-full border border-white/25 bg-black hover:bg-white/[0.08] active:scale-[0.99] px-5 text-[15px] font-semibold text-white transition disabled:opacity-50 cursor-pointer"
+              >
+                {googleLoading ? (
+                  <Loader2 className="size-5 animate-spin text-white/80" />
+                ) : (
+                  <GoogleIcon className="size-5" />
+                )}
+                <span>Continue with Google</span>
+              </button>
+
+              {/* Pill 3: Outlined dark "Log in another way" */}
+              <button
+                type="button"
+                onClick={() => {
+                  setFormError(null);
+                  setViewMode("credentials");
+                }}
+                disabled={quickAccountLoading || googleLoading || loading}
+                className="flex w-full min-h-[54px] items-center justify-center rounded-full border border-white/25 bg-black hover:bg-white/[0.08] active:scale-[0.99] px-5 text-[15px] font-semibold text-white transition disabled:opacity-50 cursor-pointer"
+              >
+                <span>Log in another way</span>
+              </button>
+            </>
+          ) : (
+            <>
+              {/* First-time visitor: White primary Google pill + Outlined "Log in another way" pill */}
+              <button
+                type="button"
+                onClick={handleContinueWithGoogle}
+                disabled={googleLoading || loading}
+                className="flex w-full min-h-[54px] items-center justify-center gap-3 rounded-full bg-white hover:bg-neutral-200 active:scale-[0.99] px-5 text-[15px] font-semibold text-neutral-950 shadow-lg transition disabled:opacity-50 cursor-pointer"
+              >
+                {googleLoading ? (
+                  <Loader2 className="size-5 animate-spin text-neutral-700" />
+                ) : (
+                  <GoogleIcon className="size-5" />
+                )}
+                <span>Continue with Google</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setFormError(null);
+                  setViewMode("credentials");
+                }}
+                disabled={googleLoading || loading}
+                className="flex w-full min-h-[54px] items-center justify-center rounded-full border border-white/25 bg-black hover:bg-white/[0.08] active:scale-[0.99] px-5 text-[15px] font-semibold text-white transition disabled:opacity-50 cursor-pointer"
+              >
+                <span>Log in another way</span>
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
+      {step === "credentials" && viewMode === "credentials" && (
+        <div className="w-full rounded-[24px] border border-white/[0.14] bg-[#0a0a0e] p-6 sm:p-7 shadow-[0_24px_80px_rgba(0,0,0,0.85)]">
+          <div className="mb-5 flex items-center justify-between gap-2">
             <button
               type="button"
-              onClick={handleContinueWithGoogle}
-              disabled={loading || googleLoading}
-              className="flex w-full items-center justify-center gap-2.5 rounded-xl bg-white hover:bg-slate-100 text-slate-900 py-3 px-4 text-sm font-semibold transition disabled:opacity-50 cursor-pointer shadow-sm"
+              onClick={() => {
+                setFormError(null);
+                setViewMode("quick");
+              }}
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-3 py-1.5 text-xs font-medium text-white/80 hover:bg-white/15 hover:text-white transition cursor-pointer"
             >
-              {googleLoading ? (
-                <Loader2 className="size-4 animate-spin text-slate-700" />
-              ) : (
-                <GoogleIcon className="size-4" />
-              )}
-              <span>Continue with Google</span>
+              <ArrowLeft className="size-3.5" />
+              <span>Back</span>
             </button>
+
+            <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-indigo-300">
+              <ShieldCheck className="size-3.5 text-indigo-400" />
+              <span>6-Digit PIN Verification</span>
+            </div>
           </div>
 
-          {/* Hairline Divider */}
-          <div className="my-5 flex items-center gap-3">
-            <div className="h-px flex-1 bg-slate-800" />
-            <span className="text-xs text-slate-500 font-medium">or verify email with 6-digit PIN</span>
-            <div className="h-px flex-1 bg-slate-800" />
+          <div className="mb-5">
+            <h2 className="text-2xl font-semibold tracking-tight text-white">
+              {authMode === "signin" ? "Sign in" : "Create account"}
+            </h2>
+            <p className="mt-1 text-sm text-white/60">
+              {authMode === "signin"
+                ? "Enter your email & password to verify with a 6-digit PIN"
+                : "Register your new My AI Pro workspace"}
+            </p>
           </div>
 
           <form onSubmit={handleCredentialsSubmit} noValidate className="space-y-3.5">
             {authMode === "signup" && (
               <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                  Full Name <span className="text-slate-500 font-normal">(optional)</span>
+                <label className="block text-xs font-medium text-white/75 mb-1.5">
+                  Full Name <span className="text-white/40 font-normal">(optional)</span>
                 </label>
-                <div className="relative rounded-xl border border-slate-800 bg-[#060c1d] focus-within:border-blue-500 transition">
-                  <User className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-slate-500" />
+                <div className="relative rounded-xl border border-white/[0.14] bg-black focus-within:border-white/50 transition">
+                  <User className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-white/45" />
                   <input
                     type="text"
                     placeholder="Your name"
@@ -815,18 +1031,18 @@ export function FirebaseOtpSignIn({
                       setFullName(e.target.value);
                       setFormError(null);
                     }}
-                    className="w-full bg-transparent pl-10 pr-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 outline-none"
+                    className="w-full bg-transparent pl-10 pr-3.5 py-2.5 text-sm text-white placeholder:text-white/40 outline-none"
                   />
                 </div>
               </div>
             )}
 
             <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1.5">
+              <label className="block text-xs font-medium text-white/75 mb-1.5">
                 Email Address
               </label>
-              <div className="relative rounded-xl border border-slate-800 bg-[#060c1d] focus-within:border-blue-500 transition">
-                <Mail className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-slate-500" />
+              <div className="relative rounded-xl border border-white/[0.14] bg-black focus-within:border-white/50 transition">
+                <Mail className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-white/45" />
                 <input
                   type="email"
                   required
@@ -836,24 +1052,24 @@ export function FirebaseOtpSignIn({
                     setEmail(e.target.value);
                     setFormError(null);
                   }}
-                  className="w-full bg-transparent pl-10 pr-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 outline-none"
+                  className="w-full bg-transparent pl-10 pr-3.5 py-2.5 text-sm text-white placeholder:text-white/40 outline-none"
                 />
               </div>
             </div>
 
             <div>
               <div className="flex items-center justify-between mb-1.5">
-                <label className="block text-xs font-medium text-slate-300">Password</label>
+                <label className="block text-xs font-medium text-white/75">Password</label>
                 <button
                   type="button"
                   onClick={openForgotPasswordModal}
-                  className="text-xs text-blue-400 hover:text-blue-300 font-medium transition cursor-pointer"
+                  className="text-xs text-white/70 hover:text-white font-medium transition cursor-pointer"
                 >
                   Forgot password?
                 </button>
               </div>
-              <div className="relative rounded-xl border border-slate-800 bg-[#060c1d] focus-within:border-blue-500 transition">
-                <Lock className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-slate-500" />
+              <div className="relative rounded-xl border border-white/[0.14] bg-black focus-within:border-white/50 transition">
+                <Lock className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-white/45" />
                 <input
                   type={showPassword ? "text" : "password"}
                   required
@@ -868,12 +1084,12 @@ export function FirebaseOtpSignIn({
                     setPassword(e.target.value);
                     setFormError(null);
                   }}
-                  className="w-full bg-transparent pl-10 pr-10 py-2.5 text-sm text-white placeholder:text-slate-500 outline-none"
+                  className="w-full bg-transparent pl-10 pr-10 py-2.5 text-sm text-white placeholder:text-white/40 outline-none"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-white transition cursor-pointer"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-white/45 hover:text-white transition cursor-pointer"
                   title={showPassword ? "Hide password" : "Show password"}
                 >
                   {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
@@ -882,12 +1098,12 @@ export function FirebaseOtpSignIn({
             </div>
 
             <div className="flex items-center justify-between pt-0.5">
-              <label className="flex items-center gap-2 cursor-pointer text-xs text-slate-400 select-none">
+              <label className="flex items-center gap-2 cursor-pointer text-xs text-white/60 select-none">
                 <input
                   type="checkbox"
                   checked={rememberMe}
                   onChange={(e) => setRememberMe(e.target.checked)}
-                  className="size-3.5 rounded border-slate-700 bg-[#060c1d] accent-blue-600 cursor-pointer"
+                  className="size-3.5 rounded border-white/25 bg-black accent-white cursor-pointer"
                 />
                 <span>Keep me signed in</span>
               </label>
@@ -906,7 +1122,7 @@ export function FirebaseOtpSignIn({
             <button
               type="submit"
               disabled={loading}
-              className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-500 active:scale-[0.99] text-white font-semibold py-3 px-4 text-sm transition disabled:opacity-50 cursor-pointer shadow-sm"
+              className="mt-2 flex w-full min-h-[48px] items-center justify-center gap-2 rounded-full bg-white hover:bg-neutral-200 active:scale-[0.99] text-neutral-950 font-semibold py-3 px-4 text-sm transition disabled:opacity-50 cursor-pointer shadow-sm"
             >
               {loading ? (
                 <>
@@ -918,7 +1134,7 @@ export function FirebaseOtpSignIn({
                   <span>
                     {authMode === "signup"
                       ? "Create Account & Send 6-Digit PIN"
-                      : "Login & Send 6-Digit PIN"}
+                      : "Continue & Send 6-Digit PIN"}
                   </span>
                   <ArrowRight className="size-4" />
                 </>
@@ -926,7 +1142,7 @@ export function FirebaseOtpSignIn({
             </button>
           </form>
 
-          <div className="mt-5 pt-4 border-t border-slate-800/80 text-center text-xs text-slate-400">
+          <div className="mt-5 pt-4 border-t border-white/[0.1] text-center text-xs text-white/55">
             {authMode === "signin" ? "New to My AI Pro?" : "Already have an account?"}{" "}
             <button
               type="button"
@@ -935,7 +1151,7 @@ export function FirebaseOtpSignIn({
                 setFormError(null);
                 setNeedsEmailSetup(false);
               }}
-              className="text-blue-400 hover:text-blue-300 font-semibold transition cursor-pointer ml-1"
+              className="text-white hover:underline font-semibold transition cursor-pointer ml-1"
             >
               {authMode === "signin" ? "Create an account" : "Sign in"}
             </button>
@@ -944,47 +1160,50 @@ export function FirebaseOtpSignIn({
       )}
 
       {step === "otp" && (
-        <OtpVerification
-          target={pendingCredentialsRef.current.email || email}
-          verifying={verifyingOtp}
-          resendLoading={resendLoading}
-          countdown={otpCountdown}
-          notice={otpSentNotice}
-          issuedPinPreview={issuedPinPreview}
-          serverError={otpServerError}
-          onClearServerError={() => setOtpServerError(null)}
-          onVerify={(code) => verifyOtpCode(code)}
-          onResend={async () => {
-            setResendLoading(true);
-            await triggerSendOtp(
-              pendingCredentialsRef.current.email || email,
-              pendingCredentialsRef.current.password || password,
-              "resend",
-            );
-            setResendLoading(false);
-          }}
-          onBack={() => {
-            onPendingOtpChange?.(false);
-            setOtpServerError(null);
-            setIssuedPinPreview(null);
-            setStep("credentials");
-          }}
-        />
+        <div className="w-full rounded-[24px] border border-white/[0.14] bg-[#0a0a0e] p-6 sm:p-7 shadow-[0_24px_80px_rgba(0,0,0,0.85)]">
+          <OtpVerification
+            target={pendingCredentialsRef.current.email || email}
+            verifying={verifyingOtp}
+            resendLoading={resendLoading}
+            countdown={otpCountdown}
+            notice={otpSentNotice}
+            issuedPinPreview={issuedPinPreview}
+            serverError={otpServerError}
+            onClearServerError={() => setOtpServerError(null)}
+            onVerify={(code) => verifyOtpCode(code)}
+            onResend={async () => {
+              setResendLoading(true);
+              await triggerSendOtp(
+                pendingCredentialsRef.current.email || email,
+                pendingCredentialsRef.current.password || password,
+                "resend",
+              );
+              setResendLoading(false);
+            }}
+            onBack={() => {
+              onPendingOtpChange?.(false);
+              setOtpServerError(null);
+              setIssuedPinPreview(null);
+              setStep("credentials");
+              setViewMode("credentials");
+            }}
+          />
+        </div>
       )}
 
       {/* Forgot Password Modal (6-Digit Email OTP) */}
       {forgotModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-[#0a1530] p-6 text-slate-100 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md">
+          <div className="w-full max-w-md rounded-[24px] border border-white/[0.15] bg-[#0d0d17]/95 p-6 text-white backdrop-blur-2xl shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-white/[0.1] pb-3">
               <div className="flex items-center gap-2">
-                <KeyRound className="size-4 text-blue-400" />
-                <h3 className="text-sm font-bold text-white">Reset Password via Email OTP</h3>
+                <KeyRound className="size-4 text-indigo-300" />
+                <h3 className="text-sm font-semibold text-white">Reset Password via Email OTP</h3>
               </div>
               <button
                 type="button"
                 onClick={() => setForgotModalOpen(false)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
+                className="rounded-lg p-1 text-white/55 hover:bg-white/10 hover:text-white cursor-pointer"
               >
                 <X className="size-4" />
               </button>
@@ -992,7 +1211,7 @@ export function FirebaseOtpSignIn({
 
             {forgotStep === "email" && (
               <>
-                <p className="text-xs text-slate-300 leading-relaxed">
+                <p className="text-xs text-white/70 leading-relaxed">
                   Enter your email address and we will issue a 6-digit verification PIN so you can
                   reset your password.
                 </p>
@@ -1003,8 +1222,8 @@ export function FirebaseOtpSignIn({
                   }}
                   className="space-y-3"
                 >
-                  <div className="relative rounded-xl border border-slate-800 bg-[#060c1d] focus-within:border-blue-500">
-                    <Mail className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-slate-500" />
+                  <div className="relative rounded-xl border border-white/[0.12] bg-black/45 focus-within:border-indigo-400/70">
+                    <Mail className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-white/45" />
                     <input
                       type="email"
                       required
@@ -1014,7 +1233,7 @@ export function FirebaseOtpSignIn({
                         setForgotError(null);
                       }}
                       placeholder="name@example.com"
-                      className="w-full bg-transparent pl-10 pr-3.5 py-2.5 text-xs text-white placeholder:text-slate-500 outline-none"
+                      className="w-full bg-transparent pl-10 pr-3.5 py-2.5 text-xs text-white placeholder:text-white/40 outline-none"
                     />
                   </div>
                   {forgotError && (
@@ -1034,7 +1253,7 @@ export function FirebaseOtpSignIn({
                   <button
                     type="submit"
                     disabled={forgotLoading}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-500 py-2.5 text-xs font-semibold text-white transition disabled:opacity-50 cursor-pointer"
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-white hover:bg-neutral-200 py-2.5 text-xs font-semibold text-neutral-950 transition disabled:opacity-50 cursor-pointer"
                   >
                     {forgotLoading ? (
                       <>
@@ -1052,10 +1271,10 @@ export function FirebaseOtpSignIn({
                       type="button"
                       onClick={handleFirebasePasswordResetFallback}
                       disabled={forgotLoading}
-                      className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-900/70 hover:bg-slate-800 py-2.5 text-xs font-semibold text-slate-200 transition disabled:opacity-50 cursor-pointer"
+                      className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] py-2.5 text-xs font-semibold text-white/85 transition disabled:opacity-50 cursor-pointer"
                     >
-                      <Mail className="size-3.5 text-blue-300" />
-                      <span>Send Reset Email via Firebase Auth</span>
+                      <Mail className="size-3.5 text-indigo-300" />
+                      <span>Send Reset Email via Email Link</span>
                     </button>
                   )}
                 </form>
@@ -1080,13 +1299,13 @@ export function FirebaseOtpSignIn({
 
             {forgotStep === "new_password" && (
               <form onSubmit={handleForgotConfirmPassword} className="space-y-3.5">
-                <p className="text-xs text-slate-300">
+                <p className="text-xs text-white/70">
                   OTP verified for <strong className="text-white">{forgotEmail}</strong>. Enter your
                   new password below.
                 </p>
 
-                <div className="relative rounded-xl border border-slate-800 bg-[#060c1d] focus-within:border-blue-500">
-                  <Lock className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-slate-500" />
+                <div className="relative rounded-xl border border-white/[0.12] bg-black/45 focus-within:border-indigo-400/70">
+                  <Lock className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-white/45" />
                   <input
                     type={showForgotPassword ? "text" : "password"}
                     required
@@ -1097,12 +1316,12 @@ export function FirebaseOtpSignIn({
                       setForgotError(null);
                     }}
                     placeholder="New password (min. 6 characters)"
-                    className="w-full bg-transparent pl-10 pr-10 py-2.5 text-xs text-white placeholder:text-slate-500 outline-none"
+                    className="w-full bg-transparent pl-10 pr-10 py-2.5 text-xs text-white placeholder:text-white/40 outline-none"
                   />
                   <button
                     type="button"
                     onClick={() => setShowForgotPassword((v) => !v)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-white cursor-pointer"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-white/45 hover:text-white cursor-pointer"
                   >
                     {showForgotPassword ? (
                       <EyeOff className="size-3.5" />
@@ -1112,8 +1331,8 @@ export function FirebaseOtpSignIn({
                   </button>
                 </div>
 
-                <div className="relative rounded-xl border border-slate-800 bg-[#060c1d] focus-within:border-blue-500">
-                  <Lock className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-slate-500" />
+                <div className="relative rounded-xl border border-white/[0.12] bg-black/45 focus-within:border-indigo-400/70">
+                  <Lock className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-white/45" />
                   <input
                     type={showForgotPassword ? "text" : "password"}
                     required
@@ -1124,7 +1343,7 @@ export function FirebaseOtpSignIn({
                       setForgotError(null);
                     }}
                     placeholder="Confirm new password"
-                    className="w-full bg-transparent pl-10 pr-3.5 py-2.5 text-xs text-white placeholder:text-slate-500 outline-none"
+                    className="w-full bg-transparent pl-10 pr-3.5 py-2.5 text-xs text-white placeholder:text-white/40 outline-none"
                   />
                 </div>
 
@@ -1141,7 +1360,7 @@ export function FirebaseOtpSignIn({
                 <button
                   type="submit"
                   disabled={forgotLoading}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-500 py-2.5 text-xs font-semibold text-white transition disabled:opacity-50 cursor-pointer"
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-white hover:bg-neutral-200 py-2.5 text-xs font-semibold text-neutral-950 transition disabled:opacity-50 cursor-pointer"
                 >
                   {forgotLoading ? (
                     <>

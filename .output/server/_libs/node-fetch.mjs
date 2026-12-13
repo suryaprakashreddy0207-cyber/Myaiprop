@@ -6,8 +6,8 @@ import nodeHTTP from "node:http";
 import Stream$1, { PassThrough, pipeline } from "node:stream";
 import nodeHTTPS from "node:https";
 import { format } from "node:url";
-import { deprecate, promisify, types } from "node:util";
 import { isIP } from "node:net";
+import { deprecate, promisify, types } from "node:util";
 import zlib from "node:zlib";
 import { Buffer } from "node:buffer";
 // node_modules/node-fetch/src/errors/base.js

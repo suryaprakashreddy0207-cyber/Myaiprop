@@ -16,9 +16,11 @@ import {
 } from "@/lib/firestore-chat-sync";
 import { getActiveUserSession, type AppUserSession } from "@/lib/user-session";
 import { getMemoryContextPrompt, recordUserMemory } from "@/lib/memory-store";
-import { extractTextFromPdfBuffer } from "@/lib/pdf-generator";
 import { compressImageToDataUrl } from "@/lib/image-compressor";
 import {
+  MAX_CHAT_UPLOAD_BYTES,
+  processLargeFileAsset,
+  formatFileSize,
   processVideoAttachment,
   processFolderFiles,
   processZipArchive,
@@ -30,14 +32,12 @@ import { withBasePath } from "@/lib/base-path";
 import { onAuthStateChanged } from "firebase/auth";
 import {
   StopCircle,
-  X,
   Bot,
-  Sparkles,
   Code,
-  StickyNote,
 } from "lucide-react";
 import { toast } from "sonner";
 import { ImageGeneratingBox } from "@/components/image-generating-box";
+import { ThinkingDotsIndicator } from "@/components/thinking-dots-indicator";
 import { AgentCursorOverlay, type ScreenShareMode } from "@/components/agent-cursor-overlay";
 import { WhatsAppConnectModal } from "@/components/whatsapp-connect-modal";
 import { executeCoworkTask, type CoworkAction, type AgentCursorStep } from "@/lib/cowork.functions";
@@ -61,6 +61,10 @@ import {
   type ChatComposerHandle,
 } from "@/components/chat-composer";
 import { ChatMessageItem, type ChatMessageRecord as Msg } from "@/components/chat-message-item";
+import {
+  ControllerGameButton,
+  InlineWaitRunnerGame,
+} from "@/components/inline-wait-runner-game";
 import { interpretCustomAIPrompt } from "@/lib/custom-ai-theme";
 import {
   getAutonomousTask,
@@ -93,8 +97,10 @@ function deduplicateMessages(list: Msg[]): Msg[] {
     Boolean(
       url &&
         (url.startsWith("http") ||
+          url.startsWith("/api/image-proxy") ||
           url.startsWith("blob:") ||
           url.startsWith("folder://") ||
+          url.startsWith("file://") ||
           (url.startsWith("data:image/") && url.length > 100) ||
           (url.startsWith("data:video/") && url.length > 100)),
     );
@@ -164,6 +170,35 @@ function deduplicateMessages(list: Msg[]): Msg[] {
   );
 }
 
+function RunningElapsedLabel({
+  startedAt,
+  label = "My AI Pro",
+}: {
+  startedAt: number;
+  label?: string;
+}) {
+  const [elapsedSec, setElapsedSec] = useState(() =>
+    Math.max(0, Math.floor((Date.now() - startedAt) / 1000)),
+  );
+
+  useEffect(() => {
+    setElapsedSec(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
+    const id = setInterval(() => {
+      setElapsedSec(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
+    }, 1000);
+    return () => clearInterval(id);
+  }, [startedAt]);
+
+  const mins = Math.floor(elapsedSec / 60);
+  const secs = elapsedSec % 60;
+
+  return (
+    <span className="text-[13px] font-medium text-neutral-400 tabular-nums">
+      {label} · Running for {mins > 0 ? `${mins}m ${secs}s` : `${secs}s`}
+    </span>
+  );
+}
+
 function ChatThread() {
   const { threadId } = Route.useParams();
   const navigate = useNavigate();
@@ -190,6 +225,8 @@ function ChatThread() {
   const [attachments, setAttachments] = useState<AttachedMedia[]>([]);
   const [sending, setSending] = useState(false);
   const [sendingKind, setSendingKind] = useState<"chat" | "image" | "code">("chat");
+  const [inlineGameOpen, setInlineGameOpen] = useState(false);
+  const [workStartedAt, setWorkStartedAt] = useState<number | null>(null);
   const [generatingPrompt, setGeneratingPrompt] = useState("");
   const [generatingAspectRatio, setGeneratingAspectRatio] = useState<"1:1" | "16:9" | "9:16" | "4:3" | "3:4">("1:1");
   const [generatingIsEdit, setGeneratingIsEdit] = useState(false);
@@ -210,8 +247,6 @@ function ChatThread() {
   const activeRequestAbortRef = useRef<AbortController | null>(null);
   const userCancelledRef = useRef(false);
   const [listening, setListening] = useState(false);
-  const [notesModalOpen, setNotesModalOpen] = useState(false);
-  const [scratchpadText, setScratchpadText] = useState("");
   const [activeUserSession, setActiveUserSession] = useState<AppUserSession | null>(null);
   const [autonomousTask, setAutonomousTask] = useState<AutonomousProjectTask | null>(null);
   const draftThreadIdRef = useRef<string | null>(null);
@@ -238,13 +273,10 @@ function ChatThread() {
   const [imageTrainerOpen, setImageTrainerOpen] = useState(false);
   const [imageTrainerSeed, setImageTrainerSeed] = useState<string | undefined>(undefined);
   const {
-    allSelectableModels: imageSelectableModels,
     trainedModels: trainedImageModels,
     activeModelId: activeImageModelId,
     selectModel: selectActiveImageModel,
   } = useImageModelsCatalog();
-  const activeImageModelLabel =
-    imageSelectableModels.find((m) => m.id === activeImageModelId)?.name || "Image Studio";
   const { promptNativeInstall } = usePWAInstall();
 
   // WhatsApp Connect & Messaging State (SSR-safe initialization)
@@ -329,6 +361,20 @@ function ChatThread() {
     };
   }, [threadId]);
 
+  const isAiWorking = sending || autonomousTask?.status === "working";
+
+  useEffect(() => {
+    if (isAiWorking) {
+      setWorkStartedAt((prev) => prev ?? Date.now());
+    } else {
+      setWorkStartedAt(null);
+    }
+  }, [isAiWorking]);
+
+  useEffect(() => {
+    setInlineGameOpen(false);
+  }, [threadId]);
+
   // Autonomous background worker interval: when task is active, advances development continuously
   useEffect(() => {
     if (!autonomousTask || autonomousTask.status !== "working") return;
@@ -403,12 +449,6 @@ function ChatThread() {
 
   useEffect(() => {
     setActiveUserSession(getActiveUserSession());
-    try {
-      const stored = localStorage.getItem("myaipro_scratchpad") || "";
-      setScratchpadText(stored);
-    } catch {
-      // ignore
-    }
     function onAuth() {
       setActiveUserSession(getActiveUserSession());
     }
@@ -625,12 +665,25 @@ function ChatThread() {
     let nextMessages = baseMessages;
     const toPersistableUrl = (a: AttachedMedia): string | null => {
       if (a.kind === "folder") return a.dataUrl;
+      if (a.kind === "file") return `file://${encodeURIComponent(a.name)}`;
       if (a.dataUrl.startsWith("blob:")) return a.posterDataUrl || null;
+      return a.dataUrl;
+    };
+    const toUiPreviewUrl = (a: AttachedMedia): string => {
+      if (a.kind === "file") {
+        if (a.mime === "image/svg+xml" && a.dataUrl.startsWith("data:image/svg+xml")) {
+          return a.dataUrl;
+        }
+        return `file://${encodeURIComponent(a.name)}`;
+      }
+      if (a.isVideo || a.kind === "video") {
+        return a.previewUrl || a.dataUrl || a.posterDataUrl || "";
+      }
       return a.dataUrl;
     };
     if (!options?.skipUserBubble) {
       const uiMediaList = currentAttachments
-        .map((a) => (a.isVideo || a.kind === "video" ? a.previewUrl || a.dataUrl || a.posterDataUrl || "" : a.dataUrl))
+        .map(toUiPreviewUrl)
         .filter(Boolean);
       const persistableMediaList = currentAttachments
         .map(toPersistableUrl)
@@ -1078,12 +1131,14 @@ function ChatThread() {
     }
 
     const folderAttachments = currentAttachments.filter((a) => a.kind === "folder" && a.folderMeta);
-    const folderContext = folderAttachments
-      .map(
-        (a) =>
-          `=== UPLOADED FOLDER: ${a.folderMeta!.folderName} (${a.folderMeta!.fileCount} files, ${a.folderMeta!.includedFiles} readable source files) ===\nDIRECTORY TREE:\n${a.folderMeta!.tree}\n\nSOURCE & FILE CONTENTS:\n${a.folderMeta!.digest || "(No readable text/code files detected; see directory tree and attached media.)"}`,
-      )
-      .join("\n\n");
+    const folderSections = folderAttachments.map(
+      (a) =>
+        `=== UPLOADED FOLDER: ${a.folderMeta!.folderName} (${a.folderMeta!.fileCount} files, ${a.folderMeta!.includedFiles} readable source files) ===\nDIRECTORY TREE:\n${a.folderMeta!.tree}\n\nSOURCE & FILE CONTENTS:\n${a.folderMeta!.digest || "(No readable text/code files detected; see directory tree and attached media.)"}`,
+    );
+    const fileAssetSections = currentAttachments
+      .filter((a) => a.assetContext)
+      .map((a) => a.assetContext!);
+    const folderContext = [...folderSections, ...fileAssetSections].join("\n\n");
     const hasFolderAttachment = folderAttachments.length > 0;
     const hasVideoAttachment = currentAttachments.some(
       (a) => a.isVideo || a.kind === "video" || a.mime?.startsWith("video/"),
@@ -1093,7 +1148,13 @@ function ChatThread() {
         !a.isVideo &&
         a.kind !== "video" &&
         a.kind !== "folder" &&
+        a.kind !== "file" &&
         a.mime?.startsWith("image/"),
+    );
+    const hasUploadedDesignFile = currentAttachments.some(
+      (a) =>
+        a.kind === "file" &&
+        /\.(glb|gltf|obj|stl|fbx|dae|ply|svg|png|jpe?g|webp|pdf)$/i.test(a.name || ""),
     );
 
     const serializedAttachments = currentAttachments.map((a) => ({
@@ -1103,38 +1164,42 @@ function ChatThread() {
       kind: a.kind || (a.isVideo || a.mime?.startsWith("video/") ? "video" : "image"),
       isVideo: Boolean(a.isVideo || a.kind === "video" || a.mime?.startsWith("video/")),
       durationSec: a.durationSec,
+      sizeBytes: a.sizeBytes,
       keyframes: a.keyframes,
+      assetContext: a.assetContext,
+      rawTextSnippet: a.rawTextSnippet,
     }));
 
-    // Classify request type on client so UI displays the right animation / self-managed timer
+    // Classify request type on client so UI displays Google Image Search / coding progress appropriately
     const wantsInternetImages =
       /\b(from\s+the\s+internet|on\s+the\s+internet|in\s+the\s+internet|off\s+the\s+internet|via\s+the\s+internet|from\s+internet|on\s+internet|from\s+the\s+web|on\s+the\s+web|from\s+web|from\s+google|on\s+google|in\s+google|google\s+(?:image|photo|picture)s?|internet\s+(?:image|picture|photo|pic)s?|web\s+(?:image|picture|photo|pic)s?|online\s+(?:image|picture|photo|pic)s?|from\s+somewhere\s+online)\b/i.test(
         lowerText,
       ) ||
       (/\b(real|actual|original)\s+(?:images?|pictures?|photos?|pics?)\b/i.test(lowerText) &&
-        !/\b(generate|draw|paint|sketch|ai\s+image)\b/i.test(lowerText));
+        !/\b(write\s+code|build\s+an?\s+app|game)\b/i.test(lowerText));
 
+    const codeIntent = classifyCodingIntent(text, nextMessages);
     const wantsClientImage =
-      Boolean(options?.isImageEdit) ||
-      (!wantsInternetImages &&
-        !hasVideoAttachment &&
-        !hasFolderAttachment &&
-        !/\b(youtube|video|in python|python|typescript|javascript|html\s+code|css\s+code|write\s+code|build\s+an?\s+app|react\s+component|sql|c\+\+|algorithm|program|script|spreadsheet|excel|xlsx|csv|presentation|slide\s+deck)\b/i.test(
+      !codeIntent.isCode &&
+      !hasStandaloneImageAttachment &&
+      !hasVideoAttachment &&
+      !hasFolderAttachment &&
+      !hasUploadedDesignFile &&
+      !/\b(youtube|video|in python|python|typescript|javascript|html\s+code|css\s+code|write\s+code|build\s+an?\s+app|react\s+component|sql|c\+\+|algorithm|program|script|spreadsheet|excel|xlsx|csv|presentation|slide\s+deck|pdf|profile|github|instagram|linkedin)\b/i.test(
+        lowerText,
+      ) &&
+      (wantsInternetImages ||
+        /\b(?:mini|small|tiny|show\s+me|give\s+me|find|fetch|search|get|bring\s+me)\b[^.!?\n]{0,60}\b(?:images?|pictures?|photos?|pics?|wallpapers?)\b/i.test(
           lowerText,
-        ) &&
-        (/\b(generate|create|draw|paint|illustrate|render|sketch|design|make|show me|give me|bring me)\b[^.!?\n]{0,90}\b(?:an?\s+|my\s+|[0-9]+\s+|one\s+|two\s+|three\s+|four\s+|five\s+|six\s+|some\s+|a\s+few\s+|multiple\s+|several\s+)?(?:ai\s+|printable\s+|practice\s+|study\s+|math\s+|science\s+)?(?:images?|pictures?|photos?|pics?|posters?|wallpapers?|avatars?|illustrations?|art(?:work)?|graphics?|visuals?|portraits?|paintings?|diagrams?|worksheets?|practice\s+sheets?|study\s+sheets?|activity\s+sheets?|coloring\s+pages?|flashcards?)\b/i.test(lowerText) ||
-          /\b(?:an?\s+)?(?:image|picture|photo|pic|poster|wallpaper|avatar|illustration|artwork|diagram|worksheet|practice\s+sheet|study\s+sheet|coloring\s+page)\s+(?:of|for|about|showing|depicting|on|with)\b/i.test(lowerText) ||
-          /\b(draw|paint|sketch)\s+(a|an|me|the|[0-9]+|one|two|three|four|five|six|multiple|several)\b/i.test(lowerText)));
+        ));
 
     const wantsDeviceAutomation =
       /\b(switch\s*off|turn\s*off|shut\s*down|power\s*off|lock(?:\s+the)?\s*(?:mobile|phone|device|laptop|screen))\b/i.test(lowerText) &&
       /\b(particular\s*time|schedule|timer|at\s+\d{1,2}|in\s+\d+\s*(?:sec|second|min|minute)|after\s+\d+|auto\s*(?:on|wake)|turn\s*on|power\s*on|on\s+the\s+device|oning|unlock|password|passcode|pin|complete\s+(?:the\s+)?task)\b/i.test(lowerText);
 
     const wantsWebsiteUrl = wantsExplicitStaticLiveUrl(text);
-    const codeIntent = classifyCodingIntent(text, nextMessages);
     const wantsClientCode =
       !wantsClientImage &&
-      !wantsInternetImages &&
       !wantsWebsiteUrl &&
       !wantsDeviceAutomation &&
       !options?.isImageEdit &&
@@ -1151,16 +1216,20 @@ function ChatThread() {
       !hasStandaloneImageAttachment &&
       !hasVideoAttachment &&
       !hasFolderAttachment &&
+      !hasUploadedDesignFile &&
       !options?.skipClarifications &&
       !options?.clarifications &&
       !options?.replaceErrorId &&
+      /\b(ask\s+(?:me\s+)?questions|clarify\s+first|ask\s+before|interview\s+me|plan\s+with\s+questions)\b/i.test(
+        lowerText,
+      ) &&
       isHardCodingProjectPrompt(text, nextMessages);
 
     if (wantsClientImage) {
       setSendingKind("image");
       setGeneratingPrompt(text);
       setGeneratingAspectRatio(options?.aspectRatio || "1:1");
-      setGeneratingIsEdit(Boolean(options?.isImageEdit || hasStandaloneImageAttachment));
+      setGeneratingIsEdit(false);
       setCodingProgress(null);
     } else if (wantsClientCode && !shouldAssessHardProject) {
       const isGamePrompt = codeIntent.isGame;
@@ -1194,15 +1263,21 @@ function ChatThread() {
       let token: string | undefined;
       if (auth.currentUser) {
         try {
-          token = await auth.currentUser.getIdToken();
+          token = await Promise.race([
+            auth.currentUser.getIdToken(),
+            new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 1800)),
+          ]);
         } catch {
           // ignore
         }
       }
       if (!token) {
         try {
-          const { data: sess } = await supabase.auth.getSession();
-          token = sess.session?.access_token;
+          const sessResult = await Promise.race([
+            supabase.auth.getSession(),
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), 1800)),
+          ]);
+          token = sessResult?.data?.session?.access_token;
         } catch {
           // ignore
         }
@@ -1338,23 +1413,27 @@ function ChatThread() {
           created_at: new Date().toISOString(),
         };
       } else if (wantsClientCode) {
-        const isTimedWorkflow = Boolean(requestedDurationMs && requestedDurationMs >= 10000 && !hasStandaloneImageAttachment && !hasVideoAttachment);
+        const isTimedWorkflow = Boolean(requestedDurationMs && requestedDurationMs >= 10000 && !hasVideoAttachment);
         const isHeavyCodeBuild =
-          !hasStandaloneImageAttachment &&
           !hasVideoAttachment &&
           (codeIntent.isGame ||
-            text.length > 360 ||
-            Boolean(options?.clarifications) ||
-            isHardCodingProjectPrompt(text, nextMessages));
+            hasUploadedDesignFile ||
+            hasStandaloneImageAttachment ||
+            text.length > 100 ||
+            /\b(app|website|web\s*page|page|dashboard|tracker|kanban|portal|ecommerce|e-?commerce|store|landing\s+page|calculator|clone|component|form|api|platform|game|chart|table|widget|editor|planner|booking|saas|portfolio|3d|three\.?js|webgl|glb|gltf|shader|graphics|game\s*model|3d\s*model|1000|1,000|simulation)\b/i.test(
+              text,
+            ) ||
+            Boolean(options?.clarifications));
 
         userCancelledRef.current = false;
         const controller = new AbortController();
         activeRequestAbortRef.current = controller;
         const startMs = Date.now();
-        const singleReqTimeoutMs = isHeavyCodeBuild ? 115_000 : 65_000;
-        const abortTimer = isTimedWorkflow
-          ? null
-          : setTimeout(() => controller.abort(), singleReqTimeoutMs);
+        const singleReqTimeoutMs = isHeavyCodeBuild ? 210_000 : 95_000;
+        const abortTimer =
+          isTimedWorkflow || isHeavyCodeBuild
+            ? null
+            : setTimeout(() => controller.abort(), singleReqTimeoutMs);
 
         if (activeCodePollRef.current) {
           clearInterval(activeCodePollRef.current);
@@ -1446,7 +1525,9 @@ function ChatThread() {
                 }
                 const stepController = new AbortController();
                 activeRequestAbortRef.current = stepController;
-                const stepTimeout = setTimeout(() => stepController.abort(), 62_000);
+                const remainingBudget = Math.max(8_000, requestedDurationMs - (Date.now() - startMs) + 4000);
+                const stepTimeoutMs = Math.min(115_000, remainingBudget);
+                const stepTimeout = setTimeout(() => stepController.abort(), stepTimeoutMs);
                 try {
                   const stepRes = await fetch(withBasePath("/api/chat-code-job"), {
                     method: "POST",
@@ -1466,8 +1547,8 @@ function ChatThread() {
                   if (!stepRes.ok) {
                     const errBody = await stepRes.json().catch(() => ({ error: "Coding step failed" }));
                     stepErrorMsg = errBody?.error || `Coding step failed (${stepRes.status})`;
-                    if (stepRes.status >= 500 && retry < 2) {
-                      await new Promise((r) => setTimeout(r, 2000));
+                    if (stepRes.status >= 500 && retry < 2 && Date.now() - startMs < requestedDurationMs) {
+                      await new Promise((r) => setTimeout(r, 1500));
                       continue;
                     }
                     throw new Error(stepErrorMsg);
@@ -1479,8 +1560,8 @@ function ChatThread() {
                     throw new Error("__CANCELLED__");
                   }
                   stepErrorMsg = fetchErr?.message || "Transient connection error";
-                  if (retry < 2) {
-                    await new Promise((r) => setTimeout(r, 2000));
+                  if (retry < 2 && Date.now() - startMs < requestedDurationMs) {
+                    await new Promise((r) => setTimeout(r, 1500));
                     continue;
                   }
                   throw fetchErr;
@@ -1527,7 +1608,7 @@ function ChatThread() {
               created_at: new Date().toISOString(),
             };
           } else if (isHeavyCodeBuild) {
-            const execRes = await fetch(withBasePath("/api/chat-code-job"), {
+            const startRes = await fetch(withBasePath("/api/chat-code-job"), {
               method: "POST",
               signal: controller.signal,
               headers: {
@@ -1536,7 +1617,7 @@ function ChatThread() {
                 ...(token ? { Authorization: `Bearer ${token}` } : {}),
               },
               body: JSON.stringify({
-                action: "execute",
+                action: "start",
                 threadId: effectiveThreadId,
                 prompt: text,
                 clarifications: options?.clarifications,
@@ -1550,14 +1631,87 @@ function ChatThread() {
               }),
             });
 
-            if (!execRes.ok) {
-              const err = await execRes.json().catch(() => ({ error: "Code generation failed" }));
+            if (!startRes.ok) {
+              const err = await startRes.json().catch(() => ({ error: "Code generation failed" }));
               throw new Error(err.error || "Code generation failed");
             }
-            const execPayload = await execRes.json();
-            const jobContent = execPayload?.job?.content;
+            const startPayload = await startRes.json();
+            let liveJob = startPayload?.job;
+            if (!liveJob?.id) {
+              throw new Error(startPayload?.error || "Failed to initialize coding job");
+            }
+            activeCodeJobIdRef.current = liveJob.id;
+            setCodingProgress((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    id: liveJob.id,
+                    phase: liveJob.phase || prev.phase,
+                    detail: liveJob.detail || prev.detail,
+                    progressPct: Math.max(prev.progressPct, liveJob.progressPct || 12),
+                  }
+                : prev,
+            );
+
+            let pollFailures = 0;
+            const pollDeadline = Date.now() + 210_000;
+            while (liveJob.status === "running" && Date.now() < pollDeadline) {
+              if (userCancelledRef.current) {
+                throw new Error("__CANCELLED__");
+              }
+              await new Promise((r) => setTimeout(r, 1200));
+              if (userCancelledRef.current) {
+                throw new Error("__CANCELLED__");
+              }
+
+              const statusRes = await fetch(withBasePath("/api/chat-code-job"), {
+                method: "POST",
+                signal: controller.signal,
+                headers: {
+                  "Content-Type": "application/json",
+                  "x-guest-id": guestId,
+                  ...(token ? { Authorization: `Bearer ${token}` } : {}),
+                },
+                body: JSON.stringify({
+                  action: "status",
+                  jobId: liveJob.id,
+                }),
+              }).catch(() => null);
+
+              if (!statusRes || !statusRes.ok) {
+                pollFailures += 1;
+                if (pollFailures >= 12) {
+                  throw new Error("Lost connection while generating code.");
+                }
+                continue;
+              }
+              pollFailures = 0;
+              const statusPayload = await statusRes.json().catch(() => null);
+              if (statusPayload?.job) {
+                liveJob = statusPayload.job;
+                setCodingProgress((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        id: liveJob.id,
+                        phase: liveJob.phase || prev.phase,
+                        detail: liveJob.detail || prev.detail,
+                        progressPct: Math.max(prev.progressPct, liveJob.progressPct ?? prev.progressPct),
+                      }
+                    : prev,
+                );
+              }
+            }
+
+            if (liveJob.status === "cancelled") {
+              throw new Error("__CANCELLED__");
+            }
+            if (liveJob.status === "failed") {
+              throw new Error(liveJob.error || "Code synthesis failed.");
+            }
+            const jobContent = liveJob?.content;
             if (!jobContent) {
-              throw new Error(execPayload?.error || "Code synthesis returned an empty response");
+              throw new Error(liveJob?.error || "Code synthesis timed out before producing code.");
             }
             data = {
               id: `asst-${Date.now()}`,
@@ -1590,7 +1744,8 @@ function ChatThread() {
                         url.startsWith("data:video/") ||
                         url.startsWith("data:image/svg+xml") ||
                         url.startsWith("blob:") ||
-                        url.startsWith("folder://")
+                        url.startsWith("folder://") ||
+                        url.startsWith("file://")
                       ) {
                         return null;
                       }
@@ -1667,7 +1822,8 @@ function ChatThread() {
                       url.startsWith("data:video/") ||
                       url.startsWith("data:image/svg+xml") ||
                       url.startsWith("blob:") ||
-                      url.startsWith("folder://")
+                      url.startsWith("folder://") ||
+                      url.startsWith("file://")
                     ) {
                       return null;
                     }
@@ -1752,6 +1908,13 @@ function ChatThread() {
         : Array.isArray(data.message?.images) && data.message.images.length > 0
           ? data.message.images
           : imageUrl ? [imageUrl] : [];
+      if (
+        !resolvedContent.trim() &&
+        images.length === 0 &&
+        (!Array.isArray(data.actions) || data.actions.length === 0)
+      ) {
+        throw new Error("No response received from AI. Please try again.");
+      }
       const msgId = data.id ?? data.message?.id ?? `asst-${Date.now()}`;
       const createdAt = data.created_at ?? data.message?.created_at ?? new Date().toISOString();
 
@@ -1893,7 +2056,7 @@ function ChatThread() {
               },
             ]);
           } else {
-            const compressed = await compressImageToDataUrl(m.file, 1280, 0.82);
+            const compressed = await compressImageToDataUrl(m.file, 1024, 0.8);
             setAttachments((prev) => [
               ...prev,
               {
@@ -1922,51 +2085,28 @@ function ChatThread() {
       for (const file of files) {
         const lowerName = file.name.toLowerCase();
 
+        if (file.size > MAX_CHAT_UPLOAD_BYTES) {
+          toast.error(
+            `${file.name} is ${formatFileSize(file.size)}, which exceeds the 2 GB maximum file limit.`,
+          );
+          continue;
+        }
+
         if (
           file.type === "application/zip" ||
           file.type === "application/x-zip-compressed" ||
           lowerName.endsWith(".zip")
         ) {
-          try {
-            toast.info(`Extracting archive "${file.name}"...`);
-            const result = await processZipArchive(file);
-            await attachFolderResult(result);
-          } catch {
-            toast.error(`Could not unpack archive ${file.name}`);
+          if (file.size <= 80 * 1024 * 1024) {
+            try {
+              toast.info(`Extracting archive "${file.name}"...`);
+              const result = await processZipArchive(file);
+              await attachFolderResult(result);
+            } catch {
+              toast.error(`Could not unpack archive ${file.name}`);
+            }
+            continue;
           }
-          continue;
-        }
-
-        if (file.type === "application/pdf" || lowerName.endsWith(".pdf")) {
-          try {
-            const buf = await file.arrayBuffer();
-            const extracted = extractTextFromPdfBuffer(buf, file.name);
-            composerRef.current?.setValue((prev) =>
-              `${prev ? prev + "\n\n" : ""}[Attached PDF: ${file.name}]\n\`\`\`text\n${extracted.slice(0, 6000)}\n\`\`\`\nPlease edit, analyze, or update this PDF document:`,
-            );
-            toast.success(`Loaded PDF "${file.name}" for editing/analysis`);
-          } catch {
-            toast.error(`Could not read ${file.name}`);
-          }
-          continue;
-        }
-
-        if (
-          file.type === "text/csv" ||
-          lowerName.endsWith(".csv") ||
-          lowerName.endsWith(".tsv") ||
-          lowerName.endsWith(".txt")
-        ) {
-          try {
-            const text = await file.text();
-            composerRef.current?.setValue((prev) =>
-              `${prev ? prev + "\n\n" : ""}[Attached Spreadsheet / File: ${file.name}]\n\`\`\`csv\n${text.slice(0, 8000)}\n\`\`\`\nPlease edit, analyze, or format this spreadsheet:`,
-            );
-            toast.success(`Loaded "${file.name}" into composer`);
-          } catch {
-            toast.error(`Could not read ${file.name}`);
-          }
-          continue;
         }
 
         if (
@@ -2001,9 +2141,12 @@ function ChatThread() {
           continue;
         }
 
-        if (file.type.startsWith("image/") || /\.(png|jpe?g|webp|gif|heic|heif)$/i.test(lowerName)) {
+        if (
+          !lowerName.endsWith(".svg") &&
+          (file.type.startsWith("image/") || /\.(png|jpe?g|webp|gif|heic|heif)$/i.test(lowerName))
+        ) {
           try {
-            const compressed = await compressImageToDataUrl(file, 1280, 0.82);
+            const compressed = await compressImageToDataUrl(file, 1024, 0.8);
             setAttachments((prev) => [
               ...prev,
               {
@@ -2011,6 +2154,7 @@ function ChatThread() {
                 dataUrl: compressed.dataUrl,
                 mime: compressed.mime,
                 name: compressed.name || file.name,
+                sizeBytes: file.size,
                 kind: "image",
               },
             ]);
@@ -2020,23 +2164,29 @@ function ChatThread() {
           continue;
         }
 
-        // Fallback: if user picked code/config files directly, pack them cleanly as a folder snippet
-        if (file.size <= 512 * 1024) {
-          try {
-            const result = await processFolderFiles(
-              [{ file, relativePath: file.name }],
-              "uploaded-files",
-            );
-            if (result.folderMeta.includedFiles > 0) {
-              await attachFolderResult(result);
-              continue;
-            }
-          } catch {
-            // fall through to error
+        // All PDFs (up to 2 GB), 3D/car design files (.obj, .gltf, .glb, .stl, .svg, .fbx), spreadsheets, Office docs, code, and binary assets
+        try {
+          if (file.size > 15 * 1024 * 1024) {
+            toast.info(`Indexing large file "${file.name}" (${formatFileSize(file.size)})...`);
           }
+          const asset = await processLargeFileAsset(file);
+          setAttachments((prev) => [
+            ...prev,
+            {
+              id: `att-file-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              dataUrl: asset.inlineDataUrl || `file://${encodeURIComponent(file.name)}`,
+              mime: asset.mime,
+              name: file.name,
+              sizeBytes: file.size,
+              kind: "file",
+              assetContext: asset.digest,
+              rawTextSnippet: asset.rawTextSnippet,
+            },
+          ]);
+          toast.success(`Attached "${file.name}" (${asset.sizeLabel})`);
+        } catch {
+          toast.error(`Could not process ${file.name}`);
         }
-
-        toast.error(`${file.name} is not a supported image, video, folder/.zip, PDF, or text file.`);
       }
     },
     [attachFolderResult],
@@ -2099,7 +2249,7 @@ function ChatThread() {
       if (item.type.startsWith("image/")) {
         const file = item.getAsFile();
         if (file) {
-          compressImageToDataUrl(file, 1280, 0.82)
+          compressImageToDataUrl(file, 1024, 0.8)
             .then((compressed) => {
               setAttachments((prev) => [
                 ...prev,
@@ -2806,8 +2956,6 @@ function ChatThread() {
     [],
   );
 
-  const handleOpenNotes = useCallback(() => setNotesModalOpen(true), []);
-
   const handleComposerSend = useCallback((text: string) => {
     void sendWithOptionsRef.current(text);
   }, []);
@@ -2817,21 +2965,23 @@ function ChatThread() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agentMode, screenStream]);
 
+  const isEmptyThread = messages.length === 0 && !sending;
+
   return (
     <>
       {/* Autonomous Background Agent Active Banner */}
       {autonomousTask?.status === "working" && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-cyan-500/30 bg-gradient-to-r from-cyan-950 via-blue-950 to-[#070e20] px-4 py-2 text-xs text-cyan-200 shadow-md">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] bg-[#1b1b1b] px-4 py-2 text-xs text-neutral-200">
           <div className="flex items-center gap-2">
-            <Bot className="size-3.5 text-cyan-400 shrink-0" />
+            <Bot className="size-3.5 text-emerald-400 shrink-0" />
             <span className="font-semibold text-white">
               Autonomous Agent: Working on "{autonomousTask.projectName}"
             </span>
-            <span className="rounded-full bg-cyan-500/20 border border-cyan-400/40 px-2 py-0.5 text-[10px] text-cyan-300 font-mono capitalize">
+            <span className="rounded-full bg-white/[0.08] border border-white/15 px-2 py-0.5 text-[10px] text-neutral-300 font-mono capitalize">
               Phase: {autonomousTask.currentPhase} • Cycle #{autonomousTask.iterationCount}
             </span>
-            <span className="hidden sm:inline text-cyan-300/70 text-[11px]">
-              (Running continuously in background across days/months)
+            <span className="hidden sm:inline text-neutral-400 text-[11px]">
+              (Running continuously in background)
             </span>
           </div>
 
@@ -2842,7 +2992,7 @@ function ChatThread() {
               setAutonomousTask(getAutonomousTask(threadId));
               toast.info("Autonomous task stopped.");
             }}
-            className="flex items-center gap-1 rounded-lg bg-red-500/20 hover:bg-red-500/30 border border-red-500/30 px-2.5 py-1 text-[11px] font-semibold text-red-300 transition cursor-pointer"
+            className="flex items-center gap-1 rounded-lg bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 px-2.5 py-1 text-[11px] font-semibold text-red-300 transition cursor-pointer"
           >
             <StopCircle className="size-3" />
             <span>Stop Working</span>
@@ -2850,237 +3000,223 @@ function ChatThread() {
         </div>
       )}
 
+      {isEmptyThread ? (
+        <div
+          onPaste={handlePaste}
+          onDragOver={(e: DragEvent<HTMLDivElement>) => {
+            e.preventDefault();
+          }}
+          onDrop={(e: DragEvent<HTMLDivElement>) => {
+            e.preventDefault();
+            if (e.dataTransfer) {
+              void handleDropFiles(e.dataTransfer);
+            }
+          }}
+          className="flex-1 flex flex-col items-center justify-center px-4 py-8 bg-[#141414] text-neutral-100"
+        >
+          <div className="w-full max-w-2xl flex flex-col items-center">
+            <h2 className="mb-6 text-center text-2xl sm:text-[28px] font-medium tracking-tight text-white">
+              How can I help you today?
+            </h2>
 
-
-      {/* Messages */}
-      <div
-        ref={scrollRef}
-        onPaste={handlePaste}
-        onDragOver={(e: DragEvent<HTMLDivElement>) => {
-          e.preventDefault();
-        }}
-        onDrop={(e: DragEvent<HTMLDivElement>) => {
-          e.preventDefault();
-          if (e.dataTransfer) {
-            void handleDropFiles(e.dataTransfer);
-          }
-        }}
-        className="flex-1 overflow-y-auto px-4 py-6 bg-[#070e20] text-blue-100"
-      >
-        <div className="mx-auto flex max-w-2xl flex-col gap-6">
-          {messages.length === 0 && (
-            <div className="my-auto py-16 text-center max-w-md mx-auto select-none pointer-events-none opacity-20">
-              <Sparkles className="size-8 mx-auto text-blue-400" />
-            </div>
-          )}
-
-          {messages.map((m, mIdx) => (
-            <ChatMessageItem
-              key={m.id ? `msg-${m.role}-${m.id}-${mIdx}` : `msg-${m.role}-${mIdx}`}
-              message={m}
-              index={mIdx}
+            <ChatComposer
+              ref={composerRef}
+              centeredEmpty
+              attachments={attachments}
               sending={sending}
-              isAutonomousWorking={autonomousTask?.status === "working"}
-              onDelete={handleDeleteMessage}
-              onSpeak={speak}
-              onSendPrompt={handleSendPrompt}
-              onRetryPrompt={handleRetryPrompt}
-              onImageEdit={handleImageEdit}
-              onOpenImageEditor={handleOpenImageEditor}
-              onOpenVideoStudio={handleOpenVideoStudio}
-              onOpenBlankWorkspace={handleOpenBlankWorkspace}
-              onOpenWhatsApp={handleOpenWhatsApp}
-              onOpenDeviceInstall={handleOpenDeviceInstall}
-              onLaunchAgentAction={handleLaunchAgentAction}
-              onConfirmInstall={handleConfirmInstall}
-              onToggleClarificationOption={toggleClarificationOption}
-              onUpdateClarificationNote={updateClarificationNote}
-              onSubmitClarification={handleSubmitClarification}
+              listening={listening}
+              agentMode={agentMode}
+              onSend={handleComposerSend}
+              onAttach={handleAttach}
+              onFolderAttach={handleFolderAttach}
+              onDropFiles={handleDropFiles}
+              onRemoveAttachment={removeAttachment}
+              onToggleMic={toggleMic}
+              onToggleAgentMode={handleToggleAgentModeStable}
+              onOpenDeviceInstall={handleOpenDeviceInstallFromUrl}
             />
-          ))}
+          </div>
+        </div>
+      ) : (
+        <>
+          {/* Messages */}
+          <div
+            ref={scrollRef}
+            onPaste={handlePaste}
+            onDragOver={(e: DragEvent<HTMLDivElement>) => {
+              e.preventDefault();
+            }}
+            onDrop={(e: DragEvent<HTMLDivElement>) => {
+              e.preventDefault();
+              if (e.dataTransfer) {
+                void handleDropFiles(e.dataTransfer);
+              }
+            }}
+            className="flex-1 overflow-y-auto px-4 py-6 bg-[#141414] text-neutral-100"
+          >
+            <div className="mx-auto flex max-w-2xl flex-col gap-6">
+              {messages.map((m, mIdx) => (
+                <ChatMessageItem
+                  key={m.id ? `msg-${m.role}-${m.id}-${mIdx}` : `msg-${m.role}-${mIdx}`}
+                  message={m}
+                  index={mIdx}
+                  precedingUserPrompt={
+                    mIdx > 0 && messages[mIdx - 1]?.role === "user"
+                      ? messages[mIdx - 1].content
+                      : ""
+                  }
+                  sending={sending}
+                  isAutonomousWorking={autonomousTask?.status === "working"}
+                  onDelete={handleDeleteMessage}
+                  onSpeak={speak}
+                  onSendPrompt={handleSendPrompt}
+                  onRegenerate={handleSendPrompt}
+                  onRetryPrompt={handleRetryPrompt}
+                  onImageEdit={handleImageEdit}
+                  onOpenImageEditor={handleOpenImageEditor}
+                  onOpenVideoStudio={handleOpenVideoStudio}
+                  onOpenBlankWorkspace={handleOpenBlankWorkspace}
+                  onOpenWhatsApp={handleOpenWhatsApp}
+                  onOpenDeviceInstall={handleOpenDeviceInstall}
+                  onLaunchAgentAction={handleLaunchAgentAction}
+                  onConfirmInstall={handleConfirmInstall}
+                  onToggleClarificationOption={toggleClarificationOption}
+                  onUpdateClarificationNote={updateClarificationNote}
+                  onSubmitClarification={handleSubmitClarification}
+                />
+              ))}
 
-          {sending && sendingKind === "image" && (
-            <ImageGeneratingBox
-              prompt={generatingPrompt}
-              aspectRatio={generatingAspectRatio}
-              isEdit={generatingIsEdit}
-            />
-          )}
-
-          {sending && sendingKind === "code" && codingProgress && (
-            <div className="w-full max-w-xl rounded-2xl border border-blue-500/35 bg-[#0a1530] p-4 shadow-xl space-y-3">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <Code className="size-4 text-cyan-400 animate-pulse" />
-                  <span className="text-sm font-semibold text-white">
-                    {codingProgress.phase}
-                  </span>
+              {/* Active Working Status Row + Gamepad Toggle (Screenshot 2 match) */}
+              {isAiWorking && (
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <RunningElapsedLabel
+                    startedAt={workStartedAt || Date.now()}
+                    label="My AI Pro"
+                  />
+                  <ControllerGameButton
+                    active={inlineGameOpen}
+                    onClick={() => setInlineGameOpen((v) => !v)}
+                  />
                 </div>
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-mono text-cyan-300 tabular-nums">
-                    {Math.floor(codingProgress.elapsedMs / 60000)}:
-                    {String(Math.floor((codingProgress.elapsedMs % 60000) / 1000)).padStart(2, "0")}
-                    {codingProgress.hasRequestedDuration && codingProgress.targetDurationMs > 0
-                      ? ` / ${Math.floor(codingProgress.targetDurationMs / 60000)}:${String(Math.floor((codingProgress.targetDurationMs % 60000) / 1000)).padStart(2, "0")}`
-                      : ""}
-                  </span>
+              )}
+
+              {sending && sendingKind === "image" && (
+                <ImageGeneratingBox
+                  prompt={generatingPrompt}
+                  aspectRatio={generatingAspectRatio}
+                  isEdit={generatingIsEdit}
+                />
+              )}
+
+              {sending && sendingKind === "code" && codingProgress && (
+                <div className="w-full max-w-2xl rounded-2xl border border-white/[0.12] bg-[#1b1b1b] p-4 shadow-lg space-y-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Code className="size-4 text-neutral-300 animate-pulse shrink-0" />
+                      <span className="text-sm font-semibold text-white truncate">
+                        {codingProgress.phase}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="text-xs font-mono text-neutral-300 tabular-nums">
+                        {Math.floor(codingProgress.elapsedMs / 60000)}:
+                        {String(Math.floor((codingProgress.elapsedMs % 60000) / 1000)).padStart(2, "0")}
+                        {codingProgress.hasRequestedDuration && codingProgress.targetDurationMs > 0
+                          ? ` / ${Math.floor(codingProgress.targetDurationMs / 60000)}:${String(Math.floor((codingProgress.targetDurationMs % 60000) / 1000)).padStart(2, "0")}`
+                          : ""}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          userCancelledRef.current = true;
+                          activeRequestAbortRef.current?.abort();
+                          const jId = codingProgress.id || activeCodeJobIdRef.current;
+                          if (jId) {
+                            void fetch(withBasePath("/api/chat-code-job"), {
+                              method: "POST",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({ action: "cancel", jobId: jId }),
+                            }).catch(() => {});
+                          }
+                        }}
+                        className="rounded-lg border border-white/[0.12] bg-[#262626] px-2.5 py-1 text-[11px] font-medium text-neutral-200 hover:bg-red-500/20 hover:text-red-200 transition cursor-pointer"
+                      >
+                        Stop
+                      </button>
+                    </div>
+                  </div>
+                  <p className="text-xs text-neutral-400">
+                    {codingProgress.detail}
+                  </p>
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-neutral-400">Engineering progress</span>
+                      <span className="font-mono font-semibold text-white tabular-nums">
+                        {codingProgress.progressPct}%
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
+                      <div
+                        className="h-full rounded-full bg-white transition-[width] duration-500"
+                        style={{ width: `${codingProgress.progressPct}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {sending && sendingKind === "chat" && (
+                <div className="flex items-center gap-3 text-sm text-neutral-400">
+                  <ThinkingDotsIndicator label="Thinking" />
                   <button
                     type="button"
                     onClick={() => {
                       userCancelledRef.current = true;
                       activeRequestAbortRef.current?.abort();
-                      const jId = codingProgress.id || activeCodeJobIdRef.current;
-                      if (jId) {
-                        void fetch(withBasePath("/api/chat-code-job"), {
-                          method: "POST",
-                          headers: { "Content-Type": "application/json" },
-                          body: JSON.stringify({ action: "cancel", jobId: jId }),
-                        }).catch(() => {});
-                      }
                     }}
-                    className="rounded-lg border border-red-400/40 bg-red-500/20 px-2.5 py-1 text-[11px] font-semibold text-red-200 hover:bg-red-500/35 transition cursor-pointer"
+                    className="rounded-lg border border-white/[0.12] bg-[#1b1b1b] px-2.5 py-0.5 text-[11px] font-medium text-neutral-300 hover:text-white transition cursor-pointer"
                   >
                     Stop
                   </button>
                 </div>
-              </div>
-              <p className="text-xs text-blue-200/85">
-                {codingProgress.detail}
-              </p>
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="text-blue-300/80">Engineering progress</span>
-                  <span className="font-mono font-bold text-white tabular-nums">
-                    {codingProgress.progressPct}%
-                  </span>
-                </div>
-                <div className="h-2 w-full overflow-hidden rounded-full bg-blue-950 border border-blue-500/20">
-                  <div
-                    className="h-full rounded-full bg-gradient-to-r from-blue-500 via-cyan-400 to-indigo-400 transition-[width] duration-500"
-                    style={{ width: `${codingProgress.progressPct}%` }}
-                  />
-                </div>
-              </div>
-            </div>
-          )}
+              )}
 
-          {sending && sendingKind === "chat" && (
-            <div className="flex items-center gap-3 text-sm text-blue-300">
-              <div className="flex items-center gap-2">
-                <Sparkles className="size-4 text-cyan-400 animate-spin shrink-0" />
-                <span>Thinking with live search, links &amp; vision…</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  userCancelledRef.current = true;
-                  activeRequestAbortRef.current?.abort();
-                }}
-                className="rounded-lg border border-blue-500/30 bg-[#0a1530] px-2 py-0.5 text-[11px] font-semibold text-blue-200 hover:text-white transition cursor-pointer"
-              >
-                Stop
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Composer - Isolated for lag-free typing */}
-      <ChatComposer
-        ref={composerRef}
-        attachments={attachments}
-        sending={sending}
-        listening={listening}
-        agentMode={agentMode}
-        whatsAppConnected={whatsAppConfig.isConnected}
-        onSend={handleComposerSend}
-        onAttach={handleAttach}
-        onFolderAttach={handleFolderAttach}
-        onDropFiles={handleDropFiles}
-        onRemoveAttachment={removeAttachment}
-        onToggleMic={toggleMic}
-        onToggleAgentMode={handleToggleAgentModeStable}
-        onOpenWhatsApp={handleOpenWhatsApp}
-        onOpenNotes={handleOpenNotes}
-        onOpenDeviceInstall={handleOpenDeviceInstallFromUrl}
-        onOpenImageTrainer={() => {
-          setImageTrainerSeed(undefined);
-          setImageTrainerOpen(true);
-        }}
-        activeImageModelLabel={activeImageModelLabel}
-      />
-
-      {/* Quick Notes & Scratchpad Modal */}
-      {notesModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm animate-in fade-in">
-          <div className="w-full max-w-lg rounded-2xl border border-blue-500/30 bg-[#0c1938] p-5 shadow-2xl space-y-4 text-white">
-            <div className="flex items-center justify-between border-b border-blue-500/20 pb-3">
-              <div className="flex items-center gap-2 font-semibold text-white">
-                <StickyNote className="size-4 text-amber-400" />
-                <span>Notes &amp; Scratchpad</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setNotesModalOpen(false)}
-                className="rounded-lg p-1.5 text-blue-300 hover:bg-blue-600/20 hover:text-white transition cursor-pointer"
-                aria-label="Close modal"
-              >
-                <X className="size-4" />
-              </button>
-            </div>
-
-            <p className="text-xs text-blue-200/80">
-              Jot down thoughts, code snippets, or prompt ideas. Notes are automatically saved locally.
-            </p>
-
-            <textarea
-              value={scratchpadText}
-              onChange={(e) => {
-                setScratchpadText(e.target.value);
-                try {
-                  localStorage.setItem("myaipro_scratchpad", e.target.value);
-                } catch {
-                  // ignore
-                }
-              }}
-              rows={8}
-              placeholder="Type your notes or prompt ideas here..."
-              className="w-full rounded-xl border border-blue-500/30 bg-[#070e20] p-3 text-xs text-white placeholder-blue-300/40 outline-none focus:border-blue-400 focus:ring-1 focus:ring-blue-400 font-mono leading-relaxed"
-            />
-
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
-              <div className="text-[11px] text-blue-300/70">
-                {scratchpadText.length} characters
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    navigator.clipboard.writeText(scratchpadText);
-                    toast.success("Notes copied to clipboard!");
-                  }}
-                  disabled={!scratchpadText.trim()}
-                  className="rounded-lg border border-blue-500/30 bg-blue-600/20 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-600/30 transition disabled:opacity-40 cursor-pointer"
-                >
-                  Copy
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    composerRef.current?.setValue((prev) => (prev ? `${prev}\n\n${scratchpadText}` : scratchpadText));
-                    setNotesModalOpen(false);
-                    composerRef.current?.focus();
-                    toast.success("Notes inserted into prompt!");
-                  }}
-                  disabled={!scratchpadText.trim()}
-                  className="rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow-md hover:from-blue-500 hover:to-indigo-500 transition disabled:opacity-40 cursor-pointer"
-                >
-                  Insert into Prompt
-                </button>
-              </div>
+              {/* Playable Inline Wait Runner Game (Opened from controller button) */}
+              {inlineGameOpen && (
+                <InlineWaitRunnerGame
+                  open={inlineGameOpen}
+                  onClose={() => setInlineGameOpen(false)}
+                  isWorking={isAiWorking}
+                  statusText={
+                    codingProgress?.phase ||
+                    (sendingKind === "image"
+                      ? "Searching Google Images…"
+                      : autonomousTask?.status === "working"
+                        ? `Working on ${autonomousTask.projectName}…`
+                        : "Working on your response…")
+                  }
+                />
+              )}
             </div>
           </div>
-        </div>
+
+          {/* Composer - Isolated for lag-free typing */}
+          <ChatComposer
+            ref={composerRef}
+            attachments={attachments}
+            sending={sending}
+            listening={listening}
+            agentMode={agentMode}
+            onSend={handleComposerSend}
+            onAttach={handleAttach}
+            onFolderAttach={handleFolderAttach}
+            onDropFiles={handleDropFiles}
+            onRemoveAttachment={removeAttachment}
+            onToggleMic={toggleMic}
+            onToggleAgentMode={handleToggleAgentModeStable}
+            onOpenDeviceInstall={handleOpenDeviceInstallFromUrl}
+          />
+        </>
       )}
 
       {/* Full-featured Blank Place Workspace Modal */}

@@ -1,0 +1,1 @@
+import{i as e}from"./rolldown-runtime-COiEfhsA.js";import{n as t}from"./useNavigate-ivs5Tafr.js";import{r as n}from"./useRouter-BcJI4I5w.js";var r=e(n());function i(){let e=t();return(0,r.useEffect)(()=>{e({to:`/chat`,replace:!0})},[e]),null}export{i as component};

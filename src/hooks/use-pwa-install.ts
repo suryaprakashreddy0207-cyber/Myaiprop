@@ -202,7 +202,7 @@ export async function downloadAppToDevice(): Promise<boolean> {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     }
     .page {
-      min-height: 100vh;
+      min-height: 100dvh;
       display: flex;
       flex-direction: column;
       max-width: 860px;
@@ -411,7 +411,13 @@ export async function downloadAppToDevice(): Promise<boolean> {
           if (!target) return;
           try { localStorage.setItem(URL_KEY, target); } catch (e) {}
           if (primaryBtn) primaryBtn.href = target;
-          window.open(target, "_blank", "noopener,noreferrer");
+          var link = document.createElement("a");
+          link.href = target;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          document.body.appendChild(link);
+          link.click();
+          document.body.removeChild(link);
         });
       }
 

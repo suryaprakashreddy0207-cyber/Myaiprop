@@ -110,7 +110,7 @@ export function loadCustomAIConfig(): CustomAIConfig {
     const parsed = JSON.parse(raw);
     const rawTabs: CustomTabItem[] =
       Array.isArray(parsed.tabs) && parsed.tabs.length > 0 ? parsed.tabs : DEFAULT_TABS;
-    const sanitizedTabs = rawTabs.filter(
+    const filteredTabs = rawTabs.filter(
       (t) =>
         t.id !== "voice" &&
         t.path !== "/voice" &&
@@ -122,6 +122,16 @@ export function loadCustomAIConfig(): CustomAIConfig {
         t.id !== "plugins" &&
         t.path !== "/plugins",
     );
+    const byId = new Map(filteredTabs.map((t) => [t.id, t]));
+    const sanitizedTabs: CustomTabItem[] = DEFAULT_TABS.map((defTab) => {
+      const existing = byId.get(defTab.id);
+      return existing ? { ...defTab, ...existing, enabled: defTab.id === "build" ? true : existing.enabled } : defTab;
+    });
+    for (const extra of filteredTabs) {
+      if (!DEFAULT_TABS.some((d) => d.id === extra.id)) {
+        sanitizedTabs.push(extra);
+      }
+    }
 
     return {
       aiName: parsed.aiName || "My AI Pro",

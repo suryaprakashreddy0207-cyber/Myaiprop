@@ -106,7 +106,6 @@ function handlePwaAndStaticFallback(request: Request): Response | null {
       const existing = readFirstExistingFile([
         path.join(cwd, ".output", "public", "sw.js"),
         path.join(cwd, "public", "sw.js"),
-        path.join(cwd, "dev-dist", "sw.js"),
       ]);
       const body = existing ?? Buffer.from(FALLBACK_SW_SCRIPT, "utf8");
       return new Response(request.method === "HEAD" ? null : new Uint8Array(body), {
@@ -137,7 +136,7 @@ function handlePwaAndStaticFallback(request: Request): Response | null {
               theme_color: "#070e20",
               background_color: "#070e20",
               display: "standalone",
-              start_url: withBasePath("/chat/default?source=pwa"),
+              start_url: withBasePath("/"),
               scope: withBasePath("/"),
               icons: [
                 {

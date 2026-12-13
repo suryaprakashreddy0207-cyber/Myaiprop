@@ -19,8 +19,18 @@ export interface RegisteredAccount {
   lastLoginAt: string;
 }
 
+export interface RememberedAccount {
+  uid: string;
+  email: string;
+  displayName: string;
+  photoURL?: string | null;
+  provider: "google" | "email";
+  lastLoginAt: string;
+}
+
 const ACTIVE_SESSION_KEY = "myaipro_active_user_session_v1";
 const REGISTERED_USERS_KEY = "myaipro_registered_users_v1";
+const LAST_ACCOUNT_KEY = "myaipro_last_account_v1";
 const LEGACY_MIGRATED_OWNER_KEY = "myaipro_legacy_history_owner_v1";
 
 export function normalizeEmailKey(email: string): string {
@@ -56,18 +66,51 @@ export function saveRegisteredAccounts(accounts: Record<string, RegisteredAccoun
   }
 }
 
+export function getLastRememberedAccount(): RememberedAccount | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = localStorage.getItem(LAST_ACCOUNT_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed.email === "string" && parsed.email.trim()) {
+        return parsed as RememberedAccount;
+      }
+    }
+    const accounts = getRegisteredAccounts();
+    const list = Object.values(accounts).sort(
+      (a, b) => new Date(b.lastLoginAt || 0).getTime() - new Date(a.lastLoginAt || 0).getTime(),
+    );
+    const latest = list[0];
+    if (latest?.email) {
+      return {
+        uid: latest.uid,
+        email: latest.email,
+        displayName: latest.displayName || latest.email.split("@")[0] || "User",
+        photoURL: latest.photoURL ?? null,
+        provider: latest.photoURL ? "google" : "email",
+        lastLoginAt: latest.lastLoginAt,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearLastRememberedAccount(): void {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.removeItem(LAST_ACCOUNT_KEY);
+  } catch {
+    // ignore
+  }
+}
+
 export function getActiveUserSession(): AppUserSession | null {
   if (typeof window === "undefined") return null;
   try {
-    // If user has explicitly logged out, DO NOT auto-create session — return null so login interface is shown
+    // If user has explicitly logged out, return null so login interface is shown
     if (localStorage.getItem("myaipro_user_logged_out") === "true") {
-      return null;
-    }
-    // If user is on /auth route, return null so login screen is rendered
-    if (
-      typeof window !== "undefined" &&
-      stripBasePath(window.location?.pathname || "").startsWith("/auth")
-    ) {
       return null;
     }
     const raw = localStorage.getItem(ACTIVE_SESSION_KEY);
@@ -228,6 +271,19 @@ export function establishUserSession(params: {
     localStorage.removeItem("myaipro_user_logged_out");
     localStorage.setItem(ACTIVE_SESSION_KEY, JSON.stringify(session));
     localStorage.setItem("myaipro_guest_id", uid);
+    try {
+      const remembered: RememberedAccount = {
+        uid,
+        email: emailKey,
+        displayName,
+        photoURL: session.photoURL ?? null,
+        provider: params.mode === "google" ? "google" : "email",
+        lastLoginAt: now,
+      };
+      localStorage.setItem(LAST_ACCOUNT_KEY, JSON.stringify(remembered));
+    } catch {
+      // ignore storage quota errors
+    }
     window.dispatchEvent(new CustomEvent("myaipro_auth_changed", { detail: session }));
   }
 
@@ -262,6 +318,17 @@ export function setActiveUserSession(session: AppUserSession): AppUserSession {
       localStorage.removeItem("myaipro_user_logged_out");
       localStorage.setItem(ACTIVE_SESSION_KEY, JSON.stringify(normalized));
       localStorage.setItem("myaipro_guest_id", normalized.uid);
+      localStorage.setItem(
+        LAST_ACCOUNT_KEY,
+        JSON.stringify({
+          uid: normalized.uid,
+          email: normalized.email,
+          displayName: normalized.displayName,
+          photoURL: normalized.photoURL ?? null,
+          provider: normalized.photoURL ? "google" : "email",
+          lastLoginAt: normalized.loginAt,
+        } satisfies RememberedAccount),
+      );
       window.dispatchEvent(new CustomEvent("myaipro_auth_changed", { detail: normalized }));
     } catch {
       // ignore storage errors

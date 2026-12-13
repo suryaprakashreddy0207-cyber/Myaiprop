@@ -7,7 +7,19 @@ const DEV_APP_URL = "https://ais-dev-qfjvvvetxpyi334wr3ggft-525095333392.asia-ea
 const SHARED_APP_URL = "https://ais-pre-qfjvvvetxpyi334wr3ggft-525095333392.asia-east1.run.app";
 
 function resolveAllowedOrigin(request: Request, explicitOrigin?: string | null): string {
-  const candidates = [explicitOrigin, process.env.APP_URL, new URL(request.url).origin].filter(
+  let configuredAppOrigin: string | null = null;
+  if (process.env.APP_URL) {
+    try {
+      const appUrlParsed = new URL(process.env.APP_URL);
+      if (appUrlParsed.protocol === "https:" || appUrlParsed.protocol === "http:") {
+        configuredAppOrigin = appUrlParsed.origin;
+      }
+    } catch {
+      // ignore invalid APP_URL
+    }
+  }
+
+  const candidates = [explicitOrigin, configuredAppOrigin, new URL(request.url).origin].filter(
     Boolean,
   ) as string[];
 
@@ -15,6 +27,7 @@ function resolveAllowedOrigin(request: Request, explicitOrigin?: string | null):
     try {
       const parsed = new URL(raw);
       if (
+        (configuredAppOrigin && parsed.origin === configuredAppOrigin) ||
         parsed.hostname.endsWith(".run.app") ||
         parsed.hostname === "localhost" ||
         parsed.hostname === "127.0.0.1"
@@ -25,7 +38,7 @@ function resolveAllowedOrigin(request: Request, explicitOrigin?: string | null):
       // ignore invalid URL
     }
   }
-  return DEV_APP_URL;
+  return configuredAppOrigin || DEV_APP_URL;
 }
 
 export const Route = createFileRoute("/api/auth/github/url")({

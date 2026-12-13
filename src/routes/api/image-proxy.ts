@@ -44,17 +44,41 @@ export const Route = createFileRoute("/api/image-proxy")({
         }
 
         try {
-          const upstream = await fetch(parsed.toString(), {
-            signal: AbortSignal.timeout(7000),
-            headers: {
-              "User-Agent":
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-              Accept: "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
-              Referer: `${parsed.origin}/`,
-            },
-          });
+          let currentUrl = parsed;
+          let upstream: Response | null = null;
 
-          if (!upstream.ok) {
+          for (let hops = 0; hops < 3; hops++) {
+            const res = await fetch(currentUrl.toString(), {
+              redirect: "manual",
+              signal: AbortSignal.timeout(7000),
+              headers: {
+                "User-Agent":
+                  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+                Accept: "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+                Referer: `${currentUrl.origin}/`,
+              },
+            });
+
+            if (res.status >= 300 && res.status < 400) {
+              const location = res.headers.get("location");
+              if (!location) {
+                return new Response("Invalid redirect response", { status: 502 });
+              }
+              const nextParsed = isAllowedRemoteImageUrl(
+                new URL(location, currentUrl).toString(),
+              );
+              if (!nextParsed) {
+                return new Response("Redirect target is not allowed", { status: 400 });
+              }
+              currentUrl = nextParsed;
+              continue;
+            }
+
+            upstream = res;
+            break;
+          }
+
+          if (!upstream || !upstream.ok) {
             return new Response("Failed to fetch remote image", { status: 502 });
           }
 

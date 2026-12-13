@@ -1,13 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
-import { askModel } from "@/lib/ai-providers.server";
-import { GoogleGenAI } from "@google/genai";
+import { askModel, getGeminiClient } from "@/lib/ai-providers.server";
 import { fetchLiveWebGrounding, fetchLiveFinancials } from "@/lib/live-search";
 import { z } from "zod";
-
-const ai = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-  httpOptions: { headers: { "User-Agent": "aistudio-build" } },
-});
 
 const askProjectSchema = z.object({
   projectId: z.string(),
@@ -120,28 +114,31 @@ You provide clear, accurate, insightful analysis, code writing, and direct answe
     let quotaHit = isGeminiTextOnCooldown();
     let lastQuotaErr: unknown = null;
     if (!quotaHit) {
-      for (const model of GEMINI_TEXT_MODELS) {
-        if (isGeminiModelOnCooldown(model)) {
-          quotaHit = true;
-          continue;
-        }
-        try {
-          const res = await ai.models.generateContent({
-            model,
-            contents: sanitizedTurns as any,
-            config: {
-              systemInstruction: systemPrompt,
-            },
-          });
-          if (res.text && res.text.trim()) {
-            return { reply: res.text.trim() };
-          }
-        } catch (err) {
-          if (isGeminiQuotaOrRateLimitError(err)) {
+      const ai = await getGeminiClient();
+      if (ai) {
+        for (const model of GEMINI_TEXT_MODELS) {
+          if (isGeminiModelOnCooldown(model)) {
             quotaHit = true;
-            lastQuotaErr = err;
-            markGeminiModelQuotaHit(model, err);
             continue;
+          }
+          try {
+            const res = await ai.models.generateContent({
+              model,
+              contents: sanitizedTurns as any,
+              config: {
+                systemInstruction: systemPrompt,
+              },
+            });
+            if (res.text && res.text.trim()) {
+              return { reply: res.text.trim() };
+            }
+          } catch (err) {
+            if (isGeminiQuotaOrRateLimitError(err)) {
+              quotaHit = true;
+              lastQuotaErr = err;
+              markGeminiModelQuotaHit(model, err);
+              continue;
+            }
           }
         }
       }

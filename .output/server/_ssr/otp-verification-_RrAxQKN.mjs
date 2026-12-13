@@ -1,0 +1,275 @@
+import { o as __toESM } from "../_runtime.mjs";
+import { L as cn } from "./router-B7OpMlde.mjs";
+import { a as require_jsx_runtime, o as require_react } from "../_libs/react+tanstack__react-query.mjs";
+import { $n as ArrowRight, Cn as Clock, Dn as CircleCheck, Et as Mail, jt as LoaderCircle, kn as CircleAlert, st as Pen } from "../_libs/lucide-react.mjs";
+// node_modules/.nitro/vite/services/ssr/assets/otp-verification-_RrAxQKN.js
+var import_react = /* @__PURE__ */ __toESM(require_react());
+var import_jsx_runtime = require_jsx_runtime();
+function OtpVerification({ target, verifying = false, resendLoading = false, countdown, notice, issuedPinPreview, serverError, onClearServerError, onVerify, onResend, onBack }) {
+	const [digits, setDigits] = (0, import_react.useState)([
+		"",
+		"",
+		"",
+		"",
+		"",
+		""
+	]);
+	const [validationError, setValidationError] = (0, import_react.useState)(null);
+	const inputRefs = (0, import_react.useRef)([]);
+	(0, import_react.useEffect)(() => {
+		setDigits([
+			"",
+			"",
+			"",
+			"",
+			"",
+			""
+		]);
+		setValidationError(null);
+		const raf = requestAnimationFrame(() => {
+			inputRefs.current[0]?.focus();
+		});
+		const timer = setTimeout(() => {
+			inputRefs.current[0]?.focus();
+		}, 80);
+		return () => {
+			cancelAnimationFrame(raf);
+			clearTimeout(timer);
+		};
+	}, [target]);
+	const activeError = validationError || serverError || null;
+	const isComplete = digits.every((d) => /^[0-9]$/.test(d));
+	function validateAndSubmit(codeOverride) {
+		const code = codeOverride ?? digits.join("");
+		if (code.length < 6 || !/^[0-9]{6}$/.test(code)) {
+			setValidationError("Please enter all 6 numeric digits of your verification code.");
+			const firstEmpty = digits.findIndex((d) => !/^[0-9]$/.test(d));
+			inputRefs.current[firstEmpty >= 0 ? firstEmpty : 0]?.focus();
+			return;
+		}
+		setValidationError(null);
+		onVerify(code);
+	}
+	function handleChange(index, rawValue) {
+		onClearServerError?.();
+		if (rawValue && !/[0-9]/.test(rawValue)) {
+			setValidationError("Only numeric digits (0–9) are allowed.");
+			return;
+		}
+		const cleaned = rawValue.replace(/[^0-9]/g, "");
+		setValidationError(null);
+		if (cleaned.length > 1) {
+			const next = [...digits];
+			const chars = cleaned.slice(0, 6 - index).split("");
+			if (cleaned.length >= 6) {
+				const full = cleaned.slice(0, 6).split("");
+				setDigits(full);
+				inputRefs.current[5]?.focus();
+				validateAndSubmit(full.join(""));
+				return;
+			}
+			chars.forEach((ch, offset) => {
+				if (index + offset < 6) next[index + offset] = ch;
+			});
+			setDigits(next);
+			const nextFocus = Math.min(index + chars.length, 5);
+			inputRefs.current[nextFocus]?.focus();
+			if (next.every((d) => /^[0-9]$/.test(d))) validateAndSubmit(next.join(""));
+			return;
+		}
+		const next = [...digits];
+		next[index] = cleaned;
+		setDigits(next);
+		if (cleaned && index < 5) inputRefs.current[index + 1]?.focus();
+		if (next.every((d) => /^[0-9]$/.test(d))) validateAndSubmit(next.join(""));
+	}
+	function handleKeyDown(index, e) {
+		if (e.key === "Backspace") {
+			onClearServerError?.();
+			setValidationError(null);
+			if (digits[index]) {
+				const next = [...digits];
+				next[index] = "";
+				setDigits(next);
+				e.preventDefault();
+				return;
+			}
+			if (index > 0) {
+				const next = [...digits];
+				next[index - 1] = "";
+				setDigits(next);
+				inputRefs.current[index - 1]?.focus();
+				e.preventDefault();
+			}
+		} else if (e.key === "ArrowLeft" && index > 0) {
+			inputRefs.current[index - 1]?.focus();
+			e.preventDefault();
+		} else if (e.key === "ArrowRight" && index < 5) {
+			inputRefs.current[index + 1]?.focus();
+			e.preventDefault();
+		} else if (e.key === "Enter") {
+			e.preventDefault();
+			validateAndSubmit();
+		}
+	}
+	function handlePaste(index, e) {
+		const cleaned = e.clipboardData.getData("text").replace(/[^0-9]/g, "");
+		if (!cleaned) {
+			e.preventDefault();
+			setValidationError("Clipboard does not contain numeric OTP digits.");
+			return;
+		}
+		e.preventDefault();
+		onClearServerError?.();
+		setValidationError(null);
+		if (cleaned.length >= 6) {
+			const full = cleaned.slice(0, 6).split("");
+			setDigits(full);
+			inputRefs.current[5]?.focus();
+			validateAndSubmit(full.join(""));
+			return;
+		}
+		const next = [...digits];
+		for (let i = 0; i < cleaned.length && index + i < 6; i++) next[index + i] = cleaned[i];
+		setDigits(next);
+		const targetIdx = Math.min(index + cleaned.length, 5);
+		inputRefs.current[targetIdx]?.focus();
+		if (next.every((d) => /^[0-9]$/.test(d))) validateAndSubmit(next.join(""));
+	}
+	async function handleResendClick() {
+		if (countdown > 0 || resendLoading) return;
+		setDigits([
+			"",
+			"",
+			"",
+			"",
+			"",
+			""
+		]);
+		setValidationError(null);
+		onClearServerError?.();
+		await onResend();
+		requestAnimationFrame(() => {
+			inputRefs.current[0]?.focus();
+		});
+	}
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
+		/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			className: "mb-5",
+			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "flex items-center gap-2.5 mb-2",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+					className: "flex size-9 items-center justify-center rounded-xl bg-indigo-500/15 border border-indigo-400/30 text-indigo-300",
+					children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Mail, { className: "size-5" })
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
+					className: "text-xl font-semibold tracking-tight text-white",
+					children: "Verify OTP Code"
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+					className: "text-[11px] text-white/55",
+					children: "Check your email inbox for your 6-digit code"
+				})] })]
+			}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "flex items-center justify-between gap-2 rounded-xl border border-white/[0.12] bg-black/45 px-3 py-2 text-xs text-white/60 mt-3",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+					className: "font-mono text-white/90 truncate",
+					children: target
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+					type: "button",
+					onClick: onBack,
+					className: "inline-flex items-center gap-1 text-indigo-300 hover:text-indigo-200 font-medium shrink-0 cursor-pointer",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Pen, { className: "size-3" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Change" })]
+				})]
+			})]
+		}),
+		/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			className: "mb-4 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs leading-relaxed text-emerald-200",
+			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "flex items-start gap-2.5",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(CircleCheck, { className: "size-4 text-emerald-400 shrink-0 mt-0.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+					className: "flex-1",
+					children: notice || `We sent a 6-digit verification code to ${target}. Enter the code from your email below (check spam/promotions if needed).`
+				})]
+			}), issuedPinPreview && /^[0-9]{6}$/.test(issuedPinPreview) && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-indigo-400/30 bg-black/55 px-3 py-2",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "flex items-center gap-2 text-[11px] text-white/75",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Issued 6-Digit PIN:" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+						className: "font-mono text-sm font-bold tracking-[0.2em] text-indigo-300",
+						children: issuedPinPreview
+					})]
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+					type: "button",
+					disabled: verifying,
+					onClick: () => {
+						const full = issuedPinPreview.split("");
+						setDigits(full);
+						setValidationError(null);
+						onClearServerError?.();
+						validateAndSubmit(issuedPinPreview);
+					},
+					className: "rounded-md bg-white hover:bg-neutral-200 px-2.5 py-1 text-[11px] font-semibold text-neutral-950 transition disabled:opacity-50 cursor-pointer",
+					children: "Fill & Verify"
+				})]
+			})]
+		}),
+		/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			className: "my-4",
+			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+				className: "grid grid-cols-6 gap-2",
+				role: "group",
+				"aria-label": "6-digit OTP verification code",
+				children: digits.map((digit, idx) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+					ref: (el) => {
+						inputRefs.current[idx] = el;
+					},
+					type: "text",
+					inputMode: "numeric",
+					autoComplete: idx === 0 ? "one-time-code" : "off",
+					"aria-label": `OTP digit ${idx + 1}`,
+					disabled: verifying,
+					maxLength: 6,
+					value: digit,
+					onChange: (e) => handleChange(idx, e.target.value),
+					onKeyDown: (e) => handleKeyDown(idx, e),
+					onPaste: (e) => handlePaste(idx, e),
+					onFocus: (e) => e.target.select(),
+					className: cn("h-12 w-full rounded-xl text-center text-lg font-bold font-mono tabular-nums outline-none transition disabled:opacity-60", activeError ? "border-2 border-red-500/70 bg-red-950/20 text-white focus:border-red-400" : digit ? "border-2 border-indigo-400 bg-indigo-500/20 text-white" : "border border-white/[0.14] bg-black/45 text-white focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/25")
+				}, idx))
+			}), activeError && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				role: "alert",
+				className: "mt-2.5 flex items-center gap-1.5 text-xs text-red-400 font-medium",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(CircleAlert, { className: "size-3.5 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: activeError })]
+			})]
+		}),
+		/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+			type: "button",
+			onClick: () => validateAndSubmit(),
+			disabled: verifying || !isComplete,
+			className: "flex w-full items-center justify-center gap-2 rounded-xl bg-white hover:bg-neutral-200 text-neutral-950 font-semibold py-3 text-sm transition disabled:opacity-40 cursor-pointer shadow-sm",
+			children: verifying ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(LoaderCircle, { className: "size-4 animate-spin" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Verifying…" })] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Verify & Sign In" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ArrowRight, { className: "size-4" })] })
+		}),
+		/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			className: "mt-5 flex items-center justify-between text-xs text-white/55",
+			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+				type: "button",
+				onClick: onBack,
+				className: "hover:text-white transition cursor-pointer",
+				children: "← Back to Sign In"
+			}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+				type: "button",
+				disabled: countdown > 0 || resendLoading,
+				onClick: handleResendClick,
+				className: cn("inline-flex items-center gap-1.5 font-medium transition tabular-nums", countdown > 0 || resendLoading ? "text-white/35 cursor-not-allowed" : "text-indigo-300 hover:text-indigo-200 cursor-pointer"),
+				children: resendLoading ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(LoaderCircle, { className: "size-3 animate-spin" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Sending…" })] }) : countdown > 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Clock, { className: "size-3" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+					className: "font-mono",
+					children: [
+						"Resend in ",
+						countdown,
+						"s"
+					]
+				})] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Resend OTP" })
+			})]
+		})
+	] });
+}
+export { OtpVerification as t };

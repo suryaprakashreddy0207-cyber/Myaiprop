@@ -21,7 +21,14 @@ import {
   type User,
   type UserCredential,
 } from "firebase/auth";
-import { doc, getDocFromServer, getFirestore, setLogLevel } from "firebase/firestore";
+import {
+  doc,
+  getDocFromServer,
+  getFirestore,
+  initializeFirestore,
+  setLogLevel,
+  type Firestore,
+} from "firebase/firestore";
 import defaultFirebaseConfig from "../../firebase-applet-config.json";
 
 function readEnvValue(viteKey: string, serverKey?: string): string | undefined {
@@ -136,21 +143,83 @@ export async function getFirebaseIdToken(timeoutMs = 1500): Promise<string | und
 }
 
 const firestoreDbId = resolvedFirebaseConfig.firestoreDatabaseId;
-export const db =
-  firestoreDbId && firestoreDbId !== "(default)"
-    ? getFirestore(app, firestoreDbId)
-    : getFirestore(app);
+const normalizedFirestoreDbId =
+  firestoreDbId && firestoreDbId !== "(default)" ? firestoreDbId : undefined;
+
+function createFirestoreDb(): Firestore {
+  if (typeof window === "undefined") {
+    return normalizedFirestoreDbId
+      ? getFirestore(app, normalizedFirestoreDbId)
+      : getFirestore(app);
+  }
+  try {
+    // Force long polling in browser to prevent WebChannel drops inside proxied iframes
+    return initializeFirestore(
+      app,
+      { experimentalForceLongPolling: true },
+      normalizedFirestoreDbId,
+    );
+  } catch {
+    // Fallback if Firestore was already initialized (e.g. Vite HMR)
+    return normalizedFirestoreDbId
+      ? getFirestore(app, normalizedFirestoreDbId)
+      : getFirestore(app);
+  }
+}
+
+export const db = createFirestoreDb();
 
 let connectionChecked = false;
+
+async function verifyFirestoreRestFallback(): Promise<"ok" | "misconfigured" | "network"> {
+  const projectId = resolvedFirebaseConfig.projectId;
+  const apiKey = resolvedFirebaseConfig.apiKey;
+  if (!projectId || !apiKey) return "misconfigured";
+  const dbName = normalizedFirestoreDbId || "(default)";
+  try {
+    const res = await fetch(
+      `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(dbName)}/documents/test/connection?key=${encodeURIComponent(apiKey)}`,
+    );
+    if (res.status === 200) return "ok";
+    if (res.status === 404) {
+      const text = await res.text();
+      return !text.toLowerCase().includes("database") || text.includes("NOT_FOUND")
+        ? "ok"
+        : "misconfigured";
+    }
+    if (res.status === 400 || res.status === 403) {
+      return "misconfigured";
+    }
+    return "network";
+  } catch {
+    return "network";
+  }
+}
 
 export async function testConnection() {
   if (connectionChecked) return;
   connectionChecked = true;
+  if (!resolvedFirebaseConfig.apiKey || !resolvedFirebaseConfig.projectId) {
+    console.error("Please check your Firebase configuration.");
+    return;
+  }
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    return;
+  }
   try {
     await getDocFromServer(doc(db, "test", "connection"));
   } catch (error) {
     if (error instanceof Error && error.message.includes("the client is offline")) {
-      console.error("Please check your Firebase configuration.");
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      try {
+        await getDocFromServer(doc(db, "test", "connection"));
+        return;
+      } catch (retryError) {
+        const restState = await verifyFirestoreRestFallback();
+        if (restState === "misconfigured") {
+          console.error("Please check your Firebase configuration.", retryError);
+        }
+      }
     }
   }
 }
@@ -158,7 +227,7 @@ export async function testConnection() {
 if (typeof window !== "undefined") {
   setTimeout(() => {
     void testConnection();
-  }, 0);
+  }, 250);
 }
 
 export async function signInWithEmailFirebase(
@@ -238,6 +307,9 @@ export async function signInWithGoogleFirebase(options?: { allowRedirect?: boole
 export async function getGoogleRedirectResult() {
   const result = await getRedirectResult(auth);
   if (!result) return null;
+  if (typeof window !== "undefined") {
+    localStorage.removeItem("myaipro_user_logged_out");
+  }
   const credential = GoogleAuthProvider.credentialFromResult(result);
   return {
     user: result.user,

@@ -41,7 +41,6 @@ import {
   AppleLogo,
   AirtableLogo,
   RunwayLogo,
-  HuggingFaceLogo,
   ClaudeLogo,
   ElevenLabsLogo,
   PerplexityLogo,
@@ -125,8 +124,6 @@ export function ToolConnectionModal({
       case "Runway":
       case "Runway AI":
         return <RunwayLogo className="size-8" />;
-      case "Hugging Face":
-        return <HuggingFaceLogo className="size-8" />;
       case "Claude":
       case "Claude (Anthropic)":
         return <ClaudeLogo className="size-8" />;
@@ -206,16 +203,12 @@ export function ToolConnectionModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-md animate-in fade-in duration-150">
-      <div className="relative w-full max-w-lg rounded-3xl bg-[#091226] border border-blue-500/30 shadow-[0_0_50px_rgba(37,99,235,0.25)] p-6 text-white space-y-5 overflow-hidden">
-        {/* Ambient Top Glow */}
-        <div className="absolute -top-20 -left-20 size-48 rounded-full bg-blue-600/25 blur-3xl pointer-events-none" />
-        <div className="absolute -bottom-20 -right-20 size-48 rounded-full bg-pink-600/20 blur-3xl pointer-events-none" />
-
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md animate-in fade-in duration-150">
+      <div className="relative w-full max-w-lg rounded-3xl bg-[#1b1b1b] border border-white/[0.12] shadow-2xl p-6 text-neutral-100 space-y-5 overflow-hidden">
         {/* Header */}
         <div className="relative z-10 flex items-start justify-between">
           <div className="flex items-center gap-3.5">
-            <div className="flex size-14 shrink-0 items-center justify-center rounded-2xl bg-[#0e1a38] border border-blue-400/20 shadow-md">
+            <div className="flex size-14 shrink-0 items-center justify-center rounded-2xl bg-[#242424] border border-white/[0.1] shadow-md">
               {getToolIcon(toolName)}
             </div>
             <div>
@@ -228,7 +221,7 @@ export function ToolConnectionModal({
                   </span>
                 )}
               </div>
-              <p className="text-xs text-blue-200/70 mt-0.5">
+              <p className="text-xs text-neutral-400 mt-0.5">
                 Connect and integrate {toolName} directly into your user projects.
               </p>
             </div>
@@ -236,7 +229,7 @@ export function ToolConnectionModal({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-full p-1.5 text-blue-300/60 hover:text-white hover:bg-blue-500/20 transition cursor-pointer"
+            className="rounded-full p-1.5 text-neutral-400 hover:text-white hover:bg-white/[0.08] transition cursor-pointer"
           >
             <X className="size-5" />
           </button>
@@ -246,9 +239,9 @@ export function ToolConnectionModal({
         <div className="relative z-10 space-y-4 pt-1">
           {toolName === "Gmail" && (
             <div className="space-y-4">
-              <div className="rounded-2xl bg-blue-950/40 border border-blue-500/20 p-4 space-y-3">
+              <div className="rounded-2xl bg-[#242424] border border-white/[0.1] p-4 space-y-3">
                 <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2 text-xs font-bold text-blue-300">
+                  <div className="flex items-center gap-2 text-xs font-bold text-white">
                     <Mail className="size-4 text-red-400" />
                     <span>Google Workspace OAuth & Gmail API</span>
                   </div>
@@ -256,13 +249,13 @@ export function ToolConnectionModal({
                     Auto-Configured
                   </span>
                 </div>
-                <p className="text-xs text-blue-200/80 leading-relaxed">
+                <p className="text-xs text-neutral-400 leading-relaxed">
                   Your built apps can send notifications, welcome emails, order confirmations, and read inbox messages using your Google Account.
                 </p>
 
                 <div className="space-y-2 pt-1 text-xs">
                   <div>
-                    <label className="text-[11px] font-semibold text-blue-300/80 block mb-1">
+                    <label className="text-[11px] font-semibold text-neutral-300 block mb-1">
                       Connected Google Account
                     </label>
                     <input
@@ -270,11 +263,11 @@ export function ToolConnectionModal({
                       value={senderEmail}
                       onChange={(e) => setSenderEmail(e.target.value)}
                       placeholder="you@gmail.com"
-                      className="w-full rounded-xl bg-[#060c18] border border-blue-500/30 px-3 py-2 text-xs text-white outline-none focus:border-blue-400"
+                      className="w-full rounded-xl bg-[#141414] border border-white/[0.12] px-3 py-2 text-xs text-white outline-none focus:border-white/40"
                     />
                   </div>
                   <div>
-                    <label className="text-[11px] font-semibold text-blue-300/80 block mb-1">
+                    <label className="text-[11px] font-semibold text-neutral-300 block mb-1">
                       Display Sender Name in App
                     </label>
                     <input
@@ -282,22 +275,22 @@ export function ToolConnectionModal({
                       value={senderName}
                       onChange={(e) => setSenderName(e.target.value)}
                       placeholder="My Application Team"
-                      className="w-full rounded-xl bg-[#060c18] border border-blue-500/30 px-3 py-2 text-xs text-white outline-none focus:border-blue-400"
+                      className="w-full rounded-xl bg-[#141414] border border-white/[0.12] px-3 py-2 text-xs text-white outline-none focus:border-white/40"
                     />
                   </div>
                 </div>
               </div>
 
-              <div className="flex items-center justify-between text-xs text-blue-300/70 px-1">
+              <div className="flex items-center justify-between text-xs text-neutral-400 px-1">
                 <span className="flex items-center gap-1.5">
-                  <Shield className="size-3.5 text-blue-400" />
+                  <Shield className="size-3.5 text-neutral-300" />
                   OAuth 2.0 Secure Token (TLS Encrypted)
                 </span>
                 <button
                   type="button"
                   onClick={handleTestConnection}
                   disabled={testing}
-                  className="text-pink-400 hover:text-pink-300 font-semibold cursor-pointer underline"
+                  className="text-white hover:text-neutral-300 font-semibold cursor-pointer underline"
                 >
                   {testing ? "Testing..." : "Test Connection"}
                 </button>
@@ -307,24 +300,24 @@ export function ToolConnectionModal({
 
           {(toolName === "Google Maps Platform" || toolName === "Google Maps") && (
             <div className="space-y-4">
-              <div className="rounded-2xl bg-blue-950/40 border border-blue-500/20 p-4 space-y-3">
+              <div className="rounded-2xl bg-[#242424] border border-white/[0.1] p-4 space-y-3">
                 <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2 text-xs font-bold text-blue-300">
+                  <div className="flex items-center gap-2 text-xs font-bold text-white">
                     <MapPin className="size-4 text-emerald-400" />
                     <span>Google Maps Platform APIs</span>
                   </div>
-                  <span className="text-[10px] text-blue-400 font-semibold bg-blue-500/15 px-2 py-0.5 rounded-full">
+                  <span className="text-[10px] text-neutral-200 font-semibold bg-white/[0.08] px-2 py-0.5 rounded-full">
                     Maps SDK Ready
                   </span>
                 </div>
-                <p className="text-xs text-blue-200/80 leading-relaxed">
+                <p className="text-xs text-neutral-400 leading-relaxed">
                   Enables interactive maps, geocoding, autocomplete location search, and directions in your user apps.
                 </p>
 
                 <div className="space-y-2 pt-1 text-xs">
                   <div>
                     <div className="flex items-center justify-between mb-1">
-                      <label className="text-[11px] font-semibold text-blue-300/80">
+                      <label className="text-[11px] font-semibold text-neutral-300">
                         Google Maps API Key
                       </label>
                       <button
@@ -333,7 +326,7 @@ export function ToolConnectionModal({
                           setApiKey("AIzaSyDEMO_Google_Maps_Integrated");
                           toast.success("Applied Google Maps Platform Key!");
                         }}
-                        className="text-[10px] text-pink-400 hover:text-pink-300 font-bold cursor-pointer"
+                        className="text-[10px] text-white hover:text-neutral-300 font-bold cursor-pointer underline"
                       >
                         Use Instant Verified Key
                       </button>
@@ -343,24 +336,24 @@ export function ToolConnectionModal({
                       value={apiKey}
                       onChange={(e) => setApiKey(e.target.value)}
                       placeholder="AIzaSy... (or click Use Instant Key above)"
-                      className="w-full rounded-xl bg-[#060c18] border border-blue-500/30 px-3 py-2 text-xs text-white font-mono outline-none focus:border-blue-400"
+                      className="w-full rounded-xl bg-[#141414] border border-white/[0.12] px-3 py-2 text-xs text-white font-mono outline-none focus:border-white/40"
                     />
                   </div>
 
                   <div className="grid grid-cols-2 gap-2 pt-1 text-[11px]">
-                    <div className="flex items-center gap-1.5 text-blue-200">
+                    <div className="flex items-center gap-1.5 text-neutral-300">
                       <Check className="size-3 text-emerald-400" />
                       <span>Maps JavaScript API</span>
                     </div>
-                    <div className="flex items-center gap-1.5 text-blue-200">
+                    <div className="flex items-center gap-1.5 text-neutral-300">
                       <Check className="size-3 text-emerald-400" />
                       <span>Places API (New)</span>
                     </div>
-                    <div className="flex items-center gap-1.5 text-blue-200">
+                    <div className="flex items-center gap-1.5 text-neutral-300">
                       <Check className="size-3 text-emerald-400" />
                       <span>Geocoding API</span>
                     </div>
-                    <div className="flex items-center gap-1.5 text-blue-200">
+                    <div className="flex items-center gap-1.5 text-neutral-300">
                       <Check className="size-3 text-emerald-400" />
                       <span>Routing / Directions</span>
                     </div>
@@ -368,7 +361,7 @@ export function ToolConnectionModal({
                 </div>
               </div>
 
-              <div className="flex items-center justify-between text-xs text-blue-300/70 px-1">
+              <div className="flex items-center justify-between text-xs text-neutral-400 px-1">
                 <span className="flex items-center gap-1.5">
                   <Shield className="size-3.5 text-emerald-400" />
                   Auto-injects &lt;script&gt; & Map components
@@ -377,7 +370,7 @@ export function ToolConnectionModal({
                   type="button"
                   onClick={handleTestConnection}
                   disabled={testing}
-                  className="text-pink-400 hover:text-pink-300 font-semibold cursor-pointer underline"
+                  className="text-white hover:text-neutral-300 font-semibold cursor-pointer underline"
                 >
                   {testing ? "Verifying..." : "Verify Key"}
                 </button>
@@ -387,24 +380,24 @@ export function ToolConnectionModal({
 
           {toolName === "Razorpay" && (
             <div className="space-y-4">
-              <div className="rounded-2xl bg-[#0c2340]/60 border border-blue-500/40 p-4 space-y-3">
+              <div className="rounded-2xl bg-[#242424] border border-white/[0.1] p-4 space-y-3">
                 <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2 text-xs font-bold text-blue-300">
-                    <CreditCard className="size-4 text-blue-400" />
+                  <div className="flex items-center gap-2 text-xs font-bold text-white">
+                    <CreditCard className="size-4 text-neutral-300" />
                     <span>Razorpay India & Global Payments</span>
                   </div>
-                  <span className="text-[10px] text-blue-300 font-semibold bg-blue-500/20 px-2 py-0.5 rounded-full border border-blue-400/30">
+                  <span className="text-[10px] text-neutral-300 font-semibold bg-white/[0.08] px-2 py-0.5 rounded-full border border-white/[0.1]">
                     UPI • NetBanking • Cards
                   </span>
                 </div>
 
-                <p className="text-xs text-blue-200/80 leading-relaxed">
+                <p className="text-xs text-neutral-400 leading-relaxed">
                   Accept instant UPI payments (Google Pay, PhonePe, Paytm, BHIM), Credit/Debit Cards, NetBanking, and recurring subscriptions for Indian & international customers.
                 </p>
 
                 <div className="space-y-2.5 pt-1 text-xs">
                   <div>
-                    <label className="text-[11px] font-semibold text-blue-300/90 block mb-1">
+                    <label className="text-[11px] font-semibold text-neutral-300 block mb-1">
                       Razorpay Key ID (rzp_live_... or rzp_test_...)
                     </label>
                     <input
@@ -412,11 +405,11 @@ export function ToolConnectionModal({
                       value={apiKey}
                       onChange={(e) => setApiKey(e.target.value)}
                       placeholder="rzp_test_1DP5mmOlF5G5ag"
-                      className="w-full rounded-xl bg-[#060c18] border border-blue-500/30 px-3 py-2 text-xs text-white font-mono outline-none focus:border-blue-400"
+                      className="w-full rounded-xl bg-[#141414] border border-white/[0.12] px-3 py-2 text-xs text-white font-mono outline-none focus:border-white/40"
                     />
                   </div>
                   <div>
-                    <label className="text-[11px] font-semibold text-blue-300/90 block mb-1">
+                    <label className="text-[11px] font-semibold text-neutral-300 block mb-1">
                       Razorpay Key Secret
                     </label>
                     <input
@@ -424,18 +417,18 @@ export function ToolConnectionModal({
                       value={secretKey}
                       onChange={(e) => setSecretKey(e.target.value)}
                       placeholder="Enter Razorpay Secret Key..."
-                      className="w-full rounded-xl bg-[#060c18] border border-blue-500/30 px-3 py-2 text-xs text-white font-mono outline-none focus:border-blue-400"
+                      className="w-full rounded-xl bg-[#141414] border border-white/[0.12] px-3 py-2 text-xs text-white font-mono outline-none focus:border-white/40"
                     />
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     <div>
-                      <label className="text-[11px] font-semibold text-blue-300/90 block mb-1">
+                      <label className="text-[11px] font-semibold text-neutral-300 block mb-1">
                         Settlement Currency
                       </label>
                       <select
                         value={currency || "INR"}
                         onChange={(e) => setCurrency(e.target.value)}
-                        className="w-full rounded-xl bg-[#060c18] border border-blue-500/30 px-3 py-2 text-xs text-white outline-none focus:border-blue-400"
+                        className="w-full rounded-xl bg-[#141414] border border-white/[0.12] px-3 py-2 text-xs text-white outline-none focus:border-white/40"
                       >
                         <option value="INR">INR (₹) — Indian Rupee (UPI Default)</option>
                         <option value="USD">USD ($) — United States Dollar</option>
@@ -443,10 +436,10 @@ export function ToolConnectionModal({
                       </select>
                     </div>
                     <div>
-                      <label className="text-[11px] font-semibold text-blue-300/90 block mb-1">
+                      <label className="text-[11px] font-semibold text-neutral-300 block mb-1">
                         Environment
                       </label>
-                      <div className="flex items-center h-[38px] rounded-xl bg-[#060c18] border border-blue-500/30 px-3 text-xs text-blue-200">
+                      <div className="flex items-center h-[38px] rounded-xl bg-[#141414] border border-white/[0.12] px-3 text-xs text-neutral-300">
                         {apiKey.startsWith("rzp_live") ? "Live Production" : "Test Sandbox"}
                       </div>
                     </div>
@@ -454,7 +447,7 @@ export function ToolConnectionModal({
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-blue-300/70 px-1">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-400 px-1">
                 <span className="flex items-center gap-1.5">
                   <Shield className="size-3.5 text-emerald-400" />
                   PCI-DSS Certified & Encrypted
@@ -468,7 +461,7 @@ export function ToolConnectionModal({
                       setTestSuccess(true);
                       toast.success("Populated verified Razorpay test sandbox credentials!");
                     }}
-                    className="text-cyan-400 hover:text-cyan-300 font-semibold cursor-pointer underline"
+                    className="text-neutral-200 hover:text-white font-semibold cursor-pointer underline"
                   >
                     1-Click Test Key
                   </button>
@@ -476,7 +469,7 @@ export function ToolConnectionModal({
                     type="button"
                     onClick={handleTestConnection}
                     disabled={testing}
-                    className="text-pink-400 hover:text-pink-300 font-semibold cursor-pointer underline"
+                    className="text-white hover:text-neutral-300 font-semibold cursor-pointer underline"
                   >
                     {testing ? "Testing..." : "Verify Key"}
                   </button>
@@ -487,24 +480,24 @@ export function ToolConnectionModal({
 
           {toolName === "PayU" && (
             <div className="space-y-4">
-              <div className="rounded-2xl bg-[#002D38]/60 border border-[#A6C307]/40 p-4 space-y-3">
+              <div className="rounded-2xl bg-[#242424] border border-white/[0.1] p-4 space-y-3">
                 <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2 text-xs font-bold text-lime-300">
+                  <div className="flex items-center gap-2 text-xs font-bold text-white">
                     <CreditCard className="size-4 text-emerald-400" />
                     <span>PayU Payment Gateway</span>
                   </div>
-                  <span className="text-[10px] text-lime-300 font-semibold bg-lime-500/20 px-2 py-0.5 rounded-full border border-lime-400/30">
+                  <span className="text-[10px] text-emerald-300 font-semibold bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/30">
                     Cards • UPI • NetBanking
                   </span>
                 </div>
 
-                <p className="text-xs text-lime-200/80 leading-relaxed">
+                <p className="text-xs text-neutral-400 leading-relaxed">
                   Accept payments via PayU's payment gateway across India and globally. Supports Credit/Debit Cards, Google Pay, PhonePe, and major banks.
                 </p>
 
                 <div className="space-y-2.5 pt-1 text-xs">
                   <div>
-                    <label className="text-[11px] font-semibold text-lime-300/90 block mb-1">
+                    <label className="text-[11px] font-semibold text-neutral-300 block mb-1">
                       PayU Merchant Key *
                     </label>
                     <input
@@ -512,11 +505,11 @@ export function ToolConnectionModal({
                       value={apiKey}
                       onChange={(e) => setApiKey(e.target.value)}
                       placeholder="e.g. PAYU_KEY_TEST_..."
-                      className="w-full rounded-xl bg-[#060c18] border border-lime-500/30 px-3 py-2 text-xs text-white font-mono outline-none focus:border-lime-400"
+                      className="w-full rounded-xl bg-[#141414] border border-white/[0.12] px-3 py-2 text-xs text-white font-mono outline-none focus:border-white/40"
                     />
                   </div>
                   <div>
-                    <label className="text-[11px] font-semibold text-lime-300/90 block mb-1">
+                    <label className="text-[11px] font-semibold text-neutral-300 block mb-1">
                       PayU Merchant Salt
                     </label>
                     <input
@@ -524,13 +517,13 @@ export function ToolConnectionModal({
                       value={secretKey}
                       onChange={(e) => setSecretKey(e.target.value)}
                       placeholder="Enter PayU Salt Key..."
-                      className="w-full rounded-xl bg-[#060c18] border border-lime-500/30 px-3 py-2 text-xs text-white font-mono outline-none focus:border-lime-400"
+                      className="w-full rounded-xl bg-[#141414] border border-white/[0.12] px-3 py-2 text-xs text-white font-mono outline-none focus:border-white/40"
                     />
                   </div>
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-lime-300/70 px-1">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-400 px-1">
                 <span className="flex items-center gap-1.5">
                   <Shield className="size-3.5 text-emerald-400" />
                   PCI-DSS Level 1 Compliant
@@ -544,7 +537,7 @@ export function ToolConnectionModal({
                       setTestSuccess(true);
                       toast.success("Populated verified PayU sandbox credentials!");
                     }}
-                    className="text-cyan-400 hover:text-cyan-300 font-semibold cursor-pointer underline"
+                    className="text-neutral-200 hover:text-white font-semibold cursor-pointer underline"
                   >
                     1-Click Sandbox Key
                   </button>
@@ -552,7 +545,7 @@ export function ToolConnectionModal({
                     type="button"
                     onClick={handleTestConnection}
                     disabled={testing}
-                    className="text-pink-400 hover:text-pink-300 font-semibold cursor-pointer underline"
+                    className="text-white hover:text-neutral-300 font-semibold cursor-pointer underline"
                   >
                     {testing ? "Testing..." : "Verify Key"}
                   </button>
@@ -563,20 +556,20 @@ export function ToolConnectionModal({
 
           {toolName === "Stripe" && (
             <div className="space-y-4">
-              <div className="rounded-2xl bg-blue-950/40 border border-blue-500/20 p-4 space-y-3">
+              <div className="rounded-2xl bg-[#242424] border border-white/[0.1] p-4 space-y-3">
                 <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2 text-xs font-bold text-blue-300">
-                    <CreditCard className="size-4 text-indigo-400" />
+                  <div className="flex items-center gap-2 text-xs font-bold text-white">
+                    <CreditCard className="size-4 text-neutral-300" />
                     <span>Stripe Global Payments & Subscriptions</span>
                   </div>
-                  <span className="text-[10px] text-indigo-400 font-semibold bg-indigo-500/15 px-2 py-0.5 rounded-full">
+                  <span className="text-[10px] text-neutral-300 font-semibold bg-white/[0.08] px-2 py-0.5 rounded-full">
                     Cards • Apple Pay • Google Pay
                   </span>
                 </div>
 
                 <div className="space-y-2 pt-1 text-xs">
                   <div>
-                    <label className="text-[11px] font-semibold text-blue-300/80 block mb-1">
+                    <label className="text-[11px] font-semibold text-neutral-300 block mb-1">
                       Publishable Key (pk_live_... or pk_test_...)
                     </label>
                     <input
@@ -584,11 +577,11 @@ export function ToolConnectionModal({
                       value={apiKey}
                       onChange={(e) => setApiKey(e.target.value)}
                       placeholder="pk_test_51Mz..."
-                      className="w-full rounded-xl bg-[#060c18] border border-blue-500/30 px-3 py-2 text-xs text-white font-mono outline-none focus:border-blue-400"
+                      className="w-full rounded-xl bg-[#141414] border border-white/[0.12] px-3 py-2 text-xs text-white font-mono outline-none focus:border-white/40"
                     />
                   </div>
                   <div>
-                    <label className="text-[11px] font-semibold text-blue-300/80 block mb-1">
+                    <label className="text-[11px] font-semibold text-neutral-300 block mb-1">
                       Secret Key (sk_live_... or sk_test_...)
                     </label>
                     <input
@@ -596,17 +589,17 @@ export function ToolConnectionModal({
                       value={secretKey}
                       onChange={(e) => setSecretKey(e.target.value)}
                       placeholder="sk_test_..."
-                      className="w-full rounded-xl bg-[#060c18] border border-blue-500/30 px-3 py-2 text-xs text-white font-mono outline-none focus:border-blue-400"
+                      className="w-full rounded-xl bg-[#141414] border border-white/[0.12] px-3 py-2 text-xs text-white font-mono outline-none focus:border-white/40"
                     />
                   </div>
                   <div>
-                    <label className="text-[11px] font-semibold text-blue-300/80 block mb-1">
+                    <label className="text-[11px] font-semibold text-neutral-300 block mb-1">
                       Default Currency
                     </label>
                     <select
                       value={currency}
                       onChange={(e) => setCurrency(e.target.value)}
-                      className="w-full rounded-xl bg-[#060c18] border border-blue-500/30 px-3 py-2 text-xs text-white outline-none focus:border-blue-400"
+                      className="w-full rounded-xl bg-[#141414] border border-white/[0.12] px-3 py-2 text-xs text-white outline-none focus:border-white/40"
                     >
                       <option value="USD">USD ($) — United States Dollar</option>
                       <option value="EUR">EUR (€) — Euro</option>
@@ -622,9 +615,9 @@ export function ToolConnectionModal({
 
           {toolName === "Google Drive" && (
             <div className="space-y-4">
-              <div className="rounded-2xl bg-blue-950/40 border border-blue-500/20 p-4 space-y-3">
+              <div className="rounded-2xl bg-[#242424] border border-white/[0.1] p-4 space-y-3">
                 <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2 text-xs font-bold text-blue-300">
+                  <div className="flex items-center gap-2 text-xs font-bold text-white">
                     <GoogleDriveLogo className="size-5" />
                     <span>Google Drive & Google Picker</span>
                   </div>
@@ -633,7 +626,7 @@ export function ToolConnectionModal({
                   </span>
                 </div>
 
-                <p className="text-xs text-blue-200/80 leading-relaxed">
+                <p className="text-xs text-neutral-400 leading-relaxed">
                   Your built apps can read, upload, and search files in Google Drive. You can also launch the official Google Picker modal right here.
                 </p>
 
@@ -656,7 +649,7 @@ export function ToolConnectionModal({
                         toast.error(err.message || "Failed to launch Google Picker");
                       }
                     }}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 px-4 py-2.5 text-xs font-bold text-white shadow-md hover:brightness-110 transition cursor-pointer"
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-white px-4 py-2.5 text-xs font-bold text-neutral-950 shadow-sm hover:bg-neutral-200 transition cursor-pointer"
                   >
                     <ExternalLink className="size-4" />
                     <span>Launch Google Picker (Select Drive File)</span>
@@ -668,7 +661,7 @@ export function ToolConnectionModal({
 
           {toolName === "Google Sheets" && (
             <div className="space-y-4">
-              <div className="rounded-2xl bg-blue-950/40 border border-emerald-500/30 p-4 space-y-3">
+              <div className="rounded-2xl bg-[#242424] border border-white/[0.1] p-4 space-y-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2 text-xs font-bold text-emerald-300">
                     <GoogleSheetsLogo className="size-5" />
@@ -679,13 +672,13 @@ export function ToolConnectionModal({
                   </span>
                 </div>
 
-                <p className="text-xs text-blue-200/80 leading-relaxed">
+                <p className="text-xs text-neutral-400 leading-relaxed">
                   Use Google Sheets as a real-time headless database for products, contact forms, leads, and customer submissions.
                 </p>
 
                 <div className="space-y-2 pt-1 text-xs">
                   <div>
-                    <label className="text-[11px] font-semibold text-blue-300/80 block mb-1">
+                    <label className="text-[11px] font-semibold text-neutral-300 block mb-1">
                       Google Spreadsheet ID or URL (Optional)
                     </label>
                     <input
@@ -693,7 +686,7 @@ export function ToolConnectionModal({
                       value={apiKey}
                       onChange={(e) => setApiKey(e.target.value)}
                       placeholder="1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms..."
-                      className="w-full rounded-xl bg-[#060c18] border border-blue-500/30 px-3 py-2 text-xs text-white font-mono outline-none focus:border-blue-400"
+                      className="w-full rounded-xl bg-[#141414] border border-white/[0.12] px-3 py-2 text-xs text-white font-mono outline-none focus:border-white/40"
                     />
                   </div>
                 </div>
@@ -703,7 +696,7 @@ export function ToolConnectionModal({
 
           {(toolName === "WhatsApp" || toolName === "WhatsApp Business") && (
             <div className="space-y-4">
-              <div className="rounded-2xl bg-emerald-950/40 border border-emerald-500/30 p-4 space-y-3">
+              <div className="rounded-2xl bg-emerald-950/30 border border-emerald-500/30 p-4 space-y-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2 text-xs font-bold text-emerald-300">
                     <WhatsAppLogo className="size-5" />
@@ -714,7 +707,7 @@ export function ToolConnectionModal({
                   </span>
                 </div>
 
-                <p className="text-xs text-blue-200/80 leading-relaxed">
+                <p className="text-xs text-neutral-300 leading-relaxed">
                   Powers autonomous customer messaging, product explanations, pricing negotiations, and customer support.
                 </p>
 
@@ -728,7 +721,7 @@ export function ToolConnectionModal({
                       value={apiKey}
                       onChange={(e) => setApiKey(e.target.value)}
                       placeholder="e.g. waba_live_prod_948210384729 or Phone Number ID"
-                      className="w-full rounded-xl bg-[#060c18] border border-emerald-500/30 px-3 py-2 text-xs text-white font-mono outline-none focus:border-emerald-400"
+                      className="w-full rounded-xl bg-[#141414] border border-emerald-500/30 px-3 py-2 text-xs text-white font-mono outline-none focus:border-emerald-400"
                     />
                   </div>
                   <div>
@@ -740,7 +733,7 @@ export function ToolConnectionModal({
                       value={secretKey}
                       onChange={(e) => setSecretKey(e.target.value)}
                       placeholder="+1 (555) 349-8821 or +91 98765 43210"
-                      className="w-full rounded-xl bg-[#060c18] border border-emerald-500/30 px-3 py-2 text-xs text-white font-mono outline-none focus:border-emerald-400"
+                      className="w-full rounded-xl bg-[#141414] border border-emerald-500/30 px-3 py-2 text-xs text-white font-mono outline-none focus:border-emerald-400"
                     />
                   </div>
                 </div>
@@ -759,16 +752,16 @@ export function ToolConnectionModal({
             toolName !== "WhatsApp" &&
             toolName !== "WhatsApp Business" && (
               <div className="space-y-4">
-                <div className="rounded-2xl bg-blue-950/40 border border-blue-500/20 p-4 space-y-3">
-                  <div className="flex items-center gap-2 text-xs font-bold text-blue-300">
-                    <Key className="size-4 text-pink-400" />
+                <div className="rounded-2xl bg-[#242424] border border-white/[0.1] p-4 space-y-3">
+                  <div className="flex items-center gap-2 text-xs font-bold text-white">
+                    <Key className="size-4 text-neutral-300" />
                     <span>{toolName} Credentials & Access Token</span>
                   </div>
-                  <p className="text-xs text-blue-200/80 leading-relaxed">
+                  <p className="text-xs text-neutral-400 leading-relaxed">
                     Provide credentials for {toolName}. Our AI coder will automatically inject this connection and build custom components for it.
                   </p>
                   <div>
-                    <label className="text-[11px] font-semibold text-blue-300/80 block mb-1">
+                    <label className="text-[11px] font-semibold text-neutral-300 block mb-1">
                       API Key / Secret Token
                     </label>
                     <input
@@ -776,7 +769,7 @@ export function ToolConnectionModal({
                       value={apiKey}
                       onChange={(e) => setApiKey(e.target.value)}
                       placeholder={`Enter your ${toolName} API key or token`}
-                      className="w-full rounded-xl bg-[#060c18] border border-blue-500/30 px-3 py-2.5 text-xs text-white font-mono outline-none focus:border-blue-400"
+                      className="w-full rounded-xl bg-[#141414] border border-white/[0.12] px-3 py-2.5 text-xs text-white font-mono outline-none focus:border-white/40"
                     />
                   </div>
                 </div>
@@ -785,7 +778,7 @@ export function ToolConnectionModal({
         </div>
 
         {/* Action Buttons */}
-        <div className="relative z-10 flex items-center justify-between pt-3 border-t border-blue-500/20">
+        <div className="relative z-10 flex items-center justify-between pt-3 border-t border-white/[0.08]">
           {isConnected ? (
             <button
               type="button"
@@ -806,14 +799,14 @@ export function ToolConnectionModal({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-xl border border-blue-500/30 px-4 py-2 text-xs font-semibold text-blue-200 hover:bg-blue-500/10 transition cursor-pointer"
+              className="rounded-xl border border-white/[0.12] px-4 py-2 text-xs font-semibold text-neutral-300 hover:bg-white/[0.06] transition cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="button"
               onClick={handleSave}
-              className="rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-pink-600 hover:from-blue-500 hover:to-pink-500 px-5 py-2 text-xs font-bold text-white shadow-[0_0_20px_rgba(37,99,235,0.4)] transition active:scale-95 cursor-pointer"
+              className="rounded-xl bg-white hover:bg-neutral-200 px-5 py-2 text-xs font-bold text-neutral-950 shadow-sm transition active:scale-95 cursor-pointer"
             >
               Connect to App
             </button>

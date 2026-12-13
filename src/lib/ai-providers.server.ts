@@ -108,13 +108,17 @@ async function withTimeout<T>(promise: Promise<T>, ms: number, label = "Operatio
 }
 
 export const GEMINI_TEXT_MODELS = [
-  "gemini-3.6-flash",
-  "gemini-3.5-flash",
-  "gemini-3.5-flash-lite",
   "gemini-4-hydrogen",
-  "gemini-3.8-flash",
-  "gemini-3.1-flash-lite",
+  "gemini-3.5-flash-lite",
 ] as const;
+
+export function isGeminiModelNotFoundError(err: unknown): boolean {
+  if (!err) return false;
+  const anyErr = err as { status?: number; code?: number; message?: string };
+  if (anyErr?.status === 404 || anyErr?.code === 404) return true;
+  const msg = String(anyErr?.message || err || "");
+  return /\b404\b|NOT_FOUND|is not found for API version|not supported for generateContent/i.test(msg);
+}
 
 const geminiModelCooldownUntil = new Map<string, number>();
 let geminiSearchCooldownUntil = 0;
@@ -161,6 +165,14 @@ export function isGeminiTransientError(err: unknown): boolean {
   return /\b(500|502|503|504)\b|UNAVAILABLE|Service Unavailable|high demand|overloaded|timed out|ECONNRESET|ETIMEDOUT|fetch failed/i.test(
     msg,
   );
+}
+
+function isGeminiOverloadedOr503Error(err: unknown): boolean {
+  if (!err) return false;
+  const anyErr = err as { status?: number; code?: number; message?: string };
+  if (Number(anyErr?.status) === 503 || Number(anyErr?.code) === 503) return true;
+  const msg = String(anyErr?.message || err || "");
+  return /\b503\b|UNAVAILABLE|Service Unavailable|high demand|overloaded/i.test(msg);
 }
 
 function isDailyQuotaExhaustedError(err: unknown): boolean {
@@ -262,8 +274,15 @@ export function shouldUseGeminiGoogleSearch(prompt: string): boolean {
   ) {
     return false;
   }
-  return /\b(who|what|when|where|which|latest|current|currently|today|now|recent|news|update|updates|price|rate|exchange|stock|crypto|bitcoin|btc|eth|gold|silver|weather|temperature|forecast|score|match|cricket|ipl|football|president|prime minister|pm|chief minister|cm|governor|election|elections|won|winner|ceo|population|capital|release|2024|2025|2026)\b/i.test(
-    s,
+  return (
+    /\b(who|what|when|where|which|latest|current|currently|today|now|recent|news|update|updates|price|rate|exchange|stock|crypto|bitcoin|btc|eth|gold|silver|weather|temperature|forecast|score|match|cricket|ipl|football|president|prime minister|pm|chief minister|cm|governor|election|elections|won|winner|ceo|population|capital|release|2024|2025|2026)\b/i.test(
+      s,
+    ) ||
+    /\b(search|browse|open|look\s*up|lookup|find|research|summary|summarize|profile|profiles|account|accounts|user\s*id|userid|username|handle|bio|portfolio|github|instagram|insta|twitter|x\.com|linkedin|facebook|youtube|reddit|tiktok|threads|medium|dev\.to|kaggle|huggingface|hugging\s*face|stackoverflow|stack\s*overflow|npm|pypi|gitlab|twitch|behance|dribbble)\b/i.test(
+      s,
+    ) ||
+    /@[a-zA-Z0-9_.-]{2,}/.test(s) ||
+    /https?:\/\//i.test(s)
   );
 }
 
@@ -271,18 +290,18 @@ export function formatGeminiQuotaErrorMessage(err?: unknown): string {
   const msg = String((err as any)?.message || err || "");
   const retryInSec = msg.match(/retry in\s+(\d+(?:\.\d+)?)\s*s/i)?.[1];
   const waitHint = retryInSec ? ` Please try again in ~${Math.ceil(Number(retryInSec))}s.` : " Please wait a moment and try again.";
-  return `My AI is temporarily busy due to high request volume.${waitHint} You can also connect your own custom provider key in Chat Settings.`;
+  return `My AI is temporarily busy due to high request volume.${waitHint}`;
 }
 
 /**
  * Fast model helper for lightweight scoping questions and classification (~8s budget).
- * Always uses ThinkingLevel.LOW on gemini-4-hydrogen or gemini-3.1-flash-lite so UI scoping never stalls.
+ * Always uses ThinkingLevel.LOW on gemini-4-hydrogen or gemini-3.5-flash-lite so UI scoping never stalls.
  */
 export async function askFastModel(
   model: ModelId,
   system: string,
   user: string,
-  timeoutMs = 8000,
+  timeoutMs = 10000,
 ): Promise<string> {
   if (process.env.GEMINI_API_KEY && !isGeminiTextOnCooldown()) {
     try {
@@ -294,8 +313,11 @@ export async function askFastModel(
             ? `${system ? `${system}\n\n` : ""}[My AI 2.0 Terra Fast Scoping Mode]: Think concisely across UX, data integrity, and architecture.`
             : system;
 
-        for (const candidate of GEMINI_TEXT_MODELS) {
-          if (isGeminiModelOnCooldown(candidate)) continue;
+        const candidates = GEMINI_TEXT_MODELS.filter((c) => !isGeminiModelOnCooldown(c));
+        for (let idx = 0; idx < candidates.length; idx++) {
+          const candidate = candidates[idx];
+          const hasFallback = idx < candidates.length - 1;
+          const attemptTimeoutMs = hasFallback ? Math.min(timeoutMs, 5500) : timeoutMs;
           for (let attempt = 0; attempt < 2; attempt++) {
             try {
               const res = await withTimeout(
@@ -309,7 +331,7 @@ export async function askFastModel(
                       : {}),
                   },
                 }),
-                timeoutMs,
+                attemptTimeoutMs,
                 `askFastModel(${candidate})`,
               );
               const text = typeof res.text === "function" ? (res.text as any)() : res.text;
@@ -323,9 +345,16 @@ export async function askFastModel(
                 markGeminiModelQuotaHit(candidate, err);
                 break;
               }
-              if (attempt === 0 && isGeminiTransientError(err)) {
-                await new Promise((r) => setTimeout(r, 500 + Math.random() * 400));
+              if (isGeminiOverloadedOr503Error(err) || isGeminiModelNotFoundError(err)) {
+                markGeminiModelSlowCooldown(candidate, 45_000);
+                break;
+              }
+              if (attempt === 0 && isGeminiTransientError(err) && !String((err as any)?.message || "").includes("timed out")) {
+                await new Promise((r) => setTimeout(r, 200));
                 continue;
+              }
+              if (isGeminiTransientError(err)) {
+                markGeminiModelSlowCooldown(candidate, 45_000);
               }
               break;
             }
@@ -336,7 +365,7 @@ export async function askFastModel(
       // fallback to askModel
     }
   }
-  return withTimeout(askModel(model, system, user), timeoutMs, "askFastModelFallback");
+  return withTimeout(askModel(model, system, user, { timeoutMs }), timeoutMs, "askFastModelFallback");
 }
 
 /**
@@ -347,13 +376,24 @@ export async function askCodeStage(
   model: ModelId,
   system: string,
   user: string,
-  timeoutMs = 75000,
+  timeoutMs = 110000,
+  options?: { thinkingLevel?: "LOW" | "MEDIUM" | "HIGH"; maxOutputTokens?: number },
 ): Promise<string> {
   if (process.env.GEMINI_API_KEY && !isGeminiTextOnCooldown()) {
     try {
       const { ThinkingLevel } = await import("@google/genai");
       const ai = await getGeminiClient();
       if (ai) {
+        const desiredThinking =
+          options?.thinkingLevel === "HIGH"
+            ? ThinkingLevel.HIGH
+            : options?.thinkingLevel === "LOW"
+              ? ThinkingLevel.LOW
+              : model === "terra"
+                ? ThinkingLevel.HIGH
+                : ThinkingLevel.MEDIUM;
+        const maxTokens = options?.maxOutputTokens ?? 65536;
+
         for (const candidate of GEMINI_TEXT_MODELS) {
           if (isGeminiModelOnCooldown(candidate)) continue;
           for (let attempt = 0; attempt < 2; attempt++) {
@@ -364,8 +404,9 @@ export async function askCodeStage(
                   contents: user,
                   config: {
                     ...(system ? { systemInstruction: system } : {}),
+                    maxOutputTokens: maxTokens,
                     ...(candidate.startsWith("gemini-4")
-                      ? { thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM } }
+                      ? { thinkingConfig: { thinkingLevel: desiredThinking } }
                       : {}),
                   },
                 }),
@@ -374,18 +415,57 @@ export async function askCodeStage(
               );
               const text = typeof res.text === "function" ? (res.text as any)() : res.text;
               if (text && typeof text === "string" && text.trim().length > 0) {
-                const cleaned = stripReasoningBlocks(text);
+                let cleaned = stripReasoningBlocks(text);
+                const finishReason = (res as any)?.candidates?.[0]?.finishReason;
+                if (cleaned && finishReason === "MAX_TOKENS") {
+                  try {
+                    const contRes = await withTimeout(
+                      ai.models.generateContent({
+                        model: candidate,
+                        contents: `Your previous code output was cut off at the token limit. Continue SEAMLESSLY starting from the EXACT next character after the end of the snippet below (do NOT repeat lines already written, do NOT restart from the top, and close all open functions/tags/fences cleanly):\n\n${cleaned.slice(-3600)}`,
+                        config: {
+                          ...(system ? { systemInstruction: system } : {}),
+                          maxOutputTokens: maxTokens,
+                          ...(candidate.startsWith("gemini-4")
+                            ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+                            : {}),
+                        },
+                      }),
+                      Math.min(75000, timeoutMs),
+                      `askCodeStageCont(${candidate})`,
+                    );
+                    const contText = typeof contRes.text === "function" ? (contRes.text as any)() : contRes.text;
+                    if (contText && typeof contText === "string" && contText.trim().length > 0) {
+                      const cleanCont = stripReasoningBlocks(contText).replace(/^```[a-zA-Z0-9_-]*\s*\n/, "");
+                      cleaned = `${cleaned}${cleanCont}`;
+                    }
+                  } catch {
+                    // keep primary cleaned output
+                  }
+                }
                 if (cleaned) return cleaned;
               }
               break;
             } catch (err) {
               if (isGeminiQuotaOrRateLimitError(err)) {
+                if (attempt === 0 && !isDailyQuotaExhaustedError(err)) {
+                  const waitMs = Math.min(3500, Math.max(1200, Math.floor(parseRetryDelayMs(err) / 2)));
+                  await new Promise((r) => setTimeout(r, waitMs));
+                  continue;
+                }
                 markGeminiModelQuotaHit(candidate, err);
                 break;
               }
-              if (attempt === 0 && isGeminiTransientError(err)) {
-                await new Promise((r) => setTimeout(r, 700 + Math.random() * 500));
+              if (isGeminiOverloadedOr503Error(err) || isGeminiModelNotFoundError(err)) {
+                markGeminiModelSlowCooldown(candidate, 45_000);
+                break;
+              }
+              if (attempt === 0 && isGeminiTransientError(err) && !String((err as any)?.message || "").includes("timed out")) {
+                await new Promise((r) => setTimeout(r, 400));
                 continue;
+              }
+              if (isGeminiTransientError(err)) {
+                markGeminiModelSlowCooldown(candidate, 45_000);
               }
               break;
             }
@@ -396,7 +476,16 @@ export async function askCodeStage(
       // fall through
     }
   }
-  return withTimeout(askModel(model, system, user, { allowTemplateFallback: false }), timeoutMs, "askCodeStageFallback");
+  return withTimeout(
+    askModel(model, system, user, {
+      allowTemplateFallback: false,
+      thinkingLevel: options?.thinkingLevel || (model === "terra" ? "HIGH" : "MEDIUM"),
+      maxOutputTokens: options?.maxOutputTokens ?? 65536,
+      timeoutMs,
+    }),
+    timeoutMs,
+    "askCodeStageFallback",
+  );
 }
 
 /**
@@ -406,7 +495,13 @@ export async function askModel(
   model: ModelId,
   system: string,
   user: string,
-  options?: { allowTemplateFallback?: boolean; jsonMode?: boolean },
+  options?: {
+    allowTemplateFallback?: boolean;
+    jsonMode?: boolean;
+    thinkingLevel?: "LOW" | "MEDIUM" | "HIGH";
+    maxOutputTokens?: number;
+    timeoutMs?: number;
+  },
 ): Promise<string> {
   if (
     /\b(manvith|manvit)\b/i.test(user) ||
@@ -447,7 +542,7 @@ export async function askModel(
       ? `${system ? `${system}\n\n` : ""}[My AI 2.0 Terra — Multi-Way Flagship Builder Intelligence (10x Power · 10x Intelligence)]:
 Think across multiple angles before producing output:
 1. User Journey & Edge Cases: empty states, validation, responsive mobile + desktop layout, interactive feedback.
-2. State, Data & Security: clean TypeScript types, race-free updates, input sanitization, safe error handling.
+2. State, Data & Security: write clean modern JavaScript (ES2022/JSX) or Python 3 (never output TypeScript syntax), race-free updates, input sanitization, safe error handling.
 3. Modular Craft & Completeness: write complete, working, unabridged code—never return placeholders or stubs.`
       : system;
 
@@ -459,37 +554,27 @@ Think across multiple angles before producing output:
       if (ai) {
         const isLightweightJson =
           system.includes("BuilderQuestion") ||
-          system.includes("Return ONLY compact JSON") ||
           system.includes("scoping questions");
-        if (model === "terra" && !isGeminiModelOnCooldown("gemini-4-hydrogen")) {
-          try {
-            const terraRes = await withTimeout(
-              ai.models.generateContent({
-                model: "gemini-4-hydrogen",
-                contents: user,
-                config: {
-                  ...(effectiveSystem ? { systemInstruction: effectiveSystem } : {}),
-                  ...(wantsJsonOutput ? { responseMimeType: "application/json" } : {}),
-                  thinkingConfig: {
-                    thinkingLevel: isLightweightJson ? ThinkingLevel.LOW : ThinkingLevel.MEDIUM,
-                  },
-                },
-              }),
-              isLightweightJson ? 10000 : 38000,
-              "gemini-4-hydrogen(terra)",
-            );
-            const terraText =
-              typeof terraRes.text === "function" ? (terraRes.text as any)() : terraRes.text;
-            if (terraText && typeof terraText === "string" && terraText.trim().length > 0) {
-              const cleaned = stripReasoningBlocks(terraText);
-              if (cleaned) return cleaned;
-            }
-          } catch (err) {
-            if (isGeminiQuotaOrRateLimitError(err)) {
-              markGeminiModelQuotaHit("gemini-4-hydrogen", err);
-            }
-          }
-        }
+
+        const resolveThinking = () => {
+          if (isLightweightJson) return ThinkingLevel.LOW;
+          if (options?.thinkingLevel === "HIGH") return ThinkingLevel.HIGH;
+          if (options?.thinkingLevel === "MEDIUM") return ThinkingLevel.MEDIUM;
+          if (options?.thinkingLevel === "LOW") return ThinkingLevel.LOW;
+          return model === "terra" ? ThinkingLevel.MEDIUM : ThinkingLevel.LOW;
+        };
+
+        const activeThinking = resolveThinking();
+        const callTimeoutMs =
+          options?.timeoutMs ??
+          (isLightweightJson
+            ? 12000
+            : activeThinking === ThinkingLevel.HIGH
+              ? 60000
+              : activeThinking === ThinkingLevel.MEDIUM
+                ? 48000
+                : 32000);
+
         for (const m of GEMINI_TEXT_MODELS) {
           if (isGeminiModelOnCooldown(m)) continue;
           for (let attempt = 0; attempt < 2; attempt++) {
@@ -497,8 +582,9 @@ Think across multiple angles before producing output:
               const geminiConfig: Record<string, unknown> = {};
               if (effectiveSystem) geminiConfig.systemInstruction = effectiveSystem;
               if (wantsJsonOutput) geminiConfig.responseMimeType = "application/json";
+              if (options?.maxOutputTokens) geminiConfig.maxOutputTokens = options.maxOutputTokens;
               if (m.startsWith("gemini-4")) {
-                geminiConfig.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
+                geminiConfig.thinkingConfig = { thinkingLevel: activeThinking };
               }
               const res = await withTimeout(
                 ai.models.generateContent({
@@ -506,7 +592,7 @@ Think across multiple angles before producing output:
                   contents: user,
                   ...(Object.keys(geminiConfig).length > 0 ? { config: geminiConfig } : {}),
                 }),
-                28000,
+                callTimeoutMs,
                 `gemini(${m})`,
               );
               const text = typeof res.text === "function" ? (res.text as any)() : res.text;
@@ -520,9 +606,16 @@ Think across multiple angles before producing output:
                 markGeminiModelQuotaHit(m, err);
                 break;
               }
-              if (attempt === 0 && isGeminiTransientError(err)) {
-                await new Promise((r) => setTimeout(r, 600 + Math.random() * 400));
+              if (isGeminiOverloadedOr503Error(err) || isGeminiModelNotFoundError(err)) {
+                markGeminiModelSlowCooldown(m, 45_000);
+                break;
+              }
+              if (attempt === 0 && isGeminiTransientError(err) && !String((err as any)?.message || "").includes("timed out")) {
+                await new Promise((r) => setTimeout(r, 250));
                 continue;
+              }
+              if (isGeminiTransientError(err)) {
+                markGeminiModelSlowCooldown(m, 45_000);
               }
               break;
             }
@@ -579,7 +672,7 @@ Think across multiple angles before producing output:
         },
         {
           question: "What technology or platform is preferred?",
-          options: ["Modern Web (React/TypeScript)", "Cross-platform / Mobile", "Python & Data Science"],
+          options: ["Modern Web (React/JavaScript)", "Cross-platform / Mobile", "Python & Data Science"],
         },
       ],
     });
@@ -610,30 +703,27 @@ Think across multiple angles before producing output:
     return JSON.stringify({
       name: cleanName,
       description: `Comprehensive full-stack multi-folder production software built for: ${cleanName}`,
-      stack: "React, TypeScript, Tailwind CSS, Node.js, Express",
+      stack: "React, JavaScript, Tailwind CSS, Node.js, Express",
       files: [
-        { path: "src/main.tsx", language: "typescript", purpose: "Application bootstrap, providers, and router mount" },
-        { path: "src/App.tsx", language: "typescript", purpose: "Root application shell, routing, and layout orchestration" },
-        { path: "src/components/layout/Header.tsx", language: "typescript", purpose: "Top navigation bar, search, notifications, and workspace actions" },
-        { path: "src/components/layout/Sidebar.tsx", language: "typescript", purpose: "Collapsible multi-section navigation sidebar and workspace switcher" },
-        { path: "src/components/dashboard/Dashboard.tsx", language: "typescript", purpose: "Primary analytics, KPI cards, interactive charts, and activity feed" },
-        { path: "src/components/forms/EntityFormModal.tsx", language: "typescript", purpose: "Create and edit form modal with field validation and submission state" },
-        { path: "src/components/tables/DataGridTable.tsx", language: "typescript", purpose: "Sortable, filterable data table with bulk actions and pagination" },
-        { path: "src/pages/HomePage.tsx", language: "typescript", purpose: "Main workspace page integrating dashboard, forms, and live views" },
-        { path: "src/pages/SettingsPage.tsx", language: "typescript", purpose: "Application configuration, API integrations, and user preferences" },
-        { path: "src/context/AppContext.tsx", language: "typescript", purpose: "Global state management, persistence, and action dispatchers" },
-        { path: "src/hooks/useAppStore.ts", language: "typescript", purpose: "Custom hooks for reactive state filtering, CRUD actions, and local storage sync" },
-        { path: "src/services/apiClient.ts", language: "typescript", purpose: "REST API client service layer with error handling and retry logic" },
-        { path: "src/types/models.ts", language: "typescript", purpose: "Comprehensive TypeScript interfaces, domain models, and DTO contracts" },
-        { path: "src/utils/formatters.ts", language: "typescript", purpose: "Date, currency, string, and export utility helpers" },
+        { path: "src/main.jsx", language: "javascript", purpose: "Application bootstrap, providers, and router mount" },
+        { path: "src/App.jsx", language: "javascript", purpose: "Root application shell, routing, and layout orchestration" },
+        { path: "src/components/layout/Header.jsx", language: "javascript", purpose: "Top navigation bar, search, notifications, and workspace actions" },
+        { path: "src/components/layout/Sidebar.jsx", language: "javascript", purpose: "Collapsible multi-section navigation sidebar and workspace switcher" },
+        { path: "src/components/dashboard/Dashboard.jsx", language: "javascript", purpose: "Primary analytics, KPI cards, interactive charts, and activity feed" },
+        { path: "src/components/forms/EntityFormModal.jsx", language: "javascript", purpose: "Create and edit form modal with field validation and submission state" },
+        { path: "src/components/tables/DataGridTable.jsx", language: "javascript", purpose: "Sortable, filterable data table with bulk actions and pagination" },
+        { path: "src/pages/WorkspacePage.jsx", language: "javascript", purpose: "Main workspace page integrating dashboard, forms, and live views" },
+        { path: "src/pages/SettingsPage.jsx", language: "javascript", purpose: "Application configuration, API integrations, and user preferences" },
+        { path: "src/context/AppContext.jsx", language: "javascript", purpose: "Global state management, persistence, and action dispatchers" },
+        { path: "src/hooks/useAppController.js", language: "javascript", purpose: "Custom hooks for reactive state filtering, CRUD actions, and local storage sync" },
+        { path: "src/services/apiClient.js", language: "javascript", purpose: "REST API client service layer with error handling and retry logic" },
+        { path: "src/utils/formatters.js", language: "javascript", purpose: "Date, currency, string, and export utility helpers" },
         { path: "src/styles/globals.css", language: "css", purpose: "Tailwind CSS imports, custom theme tokens, and animations" },
-        { path: "server/index.ts", language: "typescript", purpose: "Backend Express API server entry point and middleware configuration" },
-        { path: "server/routes/api.ts", language: "typescript", purpose: "RESTful API routes and controller handlers for data persistence" },
-        { path: "server/models/schema.ts", language: "typescript", purpose: "Database schema definitions and validation rules" },
-        { path: "tests/app.test.ts", language: "typescript", purpose: "Integration and unit test suite for core application workflows" },
-        { path: "public/manifest.json", language: "json", purpose: "Web application manifest and metadata configuration" },
-        { path: ".env.example", language: "text", purpose: "Environment variable template for server and client keys" },
-        { path: "tsconfig.json", language: "json", purpose: "TypeScript compiler configuration and path aliases" },
+        { path: "server/index.js", language: "javascript", purpose: "Backend Express API server entry point and middleware configuration" },
+        { path: "server/routes/api.js", language: "javascript", purpose: "RESTful API routes and controller handlers for data persistence" },
+        { path: "server/models/schema.js", language: "javascript", purpose: "Data models and validation rules" },
+        { path: "tests/app.test.js", language: "javascript", purpose: "Integration and unit test suite for core application workflows" },
+        { path: "jsconfig.json", language: "json", purpose: "JavaScript path alias configuration" },
         { path: "package.json", language: "json", purpose: "Project metadata, scripts, and full dependency manifest" },
         { path: "README.md", language: "markdown", purpose: "Architecture documentation, folder structure guide, and setup instructions" },
       ],
@@ -669,7 +759,7 @@ Think across multiple angles before producing output:
   // File-specific code generation fallback for standalone snippets
   const uLower = user.toLowerCase();
   const sLower = system.toLowerCase();
-  if (sLower.includes("source code") || sLower.includes("typescript") || sLower.includes("react") || uLower.includes(".tsx") || uLower.includes(".ts") || uLower.includes(".json") || uLower.includes(".css")) {
+  if (sLower.includes("source code") || sLower.includes("javascript") || sLower.includes("python") || sLower.includes("react") || uLower.includes(".jsx") || uLower.includes(".js") || uLower.includes(".py") || uLower.includes(".json") || uLower.includes(".css")) {
     if (uLower.includes("package.json") || sLower.includes("package.json")) {
       return JSON.stringify({
         name: "my-app",
@@ -678,31 +768,28 @@ Think across multiple angles before producing output:
         type: "module",
         scripts: { dev: "vite", build: "vite build", preview: "vite preview" },
         dependencies: { react: "^19.0.0", "react-dom": "^19.0.0", "lucide-react": "^0.460.0" },
-        devDependencies: { typescript: "^5.6.3", vite: "^6.0.0", "@types/react": "^19.0.0", tailwindcss: "^4.0.0" },
+        devDependencies: { "@vitejs/plugin-react": "^4.3.4", vite: "^6.0.0", tailwindcss: "^4.0.0" },
       }, null, 2);
     }
-    if (uLower.includes("tsconfig.json")) {
+    if (uLower.includes("jsconfig.json")) {
       return JSON.stringify({
-        compilerOptions: { target: "ES2022", useDefineForClassFields: true, lib: ["ES2022", "DOM", "DOM.Iterable"], module: "ESNext", skipLibCheck: true, moduleResolution: "bundler", jsx: "react-jsx", strict: true },
+        compilerOptions: { target: "ES2022", module: "ESNext", moduleResolution: "bundler", jsx: "react-jsx", checkJs: false, baseUrl: ".", paths: { "@/*": ["./src/*"] } },
         include: ["src"],
       }, null, 2);
     }
     if (uLower.includes("globals.css") || uLower.includes(".css")) {
       return `@import "tailwindcss";\n\nbody {\n  margin: 0;\n  font-family: system-ui, -apple-system, sans-serif;\n  background-color: #020617;\n  color: #f8fafc;\n}\n`;
     }
+    if (uLower.includes(".py") || sLower.includes("python")) {
+      const cleanTitlePy = extractCleanAppTitleFromPrompt(user).replace(/"/g, "");
+      return `"""${cleanTitlePy} — Python Service Module."""\n\nfrom datetime import datetime, timezone\n\n\ndef create_record(title, category="Core"):\n    return {\n        "title": title.strip(),\n        "category": category,\n        "status": "active",\n        "created_at": datetime.now(timezone.utc).isoformat(),\n    }\n\n\nif __name__ == "__main__":\n    print(create_record("${cleanTitlePy} Starter"))\n`;
+    }
 
     const cleanTitle = extractCleanAppTitleFromPrompt(user);
     return `import React, { useMemo, useState } from 'react';
 
-export interface WorkspaceItem {
-  id: string;
-  title: string;
-  category: string;
-  status: 'Active' | 'Completed';
-}
-
 export default function AppWorkspace() {
-  const [items, setItems] = useState<WorkspaceItem[]>([
+  const [items, setItems] = useState([
     { id: '1', title: '${cleanTitle.replace(/'/g, "")} Core Workflow', category: 'Core', status: 'Active' },
     { id: '2', title: 'Live State & Validation Sync', category: 'System', status: 'Completed' },
   ]);
@@ -714,7 +801,7 @@ export default function AppWorkspace() {
     [items, query],
   );
 
-  const handleAdd = (e: React.FormEvent) => {
+  const handleAdd = (e) => {
     e.preventDefault();
     if (!inputVal.trim()) return;
     setItems((prev) => [
@@ -729,7 +816,7 @@ export default function AppWorkspace() {
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
         <div>
           <h2 className="text-xl font-bold text-white tracking-tight">${cleanTitle.replace(/</g, "&lt;")}</h2>
-          <p className="text-xs text-slate-400 mt-0.5">Interactive TypeScript Module</p>
+          <p className="text-xs text-slate-400 mt-0.5">Interactive JavaScript Module</p>
         </div>
         <input
           type="search"
@@ -1032,7 +1119,6 @@ export type ImageModelPreference =
   | "gemini-nano-banana-2.1"
   | "gemini-3-pro-image"
   | "qwen-2.1"
-  | "flux-schnell"
   | "myai-imagine-v2"
   | "myai-edit-v2"
   | "gpt-image-1";
@@ -1069,9 +1155,8 @@ export function getImageEngineDisplayName(modelId: string): string {
     return trained ? `Trained: ${trained.name}` : "Custom Trained Model";
   }
   switch (modelId) {
-    case "flux-schnell":
-    case "pollinations-flux":
-      return "FLUX.1 Schnell (Open-Source)";
+    case "pollinations-turbo":
+      return "Open-Source Diffusion";
     case "qwen-2.1":
       return "Qwen 2.1 Open-Source";
     case "myai-imagine-v1":
@@ -1135,9 +1220,6 @@ export function resolveRequestedImageEngine(
     if (/qwen[\s-]*2\.1|qwen-image|qwen/i.test(src)) {
       return "qwen-2.1";
     }
-    if (/flux[\s.-]*schnell|flux[\s.-]*1|\bflux\b/i.test(src)) {
-      return "flux-schnell";
-    }
     if (/gpt-image-1|dall-?e|openai\s*image/i.test(src)) {
       return "gpt-image-1";
     }
@@ -1153,7 +1235,7 @@ export function resolveRequestedImageEngine(
   // Strip explicit "using model X" instructions so the visual generator renders the subject cleanly
   const cleanedPrompt = raw
     .replace(
-      /\b(?:using|with|via|on|in|use|model)\s+(?:the\s+)?(?:gemini-nano-banana-2\.1|gemini-3\.1-flash-lite-image|gemini-3-pro-image|nano[\s-]*banana(?:\s*2\.1|\s*pro|\s*lite|\s*2\s*lite)?|qwen[\s-]*2\.1(?:\s*image)?|flux[\s.-]*1?(?:\s*schnell)?|maya[\s-]*(?:imagine|edit)(?:\s*v[12])?|gpt-image-1|dall-?e(?:\s*3)?)\b/gi,
+      /\b(?:using|with|via|on|in|use|model)\s+(?:the\s+)?(?:gemini-nano-banana-2\.1|gemini-3\.1-flash-lite-image|gemini-3-pro-image|nano[\s-]*banana(?:\s*2\.1|\s*pro|\s*lite|\s*2\s*lite)?|qwen[\s-]*2\.1(?:\s*image)?|maya[\s-]*(?:imagine|edit)(?:\s*v[12])?|gpt-image-1|dall-?e(?:\s*3)?)\b/gi,
       "",
     )
     .replace(/\s{2,}/g, " ")
@@ -1221,7 +1303,6 @@ const QWEN_2_1_IMAGE_MODELS = [
   "Qwen/Qwen-Image-2512",
   "Qwen/Qwen-Image-2.1",
   "Qwen/Qwen-Image",
-  "black-forest-labs/FLUX.1-schnell",
   "stabilityai/stable-diffusion-xl-base-1.0",
 ];
 
@@ -1229,7 +1310,6 @@ const QWEN_2_1_EDIT_MODELS = [
   "Qwen/Qwen-Image-Edit-2509",
   "Qwen/Qwen-Image-Edit-2.1",
   "Qwen/Qwen-Image-Edit",
-  "black-forest-labs/FLUX.1-Kontext-dev",
   "timbrooks/instruct-pix2pix",
 ];
 
@@ -1259,7 +1339,7 @@ async function callPollinationsImage(
 ): Promise<string | null> {
   const cleanPromptText = `${prompt}, crisp photography and illustration, sharp focus, no text overlays, no watermark`;
   const clean = encodeURIComponent(cleanPromptText.slice(0, 240));
-  for (const modelName of ["flux", "turbo"]) {
+  for (const modelName of ["turbo"]) {
     const pollController = new AbortController();
     const pollTimer = setTimeout(() => pollController.abort(), timeoutMs);
     try {
@@ -1589,38 +1669,9 @@ async function callQwen21GradioSpace(params: {
   return null;
 }
 
-async function callFreeFluxSchnellSpace(
-  prompt: string,
-  width: number,
-  height: number,
-  token?: string,
-): Promise<string | null> {
-  // Clamp to <=1024 for fast reliable inference on public Flux Schnell Space
-  const safeW = Math.min(1024, Math.max(512, Math.round(width / 64) * 64));
-  const safeH = Math.min(1024, Math.max(512, Math.round(height / 64) * 64));
-  const seed = Math.floor(Math.random() * 2_000_000_000);
-  const useToken = token || undefined;
-  const first = await callGradioInferSpace({
-    spaceBase: "https://black-forest-labs-flux-1-schnell.hf.space",
-    dataArgs: [prompt, seed, true, safeW, safeH, 8],
-    token: useToken,
-    timeoutMs: 26000,
-  });
-  if (first) return first;
-  if (useToken) {
-    return callGradioInferSpace({
-      spaceBase: "https://black-forest-labs-flux-1-schnell.hf.space",
-      dataArgs: [prompt, seed + 1, true, safeW, safeH, 8],
-      token: undefined,
-      timeoutMs: 24000,
-    });
-  }
-  return null;
-}
-
 /**
  * Primary Image Generation Pipeline:
- * Honors user-requested models (Gemini 3.1 Flash Lite Image, Nano Banana 2.1, Pro Image, Qwen 2.1, FLUX.1, GPT Image 1),
+ * Honors user-requested models (Gemini 3.1 Flash Lite Image, Nano Banana 2.1, Pro Image, Qwen 2.1, GPT Image 1),
  * defaults to native @google/genai image generation, and gracefully falls back across HF / Spaces / Pollinations.
  */
 export async function generateImageDetailed(
@@ -1726,8 +1777,8 @@ export async function generateImageDetailed(
         if (result) {
           return {
             imageUrl: result,
-            modelUsed: modelId.toLowerCase().includes("flux") ? "flux-schnell" : "qwen-2.1",
-            engineLabel: modelId.toLowerCase().includes("flux") ? "FLUX.1 Schnell" : "Qwen 2.1 Image",
+            modelUsed: "qwen-2.1",
+            engineLabel: "Qwen 2.1 Image",
           };
         }
       }
@@ -1793,16 +1844,10 @@ export async function generateImageDetailed(
     return null;
   };
 
-  const tryFluxOrPollinations = async (): Promise<ImageGenResult | null> => {
+  const tryOpenSourceFallback = async (): Promise<ImageGenResult | null> => {
     const activeToken = getUsableHfTokenForSpace();
     try {
       const raced = await Promise.any([
-        callFreeFluxSchnellSpace(
-          `${stylePrompt}, high quality, crisp detail, sharp focus`,
-          width,
-          height,
-          activeToken,
-        ).then((r) => (r ? { url: r, model: "flux-schnell" } : Promise.reject(new Error("no flux")))),
         callQwen21GradioSpace({
           prompt: stylePrompt,
           aspectRatio: targetRatio,
@@ -1811,7 +1856,7 @@ export async function generateImageDetailed(
           token: activeToken,
         }).then((r) => (r ? { url: r, model: "qwen-2.1" } : Promise.reject(new Error("no qwen")))),
         callPollinationsImage(stylePrompt, width, height, 15000).then((r) =>
-          r ? { url: r, model: "pollinations-flux" } : Promise.reject(new Error("no pollinations")),
+          r ? { url: r, model: "pollinations-turbo" } : Promise.reject(new Error("no pollinations")),
         ),
       ]);
       if (raced?.url) {
@@ -1831,18 +1876,12 @@ export async function generateImageDetailed(
   if (preferred === "qwen-2.1") {
     const q = await tryQwenAndHf();
     if (q) return tagTrained(q);
-  } else if (preferred === "flux-schnell") {
-    const activeToken = getUsableHfTokenForSpace();
-    const fx = await callFreeFluxSchnellSpace(fullVisualPrompt, width, height, activeToken);
-    if (fx) return tagTrained({ imageUrl: fx, modelUsed: "flux-schnell", engineLabel: "FLUX.1 Schnell (Open-Source)" });
-    const pol = await callPollinationsImage(stylePrompt, width, height, 15000);
-    if (pol) return tagTrained({ imageUrl: pol, modelUsed: "pollinations-flux", engineLabel: "FLUX.1 Schnell (Open-Source)" });
   } else if (preferred === "gpt-image-1") {
     const oai = await tryOpenAiImage();
     if (oai) return tagTrained(oai);
   }
 
-  // Try neural generation, then open-source Qwen 2.1 / FLUX.1 Schnell, then local Maya Imagine v2
+  // Try neural generation, then open-source Qwen 2.1, then local Maya Imagine v2
   const geminiOrder =
     preferred === "gemini-nano-banana-2.1"
       ? ["gemini-nano-banana-2.1", "gemini-3-pro-image", "gemini-3.1-flash-lite-image"]
@@ -1897,7 +1936,7 @@ export async function generateImageDetailed(
   const oaiFallback = await tryOpenAiImage();
   if (oaiFallback) return tagTrained(oaiFallback);
 
-  const racedFallback = await tryFluxOrPollinations();
+  const racedFallback = await tryOpenSourceFallback();
   if (racedFallback) return tagTrained(racedFallback);
 
   return tagTrained({
@@ -2056,7 +2095,7 @@ export async function editImageDetailed(
     return null;
   };
 
-  if (preferred === "qwen-2.1" || preferred === "flux-schnell") {
+  if (preferred === "qwen-2.1") {
     const qEdit = await tryQwenEdit();
     if (qEdit) return tagTrained(qEdit);
     const gEdit = await tryGeminiEdit();
@@ -2298,30 +2337,76 @@ export async function editImageWithAI(
   });
 }
 
+function cleanExtractedCodeOutput(raw: string): string {
+  const trimmed = (raw || "").trim();
+  if (!trimmed) return "";
+
+  // If the output directly starts with real source code (not prose or a markdown fence), preserve it cleanly
+  if (/^(?:<!DOCTYPE\b|<html\b|import\s+|export\s+|"use strict"|'use strict'|@import\b|\{|\/\*|from\s+[a-zA-Z0-9_.]+|def\s+|class\s+|#\s*!|""")/i.test(trimmed)) {
+    return trimmed
+      .replace(/^```[a-zA-Z0-9+#._-]*\s*\n/, "")
+      .replace(/\n```\s*$/, "")
+      .trim();
+  }
+
+  // Extract largest fenced code block if prose wrapped the code
+  const fenceMatches = Array.from(trimmed.matchAll(/```[a-zA-Z0-9+#._-]*\s*\n([\s\S]*?)```/g));
+  if (fenceMatches.length > 0) {
+    const largest = fenceMatches.sort((a, b) => (b[1]?.length || 0) - (a[1]?.length || 0))[0]?.[1];
+    if (largest && largest.trim().length > 15) {
+      return largest.trim();
+    }
+  }
+
+  // Handle unclosed opening fence at start
+  const openFenceMatch = trimmed.match(/^```[a-zA-Z0-9+#._-]*\s*\n([\s\S]+)$/);
+  if (openFenceMatch?.[1]) {
+    return openFenceMatch[1].replace(/```\s*$/, "").trim();
+  }
+
+  return trimmed;
+}
+
 /** Ask a model for raw code — directly calls code engine for complete, production-ready code. */
 export async function askCode(
   model: ModelId,
   system: string,
   user: string,
+  opts?: {
+    thinkingLevel?: "LOW" | "MEDIUM" | "HIGH";
+    timeoutMs?: number;
+    maxOutputTokens?: number;
+  },
 ): Promise<string> {
-  const raw = stripReasoningBlocks(await askModel(model, system, user));
+  const raw = stripReasoningBlocks(
+    await askCodeStage(
+      model,
+      system,
+      user,
+      opts?.timeoutMs ?? (model === "terra" ? 105000 : 90000),
+      {
+        thinkingLevel: opts?.thinkingLevel ?? "MEDIUM",
+        maxOutputTokens: opts?.maxOutputTokens ?? 65536,
+      },
+    ),
+  );
   if (!raw) return "";
-  const fenced = raw.match(/```[a-zA-Z0-9+#.-]*\s*\n([\s\S]*?)```/);
-  if (fenced && fenced[1]) {
-    return fenced[1].trim();
-  }
+  const cleaned = cleanExtractedCodeOutput(raw);
   if (
-    raw.includes("import ") ||
-    raw.includes("export ") ||
-    raw.includes("function ") ||
-    raw.includes("const ") ||
-    raw.includes("class ") ||
-    raw.includes("<html") ||
-    raw.includes("<!DOCTYPE") ||
-    raw.trim().startsWith("{") ||
-    raw.includes("@import")
+    cleaned.includes("import ") ||
+    cleaned.includes("export ") ||
+    cleaned.includes("function ") ||
+    cleaned.includes("const ") ||
+    cleaned.includes("class ") ||
+    cleaned.includes("<html") ||
+    cleaned.includes("<!DOCTYPE") ||
+    cleaned.startsWith("{") ||
+    cleaned.startsWith("[") ||
+    cleaned.includes("@import") ||
+    cleaned.includes("def ") ||
+    cleaned.includes("from ")
   ) {
-    return raw.trim();
+    return cleaned;
   }
   if (
     user.includes("Write the complete,") ||
@@ -2330,7 +2415,7 @@ export async function askCode(
   ) {
     return "";
   }
-  return raw.trim();
+  return cleaned;
 }
 
 /**
@@ -2397,8 +2482,12 @@ export async function askVisionCode(
                 markGeminiModelQuotaHit(m, err);
                 break;
               }
+              if (isGeminiOverloadedOr503Error(err) || isGeminiModelNotFoundError(err)) {
+                markGeminiModelSlowCooldown(m, 45_000);
+                break;
+              }
               if (attempt === 0 && isGeminiTransientError(err)) {
-                await new Promise((r) => setTimeout(r, 600 + Math.random() * 400));
+                await new Promise((r) => setTimeout(r, 300));
                 continue;
               }
               break;

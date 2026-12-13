@@ -1,3 +1,4 @@
+import path from "node:path";
 import { defineConfig } from "@lovable.dev/vite-tanstack-config";
 import { VitePWA } from "vite-plugin-pwa";
 
@@ -80,91 +81,110 @@ function withAppBase(path: string): string {
   return appBase === "/" ? clean : `${appBase.slice(0, -1)}${clean}`;
 }
 
+function scopePwaPlugins(pwaPlugins: ReturnType<typeof VitePWA>) {
+  return pwaPlugins.map((plugin) => {
+    if (plugin && plugin.name === "vite-plugin-pwa:build") {
+      return {
+        ...plugin,
+        applyToEnvironment(environment: { name: string }) {
+          return environment.name === "client";
+        },
+      };
+    }
+    return plugin;
+  });
+}
+
 export default defineConfig({
   plugins: [
-    VitePWA({
-      base: appBase,
-      registerType: "autoUpdate",
-      includeAssets: [
-        "favicon.ico",
-        "favicon.png",
-        "logo.png",
-        "apple-touch-icon.png",
-        "pwa-192x192.png",
-        "pwa-512x512.png",
-        "pwa-maskable-512x512.png",
-      ],
-      manifest: {
-        id: appBase,
-        name: "My AI Pro",
-        short_name: "My AI Pro",
-        description:
-          "All-in-one AI platform with code builder, chat, presentations, voice assistant, and project workspace.",
-        theme_color: "#070e20",
-        background_color: "#070e20",
-        display: "standalone",
-        start_url: appBase,
-        scope: appBase,
-        icons: [
-          {
-            src: withAppBase("/pwa-192x192.png"),
-            sizes: "192x192",
-            type: "image/png",
-            purpose: "any",
-          },
-          {
-            src: withAppBase("/pwa-512x512.png"),
-            sizes: "512x512",
-            type: "image/png",
-            purpose: "any",
-          },
-          {
-            src: withAppBase("/pwa-maskable-512x512.png"),
-            sizes: "512x512",
-            type: "image/png",
-            purpose: "maskable",
-          },
+    ...scopePwaPlugins(
+      VitePWA({
+        base: appBase,
+        outDir: ".output/public",
+        registerType: "autoUpdate",
+        includeAssets: [
+          "favicon.ico",
+          "favicon.png",
+          "logo.png",
+          "apple-touch-icon.png",
+          "pwa-192x192.png",
+          "pwa-512x512.png",
+          "pwa-maskable-512x512.png",
         ],
-      },
-      workbox: {
-        globPatterns: [],
-        navigateFallback: null,
-        runtimeCaching: [
-          {
-            urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
-            handler: "CacheFirst",
-            options: {
-              cacheName: "google-fonts-cache",
-              expiration: {
-                maxEntries: 10,
-                maxAgeSeconds: 60 * 60 * 24 * 365,
-              },
-              cacheableResponse: {
-                statuses: [0, 200],
+        manifest: {
+          id: appBase,
+          name: "My AI Pro",
+          short_name: "My AI Pro",
+          description:
+            "All-in-one AI platform with code builder, chat, presentations, voice assistant, and project workspace.",
+          theme_color: "#070e20",
+          background_color: "#070e20",
+          display: "standalone",
+          start_url: appBase,
+          scope: appBase,
+          icons: [
+            {
+              src: withAppBase("/pwa-192x192.png"),
+              sizes: "192x192",
+              type: "image/png",
+              purpose: "any",
+            },
+            {
+              src: withAppBase("/pwa-512x512.png"),
+              sizes: "512x512",
+              type: "image/png",
+              purpose: "any",
+            },
+            {
+              src: withAppBase("/pwa-maskable-512x512.png"),
+              sizes: "512x512",
+              type: "image/png",
+              purpose: "maskable",
+            },
+          ],
+        },
+        workbox: {
+          swDest: ".output/public/sw.js",
+          globPatterns: [],
+          navigateFallback: null,
+          mode: "development",
+          runtimeCaching: [
+            {
+              urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
+              handler: "CacheFirst",
+              options: {
+                cacheName: "google-fonts-cache",
+                expiration: {
+                  maxEntries: 10,
+                  maxAgeSeconds: 60 * 60 * 24 * 365,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
               },
             },
-          },
-          {
-            urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
-            handler: "CacheFirst",
-            options: {
-              cacheName: "gstatic-fonts-cache",
-              expiration: {
-                maxEntries: 10,
-                maxAgeSeconds: 60 * 60 * 24 * 365,
-              },
-              cacheableResponse: {
-                statuses: [0, 200],
+            {
+              urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
+              handler: "CacheFirst",
+              options: {
+                cacheName: "gstatic-fonts-cache",
+                expiration: {
+                  maxEntries: 10,
+                  maxAgeSeconds: 60 * 60 * 24 * 365,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
               },
             },
-          },
-        ],
-      },
-      devOptions: {
-        enabled: true,
-        type: "module",
-      },
-    }),
+          ],
+        },
+        devOptions: {
+          enabled: false,
+          type: "module",
+        },
+      }),
+    ),
   ],
   tanstackStart: {
     server: { entry: "server" },
@@ -173,6 +193,21 @@ export default defineConfig({
     preset: "node-server",
     ...({
       baseURL: appBase,
+      renderer: {
+        handler: path.resolve(
+          process.cwd(),
+          "node_modules/nitro/dist/runtime/internal/vite/ssr-renderer.mjs",
+        ),
+      },
+      minify: false,
+      sourcemap: false,
+      traceDeps: [
+        "firebase-admin*",
+        "@google-cloud/firestore*",
+        "google-gax*",
+        "@grpc/grpc-js*",
+        "protobufjs*",
+      ],
       rolldownConfig: {
         onLog: handleNitroLog,
         onwarn: handleNitroWarn,
@@ -196,16 +231,26 @@ export default defineConfig({
         "@tanstack/react-query",
         "@tanstack/react-router",
         "@tanstack/react-store",
+        "class-variance-authority",
         "clsx",
+        "cmdk",
+        "date-fns",
+        "embla-carousel-react",
         "firebase/app",
         "firebase/auth",
         "firebase/firestore",
+        "input-otp",
         "jszip",
         "lucide-react",
         "pptxgenjs",
+        "react-day-picker",
+        "react-hook-form",
         "react-markdown",
+        "react-resizable-panels",
+        "recharts",
         "sonner",
         "tailwind-merge",
+        "vaul",
         "zod",
       ],
       ignoreOutdatedRequests: true,
@@ -215,9 +260,23 @@ export default defineConfig({
       port: 3000,
       allowedHosts: true,
       hmr: process.env.DISABLE_HMR !== "true",
-      watch: process.env.DISABLE_HMR === "true" ? null : {},
+      watch:
+        process.env.DISABLE_HMR === "true"
+          ? null
+          : {
+              ignored: [
+                "**/.output/**",
+                "**/dist/**",
+                "**/dev-dist/**",
+                "**/.tanstack/**",
+                "**/.data/**",
+              ],
+            },
     },
     build: {
+      sourcemap: false,
+      reportCompressedSize: false,
+      chunkSizeWarningLimit: 1500,
       rolldownOptions: {
         onLog: handleNitroLog as any,
         onwarn: handleViteWarn as any,

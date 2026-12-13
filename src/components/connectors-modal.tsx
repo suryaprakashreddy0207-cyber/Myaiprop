@@ -46,7 +46,6 @@ import {
   RazorpayLogo,
   RuPayLogo,
   PayULogo,
-  HuggingFaceLogo,
   GeminiLogo,
   ElevenLabsLogo,
   ClaudeLogo,
@@ -161,7 +160,7 @@ export const AVAILABLE_CONNECTORS: ConnectorItem[] = [
       {
         question: "Select default Gemini model capability tier:",
         placeholder: "gemini-4-hydrogen or gemini-4-neon",
-        options: ["Gemini 4 Hydrogen (Ultra-fast)", "Gemini 4 Neon (Deep reasoning)", "Gemini 3.1 Flash Lite"],
+        options: ["Gemini 4 Hydrogen (Ultra-fast)", "Gemini 4 Neon (Deep reasoning)", "Gemini 3.5 Flash Lite"],
       },
     ],
   },
@@ -226,26 +225,6 @@ export const AVAILABLE_CONNECTORS: ConnectorItem[] = [
         placeholder: "pplx-...",
         help: "Live web search and cited answers powered by Sonar models.",
         isSecret: true,
-      },
-    ],
-  },
-  {
-    id: "huggingface",
-    name: "Hugging Face",
-    category: "AI",
-    description: "Import AI spaces, Transformers models & datasets directly into your app",
-    iconType: "huggingface",
-    iconBg: "bg-[#FFD21E]",
-    questions: [
-      {
-        question: "Enter your Hugging Face User Access Token (Optional):",
-        placeholder: "hf_...",
-        help: "Allows importing private Spaces and executing inference with high rate limits.",
-        isSecret: true,
-      },
-      {
-        question: "Default Hugging Face Space or Model URL:",
-        placeholder: "https://huggingface.co/spaces/owner/name or owner/model",
       },
     ],
   },
@@ -772,58 +751,53 @@ export function ConnectorsModal({
   if (!isVisible) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-xs p-0 sm:p-4 animate-in fade-in duration-200">
-      {/* Outer sheet container matching user screenshots */}
-      <div className="relative flex flex-col w-full max-w-lg max-h-[88vh] rounded-t-[32px] sm:rounded-[32px] bg-white dark:bg-[#111625] text-zinc-900 dark:text-zinc-100 shadow-2xl overflow-hidden font-sans border border-zinc-200 dark:border-blue-900/40">
-        {/* Top Header with Back arrow, title, Close button */}
-        <div className="flex items-center justify-between border-b border-zinc-100 dark:border-zinc-800/80 px-5 py-3.5">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-xs p-0 sm:p-4 animate-in fade-in duration-200">
+      <div className="relative flex flex-col w-full max-w-lg max-h-[88vh] rounded-t-[32px] sm:rounded-[32px] bg-[#1b1b1b] text-neutral-100 shadow-2xl overflow-hidden font-sans border border-white/[0.12]">
+        <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-3.5">
           <button
             type="button"
             onClick={onClose}
-            className="flex size-9 items-center justify-center rounded-full bg-zinc-100 dark:bg-zinc-800/80 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700 transition cursor-pointer"
+            className="flex size-9 items-center justify-center rounded-full bg-[#242424] text-neutral-300 hover:bg-white/[0.1] hover:text-white transition cursor-pointer"
             aria-label="Back"
           >
             <ChevronLeft className="size-5" />
           </button>
 
-          <h2 className="text-base font-bold text-zinc-900 dark:text-white">
+          <h2 className="text-base font-bold text-white">
             Connectors
           </h2>
 
           <button
             type="button"
             onClick={onClose}
-            className="flex size-9 items-center justify-center rounded-full bg-zinc-100 dark:bg-zinc-800/80 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700 transition cursor-pointer"
+            className="flex size-9 items-center justify-center rounded-full bg-[#242424] text-neutral-300 hover:bg-white/[0.1] hover:text-white transition cursor-pointer"
             aria-label="Close"
           >
             <X className="size-4" />
           </button>
         </div>
 
-        {/* Content body with search and filter pills */}
         <div className="flex flex-col overflow-y-auto px-5 pt-4 pb-6 space-y-4">
           <div>
-            <h3 className="text-lg font-bold text-zinc-900 dark:text-white">
+            <h3 className="text-lg font-bold text-white">
               Connectors
             </h3>
-            <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+            <p className="text-xs text-neutral-400 mt-0.5">
               Connect popular services to unlock more features for your app.
             </p>
           </div>
 
-          {/* Search Bar */}
           <div className="relative flex items-center">
-            <Search className="absolute left-3.5 size-4 text-zinc-400 pointer-events-none" />
+            <Search className="absolute left-3.5 size-4 text-neutral-500 pointer-events-none" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search"
-              className="w-full rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/70 pl-9 pr-4 py-2.5 text-xs text-zinc-900 dark:text-white placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="w-full rounded-2xl border border-white/[0.1] bg-[#242424] pl-9 pr-4 py-2.5 text-xs text-white placeholder:text-neutral-500 focus:outline-none focus:border-white/35"
             />
           </div>
 
-          {/* Category Pills */}
           <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
             {categories.map((cat) => {
               const active = activeCategory === cat;
@@ -835,8 +809,8 @@ export function ConnectorsModal({
                   className={cn(
                     "rounded-full px-4 py-1.5 text-xs font-semibold whitespace-nowrap transition cursor-pointer",
                     active
-                      ? "bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 shadow-xs"
-                      : "bg-zinc-100 dark:bg-zinc-800/70 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700",
+                      ? "bg-white text-neutral-950 shadow-xs"
+                      : "bg-[#242424] text-neutral-400 hover:bg-white/[0.1] hover:text-white",
                   )}
                 >
                   {cat}
@@ -845,10 +819,9 @@ export function ConnectorsModal({
             })}
           </div>
 
-          {/* Items List matching cards in screenshot */}
           <div className="space-y-3 pt-1">
             {filteredItems.length === 0 ? (
-              <div className="py-10 text-center text-xs text-zinc-400">
+              <div className="py-10 text-center text-xs text-neutral-500">
                 No connectors found for "{search}"
               </div>
             ) : (
@@ -857,7 +830,7 @@ export function ConnectorsModal({
                 return (
                   <div
                     key={item.id}
-                    className="flex items-center justify-between gap-3 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/40 p-3.5 shadow-xs hover:border-zinc-300 dark:hover:border-zinc-700 transition"
+                    className="flex items-center justify-between gap-3 rounded-2xl border border-white/[0.08] bg-[#242424] p-3.5 hover:border-white/[0.18] transition"
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       {/* Icon */}
@@ -896,7 +869,6 @@ export function ConnectorsModal({
                         {item.iconType === "claude" && <ClaudeLogo className="size-full" />}
                         {item.iconType === "openai" && <OpenAILogo className="size-full" />}
                         {item.iconType === "perplexity" && <PerplexityLogo className="size-full" />}
-                        {item.iconType === "huggingface" && <HuggingFaceLogo className="size-full" />}
                         {item.iconType === "razorpay" && <RazorpayLogo className="size-full" />}
                         {item.iconType === "rupay" && <RuPayLogo className="size-full" />}
                         {item.iconType === "payu" && <PayULogo className="size-full" />}
@@ -933,10 +905,10 @@ export function ConnectorsModal({
 
                       {/* Text */}
                       <div className="truncate">
-                        <h4 className="text-xs font-bold text-zinc-900 dark:text-white truncate">
+                        <h4 className="text-xs font-bold text-white truncate">
                           {item.name}
                         </h4>
-                        <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
+                        <p className="text-[11px] text-neutral-400 truncate">
                           {item.description}
                         </p>
                       </div>
@@ -952,8 +924,8 @@ export function ConnectorsModal({
                       className={cn(
                         "flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold shrink-0 transition cursor-pointer",
                         isAdded
-                          ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30"
-                          : "border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-zinc-800 dark:text-zinc-100 hover:bg-zinc-50 dark:hover:bg-zinc-700 shadow-xs",
+                          ? "bg-emerald-500/15 text-emerald-400 border border-emerald-500/30"
+                          : "border border-white/[0.12] bg-[#141414] text-neutral-200 hover:bg-white hover:text-neutral-950",
                       )}
                     >
                       {isAdded ? (
@@ -963,7 +935,7 @@ export function ConnectorsModal({
                         </>
                       ) : (
                         <>
-                          <Plus className="size-3.5 text-zinc-500 dark:text-zinc-400" />
+                          <Plus className="size-3.5" />
                           <span>Add</span>
                         </>
                       )}

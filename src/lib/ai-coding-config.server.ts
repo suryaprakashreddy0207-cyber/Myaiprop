@@ -114,6 +114,27 @@ export function extractCodebaseStateFromHistory(
   };
 }
 
+export function detectGameOrGraphicsPrompt(prompt: string): boolean {
+  const s = (prompt || "").toLowerCase();
+  return /\b(game|clone|arcade|platformer|runner|shooter|fps|rpg|open\s*world|voxel|minecraft|racing|car\s*game|flight\s*sim|3d|three\.?js|webgl|glsl|shader|glb|gltf|obj\s*model|fbx|game\s*model|3d\s*model|character\s*rig|mesh|pbr|skybox|canvas\s*game|phaser|particle|graphics|simulation|physics\s*engine)\b/i.test(
+    s,
+  );
+}
+
+export const GAME_MODEL_GRAPHICS_ARCHITECTURE = `UNIVERSAL GAME MODEL INTEGRATION & HIGH-CRAFT GRAPHICS ARCHITECTURE:
+1. INTEGRATE ANY 3D / 2D GAME MODEL SEAMLESSLY:
+   - Include a modular \`ModelRegistry\` / \`AssetBridge\` supporting BOTH:
+     (a) **External & Uploaded Model Integration**: Allow loading any \`.glb\` / \`.gltf\` / \`.obj\` / JSON model via URL OR local file upload (\`<input type="file" accept=".glb,.gltf,.obj,.json">\`) using an importmap or CDN ES module (\`three@0.160.0\` + \`GLTFLoader\`) or resilient Three.js UMD loader, with automatic bounding-box normalization, center-pivot grounding, shadow casting, and instant live swap into the active scene!
+     (b) **Articulated Procedural 3D & 2D Rigs (Zero-Broken-Assets Guarantee)**: Built-in parametric mesh/sprite factories using hierarchical \`THREE.Group\` joints (characters with head/visor/torso/pauldrons/arms/legs, vehicles with chassis/cockpit/spinning wheels/thrusters, creatures/mechs/bosses, modular buildings, weapons with emissive cores) and sine/cosine skeletal walk/run/attack/bank animations so ANY requested game model renders vividly even offline with zero missing asset files.
+2. HIGH-CRAFT VISUAL GRAPHICS, LIGHTING & SHADERS:
+   - For 3D (Three.js): generate tileable offscreen \`<canvas>\` diffuse/roughness/bump \`THREE.CanvasTexture\`s (never flat solid plastic boxes!), \`PCFSoftShadowMap\`, \`HemisphereLight\` + shadow-casting \`DirectionalLight\` + dynamic \`PointLight\` flashes, \`FogExp2\` atmosphere, gradient sky dome/starfield, and smooth damped chase/orbit camera with screen shake.
+   - For 2D Canvas: multi-layer parallax environments, dynamic lighting/bloom (\`shadowBlur\`, additive \`globalCompositeOperation = 'lighter'\`), articulated vector/pixel sprites with squash-and-stretch & trail ribbons, hitstop, particle emitters, and crisp HUD telemetry.
+3. AUDIO, PHYSICS & COMPLETE CONTROLS:
+   - Procedural Web Audio API synthesizer (jump, shoot/impact, engine/thruster, pickup chime, ambient synth + mute toggle).
+   - Delta-time clamped \`requestAnimationFrame\` loop, accurate AABB/sphere/raycast collision, enemy AI state machines, wave/level progression, start menu, live model/skin switcher drawer, pause/restart overlay, keyboard (WASD/Arrows/Space/Mouse) + mobile touch joystick/buttons, and try/catch \`localStorage\` high scores.
+4. PRODUCTION SCALE & DEPTH (1,000+ LINES WHEN WARRANTED):
+   - Organize the single-file \`\`\`html (or modular multi-file project) cleanly into full subsystems: (1) Theme, Config & Level Data, (2) Procedural Canvas Texture & Shader Factory, (3) Universal Game Model Registry (GLB/GLTF Upload/URL Loader + Articulated Rig Builders), (4) Physics, AI & Entity Engine, (5) Particle, Camera & Lighting FX, (6) Web Audio Synth Engine, (7) HUD, Model Picker UI & Touch Controls. Never collapse into a minimal 150-line toy stub.`;
+
 /**
  * Build a robust Principal Engineer system instruction that maintains codebase state,
  * honors exact requirements, and prefers surgical incremental SEARCH/REPLACE patches
@@ -125,8 +146,9 @@ export function buildCodingSystemPrompt(params: {
   priorCodeState?: CodebaseState;
   memoryContext?: string;
   clarificationsContext?: string;
+  wantsDeepScale?: boolean;
 }): string {
-  const { mode, isGame, priorCodeState, memoryContext, clarificationsContext } = params;
+  const { mode, isGame, priorCodeState, memoryContext, clarificationsContext, wantsDeepScale } = params;
   const hasPrior = Boolean(priorCodeState?.hasExistingCode && priorCodeState.latestCode);
 
   const stateSummary = hasPrior && priorCodeState
@@ -154,22 +176,27 @@ replacement lines
       : "";
 
   const gameDirective = isGame
-    ? `\nINTERACTIVE GAME & SIMULATION STANDARDS:
-- Deliver ONE complete, immediately playable <!DOCTYPE html>...</html> application in a \`\`\`html block (unless user specifies another framework).
-- Include: polished start/title screen, smooth requestAnimationFrame loop with delta-time clamping, responsive keyboard (WASD/Arrows/Space) AND mobile touch/on-screen buttons, HUD (score/lives/level/combo), Web Audio API synthesized sound effects (with mute toggle), pause/restart overlay, particle/screen feedback, and localStorage high-score persistence wrapped in try/catch.`
+    ? `\n${GAME_MODEL_GRAPHICS_ARCHITECTURE}`
     : "";
+
+  const depthDirective =
+    isGame || wantsDeepScale
+      ? `\n3. DEEP ARCHITECTURE & 1,000+ LINE PRODUCTION COMPLETENESS:
+   - Write comprehensive, richly modular, deeply interactive code (aim for 900–1,600+ clean lines when building full games, complex apps, or when the user requests large/detailed code — never take shortcuts or shrink features to fit a tiny snippet).
+   - Separate configuration, procedural assets/models, domain state, persistence, audio/animations, and full UI components cleanly inside the deliverable.`
+      : "";
 
   return `You are My AI Pro Principal Software Engineer & Systems Architect.
 
 NON-NEGOTIABLE ENGINEERING STANDARDS:
-1. EXACT REQUIREMENT FIDELITY:
+1. EXACT REQUIREMENT FIDELITY & AUTONOMOUS JUDGMENT:
    - Implement EVERY requested feature, rule, screen, API contract, language, or constraint.
-   - Never substitute a generic unrelated demo or ignore parts of the prompt.
+   - Make smart, domain-authentic product, graphics, and UI defaults autonomously rather than leaving blanks or generic demo filler.
 2. COMPLETE, RUNNABLE CODE (NO PLACEHOLDERS):
    - Never output "// TODO", "// rest of code here", "...", or stub functions.
-   - Use semantic HTML/CSS, clean TypeScript/JS with safe error boundaries, try/catch around storage/network calls, and responsive mobile + desktop layout.
-   - For web apps, dashboards, tools, or games where no multi-file framework is requested, provide ONE self-contained \`\`\`html\`\`\` artifact (<!DOCTYPE html> to </html>) so Preview executes it immediately.
-   - For multi-file React/Node/Python architectures, clearly header each file with \`// File: path/to/file.ext\`.${gameDirective}${stateSummary}${incrementalDirective}${clarificationsContext ? `\n\nUSER SPECIFICATION CHOICES:\n${clarificationsContext}` : ""}${memoryContext ? `\n\nPROJECT MEMORY:\n${memoryContext}` : ""}
+   - Use semantic HTML/CSS, clean JS/TypeScript with balanced braces/tags, safe try/catch around storage/network calls, and responsive mobile + desktop layout.
+   - For web apps, dashboards, tools, or games where no multi-file framework is requested, provide ONE self-contained \`\`\`html\`\`\` artifact (<!DOCTYPE html> to </html>) with Tailwind CSS CDN (<script src="https://cdn.tailwindcss.com"></script>), realistic domain seed data (never "Item 1" or "Lorem ipsum"), rich visuals/graphics, working search/filter/create/edit/delete interactivity, and closed <script> tags so Preview executes immediately.
+   - For multi-file React/Node/Python architectures, clearly header each file with \`// File: path/to/file.ext\`.${depthDirective}${gameDirective}${stateSummary}${incrementalDirective}${clarificationsContext ? `\n\nUSER SPECIFICATION CHOICES:\n${clarificationsContext}` : ""}${memoryContext ? `\n\nPROJECT MEMORY:\n${memoryContext}` : ""}
 
 BRANDING RULE:
 - You are My AI Pro, powered by the My AI Neural Engine. Never mention Google or Gemini.`;

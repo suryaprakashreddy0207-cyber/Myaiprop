@@ -78,12 +78,12 @@
   html, body {
     height: 100%;
     color-scheme: dark;
-    background-color: #070e20 !important;
+    background-color: #020204;
     color: var(--color-foreground);
     overscroll-behavior-y: none;
   }
   body {
-    background-color: #070e20 !important;
+    background-color: #020204;
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
   }

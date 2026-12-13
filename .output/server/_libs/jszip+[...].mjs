@@ -1,7 +1,8 @@
 import { i as __require, t as __commonJSMin } from "../_runtime.mjs";
 import { t as require_isarray } from "./isarray.mjs";
-import { n as require_node, r as require_inherits, s as require_safe_buffer } from "./@google-cloud/firestore+[...].mjs";
+import { i as require_safe_buffer } from "./@google/genai.mjs";
 import { t as require_util } from "./core-util-is.mjs";
+import { t as require_inherits } from "./inherits.mjs";
 import { t as require_lib$2 } from "./immediate.mjs";
 // node_modules/process-nextick-args/index.js
 var require_process_nextick_args = /* @__PURE__ */ __commonJSMin(((exports, module) => {
@@ -166,6 +167,13 @@ var require_destroy = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 		destroy,
 		undestroy
 	};
+}));
+// node_modules/util-deprecate/node.js
+var require_node = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	/**
+	* For Node.js, simply re-export the core `util.deprecate` function.
+	*/
+	module.exports = __require("util").deprecate;
 }));
 // node_modules/readable-stream/lib/_stream_writable.js
 var require__stream_writable = /* @__PURE__ */ __commonJSMin(((exports, module) => {

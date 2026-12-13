@@ -1480,7 +1480,7 @@ function DeckPage() {
   ];
 
   return (
-    <div className="flex h-[100dvh] w-screen flex-col overflow-hidden bg-[#070e20] text-blue-50 font-sans select-none">
+    <div className="flex h-[100dvh] w-screen flex-col overflow-hidden bg-[#141414] text-neutral-100 font-sans select-none">
       {/* Hidden global file input */}
       <input
         ref={fileInputRef}
@@ -1495,14 +1495,14 @@ function DeckPage() {
       />
 
       {/* ======================================================================== */}
-      {/* 1. COMPACT TOP STRIP (Canva Geometry Restyled Strictly in Myaipro Navy)  */}
+      {/* 1. COMPACT TOP STRIP                                                     */}
       {/* ======================================================================== */}
-      <header className="relative z-30 flex h-14 shrink-0 items-center justify-between border-b border-blue-500/25 bg-gradient-to-r from-[#081226] via-[#0c1938] to-[#132554] px-3 sm:px-4 shadow-lg">
+      <header className="relative z-30 flex h-14 shrink-0 items-center justify-between border-b border-white/[0.08] bg-[#1b1b1b] px-3 sm:px-4 shadow-sm">
         {/* Left: Back Chevron + Inline Title + Saved Indicator */}
         <div className="flex items-center gap-2 min-w-0">
           <Link
             to="/presentations"
-            className="flex size-9 shrink-0 items-center justify-center rounded-xl text-blue-100 hover:bg-white/10 hover:text-white transition"
+            className="flex size-9 shrink-0 items-center justify-center rounded-xl text-neutral-300 hover:bg-[#242424] hover:text-white transition"
             title="Back to Presentation Maker"
           >
             <ChevronLeft className="size-5" />
@@ -1519,13 +1519,13 @@ function DeckPage() {
               if (dirty && !isViewOnly) saveMut.mutate(undefined);
             }}
             placeholder="Untitled Presentation"
-            className="min-w-0 max-w-[140px] sm:max-w-xs md:max-w-sm truncate rounded-lg bg-transparent px-1.5 py-1 text-sm font-bold text-white outline-none hover:bg-white/5 focus:bg-[#070e20]/60 focus:ring-1 focus:ring-sky-400/50"
+            className="min-w-0 max-w-[140px] sm:max-w-xs md:max-w-sm truncate rounded-lg bg-transparent px-1.5 py-1 text-sm font-bold text-white outline-none hover:bg-white/5 focus:bg-[#242424] focus:ring-1 focus:ring-white/30"
           />
 
           {!isViewOnly && (
             <div className="flex items-center gap-1.5 shrink-0">
               {isSaving ? (
-                <span className="flex items-center gap-1 rounded-full bg-blue-500/20 px-2 py-0.5 text-[10px] font-semibold text-sky-300">
+                <span className="flex items-center gap-1 rounded-full bg-[#242424] px-2 py-0.5 text-[10px] font-semibold text-neutral-300">
                   <Loader2 className="size-3 animate-spin" />
                   <span className="hidden sm:inline">Saving</span>
                 </span>
@@ -1533,15 +1533,15 @@ function DeckPage() {
                 <button
                   type="button"
                   onClick={() => saveMut.mutate(undefined)}
-                  className="flex items-center gap-1 rounded-full border border-sky-400/40 bg-blue-600/35 px-2.5 py-0.5 text-[10px] font-bold text-white hover:bg-blue-600/60 transition cursor-pointer"
+                  className="flex items-center gap-1 rounded-full border border-white/[0.15] bg-[#242424] px-2.5 py-0.5 text-[10px] font-bold text-white hover:bg-[#2a2a2a] transition cursor-pointer"
                   title="Save presentation changes"
                 >
-                  <Save className="size-3 text-sky-300" />
+                  <Save className="size-3 text-neutral-300" />
                   <span>Save</span>
                 </button>
               ) : (
                 <span
-                  className="hidden sm:inline-flex items-center gap-1 text-[11px] font-medium text-emerald-300/85"
+                  className="hidden sm:inline-flex items-center gap-1 text-[11px] font-medium text-emerald-400/90"
                   title="All changes saved"
                 >
                   <span className="size-1.5 rounded-full bg-emerald-400" />
@@ -1552,16 +1552,15 @@ function DeckPage() {
           )}
         </div>
 
-        {/* Right Actions matching Canva top strip: ..., Present Easel, Share/Export */}
+        {/* Right Actions: Undo/Redo, More, Present, Share */}
         <div className="flex items-center gap-1 sm:gap-1.5 shrink-0 relative">
-          {/* Quick Undo/Redo on desktop */}
           {!isViewOnly && (
             <div className="hidden md:flex items-center gap-0.5 mr-1">
               <button
                 type="button"
                 onClick={handleUndo}
                 disabled={historyIdx === 0}
-                className="flex size-8 items-center justify-center rounded-lg text-blue-200 hover:bg-white/10 hover:text-white disabled:opacity-30 cursor-pointer"
+                className="flex size-8 items-center justify-center rounded-lg text-neutral-300 hover:bg-[#242424] hover:text-white disabled:opacity-30 cursor-pointer"
                 title="Undo (Ctrl+Z)"
               >
                 <Undo2 className="size-4" />
@@ -1570,7 +1569,7 @@ function DeckPage() {
                 type="button"
                 onClick={handleRedo}
                 disabled={historyIdx >= history.length - 1}
-                className="flex size-8 items-center justify-center rounded-lg text-blue-200 hover:bg-white/10 hover:text-white disabled:opacity-30 cursor-pointer"
+                className="flex size-8 items-center justify-center rounded-lg text-neutral-300 hover:bg-[#242424] hover:text-white disabled:opacity-30 cursor-pointer"
                 title="Redo (Ctrl+Y)"
               >
                 <Redo2 className="size-4" />
@@ -1583,14 +1582,14 @@ function DeckPage() {
             <button
               type="button"
               onClick={() => setIsMoreMenuOpen((v) => !v)}
-              className="flex size-9 items-center justify-center rounded-xl text-white hover:bg-white/10 transition cursor-pointer"
+              className="flex size-9 items-center justify-center rounded-xl text-neutral-200 hover:bg-[#242424] hover:text-white transition cursor-pointer"
               title="More options, export & publish"
             >
               <MoreHorizontal className="size-5" />
             </button>
 
             {isMoreMenuOpen && (
-              <div className="absolute right-0 top-full mt-2 w-60 rounded-2xl border border-blue-500/35 bg-[#0c1938] p-1.5 shadow-2xl z-50 animate-in fade-in zoom-in-95">
+              <div className="absolute right-0 top-full mt-2 w-60 rounded-2xl border border-white/[0.12] bg-[#1b1b1b] p-1.5 shadow-2xl z-50 animate-in fade-in zoom-in-95">
                 {!isViewOnly && (
                   <>
                     <button
@@ -1599,9 +1598,9 @@ function DeckPage() {
                         setIsMoreMenuOpen(false);
                         saveMut.mutate(undefined);
                       }}
-                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-white hover:bg-blue-600/25 text-left cursor-pointer"
+                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-white hover:bg-[#242424] text-left cursor-pointer"
                     >
-                      <Save className="size-4 text-sky-400" />
+                      <Save className="size-4 text-neutral-300" />
                       <span>Save Presentation</span>
                     </button>
                     <button
@@ -1611,9 +1610,9 @@ function DeckPage() {
                         handleUndo();
                       }}
                       disabled={historyIdx === 0}
-                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-blue-100 hover:bg-blue-600/25 disabled:opacity-35 text-left cursor-pointer"
+                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-neutral-200 hover:bg-[#242424] disabled:opacity-35 text-left cursor-pointer"
                     >
-                      <Undo2 className="size-4 text-blue-300" />
+                      <Undo2 className="size-4 text-neutral-400" />
                       <span>Undo Change</span>
                     </button>
                     <button
@@ -1622,12 +1621,12 @@ function DeckPage() {
                         setIsMoreMenuOpen(false);
                         setShowNotesBar((v) => !v);
                       }}
-                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-blue-100 hover:bg-blue-600/25 text-left cursor-pointer"
+                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-neutral-200 hover:bg-[#242424] text-left cursor-pointer"
                     >
-                      <StickyNote className="size-4 text-indigo-300" />
+                      <StickyNote className="size-4 text-neutral-400" />
                       <span>{showNotesBar ? "Hide Speaker Notes Bar" : "Show Speaker Notes Bar"}</span>
                     </button>
-                    <div className="my-1 border-t border-blue-500/20" />
+                    <div className="my-1 border-t border-white/[0.08]" />
                   </>
                 )}
 
@@ -1637,9 +1636,9 @@ function DeckPage() {
                     setIsMoreMenuOpen(false);
                     downloadPPT();
                   }}
-                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-white hover:bg-blue-600/25 text-left cursor-pointer"
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-white hover:bg-[#242424] text-left cursor-pointer"
                 >
-                  <Download className="size-4 text-sky-400" />
+                  <Download className="size-4 text-neutral-300" />
                   <span>Download PowerPoint (.pptx)</span>
                 </button>
                 <button
@@ -1648,7 +1647,7 @@ function DeckPage() {
                     setIsMoreMenuOpen(false);
                     window.print();
                   }}
-                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-white hover:bg-blue-600/25 text-left cursor-pointer"
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-white hover:bg-[#242424] text-left cursor-pointer"
                 >
                   <FileText className="size-4 text-emerald-400" />
                   <span>Print / Save as PDF</span>
@@ -1667,35 +1666,35 @@ function DeckPage() {
                     URL.revokeObjectURL(url);
                     toast.success("Exported presentation JSON!");
                   }}
-                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-white hover:bg-blue-600/25 text-left cursor-pointer"
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-white hover:bg-[#242424] text-left cursor-pointer"
                 >
-                  <Layers className="size-4 text-cyan-400" />
+                  <Layers className="size-4 text-neutral-300" />
                   <span>Export JSON Schema</span>
                 </button>
-                <div className="my-1 border-t border-blue-500/20" />
+                <div className="my-1 border-t border-white/[0.08]" />
                 <button
                   type="button"
                   onClick={() => {
                     setIsMoreMenuOpen(false);
                     handlePublishUrl();
                   }}
-                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-sky-300 hover:bg-blue-600/25 text-left cursor-pointer"
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-white hover:bg-[#242424] text-left cursor-pointer"
                 >
-                  <Globe className="size-4 text-sky-400" />
+                  <Globe className="size-4 text-neutral-300" />
                   <span>{publishedDeckUrl ? "Republish Live URL" : "Publish Live Web URL"}</span>
                 </button>
               </div>
             )}
           </div>
 
-          {/* Present Slideshow Button (Easel Icon) */}
+          {/* Present Slideshow Button */}
           <button
             type="button"
             onClick={() => setPresent(true)}
-            className="flex size-9 sm:w-auto sm:px-3 items-center justify-center gap-1.5 rounded-xl text-white hover:bg-white/10 transition cursor-pointer"
+            className="flex size-9 sm:w-auto sm:px-3 items-center justify-center gap-1.5 rounded-xl text-neutral-200 hover:bg-[#242424] hover:text-white transition cursor-pointer"
             title="Present full screen"
           >
-            <Presentation className="size-5 text-sky-300" />
+            <Presentation className="size-5 text-neutral-200" />
             <span className="hidden sm:inline text-xs font-bold">Present</span>
           </button>
 
@@ -1703,7 +1702,7 @@ function DeckPage() {
           <button
             type="button"
             onClick={() => setIsShareModalOpen(true)}
-            className="flex size-9 sm:w-auto sm:px-3 items-center justify-center gap-1.5 rounded-xl bg-blue-600/80 hover:bg-blue-500 text-white shadow-sm shadow-blue-950/40 transition cursor-pointer"
+            className="flex size-9 sm:w-auto sm:px-3 items-center justify-center gap-1.5 rounded-xl bg-white hover:bg-neutral-200 text-neutral-950 shadow-sm transition cursor-pointer"
             title="Share presentation"
           >
             <Share2 className="size-4" />
@@ -1713,22 +1712,16 @@ function DeckPage() {
       </header>
 
       {/* ======================================================================== */}
-      {/* 2. CENTER STAGE (Myaipro Dark Navy Viewport Framing User Presentation)   */}
+      {/* 2. CENTER STAGE (Matte Dark Viewport Framing User Presentation)          */}
       {/* ======================================================================== */}
-      <main className="relative flex-1 min-h-0 flex flex-col items-center justify-center overflow-y-auto px-3 sm:px-8 py-4">
-        {/* Ambient cosmic blue glow */}
-        <div className="pointer-events-none absolute inset-0 overflow-hidden">
-          <div className="absolute top-1/4 left-1/3 size-96 rounded-full bg-blue-600/10 blur-[120px]" />
-          <div className="absolute bottom-1/4 right-1/4 size-80 rounded-full bg-indigo-600/10 blur-[120px]" />
-        </div>
-
+      <main className="relative flex-1 min-h-0 flex flex-col items-center justify-center overflow-y-auto px-3 sm:px-8 py-4 bg-[#141414]">
         {/* Slide Stage Row with Hover Prev / Next Arrows */}
         <div className="relative z-10 flex w-full max-w-4xl items-center justify-center gap-2 sm:gap-4 my-auto">
           <button
             type="button"
             disabled={currentIdx === 0}
             onClick={() => setCurrentIdx((i) => Math.max(0, i - 1))}
-            className="hidden sm:flex size-10 shrink-0 items-center justify-center rounded-full border border-blue-500/25 bg-[#0c1938]/80 text-blue-200 hover:bg-blue-600/30 hover:text-white disabled:opacity-20 transition cursor-pointer"
+            className="hidden sm:flex size-10 shrink-0 items-center justify-center rounded-full border border-white/[0.1] bg-[#1b1b1b] text-neutral-300 hover:bg-[#242424] hover:text-white disabled:opacity-20 transition cursor-pointer"
             title="Previous slide"
           >
             <ChevronLeft className="size-5" />
@@ -1765,8 +1758,8 @@ function DeckPage() {
             />
 
             {isDraggingOver && (
-              <div className="absolute inset-0 z-40 flex flex-col items-center justify-center bg-[#070e20]/85 backdrop-blur-xs text-white">
-                <Upload className="size-9 text-sky-400 animate-bounce mb-2" />
+              <div className="absolute inset-0 z-40 flex flex-col items-center justify-center bg-[#141414]/90 backdrop-blur-xs text-white">
+                <Upload className="size-9 text-neutral-300 animate-bounce mb-2" />
                 <p className="text-xs sm:text-sm font-bold">Drop image onto slide</p>
               </div>
             )}
@@ -2149,11 +2142,11 @@ function DeckPage() {
                           )}
                         />
                         {!isViewOnly && (
-                          <div className="absolute top-2 right-2 flex items-center gap-1 opacity-0 group-hover/img:opacity-100 transition-opacity bg-[#070e20]/90 backdrop-blur-md rounded-lg p-1 border border-blue-500/30">
+                          <div className="absolute top-2 right-2 flex items-center gap-1 opacity-0 group-hover/img:opacity-100 transition-opacity bg-[#1b1b1b]/95 backdrop-blur-md rounded-lg p-1 border border-white/[0.15]">
                             <button
                               type="button"
                               onClick={() => setActiveDock("tools")}
-                              className="px-1.5 py-0.5 text-[9px] font-bold rounded bg-blue-600 text-white hover:bg-blue-500 cursor-pointer"
+                              className="px-1.5 py-0.5 text-[9px] font-bold rounded bg-white text-neutral-950 hover:bg-neutral-200 cursor-pointer"
                             >
                               Copilot
                             </button>
@@ -2201,27 +2194,25 @@ function DeckPage() {
             type="button"
             disabled={currentIdx >= slides.length - 1}
             onClick={() => setCurrentIdx((i) => Math.min(slides.length - 1, i + 1))}
-            className="hidden sm:flex size-10 shrink-0 items-center justify-center rounded-full border border-blue-500/25 bg-[#0c1938]/80 text-blue-200 hover:bg-blue-600/30 hover:text-white disabled:opacity-20 transition cursor-pointer"
+            className="hidden sm:flex size-10 shrink-0 items-center justify-center rounded-full border border-white/[0.1] bg-[#1b1b1b] text-neutral-300 hover:bg-[#242424] hover:text-white disabled:opacity-20 transition cursor-pointer"
             title="Next slide"
           >
             <ChevronRight className="size-5" />
           </button>
         </div>
 
-        {/* ======================================================================== */}
-        {/* 3. PAGINATION DOTS INDICATOR ROW (Matching Canva Bottom Stage Indicator) */}
-        {/* ======================================================================== */}
+        {/* 3. PAGINATION DOTS INDICATOR ROW */}
         <div className="relative z-10 mt-4 flex flex-wrap items-center justify-center gap-3">
           <button
             type="button"
             disabled={currentIdx === 0}
             onClick={() => setCurrentIdx((i) => Math.max(0, i - 1))}
-            className="sm:hidden flex size-7 items-center justify-center rounded-full border border-blue-500/30 bg-[#0c1938] text-blue-200 disabled:opacity-30"
+            className="sm:hidden flex size-7 items-center justify-center rounded-full border border-white/[0.1] bg-[#1b1b1b] text-neutral-300 disabled:opacity-30"
           >
             <ChevronLeft className="size-4" />
           </button>
 
-          <div className="flex items-center gap-2 rounded-full border border-blue-500/20 bg-[#081226]/90 px-3.5 py-2 shadow-lg">
+          <div className="flex items-center gap-2 rounded-full border border-white/[0.1] bg-[#1b1b1b] px-3.5 py-2 shadow-sm">
             {slides.map((s, idx) => (
               <button
                 key={idx}
@@ -2230,8 +2221,8 @@ function DeckPage() {
                 className={cn(
                   "h-2 rounded-full transition-all duration-200 cursor-pointer",
                   idx === currentIdx
-                    ? "w-7 bg-gradient-to-r from-sky-400 to-blue-500 shadow-sm shadow-sky-400/50"
-                    : "w-2 bg-blue-300/30 hover:bg-blue-300/60",
+                    ? "w-7 bg-white shadow-xs"
+                    : "w-2 bg-neutral-600 hover:bg-neutral-400",
                 )}
                 title={`Slide ${idx + 1}: ${s.title || "Slide"}`}
               />
@@ -2242,7 +2233,7 @@ function DeckPage() {
             <button
               type="button"
               onClick={() => setActiveDock("templates")}
-              className="flex items-center gap-1 rounded-full border border-blue-500/30 bg-[#0c1938] px-2.5 py-1 text-[11px] font-bold text-sky-300 hover:bg-blue-600/25 hover:text-white transition cursor-pointer"
+              className="flex items-center gap-1 rounded-full border border-white/[0.12] bg-[#1b1b1b] px-2.5 py-1 text-[11px] font-bold text-neutral-200 hover:bg-[#242424] hover:text-white transition cursor-pointer"
               title="Add new slide"
             >
               <Plus className="size-3" />
@@ -2254,7 +2245,7 @@ function DeckPage() {
             type="button"
             disabled={currentIdx >= slides.length - 1}
             onClick={() => setCurrentIdx((i) => Math.min(slides.length - 1, i + 1))}
-            className="sm:hidden flex size-7 items-center justify-center rounded-full border border-blue-500/30 bg-[#0c1938] text-blue-200 disabled:opacity-30"
+            className="sm:hidden flex size-7 items-center justify-center rounded-full border border-white/[0.1] bg-[#1b1b1b] text-neutral-300 disabled:opacity-30"
           >
             <ChevronRight className="size-4" />
           </button>
@@ -2262,15 +2253,15 @@ function DeckPage() {
 
         {/* Collapsible Speaker Notes Strip */}
         {showNotesBar && !isViewOnly && (
-          <div className="relative z-10 mt-3 w-full max-w-4xl rounded-2xl border border-blue-500/20 bg-[#081226]/90 px-3.5 py-2 flex items-center gap-2.5">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-sky-400 shrink-0">
+          <div className="relative z-10 mt-3 w-full max-w-4xl rounded-2xl border border-white/[0.1] bg-[#1b1b1b] px-3.5 py-2 flex items-center gap-2.5">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-neutral-400 shrink-0">
               Notes
             </span>
             <input
               value={slide.notes || ""}
               onChange={(e) => updateCurrentSlide({ notes: e.target.value })}
-              placeholder="Presenter script / down text for this slide..."
-              className="w-full bg-transparent text-xs text-blue-100 placeholder:text-blue-300/40 outline-none"
+              placeholder="Presenter script / notes for this slide..."
+              className="w-full bg-transparent text-xs text-neutral-100 placeholder:text-neutral-500 outline-none"
             />
             {speaking ? (
               <button
@@ -2284,7 +2275,7 @@ function DeckPage() {
               <button
                 type="button"
                 onClick={() => speakSlide(currentIdx)}
-                className="flex items-center gap-1 rounded-lg border border-blue-500/30 bg-[#0c1938] px-2 py-1 text-[10px] font-bold text-sky-300 hover:bg-blue-600/30 cursor-pointer shrink-0"
+                className="flex items-center gap-1 rounded-lg border border-white/[0.1] bg-[#242424] px-2 py-1 text-[10px] font-bold text-neutral-200 hover:bg-[#2a2a2a] cursor-pointer shrink-0"
               >
                 <Volume2 className="size-3" /> Speak
               </button>
@@ -2294,25 +2285,25 @@ function DeckPage() {
       </main>
 
       {/* ======================================================================== */}
-      {/* 4. TOOL DRAWER OVERLAY (Opens Above Bottom Dock When Any Tool Selected)  */}
+      {/* 4. TOOL DRAWER OVERLAY                                                   */}
       {/* ======================================================================== */}
       {activeDock && (
-        <section className="relative z-30 border-t border-blue-500/30 bg-[#081226]/98 backdrop-blur-xl shadow-2xl animate-in slide-in-from-bottom-4 duration-200">
+        <section className="relative z-30 border-t border-white/[0.1] bg-[#1b1b1b]/98 backdrop-blur-xl shadow-2xl animate-in slide-in-from-bottom-4 duration-200">
           <div className="max-w-5xl mx-auto px-4 py-3.5 max-h-[46vh] overflow-y-auto space-y-3">
             {/* Drawer Header */}
-            <div className="flex items-center justify-between border-b border-blue-500/20 pb-2">
+            <div className="flex items-center justify-between border-b border-white/[0.08] pb-2">
               <div className="flex items-center gap-2">
-                <span className="text-xs font-bold uppercase tracking-wider text-sky-300">
+                <span className="text-xs font-bold uppercase tracking-wider text-white">
                   {DOCK_TOOLS.find((t) => t.id === activeDock)?.label}
                 </span>
-                <span className="text-[11px] text-blue-300/70">
+                <span className="text-[11px] text-neutral-400">
                   · Slide #{currentIdx + 1} of {slides.length}
                 </span>
               </div>
               <button
                 type="button"
                 onClick={() => setActiveDock(null)}
-                className="rounded-lg p-1 text-blue-300 hover:bg-blue-600/25 hover:text-white cursor-pointer"
+                className="rounded-lg p-1 text-neutral-400 hover:bg-[#242424] hover:text-white cursor-pointer"
               >
                 <X className="size-4" />
               </button>
@@ -2322,7 +2313,7 @@ function DeckPage() {
             {activeDock === "templates" && (
               <div className="space-y-4">
                 <div>
-                  <div className="text-[11px] font-bold uppercase tracking-wider text-blue-300 mb-2">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-neutral-400 mb-2">
                     World-Class Presentation Frameworks (AI Deck Transform)
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
@@ -2332,20 +2323,20 @@ function DeckPage() {
                         type="button"
                         disabled={isEditingWholeDeck || isViewOnly}
                         onClick={() => handleEditWholeDeck(fw.instruction)}
-                        className="rounded-xl border border-blue-500/25 bg-[#0c1938] p-2.5 text-left hover:border-sky-400 hover:bg-blue-600/20 transition cursor-pointer disabled:opacity-50"
+                        className="rounded-xl border border-white/[0.1] bg-[#242424] p-2.5 text-left hover:border-white/30 hover:bg-[#2a2a2a] transition cursor-pointer disabled:opacity-50"
                       >
                         <div className="text-xs font-bold text-white flex items-center gap-1.5">
-                          <Sparkles className="size-3.5 text-sky-400 shrink-0" />
+                          <Sparkles className="size-3.5 text-neutral-300 shrink-0" />
                           <span className="truncate">{fw.name}</span>
                         </div>
-                        <p className="text-[11px] text-blue-200/70 mt-1 line-clamp-2">{fw.desc}</p>
+                        <p className="text-[11px] text-neutral-400 mt-1 line-clamp-2">{fw.desc}</p>
                       </button>
                     ))}
                   </div>
                 </div>
 
                 <div>
-                  <div className="text-[11px] font-bold uppercase tracking-wider text-blue-300 mb-2">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-neutral-400 mb-2">
                     Add New Slide or Switch Active Slide Layout
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -2354,13 +2345,13 @@ function DeckPage() {
                       return (
                         <div
                           key={tmpl.id}
-                          className="rounded-xl border border-blue-500/25 bg-[#070e20] p-2.5 flex flex-col justify-between gap-2"
+                          className="rounded-xl border border-white/[0.1] bg-[#141414] p-2.5 flex flex-col justify-between gap-2"
                         >
                           <div className="flex items-start gap-2">
-                            <Icon className="size-4 text-sky-400 shrink-0 mt-0.5" />
+                            <Icon className="size-4 text-neutral-300 shrink-0 mt-0.5" />
                             <div>
                               <div className="text-xs font-bold text-white">{tmpl.name}</div>
-                              <div className="text-[10px] text-blue-300/70 leading-tight">{tmpl.desc}</div>
+                              <div className="text-[10px] text-neutral-400 leading-tight">{tmpl.desc}</div>
                             </div>
                           </div>
                           <div className="flex items-center gap-1.5">
@@ -2368,7 +2359,7 @@ function DeckPage() {
                               type="button"
                               disabled={isViewOnly}
                               onClick={() => updateCurrentSlide({ slide_layout: tmpl.id })}
-                              className="flex-1 rounded-lg border border-blue-500/30 bg-[#0c1938] py-1 text-[10px] font-bold text-blue-100 hover:bg-blue-600/30 cursor-pointer"
+                              className="flex-1 rounded-lg border border-white/[0.1] bg-[#242424] py-1 text-[10px] font-bold text-neutral-200 hover:bg-[#2a2a2a] cursor-pointer"
                             >
                               Apply Layout
                             </button>
@@ -2376,7 +2367,7 @@ function DeckPage() {
                               type="button"
                               disabled={isViewOnly}
                               onClick={() => addSlideWithTemplate(tmpl)}
-                              className="rounded-lg bg-blue-600 px-2 py-1 text-[10px] font-bold text-white hover:bg-blue-500 cursor-pointer"
+                              className="rounded-lg bg-white px-2 py-1 text-[10px] font-bold text-neutral-950 hover:bg-neutral-200 cursor-pointer"
                             >
                               + Slide
                             </button>
@@ -2403,11 +2394,11 @@ function DeckPage() {
                     });
                     toast.success("Added KPI Metric Callout!");
                   }}
-                  className="rounded-xl border border-blue-500/25 bg-[#0c1938] p-3 text-left hover:border-sky-400 cursor-pointer space-y-1"
+                  className="rounded-xl border border-white/[0.1] bg-[#242424] p-3 text-left hover:border-white/30 cursor-pointer space-y-1"
                 >
-                  <TrendingUp className="size-4 text-sky-400" />
+                  <TrendingUp className="size-4 text-neutral-200" />
                   <div className="text-xs font-bold text-white">Stat Callout</div>
-                  <div className="text-[10px] text-blue-300/70">Big KPI badge</div>
+                  <div className="text-[10px] text-neutral-400">Big KPI badge</div>
                 </button>
                 <button
                   type="button"
@@ -2426,11 +2417,11 @@ function DeckPage() {
                     });
                     toast.success("Switched to Three-Pillar Cards!");
                   }}
-                  className="rounded-xl border border-blue-500/25 bg-[#0c1938] p-3 text-left hover:border-sky-400 cursor-pointer space-y-1"
+                  className="rounded-xl border border-white/[0.1] bg-[#242424] p-3 text-left hover:border-white/30 cursor-pointer space-y-1"
                 >
-                  <LayoutGrid className="size-4 text-indigo-400" />
+                  <LayoutGrid className="size-4 text-neutral-200" />
                   <div className="text-xs font-bold text-white">3-Card Grid</div>
-                  <div className="text-[10px] text-blue-300/70">Bento pillar cards</div>
+                  <div className="text-[10px] text-neutral-400">Bento pillar cards</div>
                 </button>
                 <button
                   type="button"
@@ -2450,11 +2441,11 @@ function DeckPage() {
                     });
                     toast.success("Inserted Timeline Milestone!");
                   }}
-                  className="rounded-xl border border-blue-500/25 bg-[#0c1938] p-3 text-left hover:border-sky-400 cursor-pointer space-y-1"
+                  className="rounded-xl border border-white/[0.1] bg-[#242424] p-3 text-left hover:border-white/30 cursor-pointer space-y-1"
                 >
-                  <Calendar className="size-4 text-cyan-400" />
+                  <Calendar className="size-4 text-neutral-200" />
                   <div className="text-xs font-bold text-white">Timeline Step</div>
-                  <div className="text-[10px] text-blue-300/70">Roadmap cards</div>
+                  <div className="text-[10px] text-neutral-400">Roadmap cards</div>
                 </button>
                 <button
                   type="button"
@@ -2469,11 +2460,11 @@ function DeckPage() {
                     });
                     toast.success("Inserted Comparison Matrix!");
                   }}
-                  className="rounded-xl border border-blue-500/25 bg-[#0c1938] p-3 text-left hover:border-sky-400 cursor-pointer space-y-1"
+                  className="rounded-xl border border-white/[0.1] bg-[#242424] p-3 text-left hover:border-white/30 cursor-pointer space-y-1"
                 >
-                  <Columns className="size-4 text-sky-300" />
+                  <Columns className="size-4 text-neutral-200" />
                   <div className="text-xs font-bold text-white">Comparison</div>
-                  <div className="text-[10px] text-blue-300/70">2-column contrast</div>
+                  <div className="text-[10px] text-neutral-400">2-column contrast</div>
                 </button>
                 <button
                   type="button"
@@ -2485,11 +2476,11 @@ function DeckPage() {
                     });
                     toast.success("Inserted Quote Callout!");
                   }}
-                  className="rounded-xl border border-blue-500/25 bg-[#0c1938] p-3 text-left hover:border-sky-400 cursor-pointer space-y-1"
+                  className="rounded-xl border border-white/[0.1] bg-[#242424] p-3 text-left hover:border-white/30 cursor-pointer space-y-1"
                 >
-                  <Quote className="size-4 text-blue-300" />
+                  <Quote className="size-4 text-neutral-200" />
                   <div className="text-xs font-bold text-white">Quote Block</div>
-                  <div className="text-[10px] text-blue-300/70">Editorial pullquote</div>
+                  <div className="text-[10px] text-neutral-400">Editorial pullquote</div>
                 </button>
                 <button
                   type="button"
@@ -2500,11 +2491,11 @@ function DeckPage() {
                     });
                     toast.success("Added highlighted bullet!");
                   }}
-                  className="rounded-xl border border-blue-500/25 bg-[#0c1938] p-3 text-left hover:border-sky-400 cursor-pointer space-y-1"
+                  className="rounded-xl border border-white/[0.1] bg-[#242424] p-3 text-left hover:border-white/30 cursor-pointer space-y-1"
                 >
                   <Plus className="size-4 text-emerald-400" />
                   <div className="text-xs font-bold text-white">Bullet Point</div>
-                  <div className="text-[10px] text-blue-300/70">Append insight row</div>
+                  <div className="text-[10px] text-neutral-400">Append insight row</div>
                 </button>
               </div>
             )}
@@ -2514,7 +2505,7 @@ function DeckPage() {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between">
-                    <label className="text-[10px] font-bold uppercase tracking-wider text-blue-300">
+                    <label className="text-[10px] font-bold uppercase tracking-wider text-neutral-400">
                       Slide Headline &amp; Alignment
                     </label>
                     <div className="flex items-center gap-1">
@@ -2537,7 +2528,7 @@ function DeckPage() {
                             }}
                             className={cn(
                               "rounded-md p-1 cursor-pointer",
-                              activeAlign === a.id ? "bg-blue-600 text-white" : "text-blue-300 hover:bg-white/10",
+                              activeAlign === a.id ? "bg-white text-neutral-950" : "text-neutral-400 hover:bg-[#242424] hover:text-white",
                             )}
                           >
                             <Icon className="size-3.5" />
@@ -2551,14 +2542,14 @@ function DeckPage() {
                     disabled={isViewOnly}
                     onChange={(e) => updateCurrentSlide({ title: e.target.value })}
                     placeholder="Slide Title"
-                    className="w-full rounded-xl border border-blue-500/30 bg-[#070e20] px-3 py-2 text-xs text-white outline-none focus:border-sky-400"
+                    className="w-full rounded-xl border border-white/[0.1] bg-[#242424] px-3 py-2 text-xs text-white outline-none focus:border-white/30"
                   />
                   <input
                     value={slide.subtitle || ""}
                     disabled={isViewOnly}
                     onChange={(e) => updateCurrentSlide({ subtitle: e.target.value })}
                     placeholder="Subtitle / Context"
-                    className="w-full rounded-xl border border-blue-500/30 bg-[#070e20] px-3 py-2 text-xs text-blue-100 outline-none focus:border-sky-400"
+                    className="w-full rounded-xl border border-white/[0.1] bg-[#242424] px-3 py-2 text-xs text-neutral-100 outline-none focus:border-white/30"
                   />
                   <textarea
                     rows={2}
@@ -2566,13 +2557,13 @@ function DeckPage() {
                     disabled={isViewOnly}
                     onChange={(e) => updateCurrentSlide({ notes: e.target.value })}
                     placeholder="Speaker notes / presenter script..."
-                    className="w-full rounded-xl border border-blue-500/30 bg-[#070e20] p-2.5 text-xs text-blue-100 outline-none focus:border-sky-400"
+                    className="w-full rounded-xl border border-white/[0.1] bg-[#242424] p-2.5 text-xs text-neutral-100 outline-none focus:border-white/30"
                   />
                 </div>
 
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
-                    <label className="text-[10px] font-bold uppercase tracking-wider text-blue-300">
+                    <label className="text-[10px] font-bold uppercase tracking-wider text-neutral-400">
                       Bullet Points ({(slide.bullets || []).length})
                     </label>
                     {!isViewOnly && (
@@ -2581,7 +2572,7 @@ function DeckPage() {
                         onClick={() =>
                           updateCurrentSlide({ bullets: [...(slide.bullets || []), "New key insight"] })
                         }
-                        className="flex items-center gap-1 text-[11px] font-bold text-sky-300 hover:text-white cursor-pointer"
+                        className="flex items-center gap-1 text-[11px] font-bold text-neutral-200 hover:text-white cursor-pointer"
                       >
                         <Plus className="size-3" /> Add Bullet
                       </button>
@@ -2598,7 +2589,7 @@ function DeckPage() {
                             next[bIdx] = e.target.value;
                             updateCurrentSlide({ bullets: next });
                           }}
-                          className="flex-1 rounded-xl border border-blue-500/25 bg-[#070e20] px-2.5 py-1.5 text-xs text-white outline-none focus:border-sky-400"
+                          className="flex-1 rounded-xl border border-white/[0.1] bg-[#242424] px-2.5 py-1.5 text-xs text-white outline-none focus:border-white/30"
                         />
                         {!isViewOnly && (
                           <button
@@ -2618,7 +2609,7 @@ function DeckPage() {
               </div>
             )}
 
-            {/* TAB 4: BRAND (Myaipro Midnight Navy Default + Custom Colors) */}
+            {/* TAB 4: BRAND (Slide Palette Selection + Custom Colors) */}
             {activeDock === "brand" && (
               <div className="space-y-3">
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -2637,8 +2628,8 @@ function DeckPage() {
                       className={cn(
                         "flex items-center gap-2.5 rounded-xl border p-2.5 text-left transition cursor-pointer",
                         theme.id === t.id && !customBgColor
-                          ? "border-sky-400 bg-blue-600/25 ring-1 ring-sky-400/50"
-                          : "border-blue-500/25 bg-[#0c1938] hover:border-blue-400/60",
+                          ? "border-white/50 bg-[#2a2a2a]"
+                          : "border-white/[0.1] bg-[#242424] hover:border-white/30",
                       )}
                     >
                       <span
@@ -2647,15 +2638,15 @@ function DeckPage() {
                       />
                       <div className="min-w-0">
                         <div className="text-xs font-bold text-white truncate">{t.name}</div>
-                        <div className="text-[10px] text-blue-300/70">{t.isLight ? "Light" : "Dark"}</div>
+                        <div className="text-[10px] text-neutral-400">{t.isLight ? "Light" : "Dark"}</div>
                       </div>
                     </button>
                   ))}
                 </div>
 
-                <div className="flex flex-wrap items-center gap-3 rounded-xl border border-blue-500/25 bg-[#070e20] p-3">
+                <div className="flex flex-wrap items-center gap-3 rounded-xl border border-white/[0.1] bg-[#141414] p-3">
                   <span className="text-xs font-bold text-white">Custom Brand Colors:</span>
-                  <label className="flex items-center gap-1.5 text-xs text-blue-200 cursor-pointer">
+                  <label className="flex items-center gap-1.5 text-xs text-neutral-300 cursor-pointer">
                     <span>Background</span>
                     <input
                       type="color"
@@ -2667,7 +2658,7 @@ function DeckPage() {
                       className="size-6 rounded border-0 bg-transparent cursor-pointer"
                     />
                   </label>
-                  <label className="flex items-center gap-1.5 text-xs text-blue-200 cursor-pointer">
+                  <label className="flex items-center gap-1.5 text-xs text-neutral-300 cursor-pointer">
                     <span>Text</span>
                     <input
                       type="color"
@@ -2679,7 +2670,7 @@ function DeckPage() {
                       className="size-6 rounded border-0 bg-transparent cursor-pointer"
                     />
                   </label>
-                  <label className="flex items-center gap-1.5 text-xs text-blue-200 cursor-pointer">
+                  <label className="flex items-center gap-1.5 text-xs text-neutral-300 cursor-pointer">
                     <span>Accent</span>
                     <input
                       type="color"
@@ -2701,9 +2692,9 @@ function DeckPage() {
                         setTheme(THEMES[0]);
                         setDirty(true);
                       }}
-                      className="ml-auto rounded-lg border border-blue-500/30 px-2.5 py-1 text-[11px] font-semibold text-sky-300 hover:bg-blue-600/20 cursor-pointer"
+                      className="ml-auto rounded-lg border border-white/[0.12] bg-[#242424] px-2.5 py-1 text-[11px] font-semibold text-neutral-200 hover:bg-[#2a2a2a] cursor-pointer"
                     >
-                      Reset to Myaipro Navy
+                      Reset Theme
                     </button>
                   )}
                 </div>
@@ -2712,14 +2703,14 @@ function DeckPage() {
 
             {/* TAB 5: UPLOAD & AI SLIDE VISUALS */}
             {activeDock === "upload" && (
-              <div className="rounded-2xl border border-blue-500/25 bg-[#070e20] p-3.5 space-y-3">
+              <div className="rounded-2xl border border-white/[0.1] bg-[#141414] p-3.5 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-bold text-white">Slide #{currentIdx + 1} Visual Studio</span>
                   <div className="flex flex-wrap items-center gap-1.5">
                     <select
                       value={activeImageModelId}
                       onChange={(e) => selectImageModel(e.target.value)}
-                      className="rounded-xl border border-blue-500/30 bg-[#0c1938] px-2.5 py-1 text-[11px] font-semibold text-white outline-none focus:border-sky-400 cursor-pointer"
+                      className="rounded-xl border border-white/[0.1] bg-[#242424] px-2.5 py-1 text-[11px] font-semibold text-white outline-none focus:border-white/30 cursor-pointer"
                     >
                       {imageModels.map((m) => (
                         <option key={m.id} value={m.id}>
@@ -2730,14 +2721,14 @@ function DeckPage() {
                     <button
                       type="button"
                       onClick={() => setIsTrainerOpen(true)}
-                      className="rounded-xl border border-sky-400/35 bg-blue-600/20 px-2.5 py-1 text-[11px] font-bold text-sky-200 hover:bg-blue-600/40 cursor-pointer"
+                      className="rounded-xl border border-white/[0.12] bg-[#242424] px-2.5 py-1 text-[11px] font-bold text-neutral-200 hover:bg-[#2a2a2a] cursor-pointer"
                     >
                       + Train Model
                     </button>
                     <button
                       type="button"
                       onClick={() => fileInputRef.current?.click()}
-                      className="flex items-center gap-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 px-3 py-1 text-xs font-bold text-white cursor-pointer"
+                      className="flex items-center gap-1.5 rounded-xl bg-white hover:bg-neutral-200 px-3 py-1 text-xs font-bold text-neutral-950 cursor-pointer"
                     >
                       <Upload className="size-3.5" /> Upload Image
                     </button>
@@ -2761,13 +2752,13 @@ function DeckPage() {
                           ? "Describe a new image or edit instruction for this slide visual..."
                           : "Describe an editorial image to generate for this slide..."
                       }
-                      className="flex-1 min-w-[200px] rounded-xl border border-blue-500/30 bg-[#0c1938] px-3 py-1.5 text-xs text-white placeholder:text-blue-300/45 outline-none focus:border-sky-400"
+                      className="flex-1 min-w-[200px] rounded-xl border border-white/[0.1] bg-[#242424] px-3 py-1.5 text-xs text-white placeholder:text-neutral-500 outline-none focus:border-white/30"
                     />
                     <button
                       type="button"
                       disabled={isGeneratingSlideImg}
                       onClick={() => handleGenerateOrEditSlideVisual("generate")}
-                      className="flex items-center gap-1 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:brightness-110 disabled:opacity-50 cursor-pointer"
+                      className="flex items-center gap-1 rounded-xl bg-white hover:bg-neutral-200 px-3 py-1.5 text-xs font-bold text-neutral-950 disabled:opacity-50 cursor-pointer"
                     >
                       {isGeneratingSlideImg ? (
                         <Loader2 className="size-3.5 animate-spin" />
@@ -2781,7 +2772,7 @@ function DeckPage() {
                         type="button"
                         disabled={isGeneratingSlideImg}
                         onClick={() => handleGenerateOrEditSlideVisual("edit")}
-                        className="flex items-center gap-1 rounded-xl border border-sky-400/40 bg-[#0c1938] px-3 py-1.5 text-xs font-bold text-sky-200 hover:bg-blue-600/30 disabled:opacity-50 cursor-pointer"
+                        className="flex items-center gap-1 rounded-xl border border-white/[0.12] bg-[#242424] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#2a2a2a] disabled:opacity-50 cursor-pointer"
                       >
                         <Wand2 className="size-3.5" />
                         <span>Edit Visual</span>
@@ -2792,7 +2783,7 @@ function DeckPage() {
 
                 {slide.image_url && (
                   <div className="flex flex-wrap items-center gap-2 pt-1">
-                    <span className="text-[11px] text-blue-300">Scale:</span>
+                    <span className="text-[11px] text-neutral-400">Scale:</span>
                     <input
                       type="range"
                       min={45}
@@ -2800,7 +2791,7 @@ function DeckPage() {
                       step={5}
                       value={slide.image_scale ?? 100}
                       onChange={(e) => updateCurrentSlide({ image_scale: Number(e.target.value) })}
-                      className="w-24 accent-sky-400"
+                      className="w-24 accent-white"
                     />
                     {(["left", "center", "right"] as const).map((al) => (
                       <button
@@ -2810,8 +2801,8 @@ function DeckPage() {
                         className={cn(
                           "rounded px-2 py-0.5 text-[10px] font-bold capitalize cursor-pointer border",
                           (slide.image_align || "center") === al
-                            ? "bg-blue-600 border-sky-400 text-white"
-                            : "bg-[#0c1938] border-blue-500/25 text-blue-200",
+                            ? "bg-white border-white text-neutral-950"
+                            : "bg-[#242424] border-white/[0.1] text-neutral-300",
                         )}
                       >
                         {al}
@@ -2832,7 +2823,7 @@ function DeckPage() {
                             image_fit: "cover",
                           })
                         }
-                        className="relative h-12 w-20 shrink-0 rounded-lg overflow-hidden border border-blue-500/30 hover:border-sky-400 cursor-pointer"
+                        className="relative h-12 w-20 shrink-0 rounded-lg overflow-hidden border border-white/[0.12] hover:border-white/40 cursor-pointer"
                       >
                         <img src={asset.url} alt={asset.name || "Asset"} className="size-full object-cover" />
                       </button>
@@ -2846,12 +2837,12 @@ function DeckPage() {
             {activeDock === "tools" && (
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
                 {/* 1. Full-Deck AI Editor */}
-                <div className="rounded-2xl border border-blue-500/25 bg-[#070e20] p-3 space-y-2">
+                <div className="rounded-2xl border border-white/[0.1] bg-[#141414] p-3 space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold text-white flex items-center gap-1.5">
-                      <Sparkles className="size-3.5 text-sky-400" /> AI Edit Entire Presentation
+                      <Sparkles className="size-3.5 text-neutral-300" /> AI Edit Entire Presentation
                     </span>
-                    <div className="inline-flex rounded-lg border border-blue-500/25 bg-[#0c1938] p-0.5 text-[10px]">
+                    <div className="inline-flex rounded-lg border border-white/[0.1] bg-[#1b1b1b] p-0.5 text-[10px]">
                       {(["myai", "terra"] as const).map((m) => (
                         <button
                           key={m}
@@ -2859,7 +2850,7 @@ function DeckPage() {
                           onClick={() => setCopilotModel(m)}
                           className={cn(
                             "rounded px-1.5 py-0.5 font-bold cursor-pointer",
-                            copilotModel === m ? "bg-blue-600 text-white" : "text-blue-300",
+                            copilotModel === m ? "bg-white text-neutral-950" : "text-neutral-400 hover:text-white",
                           )}
                         >
                           {m === "terra" ? "Terra" : "1.1"}
@@ -2872,13 +2863,13 @@ function DeckPage() {
                     value={deckEditInstruction}
                     onChange={(e) => setDeckEditInstruction(e.target.value)}
                     placeholder="e.g. Tighten all bullets for executives, add a metrics slide & roadmap..."
-                    className="w-full rounded-xl border border-blue-500/30 bg-[#0c1938] p-2 text-xs text-white outline-none focus:border-sky-400"
+                    className="w-full rounded-xl border border-white/[0.1] bg-[#242424] p-2 text-xs text-white outline-none focus:border-white/30"
                   />
                   <button
                     type="button"
                     disabled={!deckEditInstruction.trim() || isEditingWholeDeck || isViewOnly}
                     onClick={() => handleEditWholeDeck()}
-                    className="w-full rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 py-1.5 text-xs font-bold text-white hover:brightness-110 disabled:opacity-45 cursor-pointer flex items-center justify-center gap-1.5"
+                    className="w-full rounded-xl bg-white hover:bg-neutral-200 py-1.5 text-xs font-bold text-neutral-950 disabled:opacity-45 cursor-pointer flex items-center justify-center gap-1.5"
                   >
                     {isEditingWholeDeck ? <Loader2 className="size-3.5 animate-spin" /> : <Wand2 className="size-3.5" />}
                     <span>{isEditingWholeDeck ? "Editing Whole Deck..." : "Apply AI Edit to All Slides"}</span>
@@ -2886,7 +2877,7 @@ function DeckPage() {
                 </div>
 
                 {/* 2. Slide Copilot */}
-                <div className="rounded-2xl border border-blue-500/25 bg-[#070e20] p-3 flex flex-col justify-between space-y-2">
+                <div className="rounded-2xl border border-white/[0.1] bg-[#141414] p-3 flex flex-col justify-between space-y-2">
                   <div className="text-xs font-bold text-white">AI Copilot (Slide #{currentIdx + 1})</div>
                   <div ref={copilotScrollRef} className="max-h-24 overflow-y-auto space-y-1.5 pr-1">
                     {copilotMessages.slice(-4).map((msg, mIdx) => (
@@ -2894,7 +2885,7 @@ function DeckPage() {
                         key={mIdx}
                         className={cn(
                           "rounded-xl px-2.5 py-1.5 text-[11px]",
-                          msg.role === "user" ? "bg-blue-600/35 text-white ml-4" : "bg-[#0c1938] text-blue-100 mr-4",
+                          msg.role === "user" ? "bg-[#2a2a2a] text-white ml-4" : "bg-[#1b1b1b] text-neutral-200 mr-4 border border-white/[0.08]",
                         )}
                       >
                         {msg.text}
@@ -2912,13 +2903,13 @@ function DeckPage() {
                         }
                       }}
                       placeholder="Edit this slide with AI..."
-                      className="flex-1 rounded-xl border border-blue-500/30 bg-[#0c1938] px-2.5 py-1.5 text-xs text-white outline-none"
+                      className="flex-1 rounded-xl border border-white/[0.1] bg-[#242424] px-2.5 py-1.5 text-xs text-white outline-none focus:border-white/30"
                     />
                     <button
                       type="button"
                       disabled={!copilotInput.trim() || isCopilotThinking || isViewOnly}
                       onClick={() => handleSendCopilotPrompt()}
-                      className="rounded-xl bg-blue-600 p-2 text-white hover:bg-blue-500 disabled:opacity-45 cursor-pointer"
+                      className="rounded-xl bg-white p-2 text-neutral-950 hover:bg-neutral-200 disabled:opacity-45 cursor-pointer"
                     >
                       {isCopilotThinking ? <Loader2 className="size-3.5 animate-spin" /> : <Send className="size-3.5" />}
                     </button>
@@ -2938,11 +2929,11 @@ function DeckPage() {
                       className={cn(
                         "w-44 shrink-0 rounded-xl border p-2 cursor-pointer transition space-y-1.5",
                         idx === currentIdx
-                          ? "border-sky-400 bg-blue-600/20 ring-1 ring-sky-400/50"
-                          : "border-blue-500/25 bg-[#070e20] hover:border-blue-400/50",
+                          ? "border-white/50 bg-[#2a2a2a]"
+                          : "border-white/[0.08] bg-[#141414] hover:border-white/25",
                       )}
                     >
-                      <div className="flex items-center justify-between text-[10px] font-mono text-sky-300">
+                      <div className="flex items-center justify-between text-[10px] font-mono text-neutral-300">
                         <span>#{idx + 1} · {s.slide_layout || "standard"}</span>
                         {!isViewOnly && (
                           <div className="flex items-center gap-0.5">
@@ -3001,8 +2992,8 @@ function DeckPage() {
                 </div>
 
                 {otherDecks.length > 0 && (
-                  <div className="flex items-center gap-2 overflow-x-auto pt-2 border-t border-blue-500/20">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-blue-300 shrink-0">
+                  <div className="flex items-center gap-2 overflow-x-auto pt-2 border-t border-white/[0.08]">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-neutral-400 shrink-0">
                       Your Decks:
                     </span>
                     {otherDecks.map((d) => (
@@ -3010,7 +3001,7 @@ function DeckPage() {
                         key={d.id}
                         type="button"
                         onClick={() => navigate({ to: `/presentations/${d.id}` })}
-                        className="rounded-lg border border-blue-500/25 bg-[#0c1938] px-2.5 py-1 text-xs font-semibold text-blue-100 hover:border-sky-400 hover:text-white shrink-0 cursor-pointer"
+                        className="rounded-lg border border-white/[0.1] bg-[#242424] px-2.5 py-1 text-xs font-semibold text-neutral-200 hover:border-white/30 hover:text-white shrink-0 cursor-pointer"
                       >
                         {d.title}
                       </button>
@@ -3026,36 +3017,36 @@ function DeckPage() {
                 <button
                   type="button"
                   onClick={downloadPPT}
-                  className="rounded-xl border border-blue-500/25 bg-[#0c1938] p-3 text-left hover:border-sky-400 cursor-pointer space-y-1"
+                  className="rounded-xl border border-white/[0.1] bg-[#242424] p-3 text-left hover:border-white/30 cursor-pointer space-y-1"
                 >
-                  <Download className="size-4 text-sky-400" />
+                  <Download className="size-4 text-neutral-200" />
                   <div className="text-xs font-bold text-white">PowerPoint (.pptx)</div>
-                  <div className="text-[10px] text-blue-300/75">Native editable slides</div>
+                  <div className="text-[10px] text-neutral-400">Native editable slides</div>
                 </button>
                 <button
                   type="button"
                   onClick={() => window.print()}
-                  className="rounded-xl border border-blue-500/25 bg-[#0c1938] p-3 text-left hover:border-sky-400 cursor-pointer space-y-1"
+                  className="rounded-xl border border-white/[0.1] bg-[#242424] p-3 text-left hover:border-white/30 cursor-pointer space-y-1"
                 >
                   <FileText className="size-4 text-emerald-400" />
                   <div className="text-xs font-bold text-white">Print / Save PDF</div>
-                  <div className="text-[10px] text-blue-300/75">Clean printable deck</div>
+                  <div className="text-[10px] text-neutral-400">Clean printable deck</div>
                 </button>
                 <button
                   type="button"
                   disabled={publishingUrl}
                   onClick={handlePublishUrl}
-                  className="rounded-xl border border-blue-500/25 bg-[#0c1938] p-3 text-left hover:border-sky-400 cursor-pointer space-y-1"
+                  className="rounded-xl border border-white/[0.1] bg-[#242424] p-3 text-left hover:border-white/30 cursor-pointer space-y-1"
                 >
                   {publishedDeckUrl ? (
                     <ExternalLink className="size-4 text-emerald-400" />
                   ) : (
-                    <Globe className="size-4 text-sky-300" />
+                    <Globe className="size-4 text-neutral-200" />
                   )}
                   <div className="text-xs font-bold text-white">
                     {publishingUrl ? "Publishing..." : publishedDeckUrl ? "Published Web URL" : "Publish Live URL"}
                   </div>
-                  <div className="text-[10px] text-blue-300/75 truncate">
+                  <div className="text-[10px] text-neutral-400 truncate">
                     {publishedDeckUrl || "Share interactive link"}
                   </div>
                 </button>
@@ -3084,13 +3075,13 @@ function DeckPage() {
                       setIsIllustratingAll(false);
                     }
                   }}
-                  className="rounded-xl border border-blue-500/25 bg-[#0c1938] p-3 text-left hover:border-sky-400 cursor-pointer space-y-1 disabled:opacity-50"
+                  className="rounded-xl border border-white/[0.1] bg-[#242424] p-3 text-left hover:border-white/30 cursor-pointer space-y-1 disabled:opacity-50"
                 >
-                  <ImageIcon className="size-4 text-cyan-300" />
+                  <ImageIcon className="size-4 text-neutral-200" />
                   <div className="text-xs font-bold text-white">
                     {isIllustratingAll ? "Illustrating..." : "Illustrate All Slides"}
                   </div>
-                  <div className="text-[10px] text-blue-300/75 truncate">
+                  <div className="text-[10px] text-neutral-400 truncate">
                     Engine: {imageModels.find((m) => m.id === activeImageModelId)?.name || "Maya Auto"}
                   </div>
                 </button>
@@ -3099,20 +3090,20 @@ function DeckPage() {
 
             {/* TAB 9: AUDIO */}
             {activeDock === "audio" && (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-blue-500/25 bg-[#070e20] p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.1] bg-[#141414] p-3.5">
                 <div className="flex items-center gap-3">
                   <button
                     type="button"
                     onClick={() => (speaking ? stopSpeaking() : speakSlide(currentIdx))}
                     className={cn(
-                      "flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold text-white cursor-pointer",
-                      speaking ? "bg-red-600 hover:bg-red-500" : "bg-blue-600 hover:bg-blue-500",
+                      "flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold cursor-pointer",
+                      speaking ? "bg-red-600 hover:bg-red-500 text-white" : "bg-white hover:bg-neutral-200 text-neutral-950",
                     )}
                   >
                     {speaking ? <StopIcon className="size-3.5" /> : <Play className="size-3.5" />}
                     <span>{speaking ? "Stop Audio" : "Play Slide Audio"}</span>
                   </button>
-                  <span className="text-xs text-blue-200">Narration Speed:</span>
+                  <span className="text-xs text-neutral-300">Narration Speed:</span>
                   {[0.85, 1.0, 1.2, 1.4].map((r) => (
                     <button
                       key={r}
@@ -3121,8 +3112,8 @@ function DeckPage() {
                       className={cn(
                         "rounded-lg px-2.5 py-1 text-xs font-mono font-bold cursor-pointer border",
                         voiceRate === r
-                          ? "bg-blue-600 border-sky-400 text-white"
-                          : "bg-[#0c1938] border-blue-500/25 text-blue-200",
+                          ? "bg-white border-white text-neutral-950"
+                          : "bg-[#242424] border-white/[0.1] text-neutral-300",
                       )}
                     >
                       {r}x
@@ -3134,7 +3125,7 @@ function DeckPage() {
                     href={publishedDeckUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="flex items-center gap-1 text-xs font-bold text-sky-300 hover:text-white"
+                    className="flex items-center gap-1 text-xs font-bold text-neutral-200 hover:text-white"
                   >
                     <ExternalLink className="size-3.5" /> Open Live URL
                   </a>
@@ -3144,13 +3135,13 @@ function DeckPage() {
 
             {/* TAB 10: AI VOICE */}
             {activeDock === "voice" && (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-blue-500/25 bg-[#070e20] p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.1] bg-[#141414] p-3.5">
                 <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-[220px]">
                   <span className="text-xs font-bold text-white">AI Presenter Voice:</span>
                   <select
                     value={selectedVoiceUri}
                     onChange={(e) => setSelectedVoiceUri(e.target.value)}
-                    className="flex-1 max-w-xs rounded-xl border border-blue-500/30 bg-[#0c1938] px-3 py-1.5 text-xs text-white outline-none"
+                    className="flex-1 max-w-xs rounded-xl border border-white/[0.1] bg-[#242424] px-3 py-1.5 text-xs text-white outline-none"
                   >
                     <option value="">System Default Voice</option>
                     {availableVoices.slice(0, 20).map((v) => (
@@ -3164,7 +3155,7 @@ function DeckPage() {
                   <button
                     type="button"
                     onClick={() => (speaking ? stopSpeaking() : speakSlide(currentIdx))}
-                    className="flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 px-4 py-2 text-xs font-bold text-white cursor-pointer"
+                    className="flex items-center gap-1.5 rounded-xl bg-white hover:bg-neutral-200 px-4 py-2 text-xs font-bold text-neutral-950 cursor-pointer"
                   >
                     <Mic className="size-3.5" />
                     <span>{speaking ? "Stop AI Voice" : `Speak Slide #${currentIdx + 1}`}</span>
@@ -3175,7 +3166,7 @@ function DeckPage() {
                       setPresent(true);
                       speakSlide(currentIdx);
                     }}
-                    className="flex items-center gap-1.5 rounded-xl border border-sky-400/40 bg-[#0c1938] px-3 py-2 text-xs font-bold text-sky-200 hover:bg-blue-600/25 cursor-pointer"
+                    className="flex items-center gap-1.5 rounded-xl border border-white/[0.12] bg-[#242424] px-3 py-2 text-xs font-bold text-white hover:bg-[#2a2a2a] cursor-pointer"
                   >
                     <Pencil className="size-3.5" /> Present + Voice
                   </button>
@@ -3187,9 +3178,9 @@ function DeckPage() {
       )}
 
       {/* ======================================================================== */}
-      {/* 5. BOTTOM CANVA TOOL DOCK (Exact 10 Tools in Myaipro Navy, No Paywalls) */}
+      {/* 5. BOTTOM TOOL DOCK                                                      */}
       {/* ======================================================================== */}
-      <footer className="relative z-30 shrink-0 border-t border-blue-500/25 bg-[#081226] px-2 py-2 shadow-2xl">
+      <footer className="relative z-30 shrink-0 border-t border-white/[0.08] bg-[#1b1b1b] px-2 py-2 shadow-2xl">
         <div className="mx-auto flex max-w-4xl items-center gap-1 overflow-x-auto scrollbar-none sm:justify-around">
           {DOCK_TOOLS.map((tool) => {
             const Icon = tool.icon;
@@ -3202,11 +3193,11 @@ function DeckPage() {
                 className={cn(
                   "flex min-w-[68px] shrink-0 flex-col items-center justify-center gap-1 rounded-xl px-2.5 py-1.5 transition cursor-pointer",
                   isActive
-                    ? "bg-blue-600/30 text-sky-300 ring-1 ring-sky-400/40"
-                    : "text-blue-200/80 hover:bg-white/5 hover:text-white",
+                    ? "bg-white text-neutral-950"
+                    : "text-neutral-400 hover:bg-[#242424] hover:text-white",
                 )}
               >
-                <Icon className={cn("size-5", isActive ? "text-sky-300" : "text-blue-200")} />
+                <Icon className={cn("size-5", isActive ? "text-neutral-950" : "text-neutral-300")} />
                 <span className="text-[11px] font-medium whitespace-nowrap">{tool.label}</span>
               </button>
             );
@@ -3218,7 +3209,7 @@ function DeckPage() {
       {/* 6. FULL-SCREEN PRESENTATION MODE                                         */}
       {/* ======================================================================== */}
       {present && (
-        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#040916] p-4 select-none animate-in fade-in">
+        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#0c0c0c] p-4 select-none animate-in fade-in">
           <div
             className="relative aspect-video w-full max-w-6xl rounded-3xl p-8 sm:p-14 shadow-2xl flex flex-col justify-between border overflow-hidden"
             style={{
@@ -3420,12 +3411,12 @@ function DeckPage() {
             </div>
           </div>
 
-          <div className="fixed bottom-6 flex items-center gap-3 rounded-full bg-[#081226]/95 border border-blue-500/35 px-4 py-2 backdrop-blur-md shadow-2xl">
+          <div className="fixed bottom-6 flex items-center gap-3 rounded-full bg-[#1b1b1b]/95 border border-white/[0.12] px-4 py-2 backdrop-blur-md shadow-2xl">
             <button
               type="button"
               onClick={() => setCurrentIdx(Math.max(0, currentIdx - 1))}
               disabled={currentIdx === 0}
-              className="p-1.5 text-white hover:text-sky-400 disabled:opacity-30 cursor-pointer"
+              className="p-1.5 text-white hover:text-neutral-300 disabled:opacity-30 cursor-pointer"
             >
               <ChevronLeft className="size-5" />
             </button>
@@ -3436,15 +3427,15 @@ function DeckPage() {
               type="button"
               onClick={() => setCurrentIdx(Math.min(slides.length - 1, currentIdx + 1))}
               disabled={currentIdx === slides.length - 1}
-              className="p-1.5 text-white hover:text-sky-400 disabled:opacity-30 cursor-pointer"
+              className="p-1.5 text-white hover:text-neutral-300 disabled:opacity-30 cursor-pointer"
             >
               <ChevronRight className="size-5" />
             </button>
-            <div className="h-4 w-px bg-blue-500/30" />
+            <div className="h-4 w-px bg-white/[0.15]" />
             <button
               type="button"
               onClick={() => (speaking ? stopSpeaking() : speakSlide(currentIdx))}
-              className={cn("p-1.5 text-white transition cursor-pointer", speaking && "text-emerald-400 animate-pulse")}
+              className={cn("p-1.5 text-white transition cursor-pointer", speaking && "text-emerald-400")}
               title="Narrate Slide"
             >
               <Volume2 className="size-5" />
@@ -3452,7 +3443,7 @@ function DeckPage() {
             <button
               type="button"
               onClick={() => setPresent(false)}
-              className="rounded-full bg-blue-600/30 px-3 py-1 text-xs font-bold text-white hover:bg-blue-600/50 cursor-pointer"
+              className="rounded-full bg-[#242424] border border-white/[0.12] px-3 py-1 text-xs font-bold text-white hover:bg-[#2a2a2a] cursor-pointer"
             >
               Exit (Esc)
             </button>

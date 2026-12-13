@@ -46,7 +46,7 @@ export function PWAInstallCard({ variant = "dark", className }: PWAInstallCardPr
       if (outcome === "installed") {
         toast.success("My AI Pro is installing onto your device with your app logo.");
       } else if (outcome === "dismissed") {
-        toast.info("Installation cancelled. You can tap Install App anytime from Settings.");
+        toast.info("Installation cancelled. You can tap Install App anytime from your browser menu.");
       } else if (outcome === "ios-instructions") {
         setShowIOSGuide(true);
       } else {
@@ -83,7 +83,7 @@ export function PWAInstallCard({ variant = "dark", className }: PWAInstallCardPr
       className={cn(
         "rounded-2xl border p-4 transition",
         isDark
-          ? "border-blue-500/25 bg-[#0a1632] text-white"
+          ? "border-white/[0.1] bg-[#1b1b1b] text-white"
           : "border-zinc-200 bg-white text-zinc-900",
         className,
       )}
@@ -109,7 +109,7 @@ export function PWAInstallCard({ variant = "dark", className }: PWAInstallCardPr
           <p
             className={cn(
               "mt-1 text-xs leading-relaxed",
-              isDark ? "text-slate-300" : "text-zinc-500",
+              isDark ? "text-neutral-300" : "text-zinc-500",
             )}
           >
             {isInstallable
@@ -138,20 +138,20 @@ export function PWAInstallCard({ variant = "dark", className }: PWAInstallCardPr
           className={cn(
             "mt-3 rounded-xl border p-3 text-xs space-y-1.5",
             isDark
-              ? "border-blue-400/25 bg-[#070e20] text-slate-200"
+              ? "border-white/[0.1] bg-[#242424] text-neutral-200"
               : "border-zinc-200 bg-zinc-50 text-zinc-700",
           )}
         >
           <div className="font-semibold flex items-center gap-1.5">
-            <Share className="size-3.5 text-blue-400 shrink-0" />
+            <Share className="size-3.5 text-neutral-300 shrink-0" />
             <span>Install on iPhone / iPad</span>
           </div>
-          <p className={isDark ? "text-slate-300" : "text-zinc-600"}>
+          <p className={isDark ? "text-neutral-300" : "text-zinc-600"}>
             1. Tap the <strong>Share</strong> icon in Safari&apos;s toolbar.
           </p>
-          <p className={cn("flex items-center gap-1", isDark ? "text-slate-300" : "text-zinc-600")}>
+          <p className={cn("flex items-center gap-1", isDark ? "text-neutral-300" : "text-zinc-600")}>
             <span>2. Select</span>
-            <PlusSquare className="size-3.5 text-blue-400 shrink-0" />
+            <PlusSquare className="size-3.5 text-neutral-300 shrink-0" />
             <strong>Add to Home Screen</strong>.
           </p>
         </div>
@@ -162,13 +162,13 @@ export function PWAInstallCard({ variant = "dark", className }: PWAInstallCardPr
           className={cn(
             "mt-3 rounded-xl border p-3 text-xs leading-relaxed",
             isDark
-              ? "border-blue-400/25 bg-[#070e20] text-slate-300"
+              ? "border-white/[0.1] bg-[#242424] text-neutral-300"
               : "border-zinc-200 bg-zinc-50 text-zinc-600",
           )}
         >
           {isInIframe ? (
             <span>
-              Browser direct install requires a top-level tab. Click <strong>Open Tab</strong>, then open <strong>Settings &rarr; Install App</strong>.
+              Browser direct install requires a top-level tab. Click <strong>Open Tab</strong>, then use your browser&apos;s <strong>Install app</strong> menu.
             </span>
           ) : (
             <span>
@@ -186,7 +186,7 @@ export function PWAInstallCard({ variant = "dark", className }: PWAInstallCardPr
           className={cn(
             "flex flex-1 min-h-[42px] items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition active:scale-[0.99] cursor-pointer disabled:opacity-60 whitespace-nowrap",
             isDark
-              ? "bg-blue-600 text-white hover:bg-blue-500"
+              ? "bg-white text-neutral-950 hover:bg-neutral-200"
               : "bg-zinc-900 text-white hover:bg-zinc-800",
           )}
           title={
@@ -206,7 +206,7 @@ export function PWAInstallCard({ variant = "dark", className }: PWAInstallCardPr
           className={cn(
             "flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-medium transition active:scale-[0.99] cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0",
             isDark
-              ? "border-blue-500/25 bg-[#070e20] text-slate-200 hover:bg-blue-950/60"
+              ? "border-white/[0.1] bg-[#242424] text-neutral-200 hover:bg-[#2d2d2d]"
               : "border-zinc-200 bg-zinc-50 text-zinc-700 hover:bg-zinc-100",
           )}
         >
@@ -228,7 +228,7 @@ export function PWAInstallCard({ variant = "dark", className }: PWAInstallCardPr
             className={cn(
               "flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition whitespace-nowrap shrink-0",
               isDark
-                ? "border-blue-500/25 bg-[#070e20] text-slate-200 hover:bg-blue-950/60"
+                ? "border-white/[0.1] bg-[#242424] text-neutral-200 hover:bg-[#2d2d2d]"
                 : "border-zinc-200 bg-zinc-50 text-zinc-700 hover:bg-zinc-100",
             )}
             title="Open in standalone browser tab for direct device installation"
@@ -241,3 +241,67 @@ export function PWAInstallCard({ variant = "dark", className }: PWAInstallCardPr
     </div>
   );
 }
+
+export function PWAInstallButton({ className }: { className?: string }) {
+  const { isInstallable, isInstalled, isIOS, isInIframe, promptNativeInstall, downloadApp } =
+    usePWAInstall();
+  const [installing, setInstalling] = useState(false);
+
+  if (isInstalled) {
+    return null;
+  }
+
+  async function handleClick() {
+    if (installing) return;
+    setInstalling(true);
+    try {
+      const outcome = await promptNativeInstall();
+      if (outcome === "installed") {
+        toast.success("My AI Pro is installing onto your device.");
+      } else if (outcome === "ios-instructions") {
+        toast.info("Tap Share in Safari, then choose Add to Home Screen.");
+      } else if (outcome === "unavailable") {
+        if (isInIframe) {
+          toast.info("Opening standalone tab so your browser can install My AI Pro directly.");
+          const link = document.createElement("a");
+          link.href = getStandaloneLaunchUrl("/chat/default?install=1");
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          document.body.appendChild(link);
+          link.click();
+          document.body.removeChild(link);
+        } else {
+          await downloadApp();
+          toast.success("Downloaded My-AI-Pro.html portable workspace.");
+        }
+      }
+    } finally {
+      setInstalling(false);
+    }
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={() => void handleClick()}
+      disabled={installing}
+      className={cn(
+        "flex shrink-0 items-center gap-1.5 rounded-full border border-white/[0.12] bg-[#242424] px-3 py-1.5 text-xs font-semibold text-neutral-100 hover:bg-[#2d2d2d] hover:text-white transition-all active:scale-95 cursor-pointer disabled:opacity-60",
+        className,
+      )}
+      title={
+        isInstallable
+          ? "Install My AI Pro on your device"
+          : isIOS
+            ? "Add My AI Pro to Home Screen"
+            : "Install / Open My AI Pro as App"
+      }
+    >
+      <Smartphone className="size-3.5 shrink-0 text-neutral-300" />
+      <span className="hidden sm:inline whitespace-nowrap">
+        {installing ? "Installing..." : "Install App"}
+      </span>
+    </button>
+  );
+}
+

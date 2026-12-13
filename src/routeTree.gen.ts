@@ -9,48 +9,83 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as AuthRouteImport } from './routes/auth'
-import { Route as AuthenticatedRouteRouteImport } from './routes/_authenticated/route'
 import { Route as IndexRouteImport } from './routes/index'
-import { Route as ApiChatRouteImport } from './routes/api/chat'
-import { Route as AuthenticatedVideoRouteImport } from './routes/_authenticated/video'
-import { Route as AuthenticatedResearchRouteImport } from './routes/_authenticated/research'
-import { Route as AuthenticatedPresentationsRouteImport } from './routes/_authenticated/presentations'
-import { Route as AuthenticatedChatRouteImport } from './routes/_authenticated/chat'
-import { Route as AuthenticatedBuildRouteImport } from './routes/_authenticated/build'
+import { Route as AuthenticatedRouteRouteImport } from './routes/_authenticated/route'
+import { Route as AuthRouteImport } from './routes/auth'
+import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as AuthenticatedAgentRouteImport } from './routes/_authenticated/agent'
+import { Route as AuthenticatedBuildRouteImport } from './routes/_authenticated/build'
+import { Route as AuthenticatedChatRouteImport } from './routes/_authenticated/chat'
+import { Route as AuthenticatedCoworkRouteImport } from './routes/_authenticated/cowork'
+import { Route as AuthenticatedPluginsRouteImport } from './routes/_authenticated/plugins'
+import { Route as AuthenticatedPresentationsRouteImport } from './routes/_authenticated/presentations'
+import { Route as AuthenticatedResearchRouteImport } from './routes/_authenticated/research'
+import { Route as AuthenticatedVideoRouteImport } from './routes/_authenticated/video'
+import { Route as ApiChatRouteImport } from './routes/api/chat'
+import { Route as ApiChatCodeJobRouteImport } from './routes/api/chat-code-job'
+import { Route as ApiImageModelsRouteImport } from './routes/api/image-models'
+import { Route as ApiImageProxyRouteImport } from './routes/api/image-proxy'
+import { Route as ApiOtpRouteImport } from './routes/api/otp'
+import { Route as ApiTranscribeRouteImport } from './routes/api/transcribe'
+import { Route as PAppIdRouteImport } from './routes/p.$appId'
+import { Route as SharedProjectIdRouteImport } from './routes/shared.$projectId'
 import { Route as AuthenticatedChatIndexRouteImport } from './routes/_authenticated/chat.index'
-import { Route as ApiPublicWhatsappRouteImport } from './routes/api/public/whatsapp'
-import { Route as AuthenticatedPresentationsIdRouteImport } from './routes/_authenticated/presentations.$id'
 import { Route as AuthenticatedChatThreadIdRouteImport } from './routes/_authenticated/chat.$threadId'
+import { Route as AuthenticatedPresentationsIndexRouteImport } from './routes/_authenticated/presentations.index'
+import { Route as AuthenticatedPresentationsIdRouteImport } from './routes/_authenticated/presentations.$id'
+import { Route as AuthenticatedProjectsIndexRouteImport } from './routes/_authenticated/projects.index'
+import { Route as AuthenticatedProjectsProjectIdRouteImport } from './routes/_authenticated/projects.$projectId'
+import { Route as AuthenticatedProjectsNewRouteImport } from './routes/_authenticated/projects.new'
+import { Route as ApiAuthPasswordResetRouteImport } from './routes/api/auth/password-reset'
+import { Route as ApiProjectsShareRouteImport } from './routes/api/projects/share'
+import { Route as ApiPublicVerifyRouteImport } from './routes/api/public/verify'
+import { Route as ApiPublicWhatsappRouteImport } from './routes/api/public/whatsapp'
+import { Route as ApiAuthGithubCallbackRouteImport } from './routes/api/auth/github/callback'
+import { Route as ApiAuthGithubUrlRouteImport } from './routes/api/auth/github/url'
+import { Route as ApiPublicAppAppIdRouteImport } from './routes/api/public/app.$appId'
 
-const AuthRoute = AuthRouteImport.update({
-  id: '/auth',
-  path: '/auth',
+const IndexRoute = IndexRouteImport.update({
+  id: '/',
+  path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AuthenticatedRouteRoute = AuthenticatedRouteRouteImport.update({
   id: '/_authenticated',
   getParentRoute: () => rootRouteImport,
 } as any)
-const IndexRoute = IndexRouteImport.update({
-  id: '/',
-  path: '/',
+const AuthRoute = AuthRouteImport.update({
+  id: '/auth',
+  path: '/auth',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ApiChatRoute = ApiChatRouteImport.update({
-  id: '/api/chat',
-  path: '/api/chat',
+const ResetPasswordRoute = ResetPasswordRouteImport.update({
+  id: '/reset-password',
+  path: '/reset-password',
   getParentRoute: () => rootRouteImport,
 } as any)
-const AuthenticatedVideoRoute = AuthenticatedVideoRouteImport.update({
-  id: '/video',
-  path: '/video',
+const AuthenticatedAgentRoute = AuthenticatedAgentRouteImport.update({
+  id: '/agent',
+  path: '/agent',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
-const AuthenticatedResearchRoute = AuthenticatedResearchRouteImport.update({
-  id: '/research',
-  path: '/research',
+const AuthenticatedBuildRoute = AuthenticatedBuildRouteImport.update({
+  id: '/build',
+  path: '/build',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
+const AuthenticatedChatRoute = AuthenticatedChatRouteImport.update({
+  id: '/chat',
+  path: '/chat',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
+const AuthenticatedCoworkRoute = AuthenticatedCoworkRouteImport.update({
+  id: '/cowork',
+  path: '/cowork',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
+const AuthenticatedPluginsRoute = AuthenticatedPluginsRouteImport.update({
+  id: '/plugins',
+  path: '/plugins',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
 const AuthenticatedPresentationsRoute =
@@ -59,153 +94,374 @@ const AuthenticatedPresentationsRoute =
     path: '/presentations',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
-const AuthenticatedChatRoute = AuthenticatedChatRouteImport.update({
-  id: '/chat',
-  path: '/chat',
+const AuthenticatedResearchRoute = AuthenticatedResearchRouteImport.update({
+  id: '/research',
+  path: '/research',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
-const AuthenticatedBuildRoute = AuthenticatedBuildRouteImport.update({
-  id: '/build',
-  path: '/build',
+const AuthenticatedVideoRoute = AuthenticatedVideoRouteImport.update({
+  id: '/video',
+  path: '/video',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
-const AuthenticatedAgentRoute = AuthenticatedAgentRouteImport.update({
-  id: '/agent',
-  path: '/agent',
-  getParentRoute: () => AuthenticatedRouteRoute,
+const ApiChatRoute = ApiChatRouteImport.update({
+  id: '/api/chat',
+  path: '/api/chat',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiChatCodeJobRoute = ApiChatCodeJobRouteImport.update({
+  id: '/api/chat-code-job',
+  path: '/api/chat-code-job',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiImageModelsRoute = ApiImageModelsRouteImport.update({
+  id: '/api/image-models',
+  path: '/api/image-models',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiImageProxyRoute = ApiImageProxyRouteImport.update({
+  id: '/api/image-proxy',
+  path: '/api/image-proxy',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiOtpRoute = ApiOtpRouteImport.update({
+  id: '/api/otp',
+  path: '/api/otp',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiTranscribeRoute = ApiTranscribeRouteImport.update({
+  id: '/api/transcribe',
+  path: '/api/transcribe',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PAppIdRoute = PAppIdRouteImport.update({
+  id: '/p/$appId',
+  path: '/p/$appId',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SharedProjectIdRoute = SharedProjectIdRouteImport.update({
+  id: '/shared/$projectId',
+  path: '/shared/$projectId',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const AuthenticatedChatIndexRoute = AuthenticatedChatIndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => AuthenticatedChatRoute,
 } as any)
-const ApiPublicWhatsappRoute = ApiPublicWhatsappRouteImport.update({
-  id: '/api/public/whatsapp',
-  path: '/api/public/whatsapp',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AuthenticatedPresentationsIdRoute =
-  AuthenticatedPresentationsIdRouteImport.update({
-    id: '/$id',
-    path: '/$id',
-    getParentRoute: () => AuthenticatedPresentationsRoute,
-  } as any)
 const AuthenticatedChatThreadIdRoute =
   AuthenticatedChatThreadIdRouteImport.update({
     id: '/$threadId',
     path: '/$threadId',
     getParentRoute: () => AuthenticatedChatRoute,
   } as any)
+const AuthenticatedPresentationsIndexRoute =
+  AuthenticatedPresentationsIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AuthenticatedPresentationsRoute,
+  } as any)
+const AuthenticatedPresentationsIdRoute =
+  AuthenticatedPresentationsIdRouteImport.update({
+    id: '/$id',
+    path: '/$id',
+    getParentRoute: () => AuthenticatedPresentationsRoute,
+  } as any)
+const AuthenticatedProjectsIndexRoute =
+  AuthenticatedProjectsIndexRouteImport.update({
+    id: '/projects/',
+    path: '/projects/',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedProjectsProjectIdRoute =
+  AuthenticatedProjectsProjectIdRouteImport.update({
+    id: '/projects/$projectId',
+    path: '/projects/$projectId',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedProjectsNewRoute =
+  AuthenticatedProjectsNewRouteImport.update({
+    id: '/projects/new',
+    path: '/projects/new',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const ApiAuthPasswordResetRoute = ApiAuthPasswordResetRouteImport.update({
+  id: '/api/auth/password-reset',
+  path: '/api/auth/password-reset',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiProjectsShareRoute = ApiProjectsShareRouteImport.update({
+  id: '/api/projects/share',
+  path: '/api/projects/share',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPublicVerifyRoute = ApiPublicVerifyRouteImport.update({
+  id: '/api/public/verify',
+  path: '/api/public/verify',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPublicWhatsappRoute = ApiPublicWhatsappRouteImport.update({
+  id: '/api/public/whatsapp',
+  path: '/api/public/whatsapp',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiAuthGithubCallbackRoute = ApiAuthGithubCallbackRouteImport.update({
+  id: '/api/auth/github/callback',
+  path: '/api/auth/github/callback',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiAuthGithubUrlRoute = ApiAuthGithubUrlRouteImport.update({
+  id: '/api/auth/github/url',
+  path: '/api/auth/github/url',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPublicAppAppIdRoute = ApiPublicAppAppIdRouteImport.update({
+  id: '/api/public/app/$appId',
+  path: '/api/public/app/$appId',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
+  '/reset-password': typeof ResetPasswordRoute
   '/agent': typeof AuthenticatedAgentRoute
   '/build': typeof AuthenticatedBuildRoute
   '/chat': typeof AuthenticatedChatRouteWithChildren
+  '/cowork': typeof AuthenticatedCoworkRoute
+  '/plugins': typeof AuthenticatedPluginsRoute
   '/presentations': typeof AuthenticatedPresentationsRouteWithChildren
   '/research': typeof AuthenticatedResearchRoute
   '/video': typeof AuthenticatedVideoRoute
   '/api/chat': typeof ApiChatRoute
+  '/api/chat-code-job': typeof ApiChatCodeJobRoute
+  '/api/image-models': typeof ApiImageModelsRoute
+  '/api/image-proxy': typeof ApiImageProxyRoute
+  '/api/otp': typeof ApiOtpRoute
+  '/api/transcribe': typeof ApiTranscribeRoute
+  '/p/$appId': typeof PAppIdRoute
+  '/shared/$projectId': typeof SharedProjectIdRoute
   '/chat/$threadId': typeof AuthenticatedChatThreadIdRoute
   '/presentations/$id': typeof AuthenticatedPresentationsIdRoute
+  '/projects/$projectId': typeof AuthenticatedProjectsProjectIdRoute
+  '/projects/new': typeof AuthenticatedProjectsNewRoute
+  '/api/auth/password-reset': typeof ApiAuthPasswordResetRoute
+  '/api/projects/share': typeof ApiProjectsShareRoute
+  '/api/public/verify': typeof ApiPublicVerifyRoute
   '/api/public/whatsapp': typeof ApiPublicWhatsappRoute
   '/chat/': typeof AuthenticatedChatIndexRoute
+  '/presentations/': typeof AuthenticatedPresentationsIndexRoute
+  '/projects/': typeof AuthenticatedProjectsIndexRoute
+  '/api/auth/github/callback': typeof ApiAuthGithubCallbackRoute
+  '/api/auth/github/url': typeof ApiAuthGithubUrlRoute
+  '/api/public/app/$appId': typeof ApiPublicAppAppIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
+  '/reset-password': typeof ResetPasswordRoute
   '/agent': typeof AuthenticatedAgentRoute
   '/build': typeof AuthenticatedBuildRoute
-  '/presentations': typeof AuthenticatedPresentationsRouteWithChildren
+  '/cowork': typeof AuthenticatedCoworkRoute
+  '/plugins': typeof AuthenticatedPluginsRoute
   '/research': typeof AuthenticatedResearchRoute
   '/video': typeof AuthenticatedVideoRoute
   '/api/chat': typeof ApiChatRoute
+  '/api/chat-code-job': typeof ApiChatCodeJobRoute
+  '/api/image-models': typeof ApiImageModelsRoute
+  '/api/image-proxy': typeof ApiImageProxyRoute
+  '/api/otp': typeof ApiOtpRoute
+  '/api/transcribe': typeof ApiTranscribeRoute
+  '/p/$appId': typeof PAppIdRoute
+  '/shared/$projectId': typeof SharedProjectIdRoute
   '/chat/$threadId': typeof AuthenticatedChatThreadIdRoute
   '/presentations/$id': typeof AuthenticatedPresentationsIdRoute
+  '/projects/$projectId': typeof AuthenticatedProjectsProjectIdRoute
+  '/projects/new': typeof AuthenticatedProjectsNewRoute
+  '/api/auth/password-reset': typeof ApiAuthPasswordResetRoute
+  '/api/projects/share': typeof ApiProjectsShareRoute
+  '/api/public/verify': typeof ApiPublicVerifyRoute
   '/api/public/whatsapp': typeof ApiPublicWhatsappRoute
   '/chat': typeof AuthenticatedChatIndexRoute
+  '/presentations': typeof AuthenticatedPresentationsIndexRoute
+  '/projects': typeof AuthenticatedProjectsIndexRoute
+  '/api/auth/github/callback': typeof ApiAuthGithubCallbackRoute
+  '/api/auth/github/url': typeof ApiAuthGithubUrlRoute
+  '/api/public/app/$appId': typeof ApiPublicAppAppIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/_authenticated': typeof AuthenticatedRouteRouteWithChildren
   '/auth': typeof AuthRoute
+  '/reset-password': typeof ResetPasswordRoute
   '/_authenticated/agent': typeof AuthenticatedAgentRoute
   '/_authenticated/build': typeof AuthenticatedBuildRoute
   '/_authenticated/chat': typeof AuthenticatedChatRouteWithChildren
+  '/_authenticated/cowork': typeof AuthenticatedCoworkRoute
+  '/_authenticated/plugins': typeof AuthenticatedPluginsRoute
   '/_authenticated/presentations': typeof AuthenticatedPresentationsRouteWithChildren
   '/_authenticated/research': typeof AuthenticatedResearchRoute
   '/_authenticated/video': typeof AuthenticatedVideoRoute
   '/api/chat': typeof ApiChatRoute
+  '/api/chat-code-job': typeof ApiChatCodeJobRoute
+  '/api/image-models': typeof ApiImageModelsRoute
+  '/api/image-proxy': typeof ApiImageProxyRoute
+  '/api/otp': typeof ApiOtpRoute
+  '/api/transcribe': typeof ApiTranscribeRoute
+  '/p/$appId': typeof PAppIdRoute
+  '/shared/$projectId': typeof SharedProjectIdRoute
   '/_authenticated/chat/$threadId': typeof AuthenticatedChatThreadIdRoute
   '/_authenticated/presentations/$id': typeof AuthenticatedPresentationsIdRoute
+  '/_authenticated/projects/$projectId': typeof AuthenticatedProjectsProjectIdRoute
+  '/_authenticated/projects/new': typeof AuthenticatedProjectsNewRoute
+  '/api/auth/password-reset': typeof ApiAuthPasswordResetRoute
+  '/api/projects/share': typeof ApiProjectsShareRoute
+  '/api/public/verify': typeof ApiPublicVerifyRoute
   '/api/public/whatsapp': typeof ApiPublicWhatsappRoute
   '/_authenticated/chat/': typeof AuthenticatedChatIndexRoute
+  '/_authenticated/presentations/': typeof AuthenticatedPresentationsIndexRoute
+  '/_authenticated/projects/': typeof AuthenticatedProjectsIndexRoute
+  '/api/auth/github/callback': typeof ApiAuthGithubCallbackRoute
+  '/api/auth/github/url': typeof ApiAuthGithubUrlRoute
+  '/api/public/app/$appId': typeof ApiPublicAppAppIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
     | '/auth'
+    | '/reset-password'
     | '/agent'
     | '/build'
     | '/chat'
+    | '/cowork'
+    | '/plugins'
     | '/presentations'
     | '/research'
     | '/video'
     | '/api/chat'
+    | '/api/chat-code-job'
+    | '/api/image-models'
+    | '/api/image-proxy'
+    | '/api/otp'
+    | '/api/transcribe'
+    | '/p/$appId'
+    | '/shared/$projectId'
     | '/chat/$threadId'
     | '/presentations/$id'
+    | '/projects/$projectId'
+    | '/projects/new'
+    | '/api/auth/password-reset'
+    | '/api/projects/share'
+    | '/api/public/verify'
     | '/api/public/whatsapp'
     | '/chat/'
+    | '/presentations/'
+    | '/projects/'
+    | '/api/auth/github/callback'
+    | '/api/auth/github/url'
+    | '/api/public/app/$appId'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
     | '/auth'
+    | '/reset-password'
     | '/agent'
     | '/build'
-    | '/presentations'
+    | '/cowork'
+    | '/plugins'
     | '/research'
     | '/video'
     | '/api/chat'
+    | '/api/chat-code-job'
+    | '/api/image-models'
+    | '/api/image-proxy'
+    | '/api/otp'
+    | '/api/transcribe'
+    | '/p/$appId'
+    | '/shared/$projectId'
     | '/chat/$threadId'
     | '/presentations/$id'
+    | '/projects/$projectId'
+    | '/projects/new'
+    | '/api/auth/password-reset'
+    | '/api/projects/share'
+    | '/api/public/verify'
     | '/api/public/whatsapp'
     | '/chat'
+    | '/presentations'
+    | '/projects'
+    | '/api/auth/github/callback'
+    | '/api/auth/github/url'
+    | '/api/public/app/$appId'
   id:
     | '__root__'
     | '/'
     | '/_authenticated'
     | '/auth'
+    | '/reset-password'
     | '/_authenticated/agent'
     | '/_authenticated/build'
     | '/_authenticated/chat'
+    | '/_authenticated/cowork'
+    | '/_authenticated/plugins'
     | '/_authenticated/presentations'
     | '/_authenticated/research'
     | '/_authenticated/video'
     | '/api/chat'
+    | '/api/chat-code-job'
+    | '/api/image-models'
+    | '/api/image-proxy'
+    | '/api/otp'
+    | '/api/transcribe'
+    | '/p/$appId'
+    | '/shared/$projectId'
     | '/_authenticated/chat/$threadId'
     | '/_authenticated/presentations/$id'
+    | '/_authenticated/projects/$projectId'
+    | '/_authenticated/projects/new'
+    | '/api/auth/password-reset'
+    | '/api/projects/share'
+    | '/api/public/verify'
     | '/api/public/whatsapp'
     | '/_authenticated/chat/'
+    | '/_authenticated/presentations/'
+    | '/_authenticated/projects/'
+    | '/api/auth/github/callback'
+    | '/api/auth/github/url'
+    | '/api/public/app/$appId'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AuthenticatedRouteRoute: typeof AuthenticatedRouteRouteWithChildren
   AuthRoute: typeof AuthRoute
+  ResetPasswordRoute: typeof ResetPasswordRoute
   ApiChatRoute: typeof ApiChatRoute
+  ApiChatCodeJobRoute: typeof ApiChatCodeJobRoute
+  ApiImageModelsRoute: typeof ApiImageModelsRoute
+  ApiImageProxyRoute: typeof ApiImageProxyRoute
+  ApiOtpRoute: typeof ApiOtpRoute
+  ApiTranscribeRoute: typeof ApiTranscribeRoute
+  PAppIdRoute: typeof PAppIdRoute
+  SharedProjectIdRoute: typeof SharedProjectIdRoute
+  ApiAuthPasswordResetRoute: typeof ApiAuthPasswordResetRoute
+  ApiProjectsShareRoute: typeof ApiProjectsShareRoute
+  ApiPublicVerifyRoute: typeof ApiPublicVerifyRoute
   ApiPublicWhatsappRoute: typeof ApiPublicWhatsappRoute
+  ApiAuthGithubCallbackRoute: typeof ApiAuthGithubCallbackRoute
+  ApiAuthGithubUrlRoute: typeof ApiAuthGithubUrlRoute
+  ApiPublicAppAppIdRoute: typeof ApiPublicAppAppIdRoute
 }
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/auth': {
-      id: '/auth'
-      path: '/auth'
-      fullPath: '/auth'
-      preLoaderRoute: typeof AuthRouteImport
+    '/': {
+      id: '/'
+      path: '/'
+      fullPath: '/'
+      preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_authenticated': {
@@ -215,46 +471,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedRouteRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/': {
-      id: '/'
-      path: '/'
-      fullPath: '/'
-      preLoaderRoute: typeof IndexRouteImport
+    '/auth': {
+      id: '/auth'
+      path: '/auth'
+      fullPath: '/auth'
+      preLoaderRoute: typeof AuthRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/api/chat': {
-      id: '/api/chat'
-      path: '/api/chat'
-      fullPath: '/api/chat'
-      preLoaderRoute: typeof ApiChatRouteImport
+    '/reset-password': {
+      id: '/reset-password'
+      path: '/reset-password'
+      fullPath: '/reset-password'
+      preLoaderRoute: typeof ResetPasswordRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/_authenticated/video': {
-      id: '/_authenticated/video'
-      path: '/video'
-      fullPath: '/video'
-      preLoaderRoute: typeof AuthenticatedVideoRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
-    '/_authenticated/research': {
-      id: '/_authenticated/research'
-      path: '/research'
-      fullPath: '/research'
-      preLoaderRoute: typeof AuthenticatedResearchRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
-    '/_authenticated/presentations': {
-      id: '/_authenticated/presentations'
-      path: '/presentations'
-      fullPath: '/presentations'
-      preLoaderRoute: typeof AuthenticatedPresentationsRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
-    '/_authenticated/chat': {
-      id: '/_authenticated/chat'
-      path: '/chat'
-      fullPath: '/chat'
-      preLoaderRoute: typeof AuthenticatedChatRouteImport
+    '/_authenticated/agent': {
+      id: '/_authenticated/agent'
+      path: '/agent'
+      fullPath: '/agent'
+      preLoaderRoute: typeof AuthenticatedAgentRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/build': {
@@ -264,12 +499,103 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedBuildRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
-    '/_authenticated/agent': {
-      id: '/_authenticated/agent'
-      path: '/agent'
-      fullPath: '/agent'
-      preLoaderRoute: typeof AuthenticatedAgentRouteImport
+    '/_authenticated/chat': {
+      id: '/_authenticated/chat'
+      path: '/chat'
+      fullPath: '/chat'
+      preLoaderRoute: typeof AuthenticatedChatRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/cowork': {
+      id: '/_authenticated/cowork'
+      path: '/cowork'
+      fullPath: '/cowork'
+      preLoaderRoute: typeof AuthenticatedCoworkRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/plugins': {
+      id: '/_authenticated/plugins'
+      path: '/plugins'
+      fullPath: '/plugins'
+      preLoaderRoute: typeof AuthenticatedPluginsRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/presentations': {
+      id: '/_authenticated/presentations'
+      path: '/presentations'
+      fullPath: '/presentations'
+      preLoaderRoute: typeof AuthenticatedPresentationsRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/research': {
+      id: '/_authenticated/research'
+      path: '/research'
+      fullPath: '/research'
+      preLoaderRoute: typeof AuthenticatedResearchRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/video': {
+      id: '/_authenticated/video'
+      path: '/video'
+      fullPath: '/video'
+      preLoaderRoute: typeof AuthenticatedVideoRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/api/chat': {
+      id: '/api/chat'
+      path: '/api/chat'
+      fullPath: '/api/chat'
+      preLoaderRoute: typeof ApiChatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/chat-code-job': {
+      id: '/api/chat-code-job'
+      path: '/api/chat-code-job'
+      fullPath: '/api/chat-code-job'
+      preLoaderRoute: typeof ApiChatCodeJobRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/image-models': {
+      id: '/api/image-models'
+      path: '/api/image-models'
+      fullPath: '/api/image-models'
+      preLoaderRoute: typeof ApiImageModelsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/image-proxy': {
+      id: '/api/image-proxy'
+      path: '/api/image-proxy'
+      fullPath: '/api/image-proxy'
+      preLoaderRoute: typeof ApiImageProxyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/otp': {
+      id: '/api/otp'
+      path: '/api/otp'
+      fullPath: '/api/otp'
+      preLoaderRoute: typeof ApiOtpRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/transcribe': {
+      id: '/api/transcribe'
+      path: '/api/transcribe'
+      fullPath: '/api/transcribe'
+      preLoaderRoute: typeof ApiTranscribeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/p/$appId': {
+      id: '/p/$appId'
+      path: '/p/$appId'
+      fullPath: '/p/$appId'
+      preLoaderRoute: typeof PAppIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/shared/$projectId': {
+      id: '/shared/$projectId'
+      path: '/shared/$projectId'
+      fullPath: '/shared/$projectId'
+      preLoaderRoute: typeof SharedProjectIdRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/_authenticated/chat/': {
       id: '/_authenticated/chat/'
@@ -278,12 +604,19 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedChatIndexRouteImport
       parentRoute: typeof AuthenticatedChatRoute
     }
-    '/api/public/whatsapp': {
-      id: '/api/public/whatsapp'
-      path: '/api/public/whatsapp'
-      fullPath: '/api/public/whatsapp'
-      preLoaderRoute: typeof ApiPublicWhatsappRouteImport
-      parentRoute: typeof rootRouteImport
+    '/_authenticated/chat/$threadId': {
+      id: '/_authenticated/chat/$threadId'
+      path: '/$threadId'
+      fullPath: '/chat/$threadId'
+      preLoaderRoute: typeof AuthenticatedChatThreadIdRouteImport
+      parentRoute: typeof AuthenticatedChatRoute
+    }
+    '/_authenticated/presentations/': {
+      id: '/_authenticated/presentations/'
+      path: '/'
+      fullPath: '/presentations/'
+      preLoaderRoute: typeof AuthenticatedPresentationsIndexRouteImport
+      parentRoute: typeof AuthenticatedPresentationsRoute
     }
     '/_authenticated/presentations/$id': {
       id: '/_authenticated/presentations/$id'
@@ -292,12 +625,75 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedPresentationsIdRouteImport
       parentRoute: typeof AuthenticatedPresentationsRoute
     }
-    '/_authenticated/chat/$threadId': {
-      id: '/_authenticated/chat/$threadId'
-      path: '/$threadId'
-      fullPath: '/chat/$threadId'
-      preLoaderRoute: typeof AuthenticatedChatThreadIdRouteImport
-      parentRoute: typeof AuthenticatedChatRoute
+    '/_authenticated/projects/': {
+      id: '/_authenticated/projects/'
+      path: '/projects'
+      fullPath: '/projects/'
+      preLoaderRoute: typeof AuthenticatedProjectsIndexRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/projects/$projectId': {
+      id: '/_authenticated/projects/$projectId'
+      path: '/projects/$projectId'
+      fullPath: '/projects/$projectId'
+      preLoaderRoute: typeof AuthenticatedProjectsProjectIdRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/projects/new': {
+      id: '/_authenticated/projects/new'
+      path: '/projects/new'
+      fullPath: '/projects/new'
+      preLoaderRoute: typeof AuthenticatedProjectsNewRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/api/auth/password-reset': {
+      id: '/api/auth/password-reset'
+      path: '/api/auth/password-reset'
+      fullPath: '/api/auth/password-reset'
+      preLoaderRoute: typeof ApiAuthPasswordResetRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/projects/share': {
+      id: '/api/projects/share'
+      path: '/api/projects/share'
+      fullPath: '/api/projects/share'
+      preLoaderRoute: typeof ApiProjectsShareRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/verify': {
+      id: '/api/public/verify'
+      path: '/api/public/verify'
+      fullPath: '/api/public/verify'
+      preLoaderRoute: typeof ApiPublicVerifyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/whatsapp': {
+      id: '/api/public/whatsapp'
+      path: '/api/public/whatsapp'
+      fullPath: '/api/public/whatsapp'
+      preLoaderRoute: typeof ApiPublicWhatsappRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/auth/github/callback': {
+      id: '/api/auth/github/callback'
+      path: '/api/auth/github/callback'
+      fullPath: '/api/auth/github/callback'
+      preLoaderRoute: typeof ApiAuthGithubCallbackRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/auth/github/url': {
+      id: '/api/auth/github/url'
+      path: '/api/auth/github/url'
+      fullPath: '/api/auth/github/url'
+      preLoaderRoute: typeof ApiAuthGithubUrlRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/app/$appId': {
+      id: '/api/public/app/$appId'
+      path: '/api/public/app/$appId'
+      fullPath: '/api/public/app/$appId'
+      preLoaderRoute: typeof ApiPublicAppAppIdRouteImport
+      parentRoute: typeof rootRouteImport
     }
   }
 }
@@ -317,11 +713,13 @@ const AuthenticatedChatRouteWithChildren =
 
 interface AuthenticatedPresentationsRouteChildren {
   AuthenticatedPresentationsIdRoute: typeof AuthenticatedPresentationsIdRoute
+  AuthenticatedPresentationsIndexRoute: typeof AuthenticatedPresentationsIndexRoute
 }
 
 const AuthenticatedPresentationsRouteChildren: AuthenticatedPresentationsRouteChildren =
   {
     AuthenticatedPresentationsIdRoute: AuthenticatedPresentationsIdRoute,
+    AuthenticatedPresentationsIndexRoute: AuthenticatedPresentationsIndexRoute,
   }
 
 const AuthenticatedPresentationsRouteWithChildren =
@@ -333,18 +731,28 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedAgentRoute: typeof AuthenticatedAgentRoute
   AuthenticatedBuildRoute: typeof AuthenticatedBuildRoute
   AuthenticatedChatRoute: typeof AuthenticatedChatRouteWithChildren
+  AuthenticatedCoworkRoute: typeof AuthenticatedCoworkRoute
+  AuthenticatedPluginsRoute: typeof AuthenticatedPluginsRoute
   AuthenticatedPresentationsRoute: typeof AuthenticatedPresentationsRouteWithChildren
   AuthenticatedResearchRoute: typeof AuthenticatedResearchRoute
   AuthenticatedVideoRoute: typeof AuthenticatedVideoRoute
+  AuthenticatedProjectsProjectIdRoute: typeof AuthenticatedProjectsProjectIdRoute
+  AuthenticatedProjectsNewRoute: typeof AuthenticatedProjectsNewRoute
+  AuthenticatedProjectsIndexRoute: typeof AuthenticatedProjectsIndexRoute
 }
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedAgentRoute: AuthenticatedAgentRoute,
   AuthenticatedBuildRoute: AuthenticatedBuildRoute,
   AuthenticatedChatRoute: AuthenticatedChatRouteWithChildren,
+  AuthenticatedCoworkRoute: AuthenticatedCoworkRoute,
+  AuthenticatedPluginsRoute: AuthenticatedPluginsRoute,
   AuthenticatedPresentationsRoute: AuthenticatedPresentationsRouteWithChildren,
   AuthenticatedResearchRoute: AuthenticatedResearchRoute,
   AuthenticatedVideoRoute: AuthenticatedVideoRoute,
+  AuthenticatedProjectsProjectIdRoute: AuthenticatedProjectsProjectIdRoute,
+  AuthenticatedProjectsNewRoute: AuthenticatedProjectsNewRoute,
+  AuthenticatedProjectsIndexRoute: AuthenticatedProjectsIndexRoute,
 }
 
 const AuthenticatedRouteRouteWithChildren =
@@ -354,8 +762,22 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AuthenticatedRouteRoute: AuthenticatedRouteRouteWithChildren,
   AuthRoute: AuthRoute,
+  ResetPasswordRoute: ResetPasswordRoute,
   ApiChatRoute: ApiChatRoute,
+  ApiChatCodeJobRoute: ApiChatCodeJobRoute,
+  ApiImageModelsRoute: ApiImageModelsRoute,
+  ApiImageProxyRoute: ApiImageProxyRoute,
+  ApiOtpRoute: ApiOtpRoute,
+  ApiTranscribeRoute: ApiTranscribeRoute,
+  PAppIdRoute: PAppIdRoute,
+  SharedProjectIdRoute: SharedProjectIdRoute,
+  ApiAuthPasswordResetRoute: ApiAuthPasswordResetRoute,
+  ApiProjectsShareRoute: ApiProjectsShareRoute,
+  ApiPublicVerifyRoute: ApiPublicVerifyRoute,
   ApiPublicWhatsappRoute: ApiPublicWhatsappRoute,
+  ApiAuthGithubCallbackRoute: ApiAuthGithubCallbackRoute,
+  ApiAuthGithubUrlRoute: ApiAuthGithubUrlRoute,
+  ApiPublicAppAppIdRoute: ApiPublicAppAppIdRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

@@ -3,8 +3,18 @@ import { withBasePath } from "@/lib/base-path";
 
 const DEFAULT_GITHUB_CLIENT_ID = "Ov23liXolqNCQRgbswLm";
 
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 function popupResultHtml(payload: Record<string, unknown>, statusText: string): Response {
   const safeJson = JSON.stringify(payload).replace(/</g, "\\u003c");
+  const safeStatusText = escapeHtml(statusText);
   const html = `<!doctype html>
 <html lang="en">
 <head>
@@ -20,7 +30,7 @@ function popupResultHtml(payload: Record<string, unknown>, statusText: string): 
 <body>
   <div class="card">
     <h1>GitHub Authentication</h1>
-    <p>${statusText}</p>
+    <p>${safeStatusText}</p>
   </div>
   <script>
     (function () {

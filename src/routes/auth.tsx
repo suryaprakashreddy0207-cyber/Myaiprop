@@ -1,12 +1,10 @@
-import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
-import { useEffect, useCallback, useRef } from "react";
+import { createFileRoute, Link, redirect, useNavigate } from "@tanstack/react-router";
+import { useEffect, useCallback, useRef, useState } from "react";
 import {
   auth,
   db,
   ensureAuthReady,
   getGoogleRedirectResult,
-  handleFirestoreError,
-  OperationType,
 } from "@/lib/firebase";
 import { stripBasePath, withBasePath } from "@/lib/base-path";
 import {
@@ -14,7 +12,7 @@ import {
   isSignInWithEmailLink,
   signInWithEmailLink,
 } from "firebase/auth";
-import { doc, getDoc, setDoc } from "firebase/firestore";
+import { doc, setDoc } from "firebase/firestore";
 import {
   establishUserSession,
   getActiveUserSession,
@@ -41,6 +39,21 @@ function sanitizeRedirectTarget(raw: unknown): string | undefined {
   return clean;
 }
 
+function resolvePostAuthDestination(explicitRedirect?: string): string | null {
+  if (explicitRedirect) return explicitRedirect;
+  if (typeof window === "undefined") return null;
+  const storedRedirect = sanitizeRedirectTarget(
+    sessionStorage.getItem("myaipro_post_auth_redirect") ||
+      localStorage.getItem("myaipro_post_auth_redirect"),
+  );
+  if (storedRedirect) return storedRedirect;
+  const queuedPrompt =
+    sessionStorage.getItem("myaipro_builder_prompt_transfer") ||
+    localStorage.getItem("myaipro_builder_prompt_transfer");
+  if (queuedPrompt) return "/build";
+  return null;
+}
+
 export const Route = createFileRoute("/auth")({
   validateSearch: (search: Record<string, unknown>): { redirect?: string } => ({
     redirect: sanitizeRedirectTarget(search?.redirect),
@@ -51,8 +64,9 @@ export const Route = createFileRoute("/auth")({
     const isExplicitlyLoggedOut = localStorage.getItem("myaipro_user_logged_out") === "true";
     const hasSession = Boolean(auth.currentUser || getActiveUserSession());
     if (!isExplicitlyLoggedOut && hasSession) {
-      if (search?.redirect) {
-        throw redirect({ to: stripBasePath(search.redirect) as any });
+      const target = resolvePostAuthDestination(search?.redirect);
+      if (target) {
+        throw redirect({ to: stripBasePath(target) as any });
       }
       throw redirect({ to: "/chat/$threadId", params: { threadId: "default" } });
     }
@@ -67,36 +81,56 @@ function syncUserToFirestoreBackground(user: {
   photoURL?: string | null;
   otpVerified?: boolean;
 }) {
-  if (!auth.currentUser || auth.currentUser.uid !== user.uid) return;
-  const path = `users/${user.uid}`;
-  try {
-    setDoc(
-      doc(db, "users", user.uid),
-      {
-        id: user.uid,
-        email: user.email || "",
-        displayName:
-          user.displayName || (user.email ? user.email.split("@")[0] : "User"),
-        photoURL: user.photoURL || "",
-        otpVerified: Boolean(user.otpVerified),
-        lastLoginAt: new Date().toISOString(),
-      },
-      { merge: true },
-    ).catch((error) => {
-      try {
-        handleFirestoreError(error, OperationType.WRITE, path);
-      } catch {
-        // Logged via handleFirestoreError; keep post-login navigation non-blocking
-      }
+  const currentUser = auth.currentUser;
+  if (!currentUser || currentUser.uid !== user.uid) return;
+  void currentUser
+    .getIdToken()
+    .then(() =>
+      setDoc(
+        doc(db, "users", user.uid),
+        {
+          id: user.uid,
+          email: user.email || "",
+          displayName:
+            user.displayName || (user.email ? user.email.split("@")[0] : "User"),
+          photoURL: user.photoURL || "",
+          otpVerified: Boolean(user.otpVerified),
+          lastLoginAt: new Date().toISOString(),
+        },
+        { merge: true },
+      ),
+    )
+    .catch(() => {
+      // Non-fatal background sync; never block auth navigation or spam console errors
     });
-  } catch {
-    // ignore background sync failures
-  }
+}
+
+function MyAIKnotMark({ className = "size-16" }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 100 100"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      className={className}
+      aria-hidden="true"
+    >
+      <g stroke="currentColor" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round">
+        {[0, 60, 120, 180, 240, 300].map((angle) => (
+          <path
+            key={angle}
+            d="M50 14 C64 14 74 25 74 39 C74 49 67 57 58 61 L36 74"
+            transform={`rotate(${angle} 50 50)`}
+          />
+        ))}
+      </g>
+    </svg>
+  );
 }
 
 function AuthPage() {
   const navigate = useNavigate();
   const { redirect: redirectTarget } = Route.useSearch();
+  const [authViewMode, setAuthViewMode] = useState<"quick" | "credentials" | "otp">("quick");
 
   const pendingOtpFlowRef = useRef(false);
   const isSubmittingAuthRef = useRef(false);
@@ -105,30 +139,13 @@ function AuthPage() {
     async (payload: AuthenticatedUserPayload) => {
       const cleanEmail = normalizeEmailKey(payload.email);
 
-      let isOldUser = payload.modeHint !== "signup";
-      if (payload.firebaseUid && auth.currentUser?.uid === payload.firebaseUid) {
-        const userPath = `users/${payload.firebaseUid}`;
-        try {
-          const userSnap = await getDoc(doc(db, "users", payload.firebaseUid));
-          if (userSnap.exists()) {
-            isOldUser = true;
-          }
-        } catch (error) {
-          try {
-            handleFirestoreError(error, OperationType.GET, userPath);
-          } catch {
-            // Logged via handleFirestoreError
-          }
-        }
-      }
-
       const session = establishUserSession({
         email: cleanEmail,
         password: payload.password,
         displayName: payload.displayName || cleanEmail.split("@")[0],
         photoURL: payload.photoURL ?? null,
         firebaseUid: payload.firebaseUid,
-        mode: payload.modeHint || (isOldUser ? "signin" : "signup"),
+        mode: payload.modeHint || "signin",
       });
 
       if (typeof window !== "undefined") {
@@ -149,8 +166,14 @@ function AuthPage() {
           : `Welcome back, ${session.displayName}`,
       );
 
-      if (redirectTarget) {
-        navigate({ to: redirectTarget as any, replace: true });
+      const finalRedirect = resolvePostAuthDestination(redirectTarget);
+      if (typeof window !== "undefined") {
+        sessionStorage.removeItem("myaipro_post_auth_redirect");
+        localStorage.removeItem("myaipro_post_auth_redirect");
+      }
+
+      if (finalRedirect) {
+        navigate({ to: finalRedirect as any, replace: true });
       } else {
         navigate({ to: "/chat/$threadId", params: { threadId: "default" }, replace: true });
       }
@@ -159,16 +182,23 @@ function AuthPage() {
   );
 
   useEffect(() => {
-    const isExplicitlyLoggedOut =
-      typeof window !== "undefined" && localStorage.getItem("myaipro_user_logged_out") === "true";
-    if (isExplicitlyLoggedOut) {
-      return;
+    if (typeof window !== "undefined" && redirectTarget) {
+      try {
+        sessionStorage.setItem("myaipro_post_auth_redirect", redirectTarget);
+        localStorage.setItem("myaipro_post_auth_redirect", redirectTarget);
+      } catch {
+        // ignore
+      }
     }
 
-    const existingSession = getActiveUserSession();
+    const isExplicitlyLoggedOut =
+      typeof window !== "undefined" && localStorage.getItem("myaipro_user_logged_out") === "true";
+
+    const existingSession = !isExplicitlyLoggedOut ? getActiveUserSession() : null;
     if (existingSession) {
-      if (redirectTarget) {
-        navigate({ to: redirectTarget as any, replace: true });
+      const finalRedirect = resolvePostAuthDestination(redirectTarget);
+      if (finalRedirect) {
+        navigate({ to: finalRedirect as any, replace: true });
       } else {
         navigate({ to: "/chat/$threadId", params: { threadId: "default" }, replace: true });
       }
@@ -199,6 +229,7 @@ function AuthPage() {
       const savedLinkEmail = localStorage.getItem("myaipro_email_link_pending") || "";
       if (savedLinkEmail) {
         isSubmittingAuthRef.current = true;
+        localStorage.removeItem("myaipro_user_logged_out");
         signInWithEmailLink(auth, savedLinkEmail, window.location.href)
           .then(async (cred) => {
             localStorage.removeItem("myaipro_email_link_pending");
@@ -222,6 +253,10 @@ function AuthPage() {
       }
     }
 
+    if (isExplicitlyLoggedOut) {
+      return;
+    }
+
     const unsub = onAuthStateChanged(auth, async (fbUser) => {
       const userLoggedOut =
         typeof window !== "undefined" && localStorage.getItem("myaipro_user_logged_out") === "true";
@@ -229,12 +264,12 @@ function AuthPage() {
         !userLoggedOut &&
         !pendingOtpFlowRef.current &&
         !isSubmittingAuthRef.current &&
-        fbUser &&
-        fbUser.email
+        fbUser
       ) {
+        const resolvedEmail = fbUser.email || `${fbUser.uid}@users.myaipro.app`;
         await handleAuthenticatedUser({
-          email: fbUser.email,
-          displayName: fbUser.displayName || fbUser.email.split("@")[0],
+          email: resolvedEmail,
+          displayName: fbUser.displayName || resolvedEmail.split("@")[0],
           photoURL: fbUser.photoURL,
           firebaseUid: fbUser.uid,
           modeHint: "signin",
@@ -247,96 +282,75 @@ function AuthPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const isCompactQuickMode = authViewMode === "quick";
+
   return (
-    <div className="relative flex min-h-screen items-center justify-center bg-[#060c1d] px-4 py-8 sm:px-8 font-sans text-slate-100">
-      {/* Subtle architectural gradient atmosphere */}
-      <div
-        className="pointer-events-none fixed inset-0 z-0"
-        style={{
-          background:
-            "radial-gradient(60% 50% at 25% 20%, rgba(37, 99, 235, 0.14) 0%, rgba(15, 23, 42, 0) 70%), radial-gradient(50% 45% at 80% 75%, rgba(56, 189, 248, 0.08) 0%, rgba(6, 12, 29, 0) 70%)",
-        }}
-      />
+    <div className="relative flex min-h-[100dvh] flex-col bg-black text-white font-sans selection:bg-white/25 selection:text-white">
+      {/* Minimal Top Bar */}
+      <header className="flex shrink-0 items-center justify-between px-5 py-4 sm:px-8 sm:py-6">
+        <Link
+          to="/"
+          className="inline-flex items-center gap-2 text-sm font-medium text-white/75 hover:text-white transition"
+        >
+          <span className="font-semibold tracking-tight text-white">My AI</span>
+          <span className="rounded-full border border-white/20 px-2 py-0.5 text-[10px] font-medium tracking-[0.08em] text-white/75 uppercase">
+            PRO
+          </span>
+        </Link>
 
-      <div className="relative z-10 w-full max-w-5xl grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
-        {/* Left Brand & Workspace Architecture Column (Desktop) */}
-        <div className="hidden lg:flex lg:col-span-6 flex-col justify-between space-y-10 pr-4">
-          <div className="space-y-6">
-            <div className="flex items-center gap-3.5">
-              <img
-                src={withBasePath("/logo.png")}
-                alt="My AI Pro"
-                className="size-11 rounded-xl object-cover shadow-md border border-white/10"
-              />
-              <div>
-                <span className="text-xl font-bold tracking-tight text-white">My AI Pro</span>
-                <p className="text-xs text-slate-400">Unified AI Workspace</p>
-              </div>
-            </div>
+        <button
+          type="button"
+          onClick={() => navigate({ to: "/" })}
+          className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/[0.06] px-3.5 py-1.5 text-xs font-medium text-white/85 hover:bg-white/15 hover:text-white transition cursor-pointer"
+          title="Back to Home"
+        >
+          <X className="size-3.5" />
+          <span>Home</span>
+        </button>
+      </header>
 
-            <div className="space-y-3">
-              <h1 className="text-4xl font-bold tracking-tight text-white leading-[1.15] text-balance">
-                Build software, decks, and research in one place.
-              </h1>
-              <p className="text-[15px] leading-relaxed text-slate-400 max-w-md">
-                Sign in with Google, or enter your email and password to receive a 6-digit
-                verification PIN before entering your workspace.
-              </p>
-            </div>
-          </div>
-
-          <div className="border-t border-slate-800/80 pt-6 space-y-4 max-w-md">
-            <div className="flex items-baseline justify-between gap-4 border-b border-slate-800/60 pb-3">
-              <span className="text-sm font-semibold text-slate-200">No-Code App Builder</span>
-              <span className="text-xs text-slate-400">GitHub &amp; Hugging Face sync</span>
-            </div>
-            <div className="flex items-baseline justify-between gap-4 border-b border-slate-800/60 pb-3">
-              <span className="text-sm font-semibold text-slate-200">Presentation Studio</span>
-              <span className="text-xs text-slate-400">Slide generation &amp; PPTX export</span>
-            </div>
-            <div className="flex items-baseline justify-between gap-4">
-              <span className="text-sm font-semibold text-slate-200">AI Chat &amp; Workspace</span>
-              <span className="text-xs text-slate-400">Live search, code preview &amp; projects</span>
-            </div>
-          </div>
+      {/* Pure Black Minimal Login Stage matching Reference Screenshot */}
+      <main className="flex flex-1 flex-col items-center justify-between px-5 pb-8 pt-4 sm:pb-12">
+        {/* Centered Sculptural Logo + Wordmark */}
+        <div
+          className={
+            isCompactQuickMode
+              ? "flex flex-1 flex-col items-center justify-center pb-8 text-center"
+              : "flex flex-col items-center justify-center py-4 text-center"
+          }
+        >
+          <MyAIKnotMark className={isCompactQuickMode ? "size-16 text-white" : "size-12 text-white"} />
+          <h1
+            className={
+              isCompactQuickMode
+                ? "mt-5 text-[30px] sm:text-[32px] font-semibold tracking-[-0.02em] text-white"
+                : "mt-3 text-2xl font-semibold tracking-[-0.02em] text-white"
+            }
+          >
+            My AI Pro
+          </h1>
         </div>
 
-        {/* Right Authentication Surface */}
-        <div className="lg:col-span-6 w-full max-w-[440px] mx-auto">
-          <div className="relative rounded-2xl border border-slate-800 bg-[#0a1530] p-6 sm:p-8 shadow-2xl">
-            {/* Mobile Brand Lockup */}
-            <div className="flex items-center justify-between mb-6 lg:mb-4">
-              <div className="flex items-center gap-2.5 lg:hidden">
-                <img
-                  src={withBasePath("/logo.png")}
-                  alt="My AI Pro"
-                  className="size-9 rounded-xl object-cover border border-white/10"
-                />
-                <span className="text-base font-bold tracking-tight text-white">My AI Pro</span>
-              </div>
-              <div className="hidden lg:block" />
-              <button
-                type="button"
-                onClick={() => navigate({ to: "/" })}
-                className="flex size-8 items-center justify-center rounded-lg border border-slate-800 bg-slate-900/60 text-slate-400 hover:text-white hover:border-slate-700 transition cursor-pointer"
-                title="Close"
-              >
-                <X className="size-4" />
-              </button>
-            </div>
-
-            <FirebaseOtpSignIn
-              onAuthenticated={handleAuthenticatedUser}
-              onPendingOtpChange={(pending) => {
-                pendingOtpFlowRef.current = pending;
-              }}
-              onSubmittingAuthChange={(submitting) => {
-                isSubmittingAuthRef.current = submitting;
-              }}
-            />
-          </div>
+        {/* Bottom Action Column */}
+        <div
+          className={
+            isCompactQuickMode
+              ? "w-full max-w-[380px] mx-auto pb-2"
+              : "w-full max-w-[420px] mx-auto my-auto pb-6"
+          }
+        >
+          <FirebaseOtpSignIn
+            onAuthenticated={handleAuthenticatedUser}
+            onPendingOtpChange={(pending) => {
+              pendingOtpFlowRef.current = pending;
+            }}
+            onSubmittingAuthChange={(submitting) => {
+              isSubmittingAuthRef.current = submitting;
+            }}
+            onViewModeChange={setAuthViewMode}
+          />
         </div>
-      </div>
+      </main>
     </div>
   );
 }

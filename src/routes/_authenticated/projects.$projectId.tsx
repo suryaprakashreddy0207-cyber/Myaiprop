@@ -12,7 +12,6 @@ import {
   Volume2,
   Trash2,
   Share2,
-  Settings as SettingsIcon,
   ExternalLink,
   Loader2,
   AudioWaveform,
@@ -50,7 +49,6 @@ import {
 import { sendProjectChatMessage } from "@/lib/projects.functions";
 import { AddSourceModal } from "@/components/projects/add-source-modal";
 import { ShareProjectModal } from "@/components/projects/share-project-modal";
-import { ProjectSettingsModal } from "@/components/projects/project-settings-modal";
 import { RichMessage } from "@/components/rich-message";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -85,7 +83,6 @@ function ProjectDetailPage() {
   // Modals
   const [addSourceOpen, setAddSourceOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [confirmAction, setConfirmAction] = useState<
     | { type: "delete_project" }
     | { type: "remove_source"; sourceId: string; title: string }
@@ -494,18 +491,12 @@ function ProjectDetailPage() {
   }
 
   return (
-    <div className="relative flex h-[100dvh] w-full flex-col bg-[#070e20] text-blue-100 font-sans overflow-hidden">
-      {/* Ambient Lighting Glow matching AI Chat */}
-      <div className="pointer-events-none absolute inset-0 overflow-hidden z-0">
-        <div className="absolute top-0 left-1/3 size-[420px] rounded-full bg-blue-600/10 blur-[140px]" />
-        <div className="absolute bottom-10 right-10 size-[360px] rounded-full bg-indigo-600/10 blur-[140px]" />
-      </div>
-
+    <div className="relative flex h-[100dvh] w-full flex-col bg-[#141414] text-neutral-100 font-sans overflow-hidden">
       {/* Top Header */}
-      <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between px-4 bg-[#081226]/90 backdrop-blur-md border-b border-blue-500/20">
+      <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between px-4 bg-[#1b1b1b]/95 backdrop-blur-md border-b border-white/[0.08]">
         <button
           onClick={() => navigate({ to: "/projects" })}
-          className="flex size-10 items-center justify-center rounded-full bg-blue-600/20 border border-blue-500/30 text-blue-200 hover:text-white hover:bg-blue-600/30 transition active:scale-95 cursor-pointer"
+          className="flex size-10 items-center justify-center rounded-full bg-[#242424] border border-white/[0.1] text-neutral-300 hover:text-white hover:bg-[#2a2a2a] transition active:scale-95 cursor-pointer"
           aria-label="Back to projects"
         >
           <ArrowLeft className="size-5" />
@@ -517,12 +508,12 @@ function ProjectDetailPage() {
           </h1>
           {project?.sharedByName &&
           project.sharedByEmail?.toLowerCase() !== currentUserEmail.toLowerCase() ? (
-            <span className="text-[11px] text-cyan-300 truncate max-w-full">
+            <span className="text-[11px] text-neutral-300 truncate max-w-full">
               Shared by {project.sharedByName}
             </span>
           ) : (
             project?.address && (
-              <span className="flex items-center gap-1 text-[10px] text-blue-300/70 truncate max-w-full">
+              <span className="flex items-center gap-1 text-[10px] text-neutral-400 truncate max-w-full">
                 <MapPin className="size-2.5 text-amber-400 shrink-0" />
                 <span className="truncate">{project.address}</span>
               </span>
@@ -534,7 +525,7 @@ function ProjectDetailPage() {
         <div className="relative" ref={menuRef}>
           <button
             onClick={() => setMenuOpen(!menuOpen)}
-            className="flex size-10 items-center justify-center rounded-full bg-blue-600/20 border border-blue-500/30 text-blue-200 hover:text-white hover:bg-blue-600/30 transition active:scale-95 cursor-pointer"
+            className="flex size-10 items-center justify-center rounded-full bg-[#242424] border border-white/[0.1] text-neutral-300 hover:text-white hover:bg-[#2a2a2a] transition active:scale-95 cursor-pointer"
             aria-label="Project options"
           >
             <MoreVertical className="size-5" />
@@ -542,7 +533,7 @@ function ProjectDetailPage() {
 
           {/* Three dots dropdown menu */}
           {menuOpen && (
-            <div className="absolute right-0 top-full mt-2 w-60 rounded-2xl border border-blue-500/30 bg-[#0c1938] p-1.5 shadow-2xl shadow-blue-950 z-50 animate-in fade-in zoom-in-95 duration-150">
+            <div className="absolute right-0 top-full mt-2 w-60 rounded-2xl border border-white/[0.12] bg-[#1b1b1b] p-1.5 shadow-2xl z-50 animate-in fade-in zoom-in-95 duration-150">
               {/* Turn off / on AI option */}
               <button
                 onClick={() => {
@@ -556,7 +547,7 @@ function ProjectDetailPage() {
                     toast.success("AI Assistant turned ON. AI will respond to queries.");
                   }
                 }}
-                className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs font-medium text-white hover:bg-blue-600/20 transition text-left cursor-pointer"
+                className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs font-medium text-white hover:bg-[#242424] transition text-left cursor-pointer"
               >
                 <div className="flex items-center gap-2.5">
                   {aiEnabled ? (
@@ -576,16 +567,16 @@ function ProjectDetailPage() {
                 </span>
               </button>
 
-              <div className="my-1 border-t border-blue-500/20" />
+              <div className="my-1 border-t border-white/[0.08]" />
 
               <button
                 onClick={() => {
                   setMenuOpen(false);
                   setShareOpen(true);
                 }}
-                className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-white hover:bg-blue-600/20 transition text-left cursor-pointer"
+                className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-white hover:bg-[#242424] transition text-left cursor-pointer"
               >
-                <Share2 className="size-4 text-blue-300" />
+                <Share2 className="size-4 text-neutral-300" />
                 <span>Share project</span>
               </button>
 
@@ -594,24 +585,13 @@ function ProjectDetailPage() {
                   setMenuOpen(false);
                   setAddSourceOpen(true);
                 }}
-                className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-white hover:bg-blue-600/20 transition text-left cursor-pointer"
+                className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-white hover:bg-[#242424] transition text-left cursor-pointer"
               >
-                <Plus className="size-4 text-blue-300" />
+                <Plus className="size-4 text-neutral-300" />
                 <span>Add sources</span>
               </button>
 
-              <button
-                onClick={() => {
-                  setMenuOpen(false);
-                  setSettingsOpen(true);
-                }}
-                className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-white hover:bg-blue-600/20 transition text-left cursor-pointer"
-              >
-                <SettingsIcon className="size-4 text-blue-300" />
-                <span>Project settings</span>
-              </button>
-
-              <div className="my-1 border-t border-blue-500/20" />
+              <div className="my-1 border-t border-white/[0.08]" />
 
               <button
                 onClick={() => {
@@ -629,14 +609,14 @@ function ProjectDetailPage() {
       </header>
 
       {/* Subtabs: Chats vs Sources & AI Status */}
-      <div className="relative z-10 flex items-center justify-between px-4 pt-3 pb-2 border-b border-blue-500/20 bg-[#081226]/80 backdrop-blur-md">
-        <div className="flex items-center gap-1.5 rounded-full bg-[#0c1938] border border-blue-500/25 p-1 shadow-sm">
+      <div className="relative z-10 flex items-center justify-between px-4 pt-3 pb-2 border-b border-white/[0.08] bg-[#1b1b1b]/90 backdrop-blur-md">
+        <div className="flex items-center gap-1 rounded-full bg-[#141414] border border-white/[0.1] p-1 shadow-sm">
           <button
             onClick={() => setActiveTab("chats")}
-            className={`rounded-full px-4 py-1.5 text-xs font-semibold transition cursor-pointer ${
+            className={`rounded-full px-4 py-1.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
               activeTab === "chats"
-                ? "bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-sm"
-                : "text-blue-300/70 hover:text-white"
+                ? "bg-white text-neutral-950 shadow-sm"
+                : "text-neutral-400 hover:text-white"
             }`}
           >
             Chats
@@ -646,20 +626,27 @@ function ProjectDetailPage() {
             onClick={() => setActiveTab("sources")}
             className={`flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
               activeTab === "sources"
-                ? "bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-sm"
-                : "text-blue-300/70 hover:text-white"
+                ? "bg-white text-neutral-950 shadow-sm"
+                : "text-neutral-400 hover:text-white"
             }`}
           >
             <span>Sources</span>
             {project?.sources && project.sources.length > 0 && (
-              <span className="flex size-4 items-center justify-center rounded-full bg-blue-500/30 text-[10px] text-cyan-300 font-medium tabular-nums">
+              <span
+                className={cn(
+                  "flex size-4 items-center justify-center rounded-full text-[10px] font-medium tabular-nums",
+                  activeTab === "sources"
+                    ? "bg-neutral-900/15 text-neutral-950"
+                    : "bg-[#242424] text-neutral-300",
+                )}
+              >
                 {project.sources.length}
               </span>
             )}
           </button>
         </div>
 
-        {/* AI Status Pill & Quick Toggle */}
+        {/* AI Status Quick Toggle */}
         <button
           onClick={() => {
             const next = !aiEnabled;
@@ -672,7 +659,7 @@ function ProjectDetailPage() {
             }
           }}
           className={cn(
-            "flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold border transition cursor-pointer",
+            "flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold border transition cursor-pointer whitespace-nowrap",
             aiEnabled
               ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/20"
               : "bg-amber-500/10 border-amber-500/30 text-amber-300 hover:bg-amber-500/20",
@@ -681,12 +668,12 @@ function ProjectDetailPage() {
         >
           {aiEnabled ? (
             <>
-              <span className="size-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              <Bot className="size-3.5 text-emerald-400" />
               <span>AI Active</span>
             </>
           ) : (
             <>
-              <BotOff className="size-3 text-amber-400" />
+              <BotOff className="size-3.5 text-amber-400" />
               <span>Team Chat (AI Off)</span>
             </>
           )}
@@ -700,11 +687,11 @@ function ProjectDetailPage() {
           messages.length === 0 ? (
             /* Empty State */
             <div className="my-auto flex flex-col items-center justify-center text-center px-4">
-              <div className="flex size-14 items-center justify-center rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white mb-4 shadow-lg shadow-blue-500/30">
+              <div className="flex size-14 items-center justify-center rounded-2xl bg-[#242424] border border-white/[0.1] text-white mb-4 shadow-sm">
                 <MessageSquare className="size-7" />
               </div>
               <h2 className="text-lg font-semibold text-white mb-1.5">No chats yet</h2>
-              <p className="text-xs text-blue-200/80">
+              <p className="text-xs text-neutral-400">
                 {!aiEnabled
                   ? "Chat with your team and friends. AI is currently turned off."
                   : "Start chatting below with project context"}
@@ -732,7 +719,7 @@ function ProjectDetailPage() {
                         setProjectAiEnabled(projectId, true);
                         toast.success("AI Assistant re-enabled");
                       }}
-                      className="shrink-0 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 px-2.5 py-1 text-[11px] font-bold cursor-pointer transition"
+                      className="shrink-0 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 px-2.5 py-1 text-[11px] font-bold cursor-pointer transition whitespace-nowrap"
                     >
                       Turn on AI
                     </button>
@@ -749,27 +736,27 @@ function ProjectDetailPage() {
                     {/* Sender identity & timestamp */}
                     <div
                       className={`flex items-center gap-1.5 mb-1 px-1 text-[11px] ${
-                        m.role === "user" ? "justify-end text-blue-200/70" : "text-cyan-300/80"
+                        m.role === "user" ? "justify-end text-neutral-400" : "text-neutral-300"
                       }`}
                     >
                       {m.role === "assistant" ? (
                         <>
-                          <Bot className="size-3 text-cyan-400" />
-                          <span className="font-semibold text-cyan-300">My AI</span>
+                          <Bot className="size-3 text-neutral-300" />
+                          <span className="font-semibold text-neutral-200">My AI</span>
                         </>
                       ) : (
                         <>
-                          <span className="flex size-4 items-center justify-center rounded-full bg-blue-600 text-[9px] font-bold text-white uppercase shadow-xs">
+                          <span className="flex size-4 items-center justify-center rounded-full bg-white text-[9px] font-bold text-neutral-950 uppercase shadow-xs">
                             {(m.senderName || m.senderEmail || "U")[0]}
                           </span>
-                          <span className="font-medium text-blue-200">
+                          <span className="font-medium text-neutral-200">
                             {m.senderEmail && m.senderEmail.toLowerCase() === currentUserEmail.toLowerCase()
                               ? "You"
                               : m.senderName || (m.senderEmail ? m.senderEmail.split("@")[0] : "Team Member")}
                           </span>
                         </>
                       )}
-                      <span className="text-[10px] text-blue-300/40">
+                      <span className="text-[10px] text-neutral-500">
                         {new Date(m.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
                       </span>
                     </div>
@@ -777,8 +764,8 @@ function ProjectDetailPage() {
                     <div
                       className={`max-w-[85%] rounded-3xl px-4 py-3 text-sm leading-relaxed ${
                         m.role === "user"
-                          ? "bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-tr-md shadow-md shadow-blue-500/25"
-                          : "bg-[#0c1938] text-blue-100 rounded-tl-md border border-blue-500/30 shadow-md"
+                          ? "bg-[#242424] text-white border border-white/[0.12] rounded-tr-md shadow-sm"
+                          : "bg-[#1b1b1b] text-neutral-100 rounded-tl-md border border-white/[0.08] shadow-sm"
                       }`}
                     >
                       {m.role === "user" ? (
@@ -792,7 +779,7 @@ function ProjectDetailPage() {
                       <div className="flex items-center gap-2 mt-1.5 pl-2">
                         <button
                           onClick={() => speakText(m.content)}
-                          className="flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] text-blue-300/70 hover:text-white hover:bg-blue-600/20 transition cursor-pointer"
+                          className="flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] text-neutral-400 hover:text-white hover:bg-[#242424] transition cursor-pointer"
                         >
                           <Volume2 className="size-3" /> Listen
                         </button>
@@ -802,8 +789,8 @@ function ProjectDetailPage() {
                 ))}
 
                 {sending && (
-                  <div className="flex items-center gap-2 text-xs text-blue-300 pl-2">
-                    <span className="inline-flex size-2 animate-pulse rounded-full bg-blue-400 shadow-[0_0_8px_#3b82f6]" />
+                  <div className="flex items-center gap-2 text-xs text-neutral-400 pl-2">
+                    <Loader2 className="size-3.5 animate-spin text-neutral-300" />
                     <span>My AI is thinking with project context…</span>
                   </div>
                 )}
@@ -817,27 +804,27 @@ function ProjectDetailPage() {
               /* Empty Sources State */
               <div className="my-auto flex flex-col items-center justify-center text-center px-4 py-16">
                 <div className="flex items-center justify-center gap-3 mb-6">
-                  <div className="flex size-14 items-center justify-center rounded-2xl bg-[#0c1938] p-2.5 shadow-md border border-blue-500/30">
+                  <div className="flex size-14 items-center justify-center rounded-2xl bg-[#1b1b1b] p-2.5 shadow-sm border border-white/[0.1]">
                     <SlackLogo className="size-8" />
                   </div>
-                  <div className="flex size-14 items-center justify-center rounded-2xl bg-[#0c1938] p-2.5 shadow-md border border-blue-500/30">
+                  <div className="flex size-14 items-center justify-center rounded-2xl bg-[#1b1b1b] p-2.5 shadow-sm border border-white/[0.1]">
                     <GoogleDriveLogo className="size-8" />
                   </div>
-                  <div className="flex size-14 items-center justify-center rounded-2xl bg-[#0c1938] p-2.5 shadow-md border border-blue-500/30">
-                    <Paperclip className="size-7 text-blue-300" />
+                  <div className="flex size-14 items-center justify-center rounded-2xl bg-[#1b1b1b] p-2.5 shadow-sm border border-white/[0.1]">
+                    <Paperclip className="size-7 text-neutral-300" />
                   </div>
                 </div>
 
                 <h2 className="text-lg font-semibold text-white mb-2">
                   Give My AI more context
                 </h2>
-                <p className="max-w-xs text-xs text-blue-200/80 leading-relaxed mb-6">
+                <p className="max-w-xs text-xs text-neutral-400 leading-relaxed mb-6">
                   Upload Sources to give My AI deeper context about your project.
                 </p>
 
                 <button
                   onClick={() => setAddSourceOpen(true)}
-                  className="rounded-full bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 px-8 py-2.5 text-xs font-semibold text-white transition shadow-lg shadow-blue-500/30 active:scale-95 cursor-pointer"
+                  className="rounded-full bg-white hover:bg-neutral-200 px-8 py-2.5 text-xs font-semibold text-neutral-950 transition shadow-sm active:scale-95 cursor-pointer"
                 >
                   Add
                 </button>
@@ -845,13 +832,13 @@ function ProjectDetailPage() {
             ) : (
               /* Connected Sources List */
               <div className="max-w-2xl mx-auto w-full space-y-4">
-                <div className="flex items-center justify-between pb-2 border-b border-blue-500/20">
-                  <h3 className="text-xs font-semibold text-blue-300 uppercase tracking-wider">
+                <div className="flex items-center justify-between pb-2 border-b border-white/[0.08]">
+                  <h3 className="text-xs font-semibold text-neutral-400 uppercase tracking-wider">
                     Connected Sources ({project.sources.length})
                   </h3>
                   <button
                     onClick={() => setAddSourceOpen(true)}
-                    className="flex items-center gap-1.5 rounded-full bg-gradient-to-r from-blue-600 to-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-md shadow-blue-500/25 hover:from-blue-500 hover:to-indigo-500 transition cursor-pointer"
+                    className="flex items-center gap-1.5 rounded-full bg-white text-neutral-950 px-3.5 py-1.5 text-xs font-semibold shadow-sm hover:bg-neutral-200 transition cursor-pointer whitespace-nowrap"
                   >
                     <Plus className="size-3.5" />
                     <span>Add Source</span>
@@ -862,7 +849,7 @@ function ProjectDetailPage() {
                   {project.sources.map((s) => (
                     <div
                       key={s.id}
-                      className="flex items-start justify-between rounded-2xl bg-[#0c1938] p-4 border border-blue-500/25 hover:border-blue-400/50 shadow-md gap-3 group transition"
+                      className="flex items-start justify-between rounded-2xl bg-[#1b1b1b] p-4 border border-white/[0.08] hover:border-white/[0.16] shadow-sm gap-3 group transition"
                     >
                       <div className="flex items-start gap-3 min-w-0">
                         <div className="p-1 mt-0.5">{renderSourceIcon(s.type)}</div>
@@ -871,13 +858,13 @@ function ProjectDetailPage() {
                             <h4 className="truncate text-xs font-semibold text-white">
                               {s.title}
                             </h4>
-                            <span className="rounded-md bg-blue-500/20 border border-blue-400/30 px-1.5 py-0.5 text-[9px] uppercase font-bold text-blue-300">
+                            <span className="rounded-md bg-[#242424] border border-white/[0.1] px-1.5 py-0.5 text-[9px] uppercase font-bold text-neutral-300">
                               {s.type}
                             </span>
                           </div>
 
                           {s.snippet && (
-                            <p className="text-[11px] text-blue-200/80 line-clamp-2 mt-1 leading-relaxed">
+                            <p className="text-[11px] text-neutral-400 line-clamp-2 mt-1 leading-relaxed">
                               {s.snippet}
                             </p>
                           )}
@@ -887,7 +874,7 @@ function ProjectDetailPage() {
                               href={s.link}
                               target="_blank"
                               rel="noreferrer"
-                              className="inline-flex items-center gap-1 text-[10px] text-blue-400 hover:underline mt-1"
+                              className="inline-flex items-center gap-1 text-[10px] text-neutral-300 hover:text-white hover:underline mt-1"
                             >
                               <span>Open in Google</span>
                               <ExternalLink className="size-2.5" />
@@ -898,7 +885,7 @@ function ProjectDetailPage() {
 
                       <button
                         onClick={() => handleRemoveSource(s.id)}
-                        className="rounded-lg p-1.5 text-blue-400/60 hover:text-red-400 hover:bg-red-500/10 transition opacity-80 group-hover:opacity-100 cursor-pointer"
+                        className="rounded-lg p-1.5 text-neutral-500 hover:text-red-400 hover:bg-red-500/10 transition opacity-80 group-hover:opacity-100 cursor-pointer"
                         title="Remove source"
                       >
                         <Trash2 className="size-4" />
@@ -913,13 +900,13 @@ function ProjectDetailPage() {
       </main>
 
       {/* Bottom Composer */}
-      <footer className="relative z-15 shrink-0 px-4 pb-6 pt-2 bg-gradient-to-t from-[#070e20] via-[#070e20] to-transparent">
-        <div className="mx-auto max-w-xl flex items-center gap-2 rounded-full bg-[#0c1938] p-1.5 pl-3 border border-blue-500/30 focus-within:border-blue-400 focus-within:ring-1 focus-within:ring-blue-400 transition shadow-2xl">
+      <footer className="relative z-15 shrink-0 px-4 pb-6 pt-2 bg-gradient-to-t from-[#141414] via-[#141414] to-transparent">
+        <div className="mx-auto max-w-xl flex items-center gap-2 rounded-full bg-[#1b1b1b] p-1.5 pl-3 border border-white/[0.1] focus-within:border-white/30 transition shadow-2xl">
           {/* Plus action button */}
           <button
             type="button"
             onClick={() => setAddSourceOpen(true)}
-            className="flex size-8 shrink-0 items-center justify-center rounded-full text-blue-300 hover:text-white hover:bg-blue-600/20 transition cursor-pointer"
+            className="flex size-8 shrink-0 items-center justify-center rounded-full text-neutral-300 hover:text-white hover:bg-[#242424] transition cursor-pointer"
             title="Add Google Drive, Sheets, Gmail or File"
           >
             <Plus className="size-5" />
@@ -938,7 +925,7 @@ function ProjectDetailPage() {
                   ? "Chat with your team & friends (AI is turned off)..."
                   : "Type a message or ask My AI with project context..."
             }
-            className="flex-1 bg-transparent py-2 px-1 text-sm text-white placeholder:text-blue-300/40 outline-none"
+            className="flex-1 bg-transparent py-2 px-1 text-sm text-white placeholder:text-neutral-500 outline-none"
           />
 
           {/* Mic icon button */}
@@ -947,8 +934,8 @@ function ProjectDetailPage() {
             onClick={handleVoiceInput}
             className={`flex size-8 shrink-0 items-center justify-center rounded-full transition cursor-pointer ${
               listening
-                ? "bg-red-500 text-white animate-pulse"
-                : "text-blue-300 hover:text-white hover:bg-blue-600/20"
+                ? "bg-red-500 text-white"
+                : "text-neutral-300 hover:text-white hover:bg-[#242424]"
             }`}
             title="Voice input"
           >
@@ -961,7 +948,7 @@ function ProjectDetailPage() {
               type="button"
               onClick={() => handleSendMessage()}
               disabled={sending}
-              className="flex size-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-r from-blue-600 to-indigo-600 text-white hover:from-blue-500 hover:to-indigo-500 transition shadow-md shadow-blue-500/25 active:scale-95 disabled:opacity-50 cursor-pointer"
+              className="flex size-9 shrink-0 items-center justify-center rounded-full bg-white text-neutral-950 hover:bg-neutral-200 transition shadow-sm active:scale-95 disabled:opacity-50 cursor-pointer"
               title="Send message"
             >
               {sending ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
@@ -977,7 +964,7 @@ function ProjectDetailPage() {
                   handleSendMessage("Hello! Can you summarize what we can do in this project?");
                 }
               }}
-              className="flex size-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-r from-blue-600 to-indigo-600 text-white hover:from-blue-500 hover:to-indigo-500 transition shadow-md shadow-blue-500/25 active:scale-95 cursor-pointer"
+              className="flex size-9 shrink-0 items-center justify-center rounded-full bg-white text-neutral-950 hover:bg-neutral-200 transition shadow-sm active:scale-95 cursor-pointer"
               title="Audio assistant"
             >
               <AudioWaveform className="size-4" />
@@ -1011,22 +998,13 @@ function ProjectDetailPage() {
         />
       )}
 
-      {settingsOpen && project && (
-        <ProjectSettingsModal
-          project={project}
-          isOpen={settingsOpen}
-          onClose={() => setSettingsOpen(false)}
-          onUpdated={(up) => setProject(up)}
-        />
-      )}
-
       {confirmAction && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-sm rounded-2xl border border-blue-500/30 bg-[#0c1938] p-5 text-white shadow-2xl space-y-4">
+          <div className="w-full max-w-sm rounded-2xl border border-white/[0.12] bg-[#1b1b1b] p-5 text-white shadow-2xl space-y-4">
             <h3 className="text-sm font-semibold text-white">
               {confirmAction.type === "delete_project" ? "Delete Project" : "Remove Source"}
             </h3>
-            <p className="text-xs text-blue-200/80 leading-relaxed">
+            <p className="text-xs text-neutral-300 leading-relaxed">
               {confirmAction.type === "delete_project"
                 ? `Are you sure you want to permanently delete "${project?.title || "this project"}"?`
                 : `Remove "${confirmAction.title}" from this project?`}
@@ -1036,7 +1014,7 @@ function ProjectDetailPage() {
                 type="button"
                 disabled={confirmBusy}
                 onClick={() => setConfirmAction(null)}
-                className="rounded-xl border border-blue-500/30 px-4 py-2 text-xs font-medium text-blue-200 hover:text-white cursor-pointer whitespace-nowrap"
+                className="rounded-xl border border-white/[0.1] px-4 py-2 text-xs font-medium text-neutral-300 hover:text-white hover:bg-[#242424] cursor-pointer whitespace-nowrap"
               >
                 Cancel
               </button>

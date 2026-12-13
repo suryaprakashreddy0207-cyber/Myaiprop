@@ -29,7 +29,7 @@ export const Route = createFileRoute("/api/image-models")({
             id?: string;
             name?: string;
             triggerToken?: string;
-            baseModel?: "flux-schnell" | "qwen-2.1" | "myai-imagine-v2";
+            baseModel?: "qwen-2.1" | "myai-imagine-v2";
             trainingImages?: string[];
             trainingNotes?: string;
             epochs?: number;
@@ -96,9 +96,9 @@ export const Route = createFileRoute("/api/image-models")({
             const modelName = m?.name || body.name || "Custom_Image_Model";
             const trigger = m?.triggerToken || body.triggerToken || "sks_style";
             const baseRepo =
-              (m?.baseModel || body.baseModel) === "qwen-2.1"
-                ? "Qwen/Qwen-Image-2512"
-                : "black-forest-labs/FLUX.1-schnell";
+              (m?.baseModel || body.baseModel) === "myai-imagine-v2"
+                ? "Maya/Maya-Imagine-v2"
+                : "Qwen/Qwen-Image-2512";
             const pyScript = buildPythonLoraTrainingScript(
               modelName,
               trigger,
@@ -122,7 +122,7 @@ export const Route = createFileRoute("/api/image-models")({
           const model = await trainImageModelServer({
             name: body.name,
             triggerToken: body.triggerToken,
-            baseModel: body.baseModel || "flux-schnell",
+            baseModel: body.baseModel === "myai-imagine-v2" ? "myai-imagine-v2" : "qwen-2.1",
             trainingImages: Array.isArray(body.trainingImages) ? body.trainingImages : [],
             trainingNotes: body.trainingNotes,
             epochs: body.epochs,
@@ -133,9 +133,9 @@ export const Route = createFileRoute("/api/image-models")({
           const pythonTrainerScript = buildPythonLoraTrainingScript(
             model.name,
             model.triggerToken,
-            model.baseModel === "qwen-2.1"
-              ? "Qwen/Qwen-Image-2512"
-              : "black-forest-labs/FLUX.1-schnell",
+            model.baseModel === "myai-imagine-v2"
+              ? "Maya/Maya-Imagine-v2"
+              : "Qwen/Qwen-Image-2512",
             model.epochs,
           );
 
