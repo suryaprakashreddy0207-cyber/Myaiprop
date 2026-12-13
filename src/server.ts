@@ -104,6 +104,7 @@ function handlePwaAndStaticFallback(request: Request): Response | null {
 
     if (cleanPath === "/sw.js") {
       const existing = readFirstExistingFile([
+        path.join(cwd, ".vercel", "output", "static", "sw.js"),
         path.join(cwd, ".output", "public", "sw.js"),
         path.join(cwd, "public", "sw.js"),
       ]);
@@ -120,6 +121,7 @@ function handlePwaAndStaticFallback(request: Request): Response | null {
 
     if (cleanPath === "/manifest.webmanifest" || cleanPath === "/manifest.json") {
       const existing = readFirstExistingFile([
+        path.join(cwd, ".vercel", "output", "static", "manifest.webmanifest"),
         path.join(cwd, ".output", "public", "manifest.webmanifest"),
         path.join(cwd, "public", "manifest.webmanifest"),
       ]);
@@ -177,6 +179,7 @@ function handlePwaAndStaticFallback(request: Request): Response | null {
     if (PWA_ICON_PATHS.has(cleanPath)) {
       const filename = cleanPath.slice(1);
       const iconBytes = readFirstExistingFile([
+        path.join(cwd, ".vercel", "output", "static", filename),
         path.join(cwd, ".output", "public", filename),
         path.join(cwd, "public", filename),
         path.join(cwd, "public", "logo.png"),

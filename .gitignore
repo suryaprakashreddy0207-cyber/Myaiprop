@@ -1,6 +1,12 @@
 node_modules/
 build/
 dist/
+dev-dist/
+.output/
+.vercel/
+.tanstack/
+.wrangler/
+.data/
 coverage/
 .DS_Store
 *.log

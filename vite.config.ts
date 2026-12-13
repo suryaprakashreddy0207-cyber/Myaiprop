@@ -81,6 +81,12 @@ function withAppBase(path: string): string {
   return appBase === "/" ? clean : `${appBase.slice(0, -1)}${clean}`;
 }
 
+const nitroPreset = (process.env.NITRO_PRESET || "vercel").trim();
+const pwaStaticOutDir =
+  nitroPreset === "vercel" || nitroPreset === "vercel-edge"
+    ? ".vercel/output/static"
+    : ".output/public";
+
 function scopePwaPlugins(pwaPlugins: ReturnType<typeof VitePWA>) {
   return pwaPlugins.map((plugin) => {
     if (plugin && plugin.name === "vite-plugin-pwa:build") {
@@ -100,7 +106,7 @@ export default defineConfig({
     ...scopePwaPlugins(
       VitePWA({
         base: appBase,
-        outDir: ".output/public",
+        outDir: pwaStaticOutDir,
         registerType: "autoUpdate",
         includeAssets: [
           "favicon.ico",
@@ -144,7 +150,7 @@ export default defineConfig({
           ],
         },
         workbox: {
-          swDest: ".output/public/sw.js",
+          swDest: `${pwaStaticOutDir}/sw.js`,
           globPatterns: [],
           navigateFallback: null,
           mode: "development",
@@ -190,7 +196,7 @@ export default defineConfig({
     server: { entry: "server" },
   },
   nitro: {
-    preset: "node-server",
+    preset: nitroPreset,
     ...({
       baseURL: appBase,
       renderer: {
@@ -266,6 +272,7 @@ export default defineConfig({
           : {
               ignored: [
                 "**/.output/**",
+                "**/.vercel/**",
                 "**/dist/**",
                 "**/dev-dist/**",
                 "**/.tanstack/**",

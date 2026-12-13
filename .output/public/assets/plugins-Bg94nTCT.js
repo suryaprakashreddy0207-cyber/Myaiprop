@@ -1,1 +1,0 @@
-import{i as e}from"./rolldown-runtime-COiEfhsA.js";import{r as t}from"./useRouter-BcJI4I5w.js";import{n}from"./useNavigate-ivs5Tafr.js";var r=e(t());function i(){let e=n();return(0,r.useEffect)(()=>{e({to:`/projects`,replace:!0})},[e]),null}export{i as component};

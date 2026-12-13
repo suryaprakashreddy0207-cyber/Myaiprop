@@ -11,6 +11,7 @@ RUN bun install --frozen-lockfile
 COPY . .
 
 ENV NODE_ENV=production
+ENV NITRO_PRESET=node-server
 ENV NODE_OPTIONS=--max-old-space-size=2048
 RUN npm run build
 
