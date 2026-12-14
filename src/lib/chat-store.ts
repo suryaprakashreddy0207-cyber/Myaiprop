@@ -140,8 +140,24 @@ export function saveLocalMessages(threadId: string, messages: LocalMessage[]): v
   if (typeof window === "undefined") return;
   try {
     const targetKey = getMessagesKey(threadId);
+    const compactedForStorage = messages.map((m, idx) => {
+      const keepRecent = idx >= messages.length - 3;
+      const maxInline = keepRecent ? 450_000 : 80_000;
+      const safeImg =
+        m.image_url && m.image_url.startsWith("data:") && m.image_url.length > maxInline
+          ? null
+          : m.image_url;
+      const safeList = m.images?.filter(
+        (img) => !img.startsWith("data:") || img.length <= maxInline,
+      );
+      return {
+        ...m,
+        image_url: safeImg,
+        images: safeList,
+      };
+    });
     try {
-      localStorage.setItem(targetKey, JSON.stringify(messages));
+      localStorage.setItem(targetKey, JSON.stringify(compactedForStorage));
     } catch {
       // First evict heavy base64 images from older cached threads to make room for current thread
       try {
@@ -165,7 +181,7 @@ export function saveLocalMessages(threadId: string, messages: LocalMessage[]): v
             }
           }
         }
-        localStorage.setItem(targetKey, JSON.stringify(messages));
+        localStorage.setItem(targetKey, JSON.stringify(compactedForStorage));
       } catch {
         // Still over quota: strip oversized data: URLs cleanly instead of corrupting with 120-char stubs
         try {
@@ -173,7 +189,7 @@ export function saveLocalMessages(threadId: string, messages: LocalMessage[]): v
             const keepLastTwo = idx >= messages.length - 2;
             const safeImg =
               m.image_url && m.image_url.startsWith("data:")
-                ? keepLastTwo && m.image_url.length < 1_500_000
+                ? keepLastTwo && m.image_url.length < 350_000
                   ? m.image_url
                   : null
                 : m.image_url;

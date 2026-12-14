@@ -1,5 +1,5 @@
 /**
- * My AI Pro — Proprietary Image Generation & Editing Engine (Maya Imagine v2 / Maya Edit v2)
+ * MyGen — Proprietary Image Generation & Editing Engine (MyGen Imagine v2 / MyGen Edit v2)
  * Provides deterministic, subject-aware procedural visual synthesis, trained-style adapter rendering,
  * and non-destructive pixel-preserving SVG/compositor image editing alongside open-source neural backends.
  */
@@ -58,7 +58,7 @@ function normalizeHex(hex: string | undefined, fallback: string): string {
 }
 
 /**
- * Maya Imagine v2 — High-detail subject-aware visual synthesizer with Trained Style Profile support.
+ * MyGen Imagine v2 — High-detail subject-aware visual synthesizer with Trained Style Profile support.
  */
 export function renderMyAIArtworkSvgDataUrl(
   prompt: string,
@@ -323,7 +323,7 @@ export function renderMyAIArtworkSvgDataUrl(
 }
 
 /**
- * Maya Edit v2 — Non-destructive pixel-preserving composited edit engine.
+ * MyGen Edit v2 — Non-destructive pixel-preserving composited edit engine.
  * Preserves the exact source image intact while applying lighting, tone, trained style palettes,
  * and atmosphere effects cleanly.
  */

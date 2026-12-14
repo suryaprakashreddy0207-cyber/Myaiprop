@@ -1,5 +1,5 @@
 /**
- * Dedicated execution engine for My AI Pro's 25+ plugins.
+ * Dedicated execution engine for MyGen's 25+ plugins.
  * When the user tags `@PluginName` or invokes a plugin capability,
  * this engine returns structured data, rich formatted markdown, and interactive widgets.
  */
@@ -113,7 +113,7 @@ export function executePlugin(userQuery: string): PluginResult | null {
         `> Thank you for sharing the updated addendum. We have reviewed the revised SLA clauses in Section 4.2 and confirm our approval. We look forward to executing the agreement.`,
         `>`,
         `> Best regards,`,
-        `> My AI Pro Team`,
+        `> MyGen Team`,
       ].join("\n"),
     };
   }
@@ -658,8 +658,8 @@ export function executePlugin(userQuery: string): PluginResult | null {
         `### 📹 Zoom Video Communications`,
         `Connected to **Zoom API**. Instant meeting room scheduled:`,
         ``,
-        `• **Topic**: *My AI Pro Strategy & Collaboration*`,
-        `• **Join URL**: \`https://zoom.us/j/94821049281?pwd=myaipro_secure_call\``,
+        `• **Topic**: *MyGen Strategy & Collaboration*`,
+        `• **Join URL**: \`https://zoom.us/j/94821049281?pwd=mygen_secure_call\``,
         `• **Meeting ID**: \`948 2104 9281\` • **Passcode**: \`882194\``,
         `• **Audio Dial-in**: +1 646 558 8656 US (New York)`,
       ].join("\n"),
@@ -688,9 +688,9 @@ export function executePlugin(userQuery: string): PluginResult | null {
     return {
       handled: true,
       pluginId: "myai-video",
-      pluginName: "My AI Video Studio",
+      pluginName: "MyGen Video Studio",
       responseMarkdown: [
-        `### 🎬 My AI Video Studio Integration`,
+        `### 🎬 MyGen Video Studio Integration`,
         `Ready to generate a cohesive storyboard & motion reel for: **"${topic}"**`,
         ``,
         `| Shot # | Camera & Framing | Scene Prompt | Duration |`,
@@ -717,7 +717,7 @@ export function executePlugin(userQuery: string): PluginResult | null {
         `• **Camera Motion**: Smooth dolly + gentle parallax (Intensity: \`6/10\`)`,
         `• **Aspect Ratio**: \`16:9 Widescreen (1280×720)\``,
         `• **Lighting Keyframe**: High-contrast rim lighting with clean depth of field`,
-        `• **Status**: 🟢 Shot brief queued — open **My AI Video Studio** (\`/video\`) to preview and render.`,
+        `• **Status**: 🟢 Shot brief queued — open **MyGen Video Studio** (\`/video\`) to preview and render.`,
       ].join("\n"),
     };
   }
@@ -735,7 +735,7 @@ export function executePlugin(userQuery: string): PluginResult | null {
         `• **Start Frame**: Crisp establishing still locked in consistent palette`,
         `• **End Frame**: Continuous motion resolution with stabilized horizon`,
         `• **Frame Rate**: \`24 fps Cinematic Motion\``,
-        `• **Status**: 🟢 Ready in **My AI Video Studio** (\`/video\`).`,
+        `• **Status**: 🟢 Ready in **MyGen Video Studio** (\`/video\`).`,
       ].join("\n"),
     };
   }
@@ -752,7 +752,7 @@ export function executePlugin(userQuery: string): PluginResult | null {
         ``,
         `• **Format**: \`1080p HD (16:9 / 9:16 Reels)\``,
         `• **Motion Fidelity**: Fluid cloth, water & camera motion physics enabled`,
-        `• **Status**: 🟢 Ready — open **My AI Video Studio** (\`/video\`) to synthesize frames.`,
+        `• **Status**: 🟢 Ready — open **MyGen Video Studio** (\`/video\`) to synthesize frames.`,
       ].join("\n"),
     };
   }

@@ -44,7 +44,7 @@ export function Preview({
       description: appDescription,
       preview_html: previewHtml || "",
       exportedAt: new Date().toISOString(),
-      platform: "My AI Pro Universal Applet",
+      platform: "MyGen Universal Applet",
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);

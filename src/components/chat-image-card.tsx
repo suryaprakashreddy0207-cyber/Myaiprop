@@ -51,7 +51,7 @@ export function ChatImageCard({
             const target = e.currentTarget;
             if (!target.dataset.triedFallback) {
               target.dataset.triedFallback = "true";
-              const safeAlt = (alt || "My AI Image").replace(/[<>&"']/g, "").slice(0, 48);
+              const safeAlt = (alt || "MyGen Image").replace(/[<>&"']/g, "").slice(0, 48);
               const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600" viewBox="0 0 800 600"><defs><linearGradient id="g" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#081226"/><stop offset="100%" stop-color="#1e3a8a"/></linearGradient></defs><rect width="800" height="600" fill="url(#g)"/><text x="40" y="540" fill="#fff" font-family="system-ui,sans-serif" font-size="22" font-weight="600">${safeAlt}</text></svg>`;
               target.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
             }

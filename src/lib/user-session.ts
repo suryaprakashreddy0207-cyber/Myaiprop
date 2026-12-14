@@ -24,7 +24,7 @@ export interface RememberedAccount {
   email: string;
   displayName: string;
   photoURL?: string | null;
-  provider: "google" | "email";
+  provider: "google" | "apple" | "email";
   lastLoginAt: string;
 }
 
@@ -196,7 +196,7 @@ export function establishUserSession(params: {
   displayName?: string | null;
   photoURL?: string | null;
   firebaseUid?: string;
-  mode?: "signin" | "signup" | "google";
+  mode?: "signin" | "signup" | "google" | "apple";
 }): AppUserSession {
   const emailKey = normalizeEmailKey(params.email);
   const accounts = getRegisteredAccounts();
@@ -277,7 +277,7 @@ export function establishUserSession(params: {
         email: emailKey,
         displayName,
         photoURL: session.photoURL ?? null,
-        provider: params.mode === "google" ? "google" : "email",
+        provider: params.mode === "google" ? "google" : params.mode === "apple" ? "apple" : "email",
         lastLoginAt: now,
       };
       localStorage.setItem(LAST_ACCOUNT_KEY, JSON.stringify(remembered));

@@ -42,13 +42,13 @@ import { ImageModelTrainerModal } from "@/components/image-model-trainer-modal";
 export const Route = createFileRoute("/_authenticated/presentations/")({
   head: () => ({
     meta: [
-      { title: "Presentation Maker — My AI Pro" },
+      { title: "Presentation Maker — MyGen" },
       {
         name: "description",
         content:
           "AI presentation and slide deck generator with visual canvas editing, real-time collaboration, and sharing.",
       },
-      { property: "og:title", content: "Presentation Maker — My AI Pro" },
+      { property: "og:title", content: "Presentation Maker — MyGen" },
       {
         property: "og:description",
         content: "Generate editable slide decks with AI in seconds.",
@@ -385,7 +385,7 @@ function PresentationsIndexPage() {
             Presentation Maker
           </h1>
           <p className="mx-auto max-w-lg text-xs sm:text-sm text-neutral-400 leading-relaxed">
-            Type any presentation topic, startup pitch, or report. My AI creates structured slides with themes, speaker notes, and an editable Canva-style editor.
+            Type any presentation topic, startup pitch, or report. MyGen creates structured slides with themes, speaker notes, and an editable Canva-style editor.
           </p>
         </div>
 
@@ -439,8 +439,8 @@ function PresentationsIndexPage() {
               <span className="font-medium text-neutral-400">Model:</span>
               <div className="inline-flex items-center rounded-xl border border-white/[0.1] bg-[#141414] p-0.5">
                 {[
-                  { id: "myai" as const, label: "My AI 1.1" },
-                  { id: "terra" as const, label: "My AI 2.0 Terra" },
+                  { id: "myai" as const, label: "MyGen 1.1" },
+                  { id: "terra" as const, label: "MyGen 2.0 Terra" },
                 ].map((m) => (
                   <button
                     key={m.id}

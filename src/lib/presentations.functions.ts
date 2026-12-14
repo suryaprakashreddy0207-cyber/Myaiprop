@@ -801,7 +801,7 @@ Output ONLY raw JSON (no markdown code fences).`;
       slides = createStructuredSlides(cleanTopic, targetCount, webContext, data.outlineSlides);
     }
 
-    // Generate high-resolution My AI Image (Qwen 2.1) visuals per slide with strict per-slide timeout
+    // Generate high-resolution MyGen Image (Qwen 2.1) visuals per slide with strict per-slide timeout
     if (isImagesRequested) {
       const imageCount = Math.min(slides.length, 6);
       const styleModifier = data.style === "ghibli" || isGhibliRequested
@@ -1420,7 +1420,7 @@ export const chatWithSlideCopilot = createServerFn({ method: "POST" })
           data.userPrompt,
         );
 
-      const systemPrompt = `You are the Presenton AI Presentation Copilot for My AI Pro.
+      const systemPrompt = `You are the Presenton AI Presentation Copilot for MyGen.
 The user wants to modify or enhance a presentation slide.
 Analyze the user's request and the current slide data.
 Return a JSON object with the updated slide data and a friendly conversational response:
@@ -1848,7 +1848,7 @@ export const editPresentationDeck = createServerFn({ method: "POST" })
     };
   });
 
-/** Extract & convert an uploaded presentation screenshot/image into a full editable Myaipro deck */
+/** Extract & convert an uploaded presentation screenshot/image into a full editable MyGen deck */
 export const importAndEditPresentationFromImage = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((d: unknown) =>
@@ -1867,11 +1867,11 @@ export const importAndEditPresentationFromImage = createServerFn({ method: "POST
     const { askVisionCode } = await import("@/lib/ai-providers.server");
 
     const userPrompt = [
-      `Analyze the uploaded presentation / slide screenshot carefully and convert it into an editable ${data.slideCount}-slide presentation deck for My AI Pro's Midnight Navy Presentation Editor.`,
+      `Analyze the uploaded presentation / slide screenshot carefully and convert it into an editable ${data.slideCount}-slide presentation deck for MyGen's Midnight Navy Presentation Editor.`,
       data.targetTopic ? `Target topic / brand override: "${data.targetTopic}".` : "",
       data.editInstruction
         ? `User Edit / Restyle Instructions: "${data.editInstruction}".`
-        : "Upgrade structure, make Slide 1 mirror and elevate the uploaded slide's core message in My AI Pro's dark navy & cobalt-blue visual system, and expand subsequent slides into a cohesive deck.",
+        : "Upgrade structure, make Slide 1 mirror and elevate the uploaded slide's core message in MyGen's dark navy & cobalt-blue visual system, and expand subsequent slides into a cohesive deck.",
       `Target slide count: ${data.slideCount} slides.`,
     ]
       .filter(Boolean)
@@ -1902,7 +1902,7 @@ export const importAndEditPresentationFromImage = createServerFn({ method: "POST
     }
 
     if (slides.length === 0) {
-      const fallbackTopic = data.targetTopic?.trim() || data.editInstruction?.slice(0, 80) || "My AI Pro Multimodal Presentation";
+      const fallbackTopic = data.targetTopic?.trim() || data.editInstruction?.slice(0, 80) || "MyGen Multimodal Presentation";
       title = fallbackTopic;
       slides = createStructuredSlides(fallbackTopic, data.slideCount);
     }

@@ -32,7 +32,7 @@ export function ChatVideoStudio({
   open,
   videoSrc,
   videoName = "video.mp4",
-  initialText = "My AI Pro Video",
+  initialText = "MyGen Video",
   onClose,
   onExportProcessed,
 }: ChatVideoStudioProps) {

@@ -162,7 +162,7 @@ function AuthPage() {
 
       toast.success(
         session.isNewUser
-          ? `Welcome to My AI Pro, ${session.displayName}`
+          ? `Welcome to MyGen, ${session.displayName}`
           : `Welcome back, ${session.displayName}`,
       );
 
@@ -205,18 +205,21 @@ function AuthPage() {
       return;
     }
 
-    // Complete incoming Firebase Google OAuth redirect result if returning from redirect
+    // Complete incoming Firebase Google/Apple OAuth redirect result if returning from redirect
     getGoogleRedirectResult()
       .then(async (res) => {
         if (res?.user) {
-          const userEmail = res.user.email || `${res.user.uid}@gmail.com`;
+          const isApple = res.providerId?.includes("apple");
+          const userEmail =
+            res.user.email ||
+            `${res.user.uid}@${isApple ? "privaterelay.appleid.com" : "gmail.com"}`;
           await handleAuthenticatedUser({
             email: userEmail,
             displayName: res.user.displayName || userEmail.split("@")[0],
             photoURL: res.user.photoURL,
             firebaseUid: res.user.uid,
-            modeHint: "google",
-            otpVerified: Boolean(res.user.emailVerified),
+            modeHint: isApple ? "apple" : "google",
+            otpVerified: Boolean(res.user.emailVerified ?? isApple),
           });
         }
       })
@@ -292,10 +295,7 @@ function AuthPage() {
           to="/"
           className="inline-flex items-center gap-2 text-sm font-medium text-white/75 hover:text-white transition"
         >
-          <span className="font-semibold tracking-tight text-white">My AI</span>
-          <span className="rounded-full border border-white/20 px-2 py-0.5 text-[10px] font-medium tracking-[0.08em] text-white/75 uppercase">
-            PRO
-          </span>
+          <span className="font-semibold tracking-tight text-white">MyGen</span>
         </Link>
 
         <button
@@ -327,7 +327,7 @@ function AuthPage() {
                 : "mt-3 text-2xl font-semibold tracking-[-0.02em] text-white"
             }
           >
-            My AI Pro
+            MyGen
           </h1>
         </div>
 

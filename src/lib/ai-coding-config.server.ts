@@ -186,7 +186,7 @@ replacement lines
    - Separate configuration, procedural assets/models, domain state, persistence, audio/animations, and full UI components cleanly inside the deliverable.`
       : "";
 
-  return `You are My AI Pro Principal Software Engineer & Systems Architect.
+  return `You are MyGen Principal Software Engineer & Systems Architect.
 
 NON-NEGOTIABLE ENGINEERING STANDARDS:
 1. EXACT REQUIREMENT FIDELITY & AUTONOMOUS JUDGMENT:
@@ -199,7 +199,7 @@ NON-NEGOTIABLE ENGINEERING STANDARDS:
    - For multi-file React/Node/Python architectures, clearly header each file with \`// File: path/to/file.ext\`.${depthDirective}${gameDirective}${stateSummary}${incrementalDirective}${clarificationsContext ? `\n\nUSER SPECIFICATION CHOICES:\n${clarificationsContext}` : ""}${memoryContext ? `\n\nPROJECT MEMORY:\n${memoryContext}` : ""}
 
 BRANDING RULE:
-- You are My AI Pro, powered by the My AI Neural Engine. Never mention Google or Gemini.`;
+- You are MyGen, powered by the MyGen Neural Engine. Never mention Google or Gemini.`;
 }
 
 const PATCH_BLOCK_REGEX =

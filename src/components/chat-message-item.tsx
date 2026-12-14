@@ -258,7 +258,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
                     />
                     <button
                       type="button"
-                      onClick={() => onOpenVideoStudio(imgUrl, "my-video.mp4", "My AI Pro Video")}
+                      onClick={() => onOpenVideoStudio(imgUrl, "my-video.mp4", "MyGen Video")}
                       className="w-full flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-cyan-600 to-blue-600 py-1.5 text-xs font-bold text-white hover:brightness-110 transition cursor-pointer"
                     >
                       <Film className="size-3.5" />
@@ -336,7 +336,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
               />
               <button
                 type="button"
-                onClick={() => onOpenVideoStudio(m.image_url!, "my-video.mp4", "My AI Pro Video")}
+                onClick={() => onOpenVideoStudio(m.image_url!, "my-video.mp4", "MyGen Video")}
                 className="w-full flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-cyan-600 to-blue-600 py-1.5 text-xs font-bold text-white hover:brightness-110 transition cursor-pointer"
               >
                 <Film className="size-3.5" />
@@ -386,7 +386,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
           <div className="relative group max-w-xl">
             <ChatImageCard
               imageUrl={m.images[0]}
-              alt={m.content || "My AI Image"}
+              alt={m.content || "MyGen Image"}
               imageEngine={m.imageEngine}
               imageModel={m.imageModelId}
               isEditing={sending}
@@ -407,7 +407,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
               <div key={`asst-img-${m.id || mIdx}-${imgIdx}`} className="flex flex-col gap-1">
                 <ChatImageCard
                   imageUrl={imgUrl}
-                  alt={`${m.content || "My AI Image"} (${imgIdx + 1})`}
+                  alt={`${m.content || "MyGen Image"} (${imgIdx + 1})`}
                   imageEngine={m.imageEngine}
                   imageModel={m.imageModelId}
                   isEditing={sending}
@@ -422,7 +422,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
         <div className="flex flex-col gap-1 max-w-xl">
           <ChatImageCard
             imageUrl={m.image_url}
-            alt={m.content || "My AI Image"}
+            alt={m.content || "MyGen Image"}
             imageEngine={m.imageEngine}
             imageModel={m.imageModelId}
             isEditing={sending}

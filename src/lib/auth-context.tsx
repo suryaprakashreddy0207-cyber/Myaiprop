@@ -7,6 +7,7 @@ import {
   signUpWithEmailFirebase,
   sendPasswordResetFirebase,
   signInWithGoogleFirebase,
+  signInWithAppleFirebase,
   signOutFirebase,
   handleFirestoreError,
   OperationType,
@@ -35,6 +36,7 @@ interface AuthContextType {
   }) => Promise<FirebaseUser>;
   sendPasswordReset: (email: string) => Promise<void>;
   signInWithGoogle: () => Promise<FirebaseUser | null>;
+  signInWithApple: () => Promise<FirebaseUser | null>;
   signOut: () => Promise<void>;
 }
 
@@ -53,6 +55,9 @@ const AuthContext = createContext<AuthContextType>({
     throw new Error("AuthProvider not mounted");
   },
   signInWithGoogle: async () => {
+    throw new Error("AuthProvider not mounted");
+  },
+  signInWithApple: async () => {
     throw new Error("AuthProvider not mounted");
   },
   signOut: async () => {},
@@ -211,6 +216,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return fbUser;
   };
 
+  const signInWithApple = async () => {
+    const { user: fbUser } = await signInWithAppleFirebase();
+    if (fbUser) setUser(fbUser);
+    return fbUser;
+  };
+
   const signOut = async () => {
     try {
       await signOutFirebase();
@@ -242,6 +253,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         signUpWithEmail,
         sendPasswordReset,
         signInWithGoogle,
+        signInWithApple,
         signOut,
       }}
     >

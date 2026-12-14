@@ -71,8 +71,8 @@ export const DESIGN_MODELS: {
   label: string;
   subtitle: string;
 }[] = [
-  { id: "terra", label: "My AI 2.0 Terra", subtitle: "Deep UI & multi-file app engine" },
-  { id: "myai", label: "My AI 1.1", subtitle: "Fast generation & live iteration" },
+  { id: "terra", label: "MyGen 2.0 Terra", subtitle: "Deep UI & multi-file app engine" },
+  { id: "myai", label: "MyGen 1.1", subtitle: "Fast generation & live iteration" },
 ];
 
 export interface MyAIDesignHeroProps {

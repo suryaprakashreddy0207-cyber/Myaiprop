@@ -268,13 +268,13 @@ export function CustomDnsModal({
                 </p>
                 <div className="rounded-lg bg-[#141414] p-3 border border-white/[0.08] font-mono text-xs text-neutral-200 flex items-center justify-between">
                   <span className="truncate">
-                    gcloud dns managed-zones create myai-zone --dns-name="{domainInput}." --description="My AI Pro DNS"
+                    gcloud dns managed-zones create mygen-zone --dns-name="{domainInput}." --description="MyGen DNS"
                   </span>
                   <button
                     type="button"
                     onClick={() =>
                       copyText(
-                        `gcloud dns managed-zones create myai-zone --dns-name="${domainInput}." --description="My AI Pro DNS" --visibility="public"`,
+                        `gcloud dns managed-zones create mygen-zone --dns-name="${domainInput}." --description="MyGen DNS" --visibility="public"`,
                         "step1"
                       )
                     }
@@ -330,9 +330,9 @@ export function CustomDnsModal({
                     <span className="flex size-6 items-center justify-center rounded-full bg-white text-neutral-950 font-black text-xs">
                       3
                     </span>
-                    <h3 className="font-bold text-sm text-white">Add DNS Records for My AI Pro</h3>
+                    <h3 className="font-bold text-sm text-white">Add DNS Records for MyGen on Vercel</h3>
                   </div>
-                  <span className="text-[10px] text-neutral-400 font-mono">Records</span>
+                  <span className="text-[10px] text-neutral-400 font-mono">Vercel DNS</span>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs border-collapse">
@@ -349,20 +349,20 @@ export function CustomDnsModal({
                         <td className="py-2 px-3 font-bold text-amber-400">CNAME</td>
                         <td className="py-2 px-3">app</td>
                         <td className="py-2 px-3 truncate max-w-[200px]">
-                          ais-pre-qfjvvvetxpyi334wr3ggft-525095333392.asia-east1.run.app.
+                          cname.vercel-dns.com.
                         </td>
                         <td className="py-2 px-3 text-neutral-500">300</td>
                       </tr>
                       <tr>
                         <td className="py-2 px-3 font-bold text-neutral-300">CNAME</td>
                         <td className="py-2 px-3">www</td>
-                        <td className="py-2 px-3">cdn.myaipro.app.</td>
+                        <td className="py-2 px-3">cname.vercel-dns.com.</td>
                         <td className="py-2 px-3 text-neutral-500">300</td>
                       </tr>
                       <tr>
                         <td className="py-2 px-3 font-bold text-emerald-400">A</td>
                         <td className="py-2 px-3">@</td>
-                        <td className="py-2 px-3">34.120.54.18 (GCP Global IP)</td>
+                        <td className="py-2 px-3">76.76.21.21 (Vercel Edge IP)</td>
                         <td className="py-2 px-3 text-neutral-500">300</td>
                       </tr>
                     </tbody>
@@ -482,23 +482,23 @@ export function CustomDnsModal({
 gcloud services enable dns.googleapis.com
 
 # 2. Create Public Managed DNS Zone
-gcloud dns managed-zones create myai-zone \\
-    --description="My AI Pro Authoritative DNS" \\
+gcloud dns managed-zones create mygen-zone \\
+    --description="MyGen Authoritative DNS" \\
     --dns-name="${domainInput}." \\
     --visibility="public" \\
     --dnssec-state="on"
 
-# 3. Add CNAME record pointing to Cloud Run
-gcloud dns record-sets transaction start --zone="myai-zone"
-gcloud dns record-sets transaction add "ais-pre-qfjvvvetxpyi334wr3ggft-525095333392.asia-east1.run.app." \\
+# 3. Add CNAME record pointing to Vercel Edge
+gcloud dns record-sets transaction start --zone="mygen-zone"
+gcloud dns record-sets transaction add "cname.vercel-dns.com." \\
     --name="app.${domainInput}." \\
     --ttl="300" \\
     --type="CNAME" \\
-    --zone="myai-zone"
-gcloud dns record-sets transaction execute --zone="myai-zone"
+    --zone="mygen-zone"
+gcloud dns record-sets transaction execute --zone="mygen-zone"
 
 # 4. Print assigned Google Nameservers for registrar delegation
-gcloud dns managed-zones describe myai-zone --format="value(nameServers)"`,
+gcloud dns managed-zones describe mygen-zone --format="value(nameServers)"`,
                         "gcloud-script"
                       )
                     }
@@ -512,23 +512,23 @@ gcloud dns managed-zones describe myai-zone --format="value(nameServers)"`,
 gcloud services enable dns.googleapis.com
 
 # 2. Create Public Managed DNS Zone
-gcloud dns managed-zones create myai-zone \\
-    --description="My AI Pro Authoritative DNS" \\
+gcloud dns managed-zones create mygen-zone \\
+    --description="MyGen Authoritative DNS" \\
     --dns-name="${domainInput}." \\
     --visibility="public" \\
     --dnssec-state="on"
 
-# 3. Add CNAME record pointing to Cloud Run
-gcloud dns record-sets transaction start --zone="myai-zone"
-gcloud dns record-sets transaction add "ais-pre-qfjvvvetxpyi334wr3ggft-525095333392.asia-east1.run.app." \\
+# 3. Add CNAME record pointing to Vercel Edge
+gcloud dns record-sets transaction start --zone="mygen-zone"
+gcloud dns record-sets transaction add "cname.vercel-dns.com." \\
     --name="app.${domainInput}." \\
     --ttl="300" \\
     --type="CNAME" \\
-    --zone="myai-zone"
-gcloud dns record-sets transaction execute --zone="myai-zone"
+    --zone="mygen-zone"
+gcloud dns record-sets transaction execute --zone="mygen-zone"
 
 # 4. Print assigned Google Nameservers
-gcloud dns managed-zones describe myai-zone --format="value(nameServers)"`}</pre>
+gcloud dns managed-zones describe mygen-zone --format="value(nameServers)"`}</pre>
                 </div>
               </div>
             </div>

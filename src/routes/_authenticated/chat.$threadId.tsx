@@ -172,7 +172,7 @@ function deduplicateMessages(list: Msg[]): Msg[] {
 
 function RunningElapsedLabel({
   startedAt,
-  label = "My AI Pro",
+  label = "MyGen",
 }: {
   startedAt: number;
   label?: string;
@@ -284,7 +284,7 @@ function ChatThread() {
   const [whatsAppConfig, setWhatsAppConfig] = useState<WhatsAppConfig>({
     isConnected: false,
     phoneNumber: "",
-    businessName: "My AI Pro Solutions",
+    businessName: "MyGen Solutions",
     businessDescription: "",
     subscriptionPlans: "",
     negotiationRules: "",
@@ -798,7 +798,7 @@ function ChatThread() {
       const waMsg: Msg = {
         id: `asst-${Date.now()}`,
         role: "assistant",
-        content: `🟢 **WhatsApp Connect Dashboard Opened!**\n\nI have opened the **Connect** dashboard with **WhatsApp**.\n\n### How to link your account:\n1. 🔑 **Enter WhatsApp Business API ID Key**: Enter your WhatsApp Business API ID key and phone number.\n2. ⚡ **Click Continue**: Your account will be immediately connected and linked with My AI.\n3. 💬 **Start Chatting**: You can return right here and say *"Please message to [phone]: [text]"*, and I will dispatch it on WhatsApp.\n4. 🤖 **AI Sales Auto-Negotiator**: Tell me about your business and subscription plans. Whenever any customer chats on WhatsApp, My AI will automatically read their messages, explain products, and negotiate pricing & discounts!\n5. 🚀 **Lead Outreach**: Ask me *"Chat with [number] and say about our business"*, and I'll introduce your products and subscription tiers directly.`,
+        content: `🟢 **WhatsApp Connect Dashboard Opened!**\n\nI have opened the **Connect** dashboard with **WhatsApp**.\n\n### How to link your account:\n1. 🔑 **Enter WhatsApp Business API ID Key**: Enter your WhatsApp Business API ID key and phone number.\n2. ⚡ **Click Continue**: Your account will be immediately connected and linked with MyGen.\n3. 💬 **Start Chatting**: You can return right here and say *"Please message to [phone]: [text]"*, and I will dispatch it on WhatsApp.\n4. 🤖 **AI Sales Auto-Negotiator**: Tell me about your business and subscription plans. Whenever any customer chats on WhatsApp, MyGen will automatically read their messages, explain products, and negotiate pricing & discounts!\n5. 🚀 **Lead Outreach**: Ask me *"Chat with [number] and say about our business"*, and I'll introduce your products and subscription tiers directly.`,
         image_url: null,
         created_at: new Date().toISOString(),
       };
@@ -877,7 +877,7 @@ function ChatThread() {
       const sendAckMsg: Msg = {
         id: `asst-${Date.now()}`,
         role: "assistant",
-        content: `\`\`\`whatsapp-dispatch\n${dispatchCardPayload}\n\`\`\`\n\n🟢 **WhatsApp Message Successfully Dispatched!**\n\nI have sent the message to **${targetPhone}** via WhatsApp.\n\n### ⚡ My AI 24/7 Listening & Messaging Active:\n- **Connected Channel**: ${whatsAppConfig.phoneNumber || "WhatsApp Cloud Bridge"}\n- **Listening Mode**: **ACTIVE** — My AI is listening for any response from **${targetPhone}**.\n- **Autonomous Negotiation**: If they reply asking about **${whatsAppConfig.businessName}**, subscription plans, or pricing, I will automatically read their message, explain your products, and negotiate according to your rules!\n\nYou can click **"Live Chats"** in the card above anytime to view all synced conversations.`,
+        content: `\`\`\`whatsapp-dispatch\n${dispatchCardPayload}\n\`\`\`\n\n🟢 **WhatsApp Message Successfully Dispatched!**\n\nI have sent the message to **${targetPhone}** via WhatsApp.\n\n### ⚡ MyGen 24/7 Listening & Messaging Active:\n- **Connected Channel**: ${whatsAppConfig.phoneNumber || "WhatsApp Cloud Bridge"}\n- **Listening Mode**: **ACTIVE** — MyGen is listening for any response from **${targetPhone}**.\n- **Autonomous Negotiation**: If they reply asking about **${whatsAppConfig.businessName}**, subscription plans, or pricing, I will automatically read their message, explain your products, and negotiate according to your rules!\n\nYou can click **"Live Chats"** in the card above anytime to view all synced conversations.`,
         image_url: null,
         created_at: new Date().toISOString(),
       };
@@ -929,7 +929,7 @@ function ChatThread() {
       const configAckMsg: Msg = {
         id: `asst-${Date.now()}`,
         role: "assistant",
-        content: `🟢 **WhatsApp Business Profile & Subscription Plans Configured!**\n\nI have saved your business details and pricing into My AI's permanent memory:\n\n- 🏢 **Business Knowledge**: ${text}\n- 💳 **Subscription Plans & Pricing**: ${updatedConfig.subscriptionPlans}\n- 🤖 **AI Auto-Pilot & Negotiation**: **ACTIVE (24/7)**\n\n### What My AI will do:\n1. 👂 **Listen 24/7**: Whenever any customer chats on WhatsApp regarding your business, I will automatically read their messages.\n2. 💬 **Explain Products**: I will explain your services, features, and answer customer queries accurately.\n3. 🤝 **Negotiate Plans**: If a customer inquires about discounts or subscription tiers, I will negotiate according to your guidelines to close the deal!\n\nTo reach out to any new customer right now, simply ask me:\n*"Chat with [phone number] and say about our business"*!`,
+        content: `🟢 **WhatsApp Business Profile & Subscription Plans Configured!**\n\nI have saved your business details and pricing into MyGen's permanent memory:\n\n- 🏢 **Business Knowledge**: ${text}\n- 💳 **Subscription Plans & Pricing**: ${updatedConfig.subscriptionPlans}\n- 🤖 **AI Auto-Pilot & Negotiation**: **ACTIVE (24/7)**\n\n### What MyGen will do:\n1. 👂 **Listen 24/7**: Whenever any customer chats on WhatsApp regarding your business, I will automatically read their messages.\n2. 💬 **Explain Products**: I will explain your services, features, and answer customer queries accurately.\n3. 🤝 **Negotiate Plans**: If a customer inquires about discounts or subscription tiers, I will negotiate according to your guidelines to close the deal!\n\nTo reach out to any new customer right now, simply ask me:\n*"Chat with [phone number] and say about our business"*!`,
         image_url: null,
         created_at: new Date().toISOString(),
       };
@@ -1017,7 +1017,7 @@ function ChatThread() {
     if (isVideoTextRequest && recentVideoUrl) {
       const quoteMatch = text.match(/["'“]([^"'“”]+)["'”]/);
       const textAfterMatch = text.match(/(?:add|put|write)\s+(?:the\s+)?text\s+([^\n.]+?)(?:\s+in\s+the\s+video|\s+to\s+the\s+video|$)/i);
-      const extractedText = quoteMatch ? quoteMatch[1] : textAfterMatch ? textAfterMatch[1].trim() : "My AI Pro Video";
+      const extractedText = quoteMatch ? quoteMatch[1] : textAfterMatch ? textAfterMatch[1].trim() : "MyGen Video";
 
       setVideoStudioSrc(recentVideoUrl);
       setVideoStudioName("video.mp4");
@@ -1135,10 +1135,7 @@ function ChatThread() {
       (a) =>
         `=== UPLOADED FOLDER: ${a.folderMeta!.folderName} (${a.folderMeta!.fileCount} files, ${a.folderMeta!.includedFiles} readable source files) ===\nDIRECTORY TREE:\n${a.folderMeta!.tree}\n\nSOURCE & FILE CONTENTS:\n${a.folderMeta!.digest || "(No readable text/code files detected; see directory tree and attached media.)"}`,
     );
-    const fileAssetSections = currentAttachments
-      .filter((a) => a.assetContext)
-      .map((a) => a.assetContext!);
-    const folderContext = [...folderSections, ...fileAssetSections].join("\n\n");
+    const folderContext = folderSections.join("\n\n").slice(0, 56_000);
     const hasFolderAttachment = folderAttachments.length > 0;
     const hasVideoAttachment = currentAttachments.some(
       (a) => a.isVideo || a.kind === "video" || a.mime?.startsWith("video/"),
@@ -1157,20 +1154,23 @@ function ChatThread() {
         /\.(glb|gltf|obj|stl|fbx|dae|ply|svg|png|jpe?g|webp|pdf)$/i.test(a.name || ""),
     );
 
-    const serializedAttachments = currentAttachments.map((a) => ({
-      dataUrl: a.dataUrl.startsWith("blob:") ? a.posterDataUrl || "" : a.dataUrl,
-      mime: a.mime,
-      name: a.name,
-      kind: a.kind || (a.isVideo || a.mime?.startsWith("video/") ? "video" : "image"),
-      isVideo: Boolean(a.isVideo || a.kind === "video" || a.mime?.startsWith("video/")),
-      durationSec: a.durationSec,
-      sizeBytes: a.sizeBytes,
-      keyframes: a.keyframes,
-      assetContext: a.assetContext,
-      rawTextSnippet: a.rawTextSnippet,
-    }));
+    const serializedAttachments = currentAttachments.slice(0, 6).map((a) => {
+      const safeDataUrl = a.dataUrl.startsWith("blob:") ? a.posterDataUrl || "" : a.dataUrl;
+      return {
+        dataUrl: safeDataUrl.length <= 1_400_000 ? safeDataUrl : "",
+        mime: a.mime,
+        name: a.name,
+        kind: a.kind || (a.isVideo || a.mime?.startsWith("video/") ? "video" : "image"),
+        isVideo: Boolean(a.isVideo || a.kind === "video" || a.mime?.startsWith("video/")),
+        durationSec: a.durationSec,
+        sizeBytes: a.sizeBytes,
+        keyframes: Array.isArray(a.keyframes) ? a.keyframes.slice(0, 5) : undefined,
+        assetContext: a.assetContext ? a.assetContext.slice(0, 18_000) : undefined,
+        rawTextSnippet: a.rawTextSnippet ? a.rawTextSnippet.slice(0, 14_000) : undefined,
+      };
+    });
 
-    // Classify request type on client so UI displays Google Image Search / coding progress appropriately
+    // Classify request type on client so UI displays Image Generation/Edit or Google Image Search progress appropriately
     const wantsInternetImages =
       /\b(from\s+the\s+internet|on\s+the\s+internet|in\s+the\s+internet|off\s+the\s+internet|via\s+the\s+internet|from\s+internet|on\s+internet|from\s+the\s+web|on\s+the\s+web|from\s+web|from\s+google|on\s+google|in\s+google|google\s+(?:image|photo|picture)s?|internet\s+(?:image|picture|photo|pic)s?|web\s+(?:image|picture|photo|pic)s?|online\s+(?:image|picture|photo|pic)s?|from\s+somewhere\s+online)\b/i.test(
         lowerText,
@@ -1178,20 +1178,28 @@ function ChatThread() {
       (/\b(real|actual|original)\s+(?:images?|pictures?|photos?|pics?)\b/i.test(lowerText) &&
         !/\b(write\s+code|build\s+an?\s+app|game)\b/i.test(lowerText));
 
+    const wantsAiImageGenOrEdit =
+      Boolean(options?.isImageEdit) ||
+      (/\b(generate|create|draw|paint|render|design|illustrate|imagine|sketch|edit|modify|change)\b[^.!?\n]{0,60}\b(?:an?\s+)?(?:ai\s+)?(?:image|picture|photo|artwork|illustration|logo|poster|wallpaper|portrait|avatar|icon|scene)\b/i.test(
+        lowerText,
+      ) &&
+        !wantsInternetImages);
+
     const codeIntent = classifyCodingIntent(text, nextMessages);
     const wantsClientImage =
       !codeIntent.isCode &&
-      !hasStandaloneImageAttachment &&
       !hasVideoAttachment &&
       !hasFolderAttachment &&
       !hasUploadedDesignFile &&
       !/\b(youtube|video|in python|python|typescript|javascript|html\s+code|css\s+code|write\s+code|build\s+an?\s+app|react\s+component|sql|c\+\+|algorithm|program|script|spreadsheet|excel|xlsx|csv|presentation|slide\s+deck|pdf|profile|github|instagram|linkedin)\b/i.test(
         lowerText,
       ) &&
-      (wantsInternetImages ||
-        /\b(?:mini|small|tiny|show\s+me|give\s+me|find|fetch|search|get|bring\s+me)\b[^.!?\n]{0,60}\b(?:images?|pictures?|photos?|pics?|wallpapers?)\b/i.test(
-          lowerText,
-        ));
+      (wantsAiImageGenOrEdit ||
+        (!hasStandaloneImageAttachment &&
+          (wantsInternetImages ||
+            /\b(?:mini|small|tiny|show\s+me|give\s+me|find|fetch|search|get|bring\s+me)\b[^.!?\n]{0,60}\b(?:images?|pictures?|photos?|pics?|wallpapers?)\b/i.test(
+              lowerText,
+            ))));
 
     const wantsDeviceAutomation =
       /\b(switch\s*off|turn\s*off|shut\s*down|power\s*off|lock(?:\s+the)?\s*(?:mobile|phone|device|laptop|screen))\b/i.test(lowerText) &&
@@ -1229,7 +1237,7 @@ function ChatThread() {
       setSendingKind("image");
       setGeneratingPrompt(text);
       setGeneratingAspectRatio(options?.aspectRatio || "1:1");
-      setGeneratingIsEdit(false);
+      setGeneratingIsEdit(Boolean(options?.isImageEdit));
       setCodingProgress(null);
     } else if (wantsClientCode && !shouldAssessHardProject) {
       const isGamePrompt = codeIntent.isGame;
@@ -1393,7 +1401,7 @@ function ChatThread() {
         const agentRes = await agentTaskFn({
           data: {
             prompt: text,
-            context: `Maya Task universal assistant with M-Cursor device control on ${agentDeviceType}. Always require explicit user confirmation before installing apps, walking to/opening apps, downloading files, running Python/JS code, or painting.`,
+            context: `MyGen Task universal assistant with M-Cursor device control on ${agentDeviceType}. Always require explicit user confirmation before installing apps, walking to/opening apps, downloading files, running Python/JS code, or painting.`,
             model: "myai",
             deviceType: agentDeviceType,
             hasScreenCapture: Boolean(capturedScreenUrl || screenShareMode !== "idle"),
@@ -1763,7 +1771,6 @@ function ChatThread() {
                       images: safeImgs && safeImgs.length > 0 ? safeImgs : undefined,
                     };
                   }),
-                attachment: serializedAttachments[0] || null,
                 attachments: serializedAttachments,
               }),
             });
@@ -1858,7 +1865,6 @@ function ChatThread() {
               })(),
               researchMode: false,
               isRetry: Boolean(options?.replaceErrorId),
-              attachment: serializedAttachments[0] || null,
               attachments: serializedAttachments,
             }),
           });
@@ -1943,7 +1949,7 @@ function ChatThread() {
             undefined,
           );
         }
-        toast.info("Maya Task prepared actions — review & click Confirm to execute.");
+        toast.info("MyGen Task prepared actions — review & click Confirm to execute.");
       }
 
       // Save to local cache & Firebase Firestore immediately before route transition
@@ -2097,7 +2103,7 @@ function ChatThread() {
           file.type === "application/x-zip-compressed" ||
           lowerName.endsWith(".zip")
         ) {
-          if (file.size <= 80 * 1024 * 1024) {
+          if (file.size <= 25 * 1024 * 1024) {
             try {
               toast.info(`Extracting archive "${file.name}"...`);
               const result = await processZipArchive(file);
@@ -2268,7 +2274,17 @@ function ChatThread() {
   }
 
   const removeAttachment = useCallback((id: string) => {
-    setAttachments((prev) => prev.filter((a) => a.id !== id));
+    setAttachments((prev) => {
+      const target = prev.find((a) => a.id === id);
+      if (target?.previewUrl?.startsWith("blob:")) {
+        try {
+          URL.revokeObjectURL(target.previewUrl);
+        } catch {
+          // ignore
+        }
+      }
+      return prev.filter((a) => a.id !== id);
+    });
   }, []);
 
   const toggleMic = useCallback(async (currentTrimmed?: string) => {
@@ -2504,11 +2520,11 @@ function ChatThread() {
       }
       setScreenStream(stream);
       setScreenShareMode("live_display");
-      toast.success("Screen shared with Maya Task · M-Cursor active");
+      toast.success("Screen shared with MyGen Task · M-Cursor active");
     } catch {
       setScreenShareMode("mobile_mirror");
       if (showFallbackToast) {
-        toast.info("Interactive Device Mirror ready — Maya Task cursor can walk & open apps.");
+        toast.info("Interactive Device Mirror ready — MyGen Task cursor can walk & open apps.");
       }
     }
   }
@@ -2737,10 +2753,10 @@ function ChatThread() {
     const next = !agentMode;
     setAgentMode(next);
     if (next) {
-      toast.success("Maya Task activated — confirmation-gated execution & M-Cursor ready");
+      toast.success("MyGen Task activated — confirmation-gated execution & M-Cursor ready");
       setActiveCursorStep({
         id: "cursor-init",
-        label: "Maya Task · M-Cursor ready",
+        label: "MyGen Task · M-Cursor ready",
         action: "scan",
         xPct: 48,
         yPct: 45,
@@ -2759,7 +2775,7 @@ function ChatThread() {
         setScreenStream(null);
       }
       setScreenShareMode("idle");
-      toast.info("Maya Task turned off");
+      toast.info("MyGen Task turned off");
     }
   }
 
@@ -2908,7 +2924,7 @@ function ChatThread() {
     const appLabel = act.app || act.title || "App";
     void runAgentCursorPlan(
       [
-        { id: "walk-1", label: "Maya Task walking to app menu", action: "scan", xPct: 45, yPct: 42, delayMs: 260 },
+        { id: "walk-1", label: "MyGen Task walking to app menu", action: "scan", xPct: 45, yPct: 42, delayMs: 260 },
         { id: "walk-2", label: `Locating ${appLabel}`, action: "move", xPct: 36, yPct: 58, targetApp: appLabel, delayMs: 360 },
         { id: "walk-3", label: `Opening ${appLabel}`, action: "launch_app", xPct: 52, yPct: 48, targetApp: appLabel, targetUrl: act.appUrl, delayMs: 300 },
       ],
@@ -3091,7 +3107,7 @@ function ChatThread() {
                 <div className="flex flex-wrap items-center gap-2.5">
                   <RunningElapsedLabel
                     startedAt={workStartedAt || Date.now()}
-                    label="My AI Pro"
+                    label="MyGen"
                   />
                   <ControllerGameButton
                     active={inlineGameOpen}

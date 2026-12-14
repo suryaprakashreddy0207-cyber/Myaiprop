@@ -53,12 +53,12 @@ export interface TrainedImageModel {
 export const BUILT_IN_IMAGE_MODELS: ImageModelCatalogEntry[] = [
   {
     id: "auto",
-    name: "Maya Auto Hybrid",
+    name: "MyGen Auto Hybrid",
     family: "open-source",
     kind: "generate-and-edit",
     badge: "Default",
     description:
-      "Routes automatically across Qwen 2.1, neural vision, and Maya Imagine v2.",
+      "Routes automatically across Qwen 2.1, neural vision, and MyGen Imagine v2.",
   },
   {
     id: "qwen-2.1",
@@ -71,7 +71,7 @@ export const BUILT_IN_IMAGE_MODELS: ImageModelCatalogEntry[] = [
   },
   {
     id: "myai-imagine-v2",
-    name: "Maya Imagine v2",
+    name: "MyGen Imagine v2",
     family: "proprietary",
     kind: "generate",
     badge: "Local Engine",
@@ -80,7 +80,7 @@ export const BUILT_IN_IMAGE_MODELS: ImageModelCatalogEntry[] = [
   },
   {
     id: "myai-edit-v2",
-    name: "Maya Edit v2",
+    name: "MyGen Edit v2",
     family: "proprietary",
     kind: "edit",
     badge: "Pixel-Safe",

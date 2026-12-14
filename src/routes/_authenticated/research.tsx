@@ -51,9 +51,9 @@ import { cn } from "@/lib/utils";
 export const Route = createFileRoute("/_authenticated/research")({
   head: () => ({
     meta: [
-      { title: "Deep research — My AI Pro" },
+      { title: "Deep research — MyGen" },
       { name: "description", content: "Give a topic, answer a few questions, and get a cited research report you can download or email." },
-      { property: "og:title", content: "Deep research — My AI Pro" },
+      { property: "og:title", content: "Deep research — MyGen" },
       { property: "og:description", content: "Give a topic, answer a few questions, and get a cited research report." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
@@ -281,19 +281,28 @@ function ResearchPage() {
   function handleFolderSelect(e: React.ChangeEvent<HTMLInputElement>) {
     setShowPlusMenu(false);
     const files = e.target.files;
-    if (!files || files.length === 0) return;
+    if (!files || files.length === 0) {
+      e.target.value = "";
+      return;
+    }
     const folder = files[0]?.webkitRelativePath.split("/")[0] || "project-folder";
     setFolderName(folder);
-    toast.success(`Attached research folder: ${folder} (${files.length} files)`);
+    const total = files.length;
+    e.target.value = "";
+    toast.success(`Attached research folder: ${folder} (${total} files)`);
   }
 
   function handleFilesSelect(e: React.ChangeEvent<HTMLInputElement>) {
     setShowPlusMenu(false);
     const files = e.target.files;
-    if (!files || files.length === 0) return;
-    const list = Array.from(files).map((f) => ({ name: f.name, type: f.type || "file" }));
+    if (!files || files.length === 0) {
+      e.target.value = "";
+      return;
+    }
+    const list = Array.from(files).slice(0, 12).map((f) => ({ name: f.name, type: f.type || "file" }));
+    e.target.value = "";
     setAttachments((prev) => [...prev, ...list]);
-    toast.success(`Attached ${files.length} document/image file(s).`);
+    toast.success(`Attached ${list.length} document/image file(s).`);
   }
 
   /** Runs live sweeps for the FULL time budget the user picked, then writes the paper. */

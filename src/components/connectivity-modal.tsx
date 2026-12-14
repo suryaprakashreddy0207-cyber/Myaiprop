@@ -197,7 +197,7 @@ export function ConnectivityModal({
     try {
       await sendGmailMessage({
         to: emailTo.trim(),
-        subject: emailSubject.trim() || "Message from My AI",
+        subject: emailSubject.trim() || "Message from MyGen",
         body: emailBody.trim(),
       });
       const updated = await listGmailMessages(token || "workspace-active-token");
@@ -231,7 +231,7 @@ export function ConnectivityModal({
               </span>
             </div>
             <p className="text-xs text-slate-600 mt-0.5">
-              Unified connectivity for <strong>Chatbot</strong>, <strong>Maya Task</strong> &amp; <strong>Projects</strong> with Google Drive, Gmail, Sheets &amp; WhatsApp
+              Unified connectivity for <strong>Chatbot</strong>, <strong>MyGen Task</strong> &amp; <strong>Projects</strong> with Google Drive, Gmail, Sheets &amp; WhatsApp
             </p>
           </div>
           <button
@@ -268,7 +268,7 @@ export function ConnectivityModal({
               className="flex items-center gap-1.5 rounded-full bg-white border border-slate-300 px-3 py-1 text-[11px] font-semibold text-slate-800 hover:border-blue-500 hover:text-blue-600 transition shadow-2xs"
             >
               <Bot className="size-3 text-purple-600" />
-              <span>Maya Task</span>
+              <span>MyGen Task</span>
               <Check className="size-3 text-emerald-600" />
             </button>
             <button
@@ -346,7 +346,7 @@ export function ConnectivityModal({
                   <WhatsAppLogo className="size-7 shrink-0" />
                   <div>
                     <h4 className="text-xs font-bold text-emerald-950">
-                      WhatsApp Live Bridge (Chatbot + Projects + Maya Task)
+                      WhatsApp Live Bridge (Chatbot + Projects + MyGen Task)
                     </h4>
                     <p className="text-[11px] text-emerald-800">
                       Read all WhatsApp messages and send replies directly or via AI
@@ -830,7 +830,7 @@ export function ConnectivityModal({
         {/* Footer */}
         <div className="flex items-center justify-between border-t border-slate-200 bg-slate-50 px-6 py-3.5">
           <span className="text-[11px] text-slate-600">
-            Connected to <strong>Chatbot</strong>, <strong>Maya Task</strong> &amp; <strong>Projects</strong>
+            Connected to <strong>Chatbot</strong>, <strong>MyGen Task</strong> &amp; <strong>Projects</strong>
           </span>
           <button
             onClick={onClose}

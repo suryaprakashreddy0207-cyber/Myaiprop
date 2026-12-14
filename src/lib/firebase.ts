@@ -7,6 +7,7 @@ import {
   getRedirectResult,
   GithubAuthProvider,
   GoogleAuthProvider,
+  OAuthProvider,
   indexedDBLocalPersistence,
   initializeAuth,
   inMemoryPersistence,
@@ -304,19 +305,56 @@ export async function signInWithGoogleFirebase(options?: { allowRedirect?: boole
   }
 }
 
+export const appleAuthProvider = new OAuthProvider("apple.com");
+appleAuthProvider.addScope("email");
+appleAuthProvider.addScope("name");
+
+/**
+ * Sign in with Apple via Firebase Authentication popup using OAuthProvider('apple.com'),
+ * with redirect option if popup is blocked.
+ */
+export async function signInWithAppleFirebase(options?: { allowRedirect?: boolean }) {
+  if (typeof window !== "undefined") {
+    localStorage.removeItem("myaipro_user_logged_out");
+  }
+  try {
+    const result = await signInWithPopup(auth, appleAuthProvider);
+    const credential = OAuthProvider.credentialFromResult(result);
+    const token = credential?.accessToken;
+    const user = result.user;
+    return { user, token, credential, redirected: false as const };
+  } catch (err: any) {
+    if (
+      options?.allowRedirect &&
+      (err?.code === "auth/popup-blocked" ||
+        err?.code === "auth/operation-not-supported-in-this-environment")
+    ) {
+      await signInWithRedirect(auth, appleAuthProvider);
+      return { user: null, token: undefined, credential: null, redirected: true as const };
+    }
+    throw err;
+  }
+}
+
 export async function getGoogleRedirectResult() {
   const result = await getRedirectResult(auth);
   if (!result) return null;
   if (typeof window !== "undefined") {
     localStorage.removeItem("myaipro_user_logged_out");
   }
-  const credential = GoogleAuthProvider.credentialFromResult(result);
+  const providerId = result.providerId || "";
+  const credential = providerId.includes("apple")
+    ? OAuthProvider.credentialFromResult(result)
+    : GoogleAuthProvider.credentialFromResult(result);
   return {
     user: result.user,
     token: credential?.accessToken,
     credential,
+    providerId,
   };
 }
+
+export const getOAuthRedirectResult = getGoogleRedirectResult;
 
 export const githubAuthProvider = new GithubAuthProvider();
 githubAuthProvider.addScope("repo");

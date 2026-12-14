@@ -3,6 +3,7 @@ import {
   auth,
   resolvedFirebaseConfig,
   sendPasswordResetFirebase,
+  signInWithAppleFirebase,
   signInWithEmailFirebase,
   signInWithGoogleFirebase,
   signUpWithEmailFirebase,
@@ -38,7 +39,7 @@ export interface AuthenticatedUserPayload {
   photoURL?: string | null;
   firebaseUid?: string;
   password?: string;
-  modeHint?: "signin" | "signup" | "google";
+  modeHint?: "signin" | "signup" | "google" | "apple";
   otpVerified: boolean;
 }
 
@@ -70,7 +71,7 @@ export function formatFirebaseAuthError(err: any, fallback: string): string {
     return "This domain is not yet authorized in Firebase Console → Authentication → Settings → Authorized domains.";
   }
   if (code === "auth/operation-not-allowed") {
-    return "Enable this sign-in provider in Firebase Console → Authentication → Sign-in method.";
+    return "Enable this sign-in provider in Firebase Console → Authentication → Sign-in method (Apple Sign-In also requires an Apple Developer Services ID).";
   }
   if (code === "auth/popup-blocked") {
     return "Popup was blocked by the browser. Allow popups for this site or try again.";
@@ -115,6 +116,14 @@ function GoogleIcon({ className = "size-4" }: { className?: string }) {
         fill="#EA4335"
         d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
       />
+    </svg>
+  );
+}
+
+function AppleIcon({ className = "size-4" }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M16.365 1.43c0 1.14-.493 2.27-1.177 3.08-.744.9-1.99 1.57-2.987 1.57-.12 0-.23-.02-.3-.03-.01-.06-.04-.22-.04-.39 0-1.15.572-2.27 1.206-2.98.804-.94 2.142-1.64 3.248-1.68.03.13.05.28.05.43zm4.565 15.71c-.03.07-.463 1.58-1.518 3.12-.945 1.34-1.94 2.71-3.43 2.71-1.517 0-1.9-.88-3.63-.88-1.698 0-2.302.91-3.67.91-1.377 0-2.332-1.26-3.428-2.8-1.287-1.82-2.323-4.63-2.323-7.28 0-4.28 2.797-6.55 5.552-6.55 1.448 0 2.675.95 3.6.95.865 0 2.222-1.01 3.902-1.01.613 0 2.886.06 4.374 2.19-.13.09-2.383 1.37-2.383 4.19 0 3.26 2.854 4.42 2.955 4.45z" />
     </svg>
   );
 }
@@ -167,8 +176,9 @@ export function FirebaseOtpSignIn({
     firebaseAdminConfigured: boolean;
   } | null>(null);
 
-  // Google OAuth state
+  // Google & Apple OAuth state
   const [googleLoading, setGoogleLoading] = useState(false);
+  const [appleLoading, setAppleLoading] = useState(false);
 
   // Loading & Forgot Password (6-digit OTP) modal state
   const [loading, setLoading] = useState(false);
@@ -261,7 +271,12 @@ export function FirebaseOtpSignIn({
           displayName: activeFb.displayName || rememberedAccount.displayName,
           photoURL: activeFb.photoURL ?? rememberedAccount.photoURL,
           firebaseUid: activeFb.uid,
-          modeHint: rememberedAccount.provider === "google" ? "google" : "signin",
+          modeHint:
+            rememberedAccount.provider === "google"
+              ? "google"
+              : rememberedAccount.provider === "apple"
+                ? "apple"
+                : "signin",
           otpVerified: true,
         });
         return;
@@ -295,7 +310,12 @@ export function FirebaseOtpSignIn({
         photoURL: rememberedAccount.photoURL,
         firebaseUid: rememberedAccount.uid,
         password: savedRecord?.password,
-        modeHint: rememberedAccount.provider === "google" ? "google" : "signin",
+        modeHint:
+          rememberedAccount.provider === "google"
+            ? "google"
+            : rememberedAccount.provider === "apple"
+              ? "apple"
+              : "signin",
         otpVerified: true,
       });
     } catch (err: any) {
@@ -407,6 +427,41 @@ export function FirebaseOtpSignIn({
       toast.error(errText);
     } finally {
       setGoogleLoading(false);
+      onSubmittingAuthChange?.(false);
+    }
+  }
+
+  async function handleContinueWithApple() {
+    setAppleLoading(true);
+    setFormError(null);
+    onSubmittingAuthChange?.(true);
+    try {
+      const { user, redirected } = await signInWithAppleFirebase({ allowRedirect: true });
+      if (redirected || !user) return;
+      const userEmail = user.email || `${user.uid}@privaterelay.appleid.com`;
+      await onAuthenticated({
+        email: userEmail,
+        displayName: user.displayName || userEmail.split("@")[0],
+        photoURL: user.photoURL,
+        firebaseUid: user.uid,
+        modeHint: "apple",
+        otpVerified: Boolean(user.emailVerified ?? true),
+      });
+      return;
+    } catch (fbErr: any) {
+      const code = fbErr?.code || "";
+      if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
+        toast.info("Apple sign-in was cancelled.");
+        return;
+      }
+      const errText = formatFirebaseAuthError(
+        fbErr,
+        "Apple sign-in requires Apple provider enabled in Firebase Console → Authentication → Sign-in method.",
+      );
+      setFormError(errText);
+      toast.error(errText);
+    } finally {
+      setAppleLoading(false);
       onSubmittingAuthChange?.(false);
     }
   }
@@ -906,6 +961,11 @@ export function FirebaseOtpSignIn({
                       <GoogleIcon className="size-2.5" />
                     </span>
                   )}
+                  {rememberedAccount.provider === "apple" && (
+                    <span className="absolute -bottom-0.5 -right-0.5 flex size-[17px] items-center justify-center rounded-full bg-neutral-900 text-white shadow-sm ring-1 ring-white/25">
+                      <AppleIcon className="size-2.5" />
+                    </span>
+                  )}
                 </div>
 
                 <div className="min-w-0 flex-1">
@@ -926,7 +986,7 @@ export function FirebaseOtpSignIn({
               <button
                 type="button"
                 onClick={handleContinueWithGoogle}
-                disabled={quickAccountLoading || googleLoading || loading}
+                disabled={quickAccountLoading || googleLoading || appleLoading || loading}
                 className="flex w-full min-h-[54px] items-center justify-center gap-3 rounded-full border border-white/25 bg-black hover:bg-white/[0.08] active:scale-[0.99] px-5 text-[15px] font-semibold text-white transition disabled:opacity-50 cursor-pointer"
               >
                 {googleLoading ? (
@@ -937,14 +997,29 @@ export function FirebaseOtpSignIn({
                 <span>Continue with Google</span>
               </button>
 
-              {/* Pill 3: Outlined dark "Log in another way" */}
+              {/* Pill 3: Outlined dark "Continue with Apple" */}
+              <button
+                type="button"
+                onClick={handleContinueWithApple}
+                disabled={quickAccountLoading || googleLoading || appleLoading || loading}
+                className="flex w-full min-h-[54px] items-center justify-center gap-3 rounded-full border border-white/25 bg-black hover:bg-white/[0.08] active:scale-[0.99] px-5 text-[15px] font-semibold text-white transition disabled:opacity-50 cursor-pointer"
+              >
+                {appleLoading ? (
+                  <Loader2 className="size-5 animate-spin text-white/80" />
+                ) : (
+                  <AppleIcon className="size-5 text-white" />
+                )}
+                <span>Continue with Apple</span>
+              </button>
+
+              {/* Pill 4: Outlined dark "Log in another way" */}
               <button
                 type="button"
                 onClick={() => {
                   setFormError(null);
                   setViewMode("credentials");
                 }}
-                disabled={quickAccountLoading || googleLoading || loading}
+                disabled={quickAccountLoading || googleLoading || appleLoading || loading}
                 className="flex w-full min-h-[54px] items-center justify-center rounded-full border border-white/25 bg-black hover:bg-white/[0.08] active:scale-[0.99] px-5 text-[15px] font-semibold text-white transition disabled:opacity-50 cursor-pointer"
               >
                 <span>Log in another way</span>
@@ -952,11 +1027,11 @@ export function FirebaseOtpSignIn({
             </>
           ) : (
             <>
-              {/* First-time visitor: White primary Google pill + Outlined "Log in another way" pill */}
+              {/* First-time visitor: White primary Google pill + Apple pill + "Log in another way" */}
               <button
                 type="button"
                 onClick={handleContinueWithGoogle}
-                disabled={googleLoading || loading}
+                disabled={googleLoading || appleLoading || loading}
                 className="flex w-full min-h-[54px] items-center justify-center gap-3 rounded-full bg-white hover:bg-neutral-200 active:scale-[0.99] px-5 text-[15px] font-semibold text-neutral-950 shadow-lg transition disabled:opacity-50 cursor-pointer"
               >
                 {googleLoading ? (
@@ -969,11 +1044,25 @@ export function FirebaseOtpSignIn({
 
               <button
                 type="button"
+                onClick={handleContinueWithApple}
+                disabled={googleLoading || appleLoading || loading}
+                className="flex w-full min-h-[54px] items-center justify-center gap-3 rounded-full border border-white/25 bg-black hover:bg-white/[0.08] active:scale-[0.99] px-5 text-[15px] font-semibold text-white transition disabled:opacity-50 cursor-pointer"
+              >
+                {appleLoading ? (
+                  <Loader2 className="size-5 animate-spin text-white/80" />
+                ) : (
+                  <AppleIcon className="size-5 text-white" />
+                )}
+                <span>Continue with Apple</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => {
                   setFormError(null);
                   setViewMode("credentials");
                 }}
-                disabled={googleLoading || loading}
+                disabled={googleLoading || appleLoading || loading}
                 className="flex w-full min-h-[54px] items-center justify-center rounded-full border border-white/25 bg-black hover:bg-white/[0.08] active:scale-[0.99] px-5 text-[15px] font-semibold text-white transition disabled:opacity-50 cursor-pointer"
               >
                 <span>Log in another way</span>
@@ -1011,7 +1100,7 @@ export function FirebaseOtpSignIn({
             <p className="mt-1 text-sm text-white/60">
               {authMode === "signin"
                 ? "Enter your email & password to verify with a 6-digit PIN"
-                : "Register your new My AI Pro workspace"}
+                : "Register your new MyGen workspace"}
             </p>
           </div>
 
@@ -1143,7 +1232,7 @@ export function FirebaseOtpSignIn({
           </form>
 
           <div className="mt-5 pt-4 border-t border-white/[0.1] text-center text-xs text-white/55">
-            {authMode === "signin" ? "New to My AI Pro?" : "Already have an account?"}{" "}
+            {authMode === "signin" ? "New to MyGen?" : "Already have an account?"}{" "}
             <button
               type="button"
               onClick={() => {

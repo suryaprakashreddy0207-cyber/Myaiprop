@@ -145,17 +145,17 @@ export function ProjectSettingsModal({
 
           <div>
             <label className="block text-xs font-medium text-neutral-300 mb-1.5">
-              Custom Instructions for My AI
+              Custom Instructions for MyGen
             </label>
             <textarea
               rows={3}
               value={instructions}
               onChange={(e) => setInstructions(e.target.value)}
-              placeholder="Provide specific guidelines, rules, tone, or context for My AI when chatting inside this project..."
+              placeholder="Provide specific guidelines, rules, tone, or context for MyGen when chatting inside this project..."
               className="w-full rounded-xl bg-[#242424] border border-white/[0.1] p-3 text-xs text-white placeholder:text-neutral-500 focus:border-white/30 focus:outline-none"
             />
             <p className="text-[10px] text-neutral-500 mt-1">
-              My AI will follow these instructions during every conversation in this project.
+              MyGen will follow these instructions during every conversation in this project.
             </p>
           </div>
 

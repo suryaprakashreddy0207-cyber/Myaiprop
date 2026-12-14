@@ -284,10 +284,10 @@ export const Route = createFileRoute("/_authenticated/build")({
   },
   head: () => ({
     meta: [
-      { title: "Build your idea — My AI Pro" },
-      { name: "description", content: "Describe an idea and My AI Pro scopes it, writes the code and previews the app." },
-      { property: "og:title", content: "Build your idea — My AI Pro" },
-      { property: "og:description", content: "Describe an idea and My AI Pro scopes it, writes the code and previews the app." },
+      { title: "Build your idea — MyGen" },
+      { name: "description", content: "Describe an idea and MyGen scopes it, writes the code and previews the app." },
+      { property: "og:title", content: "Build your idea — MyGen" },
+      { property: "og:description", content: "Describe an idea and MyGen scopes it, writes the code and previews the app." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
     ],
@@ -299,13 +299,13 @@ type ModelId = "myai" | "terra";
 const MODELS: { id: ModelId; label: string; badge: string; note: string }[] = [
   {
     id: "terra",
-    label: "My AI 2.0 Terra",
+    label: "MyGen 2.0 Terra",
     badge: "10x Power · 10x Intelligence",
     note: "10x more powerful and 10x more intelligent than standard builder models for deep full-stack architecture.",
   },
   {
     id: "myai",
-    label: "My AI 1.1",
+    label: "MyGen 1.1",
     badge: "Fast Standard",
     note: "Ultra-fast full-stack engine for quick prototypes and rapid edits.",
   },
@@ -1026,7 +1026,7 @@ function BuildPage() {
         if (!seenPaths.has("readme.md")) {
           zip.file(
             "README.md",
-            `# ${activeBuilt?.name || "My AI Pro App"}\n\n${activeBuilt?.description || "Generated on My AI Pro No-Code Platform."}\n\n## Run Locally\n\`\`\`bash\nnpm install\nnpm run dev\n\`\`\`\n`,
+            `# ${activeBuilt?.name || "MyGen App"}\n\n${activeBuilt?.description || "Generated on MyGen No-Code Platform."}\n\n## Run Locally\n\`\`\`bash\nnpm install\nnpm run dev\n\`\`\`\n`,
           );
         }
         const blob = await zip.generateAsync({ type: "blob" });
@@ -1047,7 +1047,7 @@ function BuildPage() {
 
     const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify({
       name: activeBuilt?.name || "My Project",
-      description: activeBuilt?.description || "Built with My AI Pro",
+      description: activeBuilt?.description || "Built with MyGen",
       files,
       preview_html: activeBuilt?.preview_html || "",
       downloadedAt: new Date().toISOString(),
@@ -1929,30 +1929,47 @@ function BuildPage() {
   function handleFolderInputChange(e: React.ChangeEvent<HTMLInputElement>) {
     setMenuOpen(false);
     const files = e.target.files;
-    if (!files || files.length === 0) return;
+    if (!files || files.length === 0) {
+      e.target.value = "";
+      return;
+    }
     const list = Array.from(files);
     const root = list[0]?.webkitRelativePath.split("/")[0] || "project-folder";
     setFolderName(root);
-    const paths = list.map((f) => f.webkitRelativePath || f.name);
-    setFolderContext(`Folder: ${root}\nFiles (${list.length}):\n${paths.join("\n")}`);
+    const paths = list.slice(0, 200).map((f) => f.webkitRelativePath || f.name);
+    const overflow = list.length > 200 ? `\n...and ${list.length - 200} more files` : "";
+    setFolderContext(`Folder: ${root}\nFiles (${list.length}):\n${paths.join("\n")}${overflow}`);
+    e.target.value = "";
     toast.success(`Attached folder: ${root} (${list.length} files)`);
   }
 
-  function handleImagesInputChange(e: React.ChangeEvent<HTMLInputElement>) {
+  async function handleImagesInputChange(e: React.ChangeEvent<HTMLInputElement>) {
     setMenuOpen(false);
     const files = e.target.files;
-    if (!files || files.length === 0) return;
-    const readers = Array.from(files).slice(0, 6).map((file) => {
-      return new Promise<string>((resolve) => {
-        const r = new FileReader();
-        r.onload = () => resolve(r.result as string);
-        r.readAsDataURL(file);
-      });
-    });
-    Promise.all(readers).then((urls) => {
-      setAttachedImages((prev) => [...prev, ...urls]);
-      toast.success(`Uploaded ${urls.length} image(s)`);
-    });
+    if (!files || files.length === 0) {
+      e.target.value = "";
+      return;
+    }
+    const selected = Array.from(files).slice(0, 6);
+    e.target.value = "";
+    try {
+      const { compressImageToDataUrl } = await import("@/lib/image-compressor");
+      const results: string[] = [];
+      for (const file of selected) {
+        try {
+          const compressed = await compressImageToDataUrl(file, 1024, 0.8);
+          if (compressed?.dataUrl) results.push(compressed.dataUrl);
+        } catch (err: any) {
+          toast.error(err?.message || `Could not attach ${file.name}`);
+        }
+      }
+      if (results.length > 0) {
+        setAttachedImages((prev) => [...prev, ...results].slice(0, 6));
+        toast.success(`Uploaded ${results.length} image(s)`);
+      }
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to process selected image(s)");
+    }
   }
 
   const plan = useMutation({
@@ -2399,7 +2416,7 @@ function BuildPage() {
     const cleanText = questionText.trim();
     if (!cleanText) return;
     const turnId = `turn-${Date.now()}`;
-    const modelLabel = MODELS.find((m) => m.id === model)?.label || "My AI 1.1";
+    const modelLabel = MODELS.find((m) => m.id === model)?.label || "MyGen 1.1";
     const targetAppName = appContext?.name || "No-Code Workspace";
     const thinkingTurn: ChatTurn = {
       id: turnId,
@@ -2889,7 +2906,7 @@ function BuildPage() {
           }
         : {
             name: "My Web Application",
-            description: "Interactive application built on My AI Pro No-Code Platform",
+            description: "Interactive application built on MyGen No-Code Platform",
             preview_html: "",
             files: [],
           });
@@ -3055,7 +3072,7 @@ function BuildPage() {
         .replace(/^-|-$/g, "") || "my-app";
     const origin = typeof window !== "undefined" ? window.location.origin : "https://myaipro.app";
     const liveUrl = `${origin}/p/${slug}`;
-    const text = `Check out "${b.name}" I built with My AI Pro — ${b.description}`;
+    const text = `Check out "${b.name}" I built with MyGen — ${b.description}`;
     if (kind === "whatsapp" || kind === "email") {
       const href =
         kind === "whatsapp"
@@ -3859,8 +3876,8 @@ function BuildPage() {
                   setModelOpen(false);
                   toast.success(
                     isTerra
-                      ? "Selected My AI 2.0 Terra — 10x more powerful & 10x more intelligent."
-                      : "Selected My AI 1.1.",
+                      ? "Selected MyGen 2.0 Terra — 10x more powerful & 10x more intelligent."
+                      : "Selected MyGen 1.1.",
                   );
                 }}
                 className={cn(
@@ -3902,7 +3919,7 @@ function BuildPage() {
       {
         path: "src/App.jsx",
         language: "javascript",
-        content: `// src/App.jsx\n// Production React component (JavaScript) for ${built?.name || "Application"}\nimport React, { useState } from 'react';\nimport { Sparkles } from 'lucide-react';\n\nexport default function App() {\n  const [activeTab, setActiveTab] = useState('overview');\n\n  return (\n    <main className="min-h-screen bg-[#070e1e] text-white p-6 font-sans">\n      <header className="max-w-5xl mx-auto flex items-center justify-between border-b border-blue-500/20 pb-4">\n        <div className="flex items-center gap-2">\n          <div className="size-9 rounded-xl bg-gradient-to-tr from-blue-600 to-pink-500 flex items-center justify-center shadow-lg shadow-blue-500/30">\n            <Sparkles className="size-5 text-white" />\n          </div>\n          <h1 className="text-xl font-bold bg-gradient-to-r from-blue-400 to-pink-400 bg-clip-text text-transparent">\n            ${built?.name || "My Project"}\n          </h1>\n        </div>\n        <span className="rounded-full bg-blue-500/20 border border-blue-400/30 px-3 py-1 text-xs text-blue-300 font-semibold">\n          Production Build v1.0\n        </span>\n      </header>\n\n      <div className="max-w-5xl mx-auto mt-6">\n        <p className="text-sm text-blue-200/80 mb-6">\n          ${built?.description || "Engineered autonomously by My AI Pro"}\n        </p>\n      </div>\n    </main>\n  );\n}\n`,
+        content: `// src/App.jsx\n// Production React component (JavaScript) for ${built?.name || "Application"}\nimport React, { useState } from 'react';\nimport { Sparkles } from 'lucide-react';\n\nexport default function App() {\n  const [activeTab, setActiveTab] = useState('overview');\n\n  return (\n    <main className="min-h-screen bg-[#070e1e] text-white p-6 font-sans">\n      <header className="max-w-5xl mx-auto flex items-center justify-between border-b border-blue-500/20 pb-4">\n        <div className="flex items-center gap-2">\n          <div className="size-9 rounded-xl bg-gradient-to-tr from-blue-600 to-pink-500 flex items-center justify-center shadow-lg shadow-blue-500/30">\n            <Sparkles className="size-5 text-white" />\n          </div>\n          <h1 className="text-xl font-bold bg-gradient-to-r from-blue-400 to-pink-400 bg-clip-text text-transparent">\n            ${built?.name || "My Project"}\n          </h1>\n        </div>\n        <span className="rounded-full bg-blue-500/20 border border-blue-400/30 px-3 py-1 text-xs text-blue-300 font-semibold">\n          Production Build v1.0\n        </span>\n      </header>\n\n      <div className="max-w-5xl mx-auto mt-6">\n        <p className="text-sm text-blue-200/80 mb-6">\n          ${built?.description || "Engineered autonomously by MyGen"}\n        </p>\n      </div>\n    </main>\n  );\n}\n`,
       },
       {
         path: "index.html",
@@ -3917,7 +3934,7 @@ function BuildPage() {
       {
         path: "README.md",
         language: "markdown",
-        content: `# ${built?.name || "My Application"}\n\n${built?.description || "Built with My AI Pro no-coding platform."}\n\n## Getting Started\n\`\`\`bash\nnpm install\nnpm run dev\n\`\`\`\n`,
+        content: `# ${built?.name || "My Application"}\n\n${built?.description || "Built with MyGen no-coding platform."}\n\n## Getting Started\n\`\`\`bash\nnpm install\nnpm run dev\n\`\`\`\n`,
       },
     ];
   }, [built]);
@@ -4009,7 +4026,7 @@ function BuildPage() {
 
   const activeProjectTitle = built?.name || "New Project";
   const activeProjectDescription =
-    built?.description || "Full-stack application on My AI Pro";
+    built?.description || "Full-stack application on MyGen";
   const activeProjectFiles = built?.files || [];
 
   const projectControlCenterModal = (
@@ -5075,7 +5092,7 @@ function BuildPage() {
                           type="button"
                           onClick={() => setModelOpen(true)}
                           aria-label="Model"
-                          title={`Active model: ${MODELS.find((m) => m.id === model)?.label || "My AI 1.1"}`}
+                          title={`Active model: ${MODELS.find((m) => m.id === model)?.label || "MyGen 1.1"}`}
                           className="flex h-8 items-center gap-1.5 rounded-full border border-white/[0.1] bg-[#242424] px-3 text-xs font-semibold text-white hover:bg-white/[0.12] active:scale-95 transition cursor-pointer whitespace-nowrap shrink-0"
                         >
                           <Cpu className="size-3.5 text-neutral-400" />
@@ -6164,7 +6181,7 @@ function BuildPage() {
         <header className="flex items-center justify-between px-6 py-5 sm:px-10 sm:py-7">
           <Link to="/build" className="flex items-center gap-2.5 shrink-0 hover:opacity-90 transition">
             <span className="text-[22px] font-semibold tracking-tight text-white whitespace-nowrap">
-              My AI Pro
+              MyGen
             </span>
           </Link>
 

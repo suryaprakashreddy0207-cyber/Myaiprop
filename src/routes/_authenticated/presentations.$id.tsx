@@ -110,7 +110,7 @@ interface ThemeSpec {
 const THEMES: ThemeSpec[] = [
   {
     id: "midnight",
-    name: "Midnight Sapphire (Myaipro)",
+    name: "Midnight Sapphire (MyGen)",
     bg: "linear-gradient(135deg, #070e20 0%, #0c1938 52%, #15224e 100%)",
     fg: "#ffffff",
     mutedFg: "rgba(191, 219, 254, 0.86)",
@@ -509,7 +509,7 @@ function DeckPage() {
   const [isSaving, setIsSaving] = useState(false);
   const [present, setPresent] = useState(false);
 
-  // Theme & Myaipro Brand Kit state (default: Midnight Sapphire)
+  // Theme & MyGen Brand Kit state (default: Midnight Sapphire)
   const [theme, setTheme] = useState<ThemeSpec>(() => {
     const saved = localTarget?.themeId ? THEMES.find((t) => t.id === localTarget.themeId) : undefined;
     return saved || THEMES[0];
@@ -945,7 +945,7 @@ function DeckPage() {
         setDeckEditInstruction("");
         setDirty(false);
         saveMut.mutate({ title: res.title || title, slides: res.slides });
-        toast.success(res.summary || "Entire deck updated by My AI!");
+        toast.success(res.summary || "Entire deck updated by MyGen!");
       }
     } catch (err: any) {
       toast.error(err?.message || "Could not apply deck-wide AI edit");
@@ -2455,7 +2455,7 @@ function DeckPage() {
                       slide_layout: "comparison",
                       comparison_columns: slide.comparison_columns || [
                         { title: "Before", points: ["Manual workflow", "Slow iteration"] },
-                        { title: "With My AI", points: ["Automated speed", "Unified editing"], accent: "#38bdf8" },
+                        { title: "With MyGen", points: ["Automated speed", "Unified editing"], accent: "#38bdf8" },
                       ],
                     });
                     toast.success("Inserted Comparison Matrix!");
@@ -3082,7 +3082,7 @@ function DeckPage() {
                     {isIllustratingAll ? "Illustrating..." : "Illustrate All Slides"}
                   </div>
                   <div className="text-[10px] text-neutral-400 truncate">
-                    Engine: {imageModels.find((m) => m.id === activeImageModelId)?.name || "Maya Auto"}
+                    Engine: {imageModels.find((m) => m.id === activeImageModelId)?.name || "MyGen Auto"}
                   </div>
                 </button>
               </div>

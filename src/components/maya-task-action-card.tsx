@@ -105,7 +105,7 @@ export function MayaTaskActionCard({
       title: action.title,
       description: action.description,
       status: "completed",
-      listName: action.taskDetails?.listName || "Maya Task",
+      listName: action.taskDetails?.listName || "MyGen Task",
       action,
     });
 
@@ -113,7 +113,7 @@ export function MayaTaskActionCard({
       if (onConfirmInstall) {
         onConfirmInstall(action);
       } else {
-        toast.success(`Confirmed app install for ${inst?.appName || action.app || "My AI Pro"}`);
+        toast.success(`Confirmed app install for ${inst?.appName || action.app || "MyGen"}`);
       }
       return;
     }
@@ -141,12 +141,12 @@ export function MayaTaskActionCard({
 
     if (action.type === "painting") {
       setBrushMode(true);
-      toast.success("Maya Task canvas unlocked — paint or export anytime!");
+      toast.success("MyGen Task canvas unlocked — paint or export anytime!");
       return;
     }
 
     if (action.type === "task_item") {
-      toast.success(`Added "${action.taskDetails?.title || action.title}" to Maya Tasks!`);
+      toast.success(`Added "${action.taskDetails?.title || action.title}" to MyGen Tasks!`);
       return;
     }
 
@@ -169,7 +169,7 @@ export function MayaTaskActionCard({
       title: action.title,
       description: action.description,
       status: "cancelled",
-      listName: "Maya Task",
+      listName: "MyGen Task",
     });
     toast.info(`Cancelled "${action.title}"`);
   };
@@ -267,7 +267,7 @@ export function MayaTaskActionCard({
             : action.type === "painting"
               ? "Confirm & Paint Canvas"
               : action.type === "task_item"
-                ? "Confirm & Save to Maya Tasks"
+                ? "Confirm & Save to MyGen Tasks"
                 : "Confirm & Execute";
 
   return (
@@ -500,7 +500,7 @@ export function MayaTaskActionCard({
                 type="button"
                 onClick={() =>
                   onOpenCode?.({
-                    title: snippet.filename || "Maya Task Code",
+                    title: snippet.filename || "MyGen Task Code",
                     content: snippet.code,
                     language: snippet.language || "python",
                     mode: "code",

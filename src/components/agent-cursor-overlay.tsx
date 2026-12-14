@@ -187,7 +187,7 @@ export function AgentCursorOverlay({
             </div>
             <div className="min-w-0">
               <div className="text-xs font-semibold text-white truncate">
-                Maya Task · M-Cursor Control
+                MyGen Task · M-Cursor Control
               </div>
               <div className="text-[10px] font-mono text-cyan-300/85 truncate tabular-nums">
                 {screenMode === "live_display"
@@ -204,7 +204,7 @@ export function AgentCursorOverlay({
               type="button"
               onClick={() => setMinimized((v) => !v)}
               className="rounded-lg p-1 text-blue-200/75 hover:bg-blue-500/20 hover:text-white transition cursor-pointer"
-              title={minimized ? "Expand Maya Task dock" : "Minimize Maya Task dock"}
+              title={minimized ? "Expand MyGen Task dock" : "Minimize MyGen Task dock"}
             >
               {minimized ? <Maximize2 className="size-3.5" /> : <Minimize2 className="size-3.5" />}
             </button>
@@ -212,7 +212,7 @@ export function AgentCursorOverlay({
               type="button"
               onClick={onStopAgent}
               className="rounded-lg p-1 text-red-300/85 hover:bg-red-500/20 hover:text-white transition cursor-pointer"
-              title="Turn Off Maya Task Cursor"
+              title="Turn Off MyGen Task Cursor"
             >
               <X className="size-3.5" />
             </button>

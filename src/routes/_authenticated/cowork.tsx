@@ -12,8 +12,8 @@ function CoworkRedirectToChat() {
 export const Route = createFileRoute("/_authenticated/cowork")({
   head: () => ({
     meta: [
-      { title: "Maya Task — Integrated Universal Assistant" },
-      { name: "description", content: "Maya Task is integrated inside AI Chat for confirmation-gated app installs, walk-to-app control, downloads, Python/JS code, and painting." },
+      { title: "MyGen Task — Integrated Universal Assistant" },
+      { name: "description", content: "MyGen Task is integrated inside AI Chat for confirmation-gated app installs, walk-to-app control, downloads, Python/JS code, and painting." },
     ],
   }),
   component: CoworkRedirectToChat,

@@ -119,8 +119,8 @@ export default defineConfig({
         ],
         manifest: {
           id: appBase,
-          name: "My AI Pro",
-          short_name: "My AI Pro",
+          name: "MyGen",
+          short_name: "MyGen",
           description:
             "All-in-one AI platform with code builder, chat, presentations, voice assistant, and project workspace.",
           theme_color: "#070e20",

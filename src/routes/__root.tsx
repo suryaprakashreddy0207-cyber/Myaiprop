@@ -121,13 +121,13 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       meta: [
         { charSet: "utf-8" },
         { name: "viewport", content: "width=device-width, initial-scale=1" },
-        { title: "Myaipro" },
+        { title: "MyGen" },
         {
           name: "description",
           content:
             "All-in-one AI platform with code builder, chat, presentations, voice assistant, and project workspace.",
         },
-        { property: "og:title", content: "Myaipro" },
+        { property: "og:title", content: "MyGen" },
         {
           property: "og:description",
           content:
@@ -135,7 +135,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         },
         { property: "og:type", content: "website" },
         { name: "twitter:card", content: "summary_large_image" },
-        { name: "twitter:title", content: "Myaipro" },
+        { name: "twitter:title", content: "MyGen" },
         {
           name: "twitter:description",
           content:
@@ -145,7 +145,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         { name: "mobile-web-app-capable", content: "yes" },
         { name: "apple-mobile-web-app-capable", content: "yes" },
         { name: "apple-mobile-web-app-status-bar-style", content: "black-translucent" },
-        { name: "apple-mobile-web-app-title", content: "My AI Pro" },
+        { name: "apple-mobile-web-app-title", content: "MyGen" },
         {
           property: "og:image",
           content:

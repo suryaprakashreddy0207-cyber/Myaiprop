@@ -19,7 +19,7 @@ function popupResultHtml(payload: Record<string, unknown>, statusText: string): 
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <title>GitHub Sign In — My AI Pro</title>
+  <title>GitHub Sign In — MyGen</title>
   <style>
     body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #060c1d; color: #f8fafc; display: flex; align-items: center; justify-content: center; min-height: 100vh; }
     .card { max-width: 360px; padding: 24px; border-radius: 16px; border: 1px solid rgba(59,130,246,0.25); background: #0a1530; text-align: center; }
@@ -176,7 +176,7 @@ export const Route = createFileRoute("/api/auth/github/callback")({
                 avatar_url: ghUser?.avatar_url || null,
               },
             },
-            "Authentication successful! Returning to My AI Pro…",
+            "Authentication successful! Returning to MyGen…",
           );
         } catch (err: any) {
           return popupResultHtml(

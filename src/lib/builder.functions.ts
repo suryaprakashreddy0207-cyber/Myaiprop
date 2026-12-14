@@ -62,7 +62,7 @@ const modelSchema = z.enum(["myai", "terra", "opus", "gpt", "kimi"]).default("my
 
 function applyModelIntelligenceBoost(model: string, systemPrompt: string): string {
   if (model !== "terra") return systemPrompt;
-  return `[ENGINE: My AI 2.0 Terra — 10x More Powerful & 10x More Intelligent Multi-Way Builder Model]
+  return `[ENGINE: MyGen 2.0 Terra — 10x More Powerful & 10x More Intelligent Multi-Way Builder Model]
 Think in multiple ways before writing code:
 1. User Experience & Edge Cases: design clear visual hierarchy, responsive mobile/desktop controls, empty states, loading feedback, and input validation.
 2. State Safety & Data Integrity: write clean modern JavaScript (ES2022/JSX) or Python 3 (NEVER output TypeScript syntax, type annotations, or .ts/.tsx files), immutable state transitions, error boundaries, and safe serialization.
@@ -566,7 +566,7 @@ function generateProductionFileTemplate(
   model: string = "myai",
 ): string {
   const cleanTitle = deriveCleanAppName(idea).replace(/["'\n]/g, "").trim() || "Custom Application";
-  const engineNote = model === "terra" ? "My AI 2.0 Terra" : "My AI 1.1";
+  const engineNote = model === "terra" ? "MyGen 2.0 Terra" : "MyGen 1.1";
 
   if (
     path.endsWith("main.jsx") ||
@@ -3790,7 +3790,7 @@ export const exportToGitHubRepo = createServerFn({ method: "POST" })
           },
           body: JSON.stringify({
             name: cleanRepoName,
-            description: data.repoDescription || "Built with My AI Pro No-Code Platform",
+            description: data.repoDescription || "Built with MyGen No-Code Platform",
             private: data.isPrivate,
             auto_init: true,
           }),
@@ -3828,7 +3828,7 @@ export const exportToGitHubRepo = createServerFn({ method: "POST" })
             : [
                 {
                   path: "README.md",
-                  content: `# ${cleanRepoName}\n\n${data.repoDescription || "Built with My AI Pro No-Code Platform"}`,
+                  content: `# ${cleanRepoName}\n\n${data.repoDescription || "Built with MyGen No-Code Platform"}`,
                 },
               ];
 
@@ -3855,7 +3855,7 @@ export const exportToGitHubRepo = createServerFn({ method: "POST" })
                   "Content-Type": "application/json",
                 },
                 body: JSON.stringify({
-                  message: `Add ${cleanPath} via My AI Pro`,
+                  message: `Add ${cleanPath} via MyGen`,
                   content: Buffer.from(file.content, "utf-8").toString("base64"),
                   sha,
                 }),
@@ -3904,12 +3904,12 @@ export const builderAssistantChat = createServerFn({ method: "POST" })
     const systemPrompt = applyModelIntelligenceBoost(
       data.model,
       isTerra
-        ? `You are My AI 2.0 Terra, a 10x more powerful and 10x more intelligent principal software architect assisting inside a no-coding platform.
+        ? `You are MyGen 2.0 Terra, a 10x more powerful and 10x more intelligent principal software architect assisting inside a no-coding platform.
 When answering the user's request for "${data.appName}", think in multiple ways and structure your response clearly:
 1. **Path 1 — User Experience & Workflow**: explain how the feature fits cleanly into the existing UI without breaking current flows.
 2. **Path 2 — State, Data & Edge Cases**: explain data validation, schema updates, and error handling.
 3. **Path 3 — Implementation Plan & Ready Code**: list the exact files (${fileList}) to modify and provide a clean, complete JavaScript/React or Python code snippet ready to integrate (never output TypeScript).`
-        : `You are My AI 1.1, a fast, helpful software engineering assistant inside a no-coding platform. Give clear, concise implementation guidance for "${data.appName}" including which files to update (${fileList}) and a concise working JavaScript/React or Python code example (never output TypeScript).`,
+        : `You are MyGen 1.1, a fast, helpful software engineering assistant inside a no-coding platform. Give clear, concise implementation guidance for "${data.appName}" including which files to update (${fileList}) and a concise working JavaScript/React or Python code example (never output TypeScript).`,
     );
 
     try {
@@ -3919,7 +3919,7 @@ When answering the user's request for "${data.appName}", think in multiple ways 
         `Application: ${data.appName}\nDescription: ${data.appDescription}\nProject Files: ${fileList}\n\nUser Question / Request: ${data.prompt}`,
       );
       if (reply && reply.trim().length > 20 && !reply.startsWith("Here is the comprehensive response")) {
-        return { reply: reply.trim(), modelUsed: isTerra ? "My AI 2.0 Terra" : "My AI 1.1" };
+        return { reply: reply.trim(), modelUsed: isTerra ? "MyGen 2.0 Terra" : "MyGen 1.1" };
       }
     } catch {
       // fall back to structured multi-way assistant response below
@@ -3937,7 +3937,7 @@ When answering the user's request for "${data.appName}", think in multiple ways 
 
     const structuredReply = isTerra
       ? [
-          `### My AI 2.0 Terra · Multi-Way Architectural Analysis for "${data.appName}"`,
+          `### MyGen 2.0 Terra · Multi-Way Architectural Analysis for "${data.appName}"`,
           "",
           `**1. Path 1 — UX & Visual Integration**`,
           `Integrate "${safeReq}" directly into \`${data.appName}\` while preserving existing navigation, responsive mobile/desktop layout, and accessible error/empty states.`,
@@ -3977,11 +3977,11 @@ When answering the user's request for "${data.appName}", think in multiple ways 
           "",
           `Click **Apply Changes to App** below to write these edits directly into \`${data.appName}\`.`,
         ].join("\n")
-      : `For **${data.appName}**, integrate **"${safeReq}"** directly into \`${data.files[0] || "src/App.jsx"}\` using a controlled JavaScript state form handler. Click **Apply Changes to App** below to let **My AI 1.1** write and update the code in-place.`;
+      : `For **${data.appName}**, integrate **"${safeReq}"** directly into \`${data.files[0] || "src/App.jsx"}\` using a controlled JavaScript state form handler. Click **Apply Changes to App** below to let **MyGen 1.1** write and update the code in-place.`;
 
     return {
       reply: structuredReply,
-      modelUsed: isTerra ? "My AI 2.0 Terra" : "My AI 1.1",
+      modelUsed: isTerra ? "MyGen 2.0 Terra" : "MyGen 1.1",
     };
   });
 
@@ -6672,7 +6672,7 @@ export const publishBuiltApp = createServerFn({ method: "POST" })
       id: data.id || cleanSlug,
       slug: cleanSlug,
       name: data.name,
-      description: data.description || `${data.name} — Published on My AI Pro`,
+      description: data.description || `${data.name} — Published on MyGen`,
       preview_html: data.preview_html,
       files: data.files || [],
       customDomain: normalizedDomain,
@@ -7118,7 +7118,7 @@ export const runSandboxTerminal = createServerFn({ method: "POST" })
         exitCode: 0,
         cwd: displayCwd,
         output: [
-          "My AI Pro Sandbox Terminal — Supported Commands:",
+          "MyGen Sandbox Terminal — Supported Commands:",
           "  ls [dir]              List workspace files",
           "  cat <file>            Print file contents",
           "  pwd                   Show sandbox working directory",

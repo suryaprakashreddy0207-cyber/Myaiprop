@@ -47,8 +47,8 @@ interface SharedMessage {
 export const Route = createFileRoute("/shared/$projectId")({
   head: () => ({
     meta: [
-      { title: "Shared Project — My AI Pro" },
-      { name: "description", content: "Public shared project workspace on My AI Pro." },
+      { title: "Shared Project — MyGen" },
+      { name: "description", content: "Public shared project workspace on MyGen." },
     ],
   }),
   component: PublicSharedProjectPage,
@@ -220,7 +220,7 @@ function PublicSharedProjectPage() {
               className="inline-flex items-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-500 px-4 py-2 text-xs font-semibold text-white transition"
             >
               <Sparkles className="size-3.5" />
-              Open My AI Pro
+              Open MyGen
             </Link>
           </div>
         ) : (
@@ -230,7 +230,7 @@ function PublicSharedProjectPage() {
                 <div>
                   <h2 className="text-xl font-bold text-white">{project.title}</h2>
                   <p className="text-xs text-blue-300/80 mt-0.5">
-                    Shared by {project.sharedByName || project.ownerName || "My AI Pro User"}
+                    Shared by {project.sharedByName || project.ownerName || "MyGen User"}
                     {project.category ? ` · ${project.category}` : ""}
                   </p>
                 </div>
@@ -305,7 +305,7 @@ function PublicSharedProjectPage() {
                       <div className="flex items-center justify-between text-[11px]">
                         <span className="font-semibold text-cyan-300 flex items-center gap-1">
                           <User className="size-3" />
-                          {m.senderName || (m.role === "assistant" ? "My AI Pro" : "Member")}
+                          {m.senderName || (m.role === "assistant" ? "MyGen" : "Member")}
                         </span>
                         <span className="text-[10px] text-slate-500 font-mono">
                           {new Date(m.created_at).toLocaleTimeString([], {

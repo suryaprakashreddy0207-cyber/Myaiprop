@@ -59,7 +59,7 @@ export function GitHubSyncModal({
       .replace(/^-|-$/g, "") || "my-web-app",
   );
   const [repoDescription, setRepoDescription] = useState(
-    projectDescription || `Full-stack application built with My AI Pro`,
+    projectDescription || `Full-stack application built with MyGen`,
   );
   const [visibility, setVisibility] = useState<"private" | "public">("private");
 

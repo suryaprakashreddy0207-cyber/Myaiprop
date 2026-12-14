@@ -366,10 +366,10 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(
                   ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"
                   : "border-white/[0.08] bg-white/[0.05] text-neutral-200 hover:bg-white/[0.12] hover:text-white",
               )}
-              title="Toggle My AI task autonomous confirmation-gated assistant"
+              title="Toggle MyGen task autonomous confirmation-gated assistant"
             >
               <Bot className="size-3.5 text-emerald-400 shrink-0" />
-              <span>My AI task</span>
+              <span>MyGen task</span>
             </button>
 
             <button
@@ -427,7 +427,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(
             rows={centeredEmpty ? 2 : 1}
             placeholder={
               agentMode
-                ? "Ask Maya Task to install apps, control screen, code, or automate…"
+                ? "Ask MyGen Task to install apps, control screen, code, or automate…"
                 : attachments.length > 0
                   ? "Ask anything about your attached files…"
                   : "Ask me anything..."
@@ -463,14 +463,14 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(
                     ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
                     : "text-neutral-400 hover:text-white hover:bg-white/[0.08]",
                 )}
-                title="Toggle My AI task autonomous assistant"
-                aria-label="Toggle My AI task"
+                title="Toggle MyGen task autonomous assistant"
+                aria-label="Toggle MyGen task"
                 aria-pressed={agentMode}
               >
                 <Wrench className="size-3.5 shrink-0" />
                 {agentMode && (
                   <span className="text-[11px] font-medium whitespace-nowrap">
-                    Maya Task ON
+                    MyGen Task ON
                   </span>
                 )}
               </button>

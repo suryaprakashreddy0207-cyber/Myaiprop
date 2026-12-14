@@ -247,7 +247,7 @@ export function ImageModelTrainerModal({
       const data = await res.json();
       setTestResult({
         imageUrl: data.imageUrl,
-        engineLabel: data.engineLabel || "Maya Vision",
+        engineLabel: data.engineLabel || "MyGen Vision",
       });
     } catch (err: any) {
       toast.error(err?.message || "Test generation failed");
@@ -279,7 +279,7 @@ export function ImageModelTrainerModal({
                 Image Generation &amp; Model Training Studio
               </h2>
               <p className="text-xs text-neutral-400">
-                Open-source Qwen 2.1, Maya Imagine v2, or train your own style LoRA
+                Open-source Qwen 2.1, MyGen Imagine v2, or train your own style LoRA
               </p>
             </div>
           </div>
@@ -418,7 +418,7 @@ export function ImageModelTrainerModal({
                     {(
                       [
                         { id: "qwen-2.1", label: "Qwen 2.1 Image", sub: "Open-Source + Edit" },
-                        { id: "myai-imagine-v2", label: "Maya Imagine v2", sub: "Fast Local Engine" },
+                        { id: "myai-imagine-v2", label: "MyGen Imagine v2", sub: "Fast Local Engine" },
                       ] as const
                     ).map((b) => (
                       <button

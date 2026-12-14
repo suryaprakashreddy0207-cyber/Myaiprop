@@ -35,6 +35,7 @@ function resolveCustomDomainHtml(request: Request): string | null {
       host === "localhost" ||
       host === "127.0.0.1" ||
       host.endsWith(".run.app") ||
+      host.endsWith(".vercel.app") ||
       host.endsWith(".aistudio.dev")
     ) {
       return null;
@@ -131,8 +132,8 @@ function handlePwaAndStaticFallback(request: Request): Response | null {
           JSON.stringify(
             {
               id: withBasePath("/"),
-              name: "My AI Pro",
-              short_name: "My AI Pro",
+              name: "MyGen",
+              short_name: "MyGen",
               description:
                 "All-in-one AI platform with code builder, chat, presentations, voice assistant, and project workspace.",
               theme_color: "#070e20",

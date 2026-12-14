@@ -55,7 +55,7 @@ export function WhatsAppConnectModal({
       "",
   );
   const [phoneNumber, setPhoneNumber] = useState(config.phoneNumber || "+1 (555) 349-8821");
-  const [businessName, setBusinessName] = useState(config.businessName || "My AI Pro Solutions");
+  const [businessName, setBusinessName] = useState(config.businessName || "MyGen Solutions");
   const [businessDescription, setBusinessDescription] = useState(
     config.businessDescription ||
       "All-in-one AI platform providing autonomous coding, customer support agents, and workflow automations.",
@@ -124,7 +124,7 @@ export function WhatsAppConnectModal({
       // Connect and save credentials into persistent store
       connectWhatsApp({
         phoneNumber: finalPhone,
-        businessName: businessName.trim() || "My AI Pro Solutions",
+        businessName: businessName.trim() || "MyGen Solutions",
         businessDescription: businessDescription.trim(),
         subscriptionPlans: subscriptionPlans.trim(),
         metaCredentials: {
@@ -142,7 +142,7 @@ export function WhatsAppConnectModal({
       saveWhatsAppConfig(updated);
       setConfig(updated);
 
-      toast.success("WhatsApp Account Successfully Connected! My AI is now linked with your WhatsApp.");
+      toast.success("WhatsApp Account Successfully Connected! MyGen is now linked with your WhatsApp.");
       setIsEditing(false);
 
       // Return user straight into chatbot interface
@@ -159,19 +159,19 @@ export function WhatsAppConnectModal({
 
   const handleDisconnect = () => {
     disconnectWhatsApp();
-    toast.info("WhatsApp disconnected from My AI.");
+    toast.info("WhatsApp disconnected from MyGen.");
     setIsEditing(false);
   };
 
   const handleSendTestMessage = () => {
     if (!testMessage.trim()) return;
     receiveCustomerMessage(testNumber, testMessage, "Customer Inquiry");
-    toast.success("Incoming WhatsApp message received! My AI is formulating auto-response...");
+    toast.success("Incoming WhatsApp message received! MyGen is formulating auto-response...");
 
     setTimeout(() => {
       const refreshed = getWhatsAppConfig();
       setConfig(refreshed);
-      toast.success("My AI auto-negotiated and replied to customer on WhatsApp!");
+      toast.success("MyGen auto-negotiated and replied to customer on WhatsApp!");
     }, 1000);
   };
 
@@ -191,7 +191,7 @@ export function WhatsAppConnectModal({
             <div>
               <div className="flex items-center gap-2">
                 <h3 className="text-base sm:text-lg font-bold text-white">
-                  Connect WhatsApp to My AI
+                  Connect WhatsApp to MyGen
                 </h3>
                 {isConnected && (
                   <span className="flex items-center gap-1 rounded-full bg-emerald-500/20 border border-emerald-500/40 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
@@ -201,7 +201,7 @@ export function WhatsAppConnectModal({
                 )}
               </div>
               <p className="text-xs text-blue-200/70">
-                Link your account to let My AI chat, listen 24/7, and negotiate business deals
+                Link your account to let MyGen chat, listen 24/7, and negotiate business deals
               </p>
             </div>
           </div>
@@ -253,19 +253,19 @@ export function WhatsAppConnectModal({
                     Business Profile
                   </span>
                   <span className="text-white text-xs font-semibold mt-0.5 block truncate">
-                    {config.businessName || "My AI Pro"}
+                    {config.businessName || "MyGen"}
                   </span>
                 </div>
               </div>
 
-              {/* What My AI is doing */}
+              {/* What MyGen is doing */}
               <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/20 p-3 text-xs space-y-1.5 text-emerald-200">
                 <span className="font-bold text-white flex items-center gap-1.5 text-xs">
                   <Bot className="size-3.5 text-emerald-400" />
                   24/7 AI Listening & Autonomous Messaging Active:
                 </span>
                 <p className="text-[11px] text-emerald-100/80 leading-relaxed">
-                  Your WhatsApp is connected to My AI. In the chatbot, you can directly ask:
+                  Your WhatsApp is connected to MyGen. In the chatbot, you can directly ask:
                   <br />
                   <strong className="text-white font-mono text-[10px] bg-black/40 px-1.5 py-0.5 rounded-md inline-block mt-1">
                     "Please message to +123456789: Hello!"
@@ -296,7 +296,7 @@ export function WhatsAppConnectModal({
               {showSimulation && (
                 <div className="rounded-2xl bg-[#061022] border border-blue-500/20 p-4 space-y-3 text-xs animate-in fade-in">
                   <p className="text-[11px] text-blue-200/80">
-                    Simulate an incoming message from a customer on WhatsApp. My AI will read it and negotiate using your subscription plans:
+                    Simulate an incoming message from a customer on WhatsApp. MyGen will read it and negotiate using your subscription plans:
                   </p>
                   <input
                     type="text"
@@ -384,7 +384,7 @@ export function WhatsAppConnectModal({
                   className="w-full rounded-xl bg-[#050b18] border border-blue-500/30 px-3.5 py-2.5 text-xs text-white outline-none focus:border-emerald-400 font-mono tracking-wide placeholder:font-sans placeholder:text-zinc-500"
                 />
                 <p className="text-[10px] text-blue-300/70">
-                  Enter your Meta WhatsApp Business API ID Key to link your WhatsApp directly with My AI.
+                  Enter your Meta WhatsApp Business API ID Key to link your WhatsApp directly with MyGen.
                 </p>
               </div>
 
@@ -428,7 +428,7 @@ export function WhatsAppConnectModal({
                         type="text"
                         value={businessName}
                         onChange={(e) => setBusinessName(e.target.value)}
-                        placeholder="e.g. My AI Pro Solutions"
+                        placeholder="e.g. MyGen Solutions"
                         className="w-full rounded-xl bg-[#050b18] border border-blue-500/30 px-3 py-2 text-xs text-white outline-none focus:border-emerald-400"
                       />
                     </div>
@@ -467,12 +467,12 @@ export function WhatsAppConnectModal({
             <div className="rounded-2xl bg-emerald-500/10 border border-emerald-500/25 p-3.5 space-y-2 text-xs text-emerald-200">
               <span className="font-bold text-white flex items-center gap-1.5 text-xs">
                 <Shield className="size-3.5 text-emerald-400" />
-                Once Connected to My AI:
+                Once Connected to MyGen:
               </span>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] text-emerald-100/90">
                 <div className="flex items-center gap-1.5">
                   <Check className="size-3 text-emerald-400 shrink-0" />
-                  <span>My AI listens to customer messages 24/7</span>
+                  <span>MyGen listens to customer messages 24/7</span>
                 </div>
                 <div className="flex items-center gap-1.5">
                   <Check className="size-3 text-emerald-400 shrink-0" />

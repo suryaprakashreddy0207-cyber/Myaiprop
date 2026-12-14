@@ -44,7 +44,7 @@ export function PWAInstallCard({ variant = "dark", className }: PWAInstallCardPr
     try {
       const outcome = await promptNativeInstall();
       if (outcome === "installed") {
-        toast.success("My AI Pro is installing onto your device with your app logo.");
+        toast.success("MyGen is installing onto your device with your app logo.");
       } else if (outcome === "dismissed") {
         toast.info("Installation cancelled. You can tap Install App anytime from your browser menu.");
       } else if (outcome === "ios-instructions") {
@@ -69,7 +69,7 @@ export function PWAInstallCard({ variant = "dark", className }: PWAInstallCardPr
       const ok = await downloadApp();
       if (ok) {
         setDownloadedFile(true);
-        toast.success("My-AI-Pro.html downloaded to your device with the official logo.");
+        toast.success("MyGen.html downloaded to your device with the official logo.");
       }
     } finally {
       setDownloadingFile(false);
@@ -91,7 +91,7 @@ export function PWAInstallCard({ variant = "dark", className }: PWAInstallCardPr
       <div className="flex items-center gap-3.5">
         <img
           src={withBasePath("/logo.png")}
-          alt="My AI Pro Logo"
+          alt="MyGen Logo"
           className={cn(
             "size-12 shrink-0 rounded-xl object-cover",
             isDark ? "ring-1 ring-white/15" : "ring-1 ring-black/10",
@@ -104,7 +104,7 @@ export function PWAInstallCard({ variant = "dark", className }: PWAInstallCardPr
               isDark ? "text-white" : "text-zinc-900",
             )}
           >
-            Install or Download My AI Pro
+            Install or Download MyGen
           </h4>
           <p
             className={cn(
@@ -113,7 +113,7 @@ export function PWAInstallCard({ variant = "dark", className }: PWAInstallCardPr
             )}
           >
             {isInstallable
-              ? "Ready to install directly onto your device with the official My AI Pro logo."
+              ? "Ready to install directly onto your device with the official MyGen logo."
               : "Install directly as a device app or download the portable workspace."}
           </p>
         </div>
@@ -129,7 +129,7 @@ export function PWAInstallCard({ variant = "dark", className }: PWAInstallCardPr
           )}
         >
           <CheckCircle2 className="size-3.5 shrink-0" />
-          <span className="truncate">Saved My-AI-Pro.html to your Downloads folder</span>
+          <span className="truncate">Saved MyGen.html to your Downloads folder</span>
         </div>
       )}
 
@@ -191,7 +191,7 @@ export function PWAInstallCard({ variant = "dark", className }: PWAInstallCardPr
           )}
           title={
             isInstallable
-              ? "Install My AI Pro directly onto your device"
+              ? "Install MyGen directly onto your device"
               : "Trigger browser app installation"
           }
         >
@@ -257,12 +257,12 @@ export function PWAInstallButton({ className }: { className?: string }) {
     try {
       const outcome = await promptNativeInstall();
       if (outcome === "installed") {
-        toast.success("My AI Pro is installing onto your device.");
+        toast.success("MyGen is installing onto your device.");
       } else if (outcome === "ios-instructions") {
         toast.info("Tap Share in Safari, then choose Add to Home Screen.");
       } else if (outcome === "unavailable") {
         if (isInIframe) {
-          toast.info("Opening standalone tab so your browser can install My AI Pro directly.");
+          toast.info("Opening standalone tab so your browser can install MyGen directly.");
           const link = document.createElement("a");
           link.href = getStandaloneLaunchUrl("/chat/default?install=1");
           link.target = "_blank";
@@ -272,7 +272,7 @@ export function PWAInstallButton({ className }: { className?: string }) {
           document.body.removeChild(link);
         } else {
           await downloadApp();
-          toast.success("Downloaded My-AI-Pro.html portable workspace.");
+          toast.success("Downloaded MyGen.html portable workspace.");
         }
       }
     } finally {
@@ -291,10 +291,10 @@ export function PWAInstallButton({ className }: { className?: string }) {
       )}
       title={
         isInstallable
-          ? "Install My AI Pro on your device"
+          ? "Install MyGen on your device"
           : isIOS
-            ? "Add My AI Pro to Home Screen"
-            : "Install / Open My AI Pro as App"
+            ? "Add MyGen to Home Screen"
+            : "Install / Open MyGen as App"
       }
     >
       <Smartphone className="size-3.5 shrink-0 text-neutral-300" />

@@ -34,8 +34,8 @@ export type ProcessedFolderResult = {
   mediaFiles: Array<{ file: File; relativePath: string }>;
 };
 
-const MAX_INLINE_VIDEO_BYTES = 5.5 * 1024 * 1024;
-const MAX_FALLBACK_VIDEO_BYTES = 8 * 1024 * 1024;
+const MAX_INLINE_VIDEO_BYTES = 1.2 * 1024 * 1024;
+const MAX_FALLBACK_VIDEO_BYTES = 2 * 1024 * 1024;
 const MAX_FOLDER_TOTAL_CHARS = 52_000;
 const MAX_FOLDER_FILE_CHARS = 6_000;
 const MAX_FOLDER_READABLE_FILES = 40;
@@ -231,8 +231,9 @@ export async function processVideoAttachment(file: File): Promise<ProcessedVideo
   const keyframes: VideoKeyframe[] = [];
 
   if (typeof document !== "undefined" && previewUrl) {
+    let video: HTMLVideoElement | null = null;
     try {
-      const video = document.createElement("video");
+      video = document.createElement("video");
       video.muted = true;
       video.playsInline = true;
       video.preload = "auto";
@@ -247,19 +248,23 @@ export async function processVideoAttachment(file: File): Promise<ProcessedVideo
           resolve(ok);
         };
         const timer = setTimeout(() => finish(false), 7000);
+        if (!video) {
+          finish(false);
+          return;
+        }
         video.onloadeddata = () => finish(true);
         video.onloadedmetadata = () => {
-          if (video.readyState >= 2) finish(true);
+          if (video && video.readyState >= 2) finish(true);
         };
         video.onerror = () => finish(false);
       });
 
-      if (loaded && video.videoWidth > 0 && video.videoHeight > 0) {
+      if (loaded && video && video.videoWidth > 0 && video.videoHeight > 0) {
         durationSec = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
         width = video.videoWidth;
         height = video.videoHeight;
 
-        const targetW = Math.min(720, width);
+        const targetW = Math.min(540, width);
         const targetH = Math.max(1, Math.round((height * targetW) / width));
         const canvas = document.createElement("canvas");
         canvas.width = targetW;
@@ -269,7 +274,7 @@ export async function processVideoAttachment(file: File): Promise<ProcessedVideo
         if (ctx) {
           const timestamps: number[] = [];
           if (durationSec > 0.6) {
-            const count = durationSec >= 8 ? 6 : durationSec >= 3 ? 4 : 3;
+            const count = durationSec >= 8 ? 5 : durationSec >= 3 ? 4 : 3;
             const start = Math.min(0.2, durationSec * 0.05);
             const end = Math.max(start, durationSec - Math.min(0.2, durationSec * 0.05));
             for (let i = 0; i < count; i++) {
@@ -292,7 +297,7 @@ export async function processVideoAttachment(file: File): Promise<ProcessedVideo
               ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
               keyframes.push({
                 timestampSec: 0,
-                dataUrl: canvas.toDataURL("image/jpeg", 0.78),
+                dataUrl: canvas.toDataURL("image/jpeg", 0.74),
               });
             } catch {
               // ignore frame capture failure
@@ -302,21 +307,31 @@ export async function processVideoAttachment(file: File): Promise<ProcessedVideo
       }
     } catch {
       // Fallback gracefully when codec is unsupported in browser decoder
+    } finally {
+      if (video) {
+        try {
+          video.pause();
+          video.removeAttribute("src");
+          video.load();
+        } catch {
+          // ignore cleanup failure
+        }
+      }
     }
   }
 
   let dataUrl = keyframes[0]?.dataUrl || "";
-  if (file.size <= MAX_INLINE_VIDEO_BYTES) {
+  if (keyframes.length === 0 && file.size <= MAX_FALLBACK_VIDEO_BYTES) {
     try {
       dataUrl = await readBlobAsDataUrl(file);
     } catch {
-      // Keep poster/preview fallback
+      // Keep preview fallback
     }
-  } else if (keyframes.length === 0 && file.size <= MAX_FALLBACK_VIDEO_BYTES) {
+  } else if (file.size <= MAX_INLINE_VIDEO_BYTES && keyframes.length === 0) {
     try {
       dataUrl = await readBlobAsDataUrl(file);
     } catch {
-      // ignore
+      // Keep preview fallback
     }
   }
 
@@ -489,12 +504,27 @@ export async function processFolderFiles(
  * Unpacks a .zip archive into folder entries and processes its directory tree & contents.
  */
 export async function processZipArchive(file: File): Promise<ProcessedFolderResult> {
+  const rootName = file.name.replace(/\.zip$/i, "") || "archive-folder";
+  if (file.size > 25 * 1024 * 1024) {
+    return {
+      folderMeta: {
+        folderName: rootName,
+        fileCount: 1,
+        includedFiles: 0,
+        tree: `${file.name} (${formatFileSize(file.size)})`,
+        digest: `// Archive "${file.name}" is ${formatFileSize(file.size)}. Please upload an extracted folder or zip under 25 MB for deep inspection.`,
+      },
+      mediaFiles: [],
+    };
+  }
+
   const buffer = await file.arrayBuffer();
   const zip = await JSZip.loadAsync(buffer);
   const entries: Array<{ file: File; relativePath: string }> = [];
 
   const zipKeys = Object.keys(zip.files);
   for (const key of zipKeys) {
+    if (entries.length >= 60) break;
     const zipEntry = zip.files[key];
     if (!zipEntry || zipEntry.dir) continue;
     if (shouldSkipRelativePath(key)) continue;
@@ -510,6 +540,7 @@ export async function processZipArchive(file: File): Promise<ProcessedFolderResu
 
     try {
       const blob = await zipEntry.async("blob");
+      if (blob.size > 1.5 * 1024 * 1024) continue;
       const fileName = key.split("/").pop() || key;
       let mime = "text/plain";
       if (IMAGE_EXTENSIONS.has(ext)) mime = ext === ".png" ? "image/png" : ext === ".webp" ? "image/webp" : "image/jpeg";
@@ -521,7 +552,6 @@ export async function processZipArchive(file: File): Promise<ProcessedFolderResu
     }
   }
 
-  const rootName = file.name.replace(/\.zip$/i, "") || "archive-folder";
   return processFolderFiles(entries, rootName);
 }
 
@@ -747,13 +777,13 @@ export async function processLargeFileAsset(file: File): Promise<ProcessedFileAs
                     ? "text/csv"
                     : "application/octet-stream");
 
-  // 1. PDF files (up to 2 GB cleanly via multi-slice extraction)
+  // 1. PDF files (up to 2 GB cleanly via multi-slice extraction; keep inline base64 <= 1.2 MB so request payloads stay fast)
   if (ext === ".pdf" || mime === "application/pdf") {
-    if (file.size <= 16 * 1024 * 1024) {
+    if (file.size <= 4 * 1024 * 1024) {
       const buf = await file.arrayBuffer();
       const extracted = extractTextFromPdfBuffer(buf, file.name);
       let inlineDataUrl: string | undefined;
-      if (file.size <= 4 * 1024 * 1024) {
+      if (file.size <= 1.2 * 1024 * 1024) {
         inlineDataUrl = await readBlobAsDataUrl(file).catch(() => undefined);
       }
       return {
@@ -768,17 +798,17 @@ export async function processLargeFileAsset(file: File): Promise<ProcessedFileAs
       };
     }
 
-    // Large PDF (16 MB .. 2 GB): inspect head, middle, and tail slices without loading full file
-    const headBuf = await file.slice(0, Math.min(file.size, 4 * 1024 * 1024)).arrayBuffer();
-    const midStart = Math.max(0, Math.floor(file.size / 2) - 1024 * 1024);
-    const midBuf = await file.slice(midStart, Math.min(file.size, midStart + 2 * 1024 * 1024)).arrayBuffer();
-    const tailStart = Math.max(0, file.size - 2 * 1024 * 1024);
+    // Large PDF (4 MB .. 2 GB): inspect head, middle, and tail slices without loading full file into RAM
+    const headBuf = await file.slice(0, Math.min(file.size, 1.5 * 1024 * 1024)).arrayBuffer();
+    const midStart = Math.max(0, Math.floor(file.size / 2) - 512 * 1024);
+    const midBuf = await file.slice(midStart, Math.min(file.size, midStart + 1024 * 1024)).arrayBuffer();
+    const tailStart = Math.max(0, file.size - 1024 * 1024);
     const tailBuf = await file.slice(tailStart, file.size).arrayBuffer();
 
     const headText = extractTextFromPdfBuffer(headBuf, file.name);
     const midText = extractTextFromPdfBuffer(midBuf, file.name);
     const tailText = extractTextFromPdfBuffer(tailBuf, file.name);
-    const headLatin = new TextDecoder("latin1").decode(headBuf.slice(0, 128 * 1024));
+    const headLatin = new TextDecoder("latin1").decode(headBuf.slice(0, 96 * 1024));
     const titleMatch = headLatin.match(/\/Title\s*\(([^)]+)\)/);
     const combined = [
       `[LARGE PDF DOCUMENT: ${file.name} · Size: ${sizeLabel}]`,
@@ -803,10 +833,10 @@ export async function processLargeFileAsset(file: File): Promise<ProcessedFileAs
 
   // 2. Binary GLB 3D model
   if (ext === ".glb") {
-    const headerBuf = await file.slice(0, Math.min(file.size, 2 * 1024 * 1024)).arrayBuffer();
+    const headerBuf = await file.slice(0, Math.min(file.size, 1.5 * 1024 * 1024)).arrayBuffer();
     const glbSummary = extractBinaryGlbMetadata(headerBuf);
     const inlineDataUrl =
-      file.size <= 450 * 1024 ? await readBlobAsDataUrl(file).catch(() => undefined) : undefined;
+      file.size <= 350 * 1024 ? await readBlobAsDataUrl(file).catch(() => undefined) : undefined;
     return {
       name: file.name,
       sizeBytes: file.size,
@@ -832,14 +862,14 @@ export async function processLargeFileAsset(file: File): Promise<ProcessedFileAs
     mime.startsWith("text/") ||
     mime === "application/json"
   ) {
-    const readBlob = file.size <= 2 * 1024 * 1024 ? file : file.slice(0, 2 * 1024 * 1024);
+    const readBlob = file.size <= 1.5 * 1024 * 1024 ? file : file.slice(0, 1.5 * 1024 * 1024);
     const rawText = await readBlob.text();
     const isBinaryStl = ext === ".stl" && looksBinaryContent(rawText);
     const snippet = isBinaryStl
       ? extractPrintableAsciiChunks(await readBlob.arrayBuffer(), 6000) || `Binary STL 3D Mesh (${sizeLabel})`
       : rawText.slice(0, 18000);
     const inlineDataUrl =
-      file.size <= 450 * 1024 && !isBinaryStl
+      file.size <= 350 * 1024 && !isBinaryStl
         ? `data:${mime};charset=utf-8,${encodeURIComponent(rawText)}`
         : undefined;
     return {
@@ -850,16 +880,16 @@ export async function processLargeFileAsset(file: File): Promise<ProcessedFileAs
       is3DOrDesign,
       inlineDataUrl,
       rawTextSnippet: snippet,
-      digest: `[UPLOADED ${is3DOrDesign ? "DESIGN / 3D ASSET" : "FILE"}: ${file.name} (${sizeLabel})]\n${snippet}${file.size > 2 * 1024 * 1024 ? "\n... [sampled first 2 MB of file]" : ""}`,
+      digest: `[UPLOADED ${is3DOrDesign ? "DESIGN / 3D ASSET" : "FILE"}: ${file.name} (${sizeLabel})]\n${snippet}${file.size > 1.5 * 1024 * 1024 ? "\n... [sampled first 1.5 MB of file]" : ""}`,
     };
   }
 
-  // 4. Office Documents (.docx / .pptx / .xlsx) up to 60 MB
-  if ([".docx", ".pptx", ".xlsx"].includes(ext) && file.size <= 60 * 1024 * 1024) {
+  // 4. Office Documents (.docx / .pptx / .xlsx) up to 20 MB
+  if ([".docx", ".pptx", ".xlsx"].includes(ext) && file.size <= 20 * 1024 * 1024) {
     try {
       const zip = await JSZip.loadAsync(await file.arrayBuffer());
       const xmlTexts: string[] = [];
-      for (const path of Object.keys(zip.files)) {
+      for (const path of Object.keys(zip.files).slice(0, 40)) {
         if (
           /^(?:word\/document\.xml|ppt\/slides\/slide\d+\.xml|xl\/sharedStrings\.xml)$/i.test(path)
         ) {

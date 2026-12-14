@@ -6,7 +6,7 @@ function buildHealthPayload() {
   return {
     ok: true,
     status: "healthy",
-    service: "mugen-myaipro",
+    service: "mygen",
     runtime: "node",
     nodeVersion: process.version,
     port: Number(process.env.PORT || process.env.NITRO_PORT || 3000),

@@ -96,8 +96,8 @@ function ChatLayout() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [selectedChatModel, setSelectedChatModel] = useState<string>(() => {
-    if (typeof window === "undefined") return "My AI Pro · Hydrogen";
-    return localStorage.getItem("myaipro_chat_model_label") || "My AI Pro · Hydrogen";
+    if (typeof window === "undefined") return "MyGen · Hydrogen";
+    return localStorage.getItem("myaipro_chat_model_label") || "MyGen · Hydrogen";
   });
   const menuRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -561,9 +561,9 @@ function ChatLayout() {
   function handleShareViaEmail() {
     if (!shareModalThread) return;
     const shareUrl = `${typeof window !== "undefined" ? getStandaloneAppOrigin() : ""}${withBasePath(`/chat/${shareModalThread.id}`)}`;
-    const subject = encodeURIComponent(`Shared Chat: ${shareModalThread.title || "My AI Pro Conversation"}`);
+    const subject = encodeURIComponent(`Shared Chat: ${shareModalThread.title || "MyGen Conversation"}`);
     const body = encodeURIComponent(
-      `Check out this conversation from My AI Pro:\n\nTitle: ${shareModalThread.title}\n\nLink: ${shareUrl}`,
+      `Check out this conversation from MyGen:\n\nTitle: ${shareModalThread.title}\n\nLink: ${shareUrl}`,
     );
     window.location.href = `mailto:?subject=${subject}&body=${body}`;
     toast.success("Opening email client to share");
@@ -573,7 +573,7 @@ function ChatLayout() {
   function handleShareViaAccount() {
     if (!shareModalThread) return;
     if (!shareAccountInput.trim()) {
-      toast.error("Please enter a friend's email or My AI Pro account username");
+      toast.error("Please enter a friend's email or MyGen account username");
       return;
     }
     toast.success(`Conversation shared with ${shareAccountInput.trim()}!`);
@@ -629,7 +629,7 @@ function ChatLayout() {
             <Sparkles className="size-4 fill-[#141414]" />
           </div>
           <span className="text-[15px] font-semibold tracking-tight text-white truncate">
-            My AI Pro
+            MyGen
           </span>
         </Link>
 
@@ -1079,9 +1079,9 @@ function ChatLayout() {
                   />
                   <div className="absolute left-0 top-full mt-1.5 w-60 rounded-xl border border-white/[0.12] bg-[#1f1f1f] p-1 shadow-2xl z-30">
                     {[
-                      { label: "My AI Pro · Hydrogen", desc: "Fast reasoning, full-stack code & vision" },
-                      { label: "My AI Pro · Deep Code", desc: "Multi-file engineering & longer runs" },
-                      { label: "My AI Pro · Research", desc: "Detailed technical synthesis" },
+                      { label: "MyGen · Hydrogen", desc: "Fast reasoning, full-stack code & vision" },
+                      { label: "MyGen · Deep Code", desc: "Multi-file engineering & longer runs" },
+                      { label: "MyGen · Research", desc: "Detailed technical synthesis" },
                     ].map((opt) => (
                       <button
                         key={opt.label}
@@ -1151,7 +1151,7 @@ function ChatLayout() {
                   {activeUser ? (
                     <div className="px-3 py-2 text-xs border-b border-white/[0.08] mb-1">
                       <div className="font-medium text-white truncate">
-                        {activeUser.displayName || "My AI User"}
+                        {activeUser.displayName || "MyGen User"}
                       </div>
                       <div className="text-[11px] text-neutral-500 truncate">{activeUser.email}</div>
                     </div>
@@ -1269,12 +1269,12 @@ function ChatLayout() {
               <div className="flex min-w-0 items-center gap-2.5">
                 <img
                   src={withBasePath("/logo.png")}
-                  alt="My AI Pro"
+                  alt="MyGen"
                   className="size-8 shrink-0 rounded-lg object-cover ring-1 ring-white/15"
                 />
                 <div className="min-w-0">
                   <p className="truncate text-xs font-semibold text-white">
-                    Install My AI Pro on your device
+                    Install MyGen on your device
                   </p>
                   <p className="truncate text-[11px] text-neutral-400">
                     {isInstallable
@@ -1292,7 +1292,7 @@ function ChatLayout() {
                     try {
                       const outcome = await promptNativeInstall();
                       if (outcome === "installed") {
-                        toast.success("My AI Pro is installing onto your device.");
+                        toast.success("MyGen is installing onto your device.");
                         setInstallBannerDismissed(true);
                       } else if (outcome === "dismissed") {
                         toast.info("Install cancelled. You can install anytime from your browser menu.");
@@ -1532,7 +1532,7 @@ function ChatLayout() {
             </div>
             <div className="p-3.5 rounded-xl border border-white/[0.08] bg-[#141414] space-y-2.5">
               <span className="text-xs font-medium text-white flex items-center gap-1.5">
-                <User className="size-3.5 text-neutral-400" /> Share with My AI Pro Account
+                <User className="size-3.5 text-neutral-400" /> Share with MyGen Account
               </span>
               <div className="flex items-center gap-2">
                 <input

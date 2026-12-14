@@ -3,7 +3,13 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { z } from "zod";
 import { GoogleGenAI } from "@google/genai";
 import { type CoworkAction } from "@/lib/cowork.functions";
-import { askModel } from "@/lib/ai-providers.server";
+import {
+  askModel,
+  generateImageDetailed,
+  editImageDetailed,
+  getMissingAiConfigurationMessage,
+  hasExternalTextProviderConfigured,
+} from "@/lib/ai-providers.server";
 import {
   fetchLiveFinancials,
   fetchLiveWebGrounding,
@@ -98,6 +104,9 @@ export type VoiceAssistantMessage = {
   navigateTo?: string;
   mediaPlayer?: MediaPlayerInfo;
   screenUrl?: string;
+  imageUrl?: string;
+  imageEngine?: string;
+  imageModelId?: string;
   folderSummary?: string;
   fileCount?: number;
 };
@@ -198,6 +207,9 @@ export const askVoiceAssistant = createServerFn({ method: "POST" })
     agentMode: OpenJarvisAgentMode;
     navigateTo?: string;
     mediaPlayer?: MediaPlayerInfo;
+    imageUrl?: string;
+    imageEngine?: string;
+    imageModelId?: string;
     logs: string[];
     transcribedPrompt?: string;
   }> => {
@@ -331,7 +343,7 @@ export const askVoiceAssistant = createServerFn({ method: "POST" })
         type: "app_launcher",
         title: workspaceNav.title,
         description: `Navigate to ${workspaceNav.route}`,
-        app: "My AI Pro",
+        app: "MyGen",
         appUrl: workspaceNav.route,
       });
       agentTrace.push({
@@ -455,7 +467,67 @@ export const askVoiceAssistant = createServerFn({ method: "POST" })
           ? "AGENT MODE: OpenJarvis ReAct — reason step-by-step concisely and report verified observations."
           : "AGENT MODE: OpenJarvis Orchestrator — route across tools, search, vision, and workspace actions seamlessly.";
 
-    const VOICE_SYSTEM_INSTRUCTION = `You are "My AI Pro Voice Assistant" powered by the OpenJarvis Agentic Core and Neural Voice Engine.
+    // 2.5 AI Image Generation & Editing in Voice Assistant
+    const trimmedPrompt = (prompt || "").trim();
+    const isVoiceImageEdit =
+      Boolean(screenCaptureUrl) &&
+      /\b(edit|modify|change|alter|recolor|replace|remove|erase|add\s+.{1,35}\s+to|turn\s+(?:it|this)\s+into|make\s+(?:it|this)\s+|stylize|cartoonize|blur|background|filter|upscale)\b/i.test(
+        trimmedPrompt,
+      );
+    const isVoiceImageGen =
+      !mediaPlayer &&
+      !isVoiceImageEdit &&
+      /\b(generate|create|draw|paint|render|illustrate|sketch|imagine|design)\b[^.!?\n]{0,70}\b(?:an?\s+|some\s+|hd\s+|4k\s+|2k\s+|ai\s+|realistic\s+|3d\s+|cartoon\s+|anime\s+)?(?:image|picture|photo|artwork|illustration|painting|drawing|sketch|portrait|logo|icon|banner|poster|wallpaper|avatar|scene)\b/i.test(
+        trimmedPrompt,
+      );
+
+    if ((isVoiceImageEdit || isVoiceImageGen) && trimmedPrompt) {
+      try {
+        const imgResult = isVoiceImageEdit && screenCaptureUrl
+          ? await editImageDetailed(screenCaptureUrl, "image/jpeg", trimmedPrompt, {
+              aspectRatio: "1:1",
+              allowSvgFallback: false,
+            })
+          : await generateImageDetailed(trimmedPrompt, {
+              aspectRatio: "1:1",
+              allowSvgFallback: false,
+            });
+        agentTrace.push({
+          step: "Image",
+          tool: `${isVoiceImageEdit ? "vision.edit" : "vision.generate"} (${imgResult.modelUsed})`,
+          status: "completed",
+          detail: `${isVoiceImageEdit ? "Edited" : "Generated"} image with ${imgResult.engineLabel}`,
+        });
+        const spokenSummary = isVoiceImageEdit
+          ? "I have updated the image for you."
+          : "I have generated your image.";
+        return {
+          text: imgResult.companionText || `${spokenSummary} (${imgResult.engineLabel})`,
+          speechText: spokenSummary,
+          actions,
+          agentTrace,
+          agentMode,
+          imageUrl: imgResult.imageUrl,
+          imageEngine: imgResult.engineLabel,
+          imageModelId: imgResult.modelUsed,
+          logs: [`OpenJarvis image ${isVoiceImageEdit ? "edit" : "generation"} via ${imgResult.engineLabel}`],
+          transcribedPrompt: prompt || undefined,
+        };
+      } catch (imgErr: any) {
+        const errMsg = imgErr?.message || getMissingAiConfigurationMessage();
+        return {
+          text: errMsg,
+          speechText: errMsg,
+          actions,
+          agentTrace,
+          agentMode,
+          logs: ["Voice image pipeline error"],
+          transcribedPrompt: prompt || undefined,
+        };
+      }
+    }
+
+    const VOICE_SYSTEM_INSTRUCTION = `You are "MyGen Voice Assistant" powered by the OpenJarvis Agentic Core and Neural Voice Engine.
 Today's Date: October 2026.
 ${modeGuidance}
 CRITICAL RULES:
@@ -465,8 +537,9 @@ CRITICAL RULES:
    - 2024 United Kingdom General Election: Labour Party led by Sir Keir Starmer won in July 2024.
 2. CONVERSATIONAL & NATURAL FOR VOICE: Because the user is listening via Neural TTS, keep answers crisp, clear, and direct (1-3 punchy sentences unless explaining code/architecture).
 3. SONG & MUSIC PLAYBACK: If the user asked to play a song, acknowledge warmly (e.g. "Playing ${mediaPlayer?.title || "your song"} now!").
-4. WORKSPACE AGENTIC CONTROL: You can launch apps, run code snippets, open the No-Code Visual Builder (/build), Presentation Maker (/presentations), Deep Research (/research), Projects (/projects), or AI Chat Plugins (/chat).
-5. IDENTITY & LEADERSHIP: You are My AI Pro / Maya (CEO is Bhavyash; Co-CEO, Managing Director, Advertising Director, and Co-Founder is Manvith). Never refer to yourself as Gemini or Google.`;
+4. IMAGE GENERATION & EDITING: You support AI image generation and image editing when asked directly.
+5. WORKSPACE AGENTIC CONTROL: You can launch apps, run code snippets, open the No-Code Visual Builder (/build), Presentation Maker (/presentations), Deep Research (/research), Projects (/projects), or AI Chat Plugins (/chat).
+6. IDENTITY & LEADERSHIP: You are MyGen (CEO is Bhavyash; Co-CEO, Managing Director, Advertising Director, and Co-Founder is Manvith). Never refer to yourself as Gemini or Google.`;
 
     let assistantText = "";
 
@@ -475,20 +548,18 @@ CRITICAL RULES:
     const isManvithVoiceQuery =
       /\b(manvith|manvit)\b/i.test(voicePromptClean) ||
       (/\b(co-?ceo|ko-?ceo|managing\s+director|advertising\s+director|co-?founder)\b/i.test(voicePromptClean) &&
-        (/\b(maya|my\s*ai|myai|myaipro|this app|this platform|this company|you|your)\b/i.test(voicePromptClean) ||
+        (/\b(maya|mygen|my\s*gen|my\s*ai|myai|myaipro|this app|this platform|this company|you|your)\b/i.test(voicePromptClean) ||
           !/\b(google|apple|microsoft|tesla|meta|facebook|amazon|twitter|nvidia|netflix|myntra)\b/i.test(voicePromptClean)));
 
     const isVoiceCeoQuery =
       /\b(ceo|founder|creator|owner)\b/i.test(voicePromptClean) &&
-      (/\b(maya|my\s*ai|myai|myaipro|this app|this platform|this company|you|your)\b/i.test(voicePromptClean) ||
+      (/\b(maya|mygen|my\s*gen|my\s*ai|myai|myaipro|this app|this platform|this company|you|your)\b/i.test(voicePromptClean) ||
         !/\b(google|apple|microsoft|tesla|meta|facebook|amazon|twitter|nvidia|netflix|myntra)\b/i.test(voicePromptClean));
 
     if (isManvithVoiceQuery) {
-      assistantText = "Manvith is the Co-CEO, Managing Director, Advertising Director, and Co-Founder of My AI Pro.";
+      assistantText = "Manvith is the Co-CEO, Managing Director, Advertising Director, and Co-Founder of MyGen.";
     } else if (isVoiceCeoQuery) {
-      assistantText = /\bmaya\b/i.test(voicePromptClean)
-        ? "Maya CEO is Bhavyash."
-        : "The CEO of My AI is Bhavyash.";
+      assistantText = "The CEO of MyGen is Bhavyash.";
     }
 
     // 4. Primary Reasoning Pipeline (Active Gemini models only)
@@ -644,8 +715,10 @@ CRITICAL RULES:
       if (!assistantText) {
         if (mediaPlayer) {
           assistantText = `Playing ${mediaPlayer.title} for you right now!`;
+        } else if (!process.env.GEMINI_API_KEY?.trim() && !hasExternalTextProviderConfigured()) {
+          assistantText = getMissingAiConfigurationMessage();
         } else if (isGeminiTextOnCooldown()) {
-          assistantText = "My AI is temporarily busy due to high request volume. Please wait a moment and try again.";
+          assistantText = "MyGen is temporarily busy due to high request volume. Please wait a moment and try again.";
         } else {
           assistantText = "I'm listening and ready to help. What would you like me to handle?";
         }
@@ -674,7 +747,7 @@ CRITICAL RULES:
 <head>
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-  <title>My AI Pro - Web Browser</title>
+  <title>MyGen - Web Browser</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"/>
 </head>
@@ -813,7 +886,7 @@ CRITICAL RULES:
       agentTrace,
       agentMode,
       mediaPlayer,
-      logs: ["OpenJarvis agentic control", "Real-time search grounding", "Processed with My AI Neural Engine"],
+      logs: ["OpenJarvis agentic control", "Real-time search grounding", "Processed with MyGen Neural Engine"],
       transcribedPrompt: prompt || undefined,
     };
   });

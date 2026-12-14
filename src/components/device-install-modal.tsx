@@ -205,7 +205,7 @@ export function DeviceInstallModal({
                       : "System Permissions Required for Direct Installation"}
                   </h4>
                   <p className="text-[11px] text-neutral-300 mt-1 leading-relaxed">
-                    To install apps directly to your {deviceType === "tv" ? "Smart TV" : "mobile device"}, My AI Pro requires permission to access the local network ADB bridge, sideload packages, and establish device connectivity.
+                    To install apps directly to your {deviceType === "tv" ? "Smart TV" : "mobile device"}, MyGen requires permission to access the local network ADB bridge, sideload packages, and establish device connectivity.
                   </p>
                 </div>
               </div>

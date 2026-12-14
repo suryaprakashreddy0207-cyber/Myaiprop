@@ -181,7 +181,7 @@ export function WorksheetCard({ data, className }: WorksheetCardProps) {
               {data.title}
             </h1>
             <span className="text-[11px] font-medium text-slate-600">
-              {data.subject || "My AI Pro Study Sheet"}
+              {data.subject || "MyGen Study Sheet"}
             </span>
           </div>
           <div className="mt-2 flex items-center justify-between text-xs text-slate-600 font-serif">

@@ -19,26 +19,26 @@ function resolveAllowedOrigin(request: Request, explicitOrigin?: string | null):
     }
   }
 
-  const candidates = [explicitOrigin, configuredAppOrigin, new URL(request.url).origin].filter(
+  const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
+  const forwardedProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() || "https";
+  const forwardedOrigin = forwardedHost ? `${forwardedProto}://${forwardedHost}` : null;
+  const reqOrigin = new URL(request.url).origin;
+
+  const candidates = [explicitOrigin, configuredAppOrigin, forwardedOrigin, reqOrigin].filter(
     Boolean,
   ) as string[];
 
   for (const raw of candidates) {
     try {
       const parsed = new URL(raw);
-      if (
-        (configuredAppOrigin && parsed.origin === configuredAppOrigin) ||
-        parsed.hostname.endsWith(".run.app") ||
-        parsed.hostname === "localhost" ||
-        parsed.hostname === "127.0.0.1"
-      ) {
+      if (parsed.protocol === "https:" || parsed.protocol === "http:") {
         return parsed.origin;
       }
     } catch {
       // ignore invalid URL
     }
   }
-  return configuredAppOrigin || DEV_APP_URL;
+  return configuredAppOrigin || reqOrigin || DEV_APP_URL;
 }
 
 export const Route = createFileRoute("/api/auth/github/url")({

@@ -43,7 +43,7 @@ const STORAGE_KEY = "myai_whatsapp_config_v1";
 const DEFAULT_CONFIG: WhatsAppConfig = {
   isConnected: false,
   phoneNumber: "+1 (555) 349-8821",
-  businessName: "My AI Pro Solutions",
+  businessName: "MyGen Solutions",
   businessDescription: "All-in-one AI platform providing autonomous coding, customer support agents, and workflow automations.",
   subscriptionPlans: "Starter Plan: $19/mo (up to 1,000 AI turns), Growth Plan: $49/mo (unlimited AI, priority support), Enterprise: $199/mo with dedicated WhatsApp AI bot.",
   negotiationRules: "Authorized to offer a 15% discount for upfront annual billing or 10% discount for immediate onboarding today.",
@@ -74,7 +74,7 @@ const DEFAULT_CONFIG: WhatsAppConfig = {
         {
           id: "m-2",
           sender: "ai_assistant",
-          text: "Hello Alex! Welcome to My AI Pro Solutions. How can I help you today?",
+          text: "Hello Alex! Welcome to MyGen Solutions. How can I help you today?",
           timestamp: new Date(Date.now() - 1000 * 60 * 24).toISOString(),
           status: "read",
         },
@@ -207,7 +207,7 @@ Shall I generate a discounted payment link for you now?`;
   }
 
   // Default warm customer greeting & engagement
-  return `Hi! Thank you for reaching out to ${config.businessName}. I'm My AI, your 24/7 dedicated assistant.
+  return `Hi! Thank you for reaching out to ${config.businessName}. I'm MyGen, your 24/7 dedicated assistant.
 
 How can I help you today? I can answer questions about our services, walk you through our subscription plans, or set up your account right here on WhatsApp!`;
 }

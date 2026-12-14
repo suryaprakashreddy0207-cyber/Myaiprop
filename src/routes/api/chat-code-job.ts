@@ -13,6 +13,7 @@ import {
   markGeminiModelSlowCooldown,
   clearGeminiTextCooldown,
   formatGeminiQuotaErrorMessage,
+  getMissingAiConfigurationMessage,
   hasExternalTextProviderConfigured,
 } from "@/lib/ai-providers.server";
 import {
@@ -373,7 +374,7 @@ function extractStageResponseText(res: any): string {
 function sanitizeModelBranding(raw: string): string {
   return raw.replace(
     /\b(?:google\s+gemini|gemini[- ]?[0-9.]+[- ]?(?:flash|pro|hydrogen|carbon|neon)(?:[- ]lite)?|gemini)\b/gi,
-    "My AI",
+    "MyGen",
   );
 }
 
@@ -777,7 +778,7 @@ function isFollowUpCodeEdit(prompt: string, prior: ExtractedCodeBlock | null): b
   );
 }
 
-const PRINCIPAL_CODE_SYSTEM = `You are My AI Pro Principal Software Engineer, 3D Graphics Architect & Systems Designer.
+const PRINCIPAL_CODE_SYSTEM = `You are MyGen Principal Software Engineer, 3D Graphics Architect & Systems Designer.
 STRICT QUALITY & FIDELITY RULES:
 1. Build EXACTLY what the user requested — fulfill every feature, workflow, language, framework, data field, game mechanic, and visual craft detail without substituting unrelated templates.
 2. Deliver COMPLETE, clean, strictly-typed, bug-free, immediately runnable code in fenced markdown blocks (\`\`\`html, \`\`\`tsx, \`\`\`typescript, \`\`\`python, etc.).
@@ -1142,9 +1143,12 @@ async function runTimedStep(params: {
   const finalCode = injectUploadedAssetsIntoHtml((job.codeDraft || "").trim(), job.attachments);
   const finalDuration = formatDurationCompact(Math.min(targetMs, Math.max(1000, Date.now() - job.startedAt)));
   if (!finalCode) {
-    const errMsg = isGeminiTextOnCooldown()
-      ? formatGeminiQuotaErrorMessage()
-      : "Code synthesis did not produce output. Please try again.";
+    const hasAi = Boolean(process.env.GEMINI_API_KEY?.trim() || hasExternalTextProviderConfigured());
+    const errMsg = !hasAi
+      ? getMissingAiConfigurationMessage()
+      : isGeminiTextOnCooldown()
+        ? formatGeminiQuotaErrorMessage()
+        : "Code synthesis did not produce output. Please try again.";
     return updateJob(params.jobId, {
       status: "failed",
       phase: "Failed",
@@ -1334,7 +1338,7 @@ async function runGameClonePipeline(params: {
     )
     .join("\n");
 
-  const gameSystem = `You are My AI Pro Principal Game Engineer, 3D Graphics Architect & Technical Artist.
+  const gameSystem = `You are MyGen Principal Game Engineer, 3D Graphics Architect & Technical Artist.
 YOUR MISSION: Build faithful, deeply playable, visually stunning single-file HTML5 3D/2D games, game clones, and interactive 3D worlds with universal game model integration.
 
 ${GAME_MODEL_GRAPHICS_ARCHITECTURE}
@@ -1588,9 +1592,12 @@ function detectCodeTruncationOrStub(output: string): string | null {
       }
 
       if (!finalDirect) {
-        const errMsg = isGeminiTextOnCooldown()
-          ? formatGeminiQuotaErrorMessage()
-          : "Code synthesis did not produce output. Please try again shortly.";
+        const hasAi = Boolean(process.env.GEMINI_API_KEY?.trim() || hasExternalTextProviderConfigured());
+        const errMsg = !hasAi
+          ? getMissingAiConfigurationMessage()
+          : isGeminiTextOnCooldown()
+            ? formatGeminiQuotaErrorMessage()
+            : "Code synthesis did not produce output. Please try again shortly.";
         updateJob(params.jobId, {
           status: "failed",
           phase: "Failed",
@@ -1699,9 +1706,12 @@ function detectCodeTruncationOrStub(output: string): string | null {
     const finalContent = injectUploadedAssetsIntoHtml(rawFinalContent, job.attachments);
 
     if (!finalContent) {
-      const errMsg = isGeminiTextOnCooldown()
-        ? formatGeminiQuotaErrorMessage()
-        : "Code synthesis did not produce output. Please try again shortly.";
+      const hasAi = Boolean(process.env.GEMINI_API_KEY?.trim() || hasExternalTextProviderConfigured());
+      const errMsg = !hasAi
+        ? getMissingAiConfigurationMessage()
+        : isGeminiTextOnCooldown()
+          ? formatGeminiQuotaErrorMessage()
+          : "Code synthesis did not produce output. Please try again shortly.";
       updateJob(params.jobId, {
         status: "failed",
         phase: "Failed",

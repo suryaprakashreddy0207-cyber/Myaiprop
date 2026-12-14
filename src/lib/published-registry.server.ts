@@ -217,7 +217,7 @@ export function publishHtmlToRegistry(input: {
     id: input.id || cleanSlug,
     slug: cleanSlug,
     name: input.name,
-    description: input.description || `${input.name} — Published on My AI Pro`,
+    description: input.description || `${input.name} — Published on MyGen`,
     preview_html: input.preview_html,
     files: input.files || [
       { path: "index.html", language: "html", content: input.preview_html },

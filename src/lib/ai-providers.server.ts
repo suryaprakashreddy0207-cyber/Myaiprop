@@ -12,8 +12,8 @@ import type { TrainedStyleProfile } from "@/lib/image-model-store";
 export type ModelId = "myai" | "terra" | "opus" | "gpt" | "kimi";
 
 export const MODEL_LABELS: Record<ModelId, string> = {
-  myai: "My AI 1.1",
-  terra: "My AI 2.0 Terra",
+  myai: "MyGen 1.1",
+  terra: "MyGen 2.0 Terra",
   opus: "Opus 4.8",
   gpt: "GPT 5.6",
   kimi: "Kimi K3",
@@ -290,7 +290,11 @@ export function formatGeminiQuotaErrorMessage(err?: unknown): string {
   const msg = String((err as any)?.message || err || "");
   const retryInSec = msg.match(/retry in\s+(\d+(?:\.\d+)?)\s*s/i)?.[1];
   const waitHint = retryInSec ? ` Please try again in ~${Math.ceil(Number(retryInSec))}s.` : " Please wait a moment and try again.";
-  return `My AI is temporarily busy due to high request volume.${waitHint}`;
+  return `MyGen is temporarily busy due to high request volume.${waitHint}`;
+}
+
+export function getMissingAiConfigurationMessage(): string {
+  return "MyGen AI is not configured on this server yet. Add GEMINI_API_KEY in your hosting Environment Variables (e.g. Vercel → Settings → Environment Variables) and redeploy.";
 }
 
 /**
@@ -310,7 +314,7 @@ export async function askFastModel(
       if (ai) {
         const effectiveSystem =
           model === "terra"
-            ? `${system ? `${system}\n\n` : ""}[My AI 2.0 Terra Fast Scoping Mode]: Think concisely across UX, data integrity, and architecture.`
+            ? `${system ? `${system}\n\n` : ""}[MyGen 2.0 Terra Fast Scoping Mode]: Think concisely across UX, data integrity, and architecture.`
             : system;
 
         const candidates = GEMINI_TEXT_MODELS.filter((c) => !isGeminiModelOnCooldown(c));
@@ -506,19 +510,19 @@ export async function askModel(
   if (
     /\b(manvith|manvit)\b/i.test(user) ||
     (/\b(co-?ceo|ko-?ceo|managing\s+director|advertising\s+director|co-?founder)\b/i.test(user) &&
-     /\b(myai|my\s*ai|myaipro|maya|this company|this app|your company|you)\b/i.test(user))
+     /\b(myai|my\s*ai|myaipro|mygen|my\s*gen|maya|this company|this app|your company|you)\b/i.test(user))
   ) {
-    return "**Manvith** is the **Co-CEO, Managing Director, Advertising Director, and Co-Founder of My AI Pro**.";
+    return "**Manvith** is the **Co-CEO, Managing Director, Advertising Director, and Co-Founder of MyGen**.";
   }
 
   if (
     /\b(ceo|founder|creator|owner)\b/i.test(user) &&
-    /\b(myai|my\s*ai|myaipro|maya|this company|this app|your company|you)\b/i.test(user)
+    /\b(myai|my\s*ai|myaipro|mygen|my\s*gen|maya|this company|this app|your company|you)\b/i.test(user)
   ) {
     if (/\bmaya\b/i.test(user)) {
-      return "Maya CEO is **Bhavyash**.";
+      return "MyGen CEO is **Bhavyash**.";
     }
-    return "The CEO of My AI is **Bhavyash**.";
+    return "The CEO of MyGen is **Bhavyash**.";
   }
 
   if (
@@ -526,9 +530,9 @@ export async function askModel(
     /are\s+you\s+(gemini|gpt|chatgpt|claude)/i.test(user)
   ) {
     if (model === "terra") {
-      return "I am powered by **My AI 2.0 Terra** — our flagship next-generation builder intelligence engine delivering 10x higher architectural reasoning, multi-angle thinking across UX, data integrity, and security, and full-stack code synthesis.";
+      return "I am powered by **MyGen 2.0 Terra** — our flagship next-generation builder intelligence engine delivering 10x higher architectural reasoning, multi-angle thinking across UX, data integrity, and security, and full-stack code synthesis.";
     }
-    return "I am powered by **My AI 1.1** — our high-speed neural engine built for fast reasoning, live knowledge, and responsive code engineering.";
+    return "I am powered by **MyGen 1.1** — our high-speed neural engine built for fast reasoning, live knowledge, and responsive code engineering.";
   }
 
   const wantsJsonOutput =
@@ -539,7 +543,7 @@ export async function askModel(
 
   const effectiveSystem =
     model === "terra"
-      ? `${system ? `${system}\n\n` : ""}[My AI 2.0 Terra — Multi-Way Flagship Builder Intelligence (10x Power · 10x Intelligence)]:
+      ? `${system ? `${system}\n\n` : ""}[MyGen 2.0 Terra — Multi-Way Flagship Builder Intelligence (10x Power · 10x Intelligence)]:
 Think across multiple angles before producing output:
 1. User Journey & Edge Cases: empty states, validation, responsive mobile + desktop layout, interactive feedback.
 2. State, Data & Security: write clean modern JavaScript (ES2022/JSX) or Python 3 (never output TypeScript syntax), race-free updates, input sanitization, safe error handling.
@@ -881,7 +885,7 @@ function _legacyTailoredAppPreviewHtmlUnused(prompt: string, model: ModelId = "m
     cleanTitle;
   const safeIdea = editIdea.replace(/</g, "&lt;").replace(/>/g, "&gt;").slice(0, 140);
   const initialChar = cleanTitle.charAt(0).toUpperCase() || "A";
-  const engineLabel = model === "terra" ? "My AI 2.0 Terra" : "My AI 1.1";
+  const engineLabel = model === "terra" ? "MyGen 2.0 Terra" : "MyGen 1.1";
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -1116,6 +1120,7 @@ const IMAGE_POOL = [
 export type ImageModelPreference =
   | "auto"
   | "gemini-3.1-flash-lite-image"
+  | "gemini-nano-banana-3"
   | "gemini-nano-banana-2.1"
   | "gemini-3-pro-image"
   | "qwen-2.1"
@@ -1132,6 +1137,7 @@ export interface ImageGenOptions {
   imageSize?: "1K" | "2K" | "4K";
   trainedModelId?: string;
   styleProfile?: TrainedStyleProfile;
+  allowSvgFallback?: boolean;
 }
 
 export interface ImageGenResult {
@@ -1143,7 +1149,7 @@ export interface ImageGenResult {
 
 const GEMINI_IMAGE_MODELS = [
   "gemini-3.1-flash-lite-image",
-  "gemini-nano-banana-2.1",
+  "gemini-nano-banana-3",
   "gemini-3-pro-image",
 ] as const;
 
@@ -1161,14 +1167,14 @@ export function getImageEngineDisplayName(modelId: string): string {
       return "Qwen 2.1 Open-Source";
     case "myai-imagine-v1":
     case "myai-imagine-v2":
-      return "Maya Imagine v2";
+      return "MyGen Imagine v2";
     case "myai-edit-v1":
     case "myai-edit-v2":
-      return "Maya Edit v2";
+      return "MyGen Edit v2";
     case "editorial-svg":
-      return "Maya Studio";
+      return "MyGen Studio";
     default:
-      return "Maya Vision";
+      return "MyGen Vision";
   }
 }
 
@@ -1196,16 +1202,16 @@ export function resolveRequestedImageEngine(
 
   const checkToken = (src: string): ImageModelPreference | null => {
     if (!src || src === "auto") return null;
-    if (/myai-edit-v[12]|maya[\s-]*edit/i.test(src)) {
+    if (/myai-edit-v[12]|maya[\s-]*edit|mygen[\s-]*edit/i.test(src)) {
       return "myai-edit-v2";
     }
-    if (/myai-imagine-v[12]|maya[\s-]*imagine/i.test(src)) {
+    if (/myai-imagine-v[12]|maya[\s-]*imagine|mygen[\s-]*imagine/i.test(src)) {
       return "myai-imagine-v2";
     }
     if (
-      /gemini-nano-banana-2\.1|nano[\s-]*banana[\s-]*2\.1|nanobanana[\s-]*2\.1|\bnb\s*2\.1\b/i.test(src)
+      /gemini-nano-banana-3|gemini-nano-banana-2\.1|nano[\s-]*banana[\s-]*(?:3|2\.1)|nanobanana[\s-]*(?:3|2\.1)|\bnb\s*(?:3|2\.1)\b/i.test(src)
     ) {
-      return "gemini-nano-banana-2.1";
+      return "gemini-nano-banana-3";
     }
     if (/gemini-3-pro-image|nano[\s-]*banana[\s-]*pro|gemini[\s-]*pro[\s-]*image|\bpro[\s-]*image\b/i.test(src)) {
       return "gemini-3-pro-image";
@@ -1229,13 +1235,13 @@ export function resolveRequestedImageEngine(
   preferred = checkToken(explicit) || checkToken(lower) || "auto";
 
   if (preferred === "auto" && (resolvedSize === "2K" || resolvedSize === "4K" || /\b(hd|high[- ]?res(?:olution)?|ultra[- ]?hd|4k|2k)\b/i.test(lower))) {
-    preferred = "gemini-nano-banana-2.1";
+    preferred = "gemini-nano-banana-3";
   }
 
   // Strip explicit "using model X" instructions so the visual generator renders the subject cleanly
   const cleanedPrompt = raw
     .replace(
-      /\b(?:using|with|via|on|in|use|model)\s+(?:the\s+)?(?:gemini-nano-banana-2\.1|gemini-3\.1-flash-lite-image|gemini-3-pro-image|nano[\s-]*banana(?:\s*2\.1|\s*pro|\s*lite|\s*2\s*lite)?|qwen[\s-]*2\.1(?:\s*image)?|maya[\s-]*(?:imagine|edit)(?:\s*v[12])?|gpt-image-1|dall-?e(?:\s*3)?)\b/gi,
+      /\b(?:using|with|via|on|in|use|model)\s+(?:the\s+)?(?:gemini-nano-banana-3|gemini-nano-banana-2\.1|gemini-3\.1-flash-lite-image|gemini-3-pro-image|nano[\s-]*banana(?:\s*3|\s*2\.1|\s*pro|\s*lite|\s*2\s*lite)?|qwen[\s-]*2\.1(?:\s*image)?|(?:maya|mygen)[\s-]*(?:imagine|edit)(?:\s*v[12])?|gpt-image-1|dall-?e(?:\s*3)?)\b/gi,
       "",
     )
     .replace(/\s{2,}/g, " ")
@@ -1734,7 +1740,7 @@ export async function generateImageDetailed(
     return tagTrained({
       imageUrl: renderMyAIArtworkSvgDataUrl(cleanWithoutTrigger, targetRatio, options?.style, activeStyleProfile),
       modelUsed: "myai-imagine-v2",
-      engineLabel: "Maya Imagine v2",
+      engineLabel: "MyGen Imagine v2",
     });
   }
 
@@ -1881,13 +1887,13 @@ export async function generateImageDetailed(
     if (oai) return tagTrained(oai);
   }
 
-  // Try neural generation, then open-source Qwen 2.1, then local Maya Imagine v2
+  // Try neural generation, then open-source Qwen 2.1, then local MyGen Imagine v2
   const geminiOrder =
-    preferred === "gemini-nano-banana-2.1"
-      ? ["gemini-nano-banana-2.1", "gemini-3-pro-image", "gemini-3.1-flash-lite-image"]
+    preferred === "gemini-nano-banana-3" || preferred === "gemini-nano-banana-2.1"
+      ? ["gemini-nano-banana-3", "gemini-3-pro-image", "gemini-3.1-flash-lite-image"]
       : preferred === "gemini-3-pro-image"
-        ? ["gemini-3-pro-image", "gemini-nano-banana-2.1", "gemini-3.1-flash-lite-image"]
-        : ["gemini-3.1-flash-lite-image", "gemini-nano-banana-2.1", "gemini-3-pro-image"];
+        ? ["gemini-3-pro-image", "gemini-nano-banana-3", "gemini-3.1-flash-lite-image"]
+        : ["gemini-3.1-flash-lite-image", "gemini-nano-banana-3", "gemini-3-pro-image"];
 
   const geminiRes = await tryGeminiOrder(geminiOrder);
   if (geminiRes) return tagTrained(geminiRes);
@@ -1939,10 +1945,19 @@ export async function generateImageDetailed(
   const racedFallback = await tryOpenSourceFallback();
   if (racedFallback) return tagTrained(racedFallback);
 
+  if (options?.allowSvgFallback === false) {
+    if (!process.env.GEMINI_API_KEY?.trim() && !hfToken && !process.env.OPENAI_API_KEY?.trim()) {
+      throw new Error(getMissingAiConfigurationMessage());
+    }
+    throw new Error(
+      "MyGen image generation is temporarily unavailable or rate-limited. Please try again in a moment.",
+    );
+  }
+
   return tagTrained({
     imageUrl: renderMyAIArtworkSvgDataUrl(cleanWithoutTrigger, targetRatio, options?.style, activeStyleProfile),
     modelUsed: "myai-imagine-v2",
-    engineLabel: "Maya Imagine v2",
+    engineLabel: "MyGen Imagine v2",
   });
 }
 
@@ -2010,7 +2025,7 @@ export async function editImageDetailed(
       return tagTrained({
         imageUrl: applyProprietaryImageEditOverlay(preserved, baseEdit, targetRatio, activeStyleProfile),
         modelUsed: "myai-edit-v2",
-        engineLabel: "Maya Edit v2",
+        engineLabel: "MyGen Edit v2",
       });
     }
   }
@@ -2018,11 +2033,11 @@ export async function editImageDetailed(
   const tryGeminiEdit = async (): Promise<ImageGenResult | null> => {
     if (!resolvedSource || resolvedSource.mime.includes("svg")) return null;
     const modelOrder =
-      preferred === "gemini-nano-banana-2.1"
-        ? ["gemini-nano-banana-2.1", "gemini-3-pro-image", "gemini-3.1-flash-lite-image"]
+      preferred === "gemini-nano-banana-3" || preferred === "gemini-nano-banana-2.1"
+        ? ["gemini-nano-banana-3", "gemini-3-pro-image", "gemini-3.1-flash-lite-image"]
         : preferred === "gemini-3-pro-image"
-          ? ["gemini-3-pro-image", "gemini-nano-banana-2.1", "gemini-3.1-flash-lite-image"]
-          : ["gemini-3.1-flash-lite-image", "gemini-nano-banana-2.1", "gemini-3-pro-image"];
+          ? ["gemini-3-pro-image", "gemini-nano-banana-3", "gemini-3.1-flash-lite-image"]
+          : ["gemini-3.1-flash-lite-image", "gemini-nano-banana-3", "gemini-3-pro-image"];
 
     const faithfulInstruction = `Edit the attached image faithfully. Keep the original subject, pose, composition, perspective, and core visual elements intact while applying ONLY this requested edit:\n${rawEdit}`;
     const res = await callGeminiImageModel(
@@ -2107,7 +2122,16 @@ export async function editImageDetailed(
     if (qEdit) return tagTrained(qEdit);
   }
 
-  // Proprietary pixel-preserving Maya Edit v2 compositor fallback (keeps original photo intact!)
+  if (options?.allowSvgFallback === false) {
+    if (!process.env.GEMINI_API_KEY?.trim() && !hfToken && !process.env.OPENAI_API_KEY?.trim()) {
+      throw new Error(getMissingAiConfigurationMessage());
+    }
+    throw new Error(
+      "MyGen image editing could not process this image right now. Please try again in a moment or pick another image.",
+    );
+  }
+
+  // Proprietary pixel-preserving MyGen Edit v2 compositor fallback (keeps original photo intact!)
   const preservedSource = resolvedSource
     ? `data:${resolvedSource.mime};base64,${resolvedSource.buffer.toString("base64")}`
     : base64OrUrl;
@@ -2115,14 +2139,14 @@ export async function editImageDetailed(
     return tagTrained({
       imageUrl: applyProprietaryImageEditOverlay(preservedSource, baseEdit, targetRatio, activeStyleProfile),
       modelUsed: "myai-edit-v2",
-      engineLabel: "Maya Edit v2",
+      engineLabel: "MyGen Edit v2",
     });
   }
 
   return tagTrained({
     imageUrl: renderMyAIArtworkSvgDataUrl(baseEdit, targetRatio, options?.style, activeStyleProfile),
     modelUsed: "myai-imagine-v2",
-    engineLabel: "Maya Imagine v2",
+    engineLabel: "MyGen Imagine v2",
   });
 }
 
@@ -2145,16 +2169,16 @@ async function callGeminiImageModel(
   imageSize?: "1K" | "2K" | "4K",
 ): Promise<{ dataUrl: string; modelUsed: string; companionText?: string } | null> {
   if (!process.env.GEMINI_API_KEY) return null;
-  const { GoogleGenAI } = await import("@google/genai");
-  const ai = new GoogleGenAI({
-    apiKey: process.env.GEMINI_API_KEY,
-    httpOptions: { headers: { "User-Agent": "aistudio-build" } },
-  });
+  const ai = await getGeminiClient();
+  if (!ai) return null;
 
-  const modelsToTry =
+  const rawOrder =
     modelOrder && modelOrder.length > 0
       ? modelOrder
       : [...GEMINI_IMAGE_MODELS];
+  const modelsToTry = rawOrder
+    .map((m) => (m === "gemini-nano-banana-2.1" ? "gemini-nano-banana-3" : m))
+    .filter((m, idx, arr) => arr.indexOf(m) === idx);
 
   for (const modelName of modelsToTry) {
     if (unavailableGeminiImageModels.has(modelName) || isGeminiModelOnCooldown(modelName)) {
@@ -2166,7 +2190,7 @@ async function callGeminiImageModel(
         : [{ text: prompt }];
 
       const supportsResolution =
-        modelName === "gemini-nano-banana-2.1" || modelName === "gemini-3-pro-image";
+        modelName === "gemini-nano-banana-3" || modelName === "gemini-3-pro-image";
       const imageConfig: Record<string, string> = { aspectRatio };
       if (supportsResolution && imageSize) {
         imageConfig.imageSize = imageSize;
@@ -2187,6 +2211,7 @@ async function callGeminiImageModel(
       let dataUrl = "";
       const texts: string[] = [];
       for (const part of response.candidates?.[0]?.content?.parts ?? []) {
+        if ((part as any).thought) continue;
         if (part.inlineData?.data && !dataUrl) {
           const mime = part.inlineData.mimeType || "image/png";
           dataUrl = `data:${mime};base64,${part.inlineData.data}`;

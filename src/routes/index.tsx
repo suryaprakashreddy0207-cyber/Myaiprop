@@ -167,7 +167,7 @@ function IndexPage() {
         <header className="flex items-center justify-between px-6 py-5 sm:px-10 sm:py-7">
           <div className="flex items-center gap-3 shrink-0">
             <span className="text-[22px] font-semibold tracking-tight text-white whitespace-nowrap">
-              My AI
+              MyGen
             </span>
             <span className="rounded-full border border-white/25 bg-white/[0.04] px-2.5 py-0.5 text-[10px] font-medium tracking-[0.1em] text-white/80 uppercase whitespace-nowrap">
               BETA

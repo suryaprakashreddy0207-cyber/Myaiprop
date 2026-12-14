@@ -74,11 +74,11 @@ export function TopTabs() {
         >
           <img
             src={withBasePath("/logo.png")}
-            alt="My AI Pro Logo"
+            alt="MyGen Logo"
             className="size-8.5 object-cover rounded-xl ring-1 ring-white/15 group-hover:scale-105 transition"
           />
           <span className="text-sm font-bold text-white tracking-wide font-sans hidden sm:inline">
-            My AI <span className="text-neutral-400 font-semibold">Pro</span>
+            MyGen
           </span>
         </Link>
         <div className="flex shrink-0 items-center gap-1">

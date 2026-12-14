@@ -46,7 +46,7 @@ export async function dispatchTransactionalEmail(params: {
         },
       });
       await transporter.sendMail({
-        from: process.env.SMTP_FROM?.trim() || `My AI Pro <${gmailUser}>`,
+        from: process.env.SMTP_FROM?.trim() || `MyGen <${gmailUser}>`,
         to: toEmail,
         subject,
         text,
@@ -74,7 +74,7 @@ export async function dispatchTransactionalEmail(params: {
         },
       });
       await transporter.sendMail({
-        from: process.env.SMTP_FROM?.trim() || `My AI Pro <${smtpUser}>`,
+        from: process.env.SMTP_FROM?.trim() || `MyGen <${smtpUser}>`,
         to: toEmail,
         subject,
         text,
@@ -97,7 +97,7 @@ export async function dispatchTransactionalEmail(params: {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          from: process.env.RESEND_FROM_EMAIL?.trim() || "My AI Pro <onboarding@resend.dev>",
+          from: process.env.RESEND_FROM_EMAIL?.trim() || "MyGen <onboarding@resend.dev>",
           to: [toEmail],
           subject,
           text,
@@ -148,9 +148,9 @@ export async function dispatchTransactionalEmail(params: {
 }
 
 function buildOtpEmailContent(toEmail: string, code: string) {
-  const subject = `Your My AI Pro verification code: ${code}`;
+  const subject = `Your MyGen verification code: ${code}`;
   const text = [
-    "My AI Pro Security Verification",
+    "MyGen Security Verification",
     "",
     `Your 6-digit verification code is: ${code}`,
     "",
@@ -163,11 +163,11 @@ function buildOtpEmailContent(toEmail: string, code: string) {
   const html = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 520px; margin: 0 auto; background: #060c1d; color: #f8fafc; padding: 32px; border-radius: 16px; border: 1px solid #1e293b;">
       <div style="margin-bottom: 20px;">
-        <span style="display: inline-block; font-size: 18px; font-weight: 700; color: #ffffff; letter-spacing: -0.02em;">My AI Pro</span>
+        <span style="display: inline-block; font-size: 18px; font-weight: 700; color: #ffffff; letter-spacing: -0.02em;">MyGen</span>
       </div>
       <h1 style="margin: 0 0 10px; font-size: 20px; font-weight: 700; color: #ffffff;">Verify your email address</h1>
       <p style="margin: 0 0 24px; font-size: 14px; line-height: 1.6; color: #cbd5e1;">
-        Enter the 6-digit verification code below on the sign-in screen to finish signing in to your My AI Pro workspace.
+        Enter the 6-digit verification code below on the sign-in screen to finish signing in to your MyGen workspace.
       </p>
       <div style="background: #0a1530; border: 1px solid #2563eb; border-radius: 12px; padding: 20px; text-align: center; margin-bottom: 24px;">
         <div style="font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 32px; font-weight: 800; letter-spacing: 8px; color: #60a5fa;">
@@ -196,9 +196,9 @@ export async function sendPasswordResetOtpEmailToInbox(params: {
   code: string;
 }): Promise<EmailDispatchResult> {
   const { toEmail, code } = params;
-  const subject = `Your My AI Pro password reset OTP: ${code}`;
+  const subject = `Your MyGen password reset OTP: ${code}`;
   const text = [
-    "My AI Pro Password Reset Verification",
+    "MyGen Password Reset Verification",
     "",
     `Your 6-digit password reset OTP code is: ${code}`,
     "",
@@ -211,11 +211,11 @@ export async function sendPasswordResetOtpEmailToInbox(params: {
   const html = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 520px; margin: 0 auto; background: #060c1d; color: #f8fafc; padding: 32px; border-radius: 16px; border: 1px solid #1e293b;">
       <div style="margin-bottom: 20px;">
-        <span style="display: inline-block; font-size: 18px; font-weight: 700; color: #ffffff; letter-spacing: -0.02em;">My AI Pro</span>
+        <span style="display: inline-block; font-size: 18px; font-weight: 700; color: #ffffff; letter-spacing: -0.02em;">MyGen</span>
       </div>
       <h1 style="margin: 0 0 10px; font-size: 20px; font-weight: 700; color: #ffffff;">Password Reset OTP</h1>
       <p style="margin: 0 0 24px; font-size: 14px; line-height: 1.6; color: #cbd5e1;">
-        Enter the 6-digit OTP code below inside My AI Pro to verify your identity and set a new password for <strong>${escapeHtml(toEmail)}</strong>.
+        Enter the 6-digit OTP code below inside MyGen to verify your identity and set a new password for <strong>${escapeHtml(toEmail)}</strong>.
       </p>
       <div style="background: #0a1530; border: 1px solid #2563eb; border-radius: 12px; padding: 20px; text-align: center; margin-bottom: 24px;">
         <div style="font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 32px; font-weight: 800; letter-spacing: 8px; color: #60a5fa;">
@@ -240,14 +240,14 @@ export async function sendProjectSharedEmailToInbox(params: {
   projectUrl: string;
 }): Promise<EmailDispatchResult> {
   const { toEmail, projectTitle, projectDescription, senderName, senderEmail, projectUrl } = params;
-  const subject = `${senderName} shared a project "${projectTitle}" with you using My AI Pro`;
+  const subject = `${senderName} shared a project "${projectTitle}" with you using MyGen`;
   const text = [
-    `${senderName} (${senderEmail}) sent you a project using My AI Pro.`,
+    `${senderName} (${senderEmail}) sent you a project using MyGen.`,
     "",
     `Project: ${projectTitle}`,
     projectDescription ? `Description: ${projectDescription}` : "",
     "",
-    `Open it in My AI Pro -> Projects -> Shared with you, or visit:`,
+    `Open it in MyGen -> Projects -> Shared with you, or visit:`,
     projectUrl,
   ]
     .filter(Boolean)
@@ -256,11 +256,11 @@ export async function sendProjectSharedEmailToInbox(params: {
   const html = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 540px; margin: 0 auto; background: #060c1d; color: #f8fafc; padding: 32px; border-radius: 16px; border: 1px solid #1e293b;">
       <div style="margin-bottom: 20px;">
-        <span style="display: inline-block; font-size: 18px; font-weight: 700; color: #ffffff; letter-spacing: -0.02em;">My AI Pro</span>
+        <span style="display: inline-block; font-size: 18px; font-weight: 700; color: #ffffff; letter-spacing: -0.02em;">MyGen</span>
       </div>
       <h1 style="margin: 0 0 12px; font-size: 20px; font-weight: 700; color: #ffffff;">A project was shared with you</h1>
       <p style="margin: 0 0 20px; font-size: 14px; line-height: 1.6; color: #cbd5e1;">
-        <strong style="color: #ffffff;">${escapeHtml(senderName)}</strong> (<span style="color: #93c5fd;">${escapeHtml(senderEmail)}</span>) has shared the project below with you using <strong style="color: #ffffff;">My AI Pro</strong>.
+        <strong style="color: #ffffff;">${escapeHtml(senderName)}</strong> (<span style="color: #93c5fd;">${escapeHtml(senderEmail)}</span>) has shared the project below with you using <strong style="color: #ffffff;">MyGen</strong>.
       </p>
       <div style="background: #0a1530; border: 1px solid #2563eb; border-radius: 12px; padding: 18px; margin-bottom: 24px;">
         <div style="font-size: 16px; font-weight: 700; color: #ffffff; margin-bottom: 6px;">
@@ -281,7 +281,7 @@ export async function sendProjectSharedEmailToInbox(params: {
         </a>
       </div>
       <p style="margin: 0; font-size: 12px; color: #94a3b8;">
-        You can also view this project anytime inside My AI Pro under <strong>Projects &rarr; Shared with you</strong>.
+        You can also view this project anytime inside MyGen under <strong>Projects &rarr; Shared with you</strong>.
       </p>
     </div>
   `.trim();

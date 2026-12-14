@@ -49,7 +49,7 @@ export function ChatWhatsAppCard({
         {data.isAiAutoResponder && (
           <div className="flex items-center gap-1 text-[10px] font-semibold text-emerald-200 opacity-90">
             <Bot className="size-3 text-cyan-300" />
-            <span>My AI Business Negotiator • {data.businessName || "My AI Pro"}</span>
+            <span>MyGen Business Negotiator • {data.businessName || "MyGen"}</span>
           </div>
         )}
         <p className="text-xs leading-relaxed whitespace-pre-wrap">{data.messageText}</p>
@@ -63,7 +63,7 @@ export function ChatWhatsAppCard({
       <div className="flex items-center justify-between text-[11px] text-blue-200/70 pt-0.5">
         <span className="flex items-center gap-1">
           <Sparkles className="size-3 text-emerald-400" />
-          <span>My AI listening 24/7 for customer replies</span>
+          <span>MyGen listening 24/7 for customer replies</span>
         </span>
         {onOpenLiveViewer && (
           <button

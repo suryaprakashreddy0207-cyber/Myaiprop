@@ -89,7 +89,7 @@ const HISTORY_KEY = "myaipro_custom_config_history";
 export function loadCustomAIConfig(): CustomAIConfig {
   if (typeof window === "undefined") {
     return {
-      aiName: "My AI Pro",
+      aiName: "MyGen",
       themeId: "cosmic-blue",
       temperature: 0.7,
       creativityMode: "balanced",
@@ -100,7 +100,7 @@ export function loadCustomAIConfig(): CustomAIConfig {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) {
       return {
-        aiName: "My AI Pro",
+        aiName: "MyGen",
         themeId: "cosmic-blue",
         temperature: 0.7,
         creativityMode: "balanced",
@@ -134,7 +134,7 @@ export function loadCustomAIConfig(): CustomAIConfig {
     }
 
     return {
-      aiName: parsed.aiName || "My AI Pro",
+      aiName: parsed.aiName || "MyGen",
       themeId: parsed.themeId || "cosmic-blue",
       temperature: typeof parsed.temperature === "number" ? parsed.temperature : 0.7,
       creativityMode: parsed.creativityMode || "balanced",
@@ -142,7 +142,7 @@ export function loadCustomAIConfig(): CustomAIConfig {
     };
   } catch {
     return {
-      aiName: "My AI Pro",
+      aiName: "MyGen",
       themeId: "cosmic-blue",
       temperature: 0.7,
       creativityMode: "balanced",
@@ -195,12 +195,12 @@ export function revertToPreviousConfig(): { success: boolean; config: CustomAICo
       return {
         success: true,
         config: previous,
-        message: `Restored My AI to how it was before! Theme: ${previous.themeId}, Name: ${previous.aiName}.`,
+        message: `Restored MyGen to how it was before! Theme: ${previous.themeId}, Name: ${previous.aiName}.`,
       };
     } else {
       // If no history, restore default config
       const def: CustomAIConfig = {
-        aiName: "My AI Pro",
+        aiName: "MyGen",
         themeId: "cosmic-blue",
         temperature: 0.7,
         creativityMode: "balanced",
@@ -210,7 +210,7 @@ export function revertToPreviousConfig(): { success: boolean; config: CustomAICo
       return {
         success: true,
         config: def,
-        message: "Restored My AI to default configuration (Cosmic Blue theme, standard tabs).",
+        message: "Restored MyGen to default configuration (Cosmic Blue theme, standard tabs).",
       };
     }
   } catch {
@@ -220,7 +220,7 @@ export function revertToPreviousConfig(): { success: boolean; config: CustomAICo
 
 export function resetToDefaultConfig(): CustomAIConfig {
   const def: CustomAIConfig = {
-    aiName: "My AI Pro",
+    aiName: "MyGen",
     themeId: "cosmic-blue",
     temperature: 0.7,
     creativityMode: "balanced",
@@ -270,7 +270,7 @@ export function interpretCustomAIPrompt(text: string): {
     return {
       handled: true,
       action: "revert",
-      message: `🔄 **Reverted My AI to Previous State!**\n\nI have restored your configuration to how it was before:\n- **Theme**: ${res.config.themeId}\n- **AI Name**: ${res.config.aiName}\n- **Active Tabs**: ${res.config.tabs.filter((t) => t.enabled).map((t) => t.label).join(", ")}\n\nEverything is back to its earlier look and feel.`,
+      message: `🔄 **Reverted MyGen to Previous State!**\n\nI have restored your configuration to how it was before:\n- **Theme**: ${res.config.themeId}\n- **AI Name**: ${res.config.aiName}\n- **Active Tabs**: ${res.config.tabs.filter((t) => t.enabled).map((t) => t.label).join(", ")}\n\nEverything is back to its earlier look and feel.`,
     };
   }
 
@@ -299,7 +299,7 @@ export function interpretCustomAIPrompt(text: string): {
     !isQuestionOrCode &&
     (/\b(change|switch|set|update|apply|make)\b[\s\w]{0,20}\b(theme|palette|appearance)\b/i.test(s) ||
       (/^(?:change|switch|set|use|apply)\b/i.test(s) && /\b(theme|color)\b/i.test(s)) ||
-      (/\b(change|switch|set|make|turn)\b/i.test(s) && (s.includes("maya") || s.includes("my ai") || s.includes("app theme"))));
+      (/\b(change|switch|set|make|turn)\b/i.test(s) && (s.includes("maya") || s.includes("mygen") || s.includes("my ai") || s.includes("app theme"))));
 
   if (isThemeCommand && targetThemeId) {
     const current = loadCustomAIConfig();
@@ -309,7 +309,7 @@ export function interpretCustomAIPrompt(text: string): {
     return {
       handled: true,
       action: "customize",
-      message: `🎨 **Theme Updated to ${palette?.themeName || targetThemeId}!**\n\nI have customized the full look of My AI. All buttons, glowing borders, and navigation highlights have shifted to **${palette?.themeName}**.\n\n*(Tip: If you ever want to go back, simply say **"make it before how it was"** and I will restore your previous theme immediately!)*`,
+      message: `🎨 **Theme Updated to ${palette?.themeName || targetThemeId}!**\n\nI have customized the full look of MyGen. All buttons, glowing borders, and navigation highlights have shifted to **${palette?.themeName}**.\n\n*(Tip: If you ever want to go back, simply say **"make it before how it was"** and I will restore your previous theme immediately!)*`,
     };
   }
 
@@ -340,7 +340,7 @@ export function interpretCustomAIPrompt(text: string): {
       return {
         handled: true,
         action: "customize",
-        message: `🧩 **Navigation Modules Customized!**\n\nI have updated your My AI top navigation tabs as requested. Active modules now include:\n${updatedTabs.filter((t) => t.enabled).map((t) => `• **${t.label}**`).join("\n")}\n\n*(Tip: You can say **"make it before how it was"** at any time to undo and restore your previous layout.)*`,
+        message: `🧩 **Navigation Modules Customized!**\n\nI have updated your MyGen top navigation tabs as requested. Active modules now include:\n${updatedTabs.filter((t) => t.enabled).map((t) => `• **${t.label}**`).join("\n")}\n\n*(Tip: You can say **"make it before how it was"** at any time to undo and restore your previous layout.)*`,
       };
     }
   }

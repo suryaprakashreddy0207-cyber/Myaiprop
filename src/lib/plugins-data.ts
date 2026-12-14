@@ -67,7 +67,7 @@ export const ALL_PLUGINS: PluginItem[] = [
     developer: "By OpenAI",
     shortDescription: "Triage PRs, issues, CI, and publ...",
     fullDescription:
-      "Inspect repositories, triage pull requests, explain codebase architecture, summarize commits, and trigger CI workflows directly from My AI Pro.",
+      "Inspect repositories, triage pull requests, explain codebase architecture, summarize commits, and trigger CI workflows directly from MyGen.",
     category: "Popular",
     iconBg: "#0d1117",
     iconType: "github",
@@ -825,8 +825,8 @@ export const ALL_PLUGINS: PluginItem[] = [
   },
   {
     id: "myai-video",
-    name: "My AI Video Studio",
-    developer: "By My AI Pro",
+    name: "MyGen Video Studio",
+    developer: "By MyGen",
     shortDescription: "AI video storyboards & scene generation",
     fullDescription:
       "Generate multi-shot cinematic video storyboards, coherent visual scenes, text overlays, and promotional product reels directly inside your project.",

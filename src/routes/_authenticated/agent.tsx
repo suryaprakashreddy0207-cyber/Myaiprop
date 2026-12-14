@@ -45,9 +45,9 @@ import { getActiveUserStorageKey } from "@/lib/user-session";
 export const Route = createFileRoute("/_authenticated/agent")({
   head: () => ({
     meta: [
-      { title: "Maya Task — Universal Confirmation-Gated Assistant" },
-      { name: "description", content: "Maya Task installs apps, walks to apps, downloads files, writes Python/JavaScript code, paints anything, and tracks your tasks upon confirmation." },
-      { property: "og:title", content: "Maya Task" },
+      { title: "MyGen Task — Universal Confirmation-Gated Assistant" },
+      { name: "description", content: "MyGen Task installs apps, walks to apps, downloads files, writes Python/JavaScript code, paints anything, and tracks your tasks upon confirmation." },
+      { property: "og:title", content: "MyGen Task" },
       { property: "og:description", content: "Confirmation-gated universal task agent like Google Tasks + Grok bot." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
@@ -172,7 +172,7 @@ function AgentPaintingCard({
                 {details.artStyle}
               </span>
             </div>
-            <p className="text-[11px] text-zinc-400 mt-0.5">Autonomous Fine Art by My AI Pro AGI Core</p>
+            <p className="text-[11px] text-zinc-400 mt-0.5">Autonomous Fine Art by MyGen</p>
           </div>
         </div>
 
@@ -674,7 +674,7 @@ export function AgentCoworkPage() {
         captureScreenSnapshot();
       }, 500);
 
-      toast.success("Screen Shared! My AI Co-worker can inspect your screen context.");
+      toast.success("Screen Shared! MyGen Co-worker can inspect your screen context.");
     } catch (err: any) {
       if (err.name !== "NotAllowedError") {
         toast.error("Could not activate screen sharing.");
@@ -705,7 +705,7 @@ export function AgentCoworkPage() {
     const newProj = {
       id: projId,
       name: appName,
-      description: `Created in Maya Task: ${filename}`,
+      description: `Created in MyGen Task: ${filename}`,
       preview_html: previewHtml,
       files: [
         { path: filename || "src/app.js", language: filename?.endsWith(".html") ? "html" : filename?.endsWith(".py") ? "python" : "javascript", content: code },
@@ -841,10 +841,10 @@ export function AgentCoworkPage() {
         latestCodeFilenameRef.current = codeAction.codeSnippet.filename;
       }
 
-      toast.info("Maya Task prepared your actions — review & click Confirm to run.");
+      toast.info("MyGen Task prepared your actions — review & click Confirm to run.");
     },
     onError: (err: any) => {
-      toast.error(err?.message || "Failed to prepare Maya Task action");
+      toast.error(err?.message || "Failed to prepare MyGen Task action");
     },
   });
 
@@ -936,7 +936,7 @@ export function AgentCoworkPage() {
             <Menu className="size-5 text-white" />
           </button>
 
-          {/* Glowing My AI Pro Pill Badge */}
+          {/* Glowing MyGen Pill Badge */}
           <div className="flex items-center gap-2 rounded-full bg-[#0c1938] border border-blue-500/30 px-4 py-2 shadow-lg backdrop-blur-md">
             {/* Amber 4-pointed glowing star */}
             <svg
@@ -946,7 +946,7 @@ export function AgentCoworkPage() {
               <path d="M12 0L14.5 9.5L24 12L14.5 14.5L12 24L9.5 14.5L0 12L9.5 9.5L12 0Z" />
             </svg>
             <span className="text-sm font-semibold tracking-wide text-white">
-              My AI <span className="text-[#f59e0b] font-bold">Pro</span>
+              MyGen
             </span>
           </div>
         </div>
@@ -957,7 +957,7 @@ export function AgentCoworkPage() {
             type="button"
             onClick={() => setTaskDrawerOpen(true)}
             className="flex items-center gap-1.5 rounded-full bg-[#0c1938] border border-cyan-500/35 px-3 py-1.5 text-xs font-semibold text-cyan-200 hover:text-white hover:bg-[#12234e] transition shadow-lg cursor-pointer"
-            title="Open Maya Tasks checklist queue"
+            title="Open MyGen Tasks checklist queue"
           >
             <ListTodo className="size-3.5 text-cyan-400" />
             <span>Tasks ({savedMayaTasks.filter((t) => t.status !== "completed" && t.status !== "cancelled").length})</span>
@@ -981,7 +981,7 @@ export function AgentCoworkPage() {
               type="button"
               onClick={startScreenSharingWithCoworker}
               className="flex items-center gap-1.5 rounded-full bg-[#0c1938] border border-blue-500/30 px-3 py-1.5 text-xs font-semibold text-blue-200 hover:text-white hover:border-cyan-400/50 hover:bg-[#12234e] transition shadow-lg cursor-pointer"
-              title="Share your screen with Maya Task"
+              title="Share your screen with MyGen Task"
             >
               <Monitor className="size-3.5 text-amber-500" />
               <span className="hidden sm:inline">Share Screen</span>
@@ -994,7 +994,7 @@ export function AgentCoworkPage() {
               type="button"
               onClick={() => setTasks([])}
               className="flex items-center gap-1.5 rounded-full bg-[#0c1938] border border-blue-500/30 px-3.5 py-1.5 text-xs font-semibold text-blue-200 hover:text-white hover:bg-[#12234e] transition shadow-md cursor-pointer"
-              title="Start New Maya Task Session"
+              title="Start New MyGen Task Session"
             >
               <RefreshCw className="size-3.5" />
               <span className="hidden sm:inline">New Session</span>
@@ -1038,7 +1038,7 @@ export function AgentCoworkPage() {
               type="button"
               onClick={() => {
                 captureScreenSnapshot();
-                toast.success("Snapshot captured for My AI Co-worker");
+                toast.success("Snapshot captured for MyGen Co-worker");
               }}
               className="text-[10px] font-bold bg-zinc-800 hover:bg-zinc-700 text-zinc-200 px-2 py-0.5 rounded-lg border border-white/10 transition cursor-pointer"
               title="Capture screen frame"
@@ -1089,23 +1089,23 @@ export function AgentCoworkPage() {
 
             {/* Heading */}
             <h1 className="font-sans text-3xl sm:text-4xl font-bold tracking-tight text-white">
-              Maya <span className="text-amber-500">Task</span>
+              MyGen <span className="text-amber-500">Task</span>
             </h1>
 
             {/* Subtitle matching capabilities */}
             <p className="mt-2 text-sm sm:text-base font-normal text-blue-200/80 max-w-lg leading-relaxed">
-              Your Google Tasks + Grok universal assistant. Tell Maya Task to install apps, walk to apps, download files, write Python/JavaScript code, or paint anything — executed upon your confirmation.
+              Your universal confirmation-gated assistant. Tell MyGen Task to install apps, walk to apps, download files, write Python/JavaScript code, or paint anything — executed upon your confirmation.
             </p>
 
             {/* Quick Action Chips */}
             <div className="mt-8 flex flex-wrap items-center justify-center gap-2 max-w-2xl">
               {[
-                { label: "Install My AI Pro App", prompt: "Install My AI Pro app onto my device" },
+                { label: "Install MyGen App", prompt: "Install MyGen app onto my device" },
                 { label: "Walk to Paint App", prompt: "Walk to Paint Studio and prepare canvas to draw" },
                 { label: "Download Python Script", prompt: "Download a Python automation script file for organizing tasks" },
                 { label: "Write Python / JS App", prompt: "Write a complete interactive task organizer in JavaScript and HTML" },
                 { label: "Paint Cyberpunk Skyline", prompt: "Paint a cyberpunk neon skyline with vibrant palette" },
-                { label: "Add to Maya Tasks", prompt: "Add a high priority task: Review daily goals and deploy updates" },
+                { label: "Add to MyGen Tasks", prompt: "Add a high priority task: Review daily goals and deploy updates" },
               ].map((chip, idx) => (
                 <button
                   key={idx}
@@ -1152,7 +1152,7 @@ export function AgentCoworkPage() {
                         <Sparkles className="size-3.5" />
                       </div>
                       <span className="text-xs font-bold tracking-wide text-blue-200">
-                        Maya Task
+                        MyGen Task
                       </span>
                       <span className="text-[11px] text-blue-300/60">• {task.timestamp}</span>
                     </div>
@@ -1444,7 +1444,7 @@ export function AgentCoworkPage() {
                                         void (async () => {
                                           const out = await promptNativeInstall();
                                           if (out === "installed") {
-                                            toast.success("My AI Pro installed on your device!");
+                                            toast.success("MyGen installed on your device!");
                                           } else if (out !== "dismissed") {
                                             setInstallModalUrl(confirmedAct.installDetails?.packageOrUrl || "");
                                             setInstallModalType("mobile");
@@ -1494,7 +1494,7 @@ export function AgentCoworkPage() {
                   <Sparkles className="size-4 animate-spin" />
                 </div>
                 <div className="space-y-1">
-                  <p className="text-xs font-bold text-white">Maya Task is preparing your confirmation plan…</p>
+                  <p className="text-xs font-bold text-white">MyGen Task is preparing your confirmation plan…</p>
                   <p className="text-[11px] text-blue-200/75">Checking install targets, walk waypoints, downloads, Python/JS code, and canvas.</p>
                 </div>
               </div>
@@ -1532,7 +1532,7 @@ export function AgentCoworkPage() {
                   handleSend();
                 }
               }}
-              placeholder="Ask Maya Task to install, walk to apps, download, write Python/JS, or paint..."
+              placeholder="Ask MyGen Task to install, walk to apps, download, write Python/JS, or paint..."
               className="flex-1 bg-transparent text-sm text-white placeholder:text-blue-300/40 outline-none font-sans"
             />
 
@@ -1542,7 +1542,7 @@ export function AgentCoworkPage() {
               disabled={!prompt.trim() && !screenCaptureUrl && attachedFiles.length === 0}
               onClick={() => handleSend()}
               className="flex size-10 items-center justify-center rounded-full bg-[#f97316] text-white shadow-lg hover:bg-[#ea580c] transition active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed shrink-0 cursor-pointer"
-              title="Send to Maya Task"
+              title="Send to MyGen Task"
               aria-label="Send"
             >
               <ArrowUp className="size-5 stroke-[2.5]" />
@@ -1677,18 +1677,26 @@ export function AgentCoworkPage() {
         accept="image/*"
         multiple
         className="hidden"
-        onChange={(e) => {
-          const files = Array.from(e.target.files || []);
-          files.forEach((f) => {
-            const reader = new FileReader();
-            reader.onload = (ev) => {
-              if (ev.target?.result) {
-                setAttachedImages((p) => [...p, String(ev.target?.result)]);
-                toast.success(`Attached ${f.name}`);
+        onChange={async (e) => {
+          const files = Array.from(e.target.files || []).slice(0, 6);
+          e.target.value = "";
+          if (files.length === 0) return;
+          try {
+            const { compressImageToDataUrl } = await import("@/lib/image-compressor");
+            for (const f of files) {
+              try {
+                const res = await compressImageToDataUrl(f, 1024, 0.8);
+                if (res?.dataUrl) {
+                  setAttachedImages((p) => [...p, res.dataUrl].slice(0, 6));
+                  toast.success(`Attached ${f.name}`);
+                }
+              } catch (err: any) {
+                toast.error(err?.message || `Failed to attach ${f.name}`);
               }
-            };
-            reader.readAsDataURL(f);
-          });
+            }
+          } catch {
+            toast.error("Could not process uploaded image.");
+          }
         }}
       />
       <input
@@ -1697,7 +1705,8 @@ export function AgentCoworkPage() {
         multiple
         className="hidden"
         onChange={(e) => {
-          const files = Array.from(e.target.files || []);
+          const files = Array.from(e.target.files || []).slice(0, 8);
+          e.target.value = "";
           files.forEach((f) => {
             setAttachedFiles((p) => [...p, { name: f.name, type: f.type }]);
             toast.success(`Attached ${f.name}`);
@@ -1834,7 +1843,7 @@ export function AgentCoworkPage() {
                     <path d="M12 0L14.5 9.5L24 12L14.5 14.5L12 24L9.5 14.5L0 12L9.5 9.5L12 0Z" />
                   </svg>
                   <span className="font-bold text-base text-white">
-                    Maya <span className="text-amber-500">Task</span>
+                    MyGen <span className="text-amber-500">Task</span>
                   </span>
                 </div>
                 <button
@@ -1856,12 +1865,12 @@ export function AgentCoworkPage() {
                   onClick={() => {
                     setDrawerOpen(false);
                     setTasks([]);
-                    toast.success("Started fresh Maya Task session");
+                    toast.success("Started fresh MyGen Task session");
                   }}
                   className="w-full flex items-center gap-2.5 rounded-xl bg-zinc-900 border border-white/10 px-3 py-2.5 text-xs font-semibold text-white hover:bg-zinc-800 transition cursor-pointer"
                 >
                   <RefreshCw className="size-3.5 text-amber-500" />
-                  <span>New Maya Task Session</span>
+                  <span>New MyGen Task Session</span>
                 </button>
               </div>
 
@@ -1872,7 +1881,7 @@ export function AgentCoworkPage() {
                 </p>
                 <div className="grid grid-cols-1 gap-1">
                   {[
-                    { to: "/chat", label: "AI Chat (with Maya Task)", icon: MessageSquare },
+                    { to: "/chat", label: "AI Chat (with MyGen Task)", icon: MessageSquare },
                     { to: "/projects", label: "Projects", icon: Folder },
                     { to: "/build", label: "No-Code Platform", icon: Code },
                     { to: "/research", label: "Deep Research", icon: Telescope },
@@ -1928,20 +1937,20 @@ export function AgentCoworkPage() {
             </div>
 
             <div className="pt-4 border-t border-white/10 text-center">
-              <p className="text-[11px] text-zinc-500">My AI Pro • Maya Task</p>
+              <p className="text-[11px] text-zinc-500">MyGen • Task Assistant</p>
             </div>
           </div>
         </div>
       )}
 
-      {/* Persistent Google-Tasks-style Maya Tasks Drawer */}
+      {/* Persistent Google-Tasks-style MyGen Tasks Drawer */}
       {taskDrawerOpen && (
         <div className="fixed inset-0 z-50 flex justify-end bg-black/65 backdrop-blur-sm animate-in fade-in">
           <div className="flex h-full w-full max-w-md flex-col border-l border-blue-500/30 bg-[#070e20] text-white shadow-2xl">
             <div className="flex items-center justify-between border-b border-blue-500/25 px-5 py-4 bg-[#0c1938]">
               <div className="flex items-center gap-2">
                 <ListTodo className="size-4 text-cyan-400" />
-                <h3 className="text-sm font-bold text-white">Maya Tasks Queue</h3>
+                <h3 className="text-sm font-bold text-white">MyGen Tasks Queue</h3>
               </div>
               <button
                 type="button"
@@ -1963,7 +1972,7 @@ export function AgentCoworkPage() {
                   status: "pending_confirm",
                 });
                 setNewQuickTaskText("");
-                toast.success("Task added to Maya Tasks!");
+                toast.success("Task added to MyGen Tasks!");
               }}
               className="flex items-center gap-2 border-b border-blue-500/20 p-4"
             >
@@ -1971,7 +1980,7 @@ export function AgentCoworkPage() {
                 type="text"
                 value={newQuickTaskText}
                 onChange={(e) => setNewQuickTaskText(e.target.value)}
-                placeholder="Add a task for Maya Task..."
+                placeholder="Add a task for MyGen Task..."
                 className="flex-1 rounded-xl border border-blue-500/30 bg-[#0c1938] px-3 py-2 text-xs text-white placeholder:text-blue-300/40 outline-none focus:border-cyan-400"
               />
               <button
@@ -1985,7 +1994,7 @@ export function AgentCoworkPage() {
             <div className="flex-1 overflow-y-auto p-4 space-y-2">
               {savedMayaTasks.length === 0 ? (
                 <div className="py-12 text-center text-xs text-blue-300/60">
-                  No tasks yet. Confirm any Maya Task action or add one above.
+                  No tasks yet. Confirm any MyGen Task action or add one above.
                 </div>
               ) : (
                 savedMayaTasks.map((t) => (

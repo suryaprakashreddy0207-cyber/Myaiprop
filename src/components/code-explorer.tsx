@@ -323,6 +323,18 @@ export function CodeExplorer({
     );
   });
 
+  const [downloadingZip, setDownloadingZip] = useState(false);
+  const [showNewFileInput, setShowNewFileInput] = useState(false);
+  const [newFilePath, setNewFilePath] = useState("");
+  const [isEditingCode, setIsEditingCode] = useState(false);
+  const [editDraft, setEditDraft] = useState("");
+  const [mobilePane, setMobilePane] = useState<"code" | "files">("code");
+  const [terminalOpen, setTerminalOpen] = useState(Boolean(initialTerminalOpen));
+  const [terminalInput, setTerminalInput] = useState("");
+  const [terminalRunning, setTerminalRunning] = useState(false);
+  const [terminalCwd, setTerminalCwd] = useState("~/workspace");
+  const lastSelectedPathRef = useRef<string | undefined>(selected?.path);
+
   // Keep selected in sync if files list changes or an open file is updated live
   useEffect(() => {
     if (resolvedFiles.length === 0) return;
@@ -339,18 +351,6 @@ export function CodeExplorer({
       setSelected(match);
     }
   }, [resolvedFiles, selected, isEditingCode]);
-
-  const [downloadingZip, setDownloadingZip] = useState(false);
-  const [showNewFileInput, setShowNewFileInput] = useState(false);
-  const [newFilePath, setNewFilePath] = useState("");
-  const [isEditingCode, setIsEditingCode] = useState(false);
-  const [editDraft, setEditDraft] = useState("");
-  const [mobilePane, setMobilePane] = useState<"code" | "files">("code");
-  const [terminalOpen, setTerminalOpen] = useState(Boolean(initialTerminalOpen));
-  const [terminalInput, setTerminalInput] = useState("");
-  const [terminalRunning, setTerminalRunning] = useState(false);
-  const [terminalCwd, setTerminalCwd] = useState("~/workspace");
-  const lastSelectedPathRef = useRef<string | undefined>(selected?.path);
 
   useEffect(() => {
     if (lastSelectedPathRef.current !== selected?.path) {

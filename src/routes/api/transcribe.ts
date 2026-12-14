@@ -1,11 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { GoogleGenAI } from "@google/genai";
 
-const ai = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-  httpOptions: { headers: { "User-Agent": "aistudio-build" } },
-});
-
 type TranscribeBody = {
   audioDataUrl?: string;
   language?: string;
@@ -16,6 +11,19 @@ export const Route = createFileRoute("/api/transcribe")({
     handlers: {
       POST: async ({ request }) => {
         try {
+          const apiKey = process.env.GEMINI_API_KEY?.trim();
+          if (!apiKey) {
+            return new Response(
+              JSON.stringify({
+                error:
+                  "Voice transcription requires GEMINI_API_KEY in your hosting environment variables.",
+                transcript: "",
+                success: false,
+              }),
+              { status: 503, headers: { "content-type": "application/json" } },
+            );
+          }
+
           const body = (await request.json()) as TranscribeBody;
           if (!body?.audioDataUrl) {
             return new Response(
@@ -62,6 +70,11 @@ Strict rules:
             markGeminiModelQuotaHit,
             formatGeminiQuotaErrorMessage,
           } = await import("@/lib/ai-providers.server");
+
+          const ai = new GoogleGenAI({
+            apiKey,
+            httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+          });
 
           // Use valid neural AI models for accurate audio transcription
           const transcribeModels = [

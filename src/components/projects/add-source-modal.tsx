@@ -252,13 +252,18 @@ export function AddSourceModal({
 
   function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
     setUploadFileName(file.name);
+    const slice = file.size > 256 * 1024 ? file.slice(0, 256 * 1024) : file;
     const reader = new FileReader();
     reader.onload = () => {
-      setUploadFileContent(reader.result as string);
+      setUploadFileContent(String(reader.result || ""));
     };
-    reader.readAsText(file);
+    reader.onerror = () => {
+      toast.error(`Could not read "${file.name}". Please choose a smaller text/code file.`);
+    };
+    reader.readAsText(slice);
   }
 
   return (
@@ -432,7 +437,7 @@ export function AddSourceModal({
                   Upload a document, PDF, CSV, or code file
                 </p>
                 <p className="text-xs text-neutral-400 mb-4">
-                  Text will be extracted and made available to My AI
+                  Text will be extracted and made available to MyGen
                 </p>
                 <label className="inline-flex cursor-pointer items-center justify-center rounded-full bg-neutral-800 px-5 py-2 text-xs font-semibold text-white hover:bg-neutral-700 transition">
                   Browse file

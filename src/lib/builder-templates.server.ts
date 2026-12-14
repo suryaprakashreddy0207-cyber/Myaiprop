@@ -167,7 +167,7 @@ export function generateDomainPreviewHtml(params: {
   const safeDesc = escapeHtml((params.description || params.idea || "Interactive colorful application").slice(0, 180));
   const safeStack = escapeHtml(params.stack || "React, JavaScript, Tailwind CSS");
   const modCount = params.moduleCount || 28;
-  const engineLabel = params.model === "terra" ? "My AI 2.0 Terra" : "My AI 1.1";
+  const engineLabel = params.model === "terra" ? "MyGen 2.0 Terra" : "MyGen 1.1";
 
   if (domain === "workflow") {
     return `<!DOCTYPE html>

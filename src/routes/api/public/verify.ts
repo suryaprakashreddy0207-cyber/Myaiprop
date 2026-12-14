@@ -104,7 +104,7 @@ async function checkPublicConnectivity(input: {
         ? httpReachable
           ? `DNS propagated (${records.length} record${records.length === 1 ? "" : "s"}) & HTTPS reachable`
           : `DNS propagated (${records.length} record${records.length === 1 ? "" : "s"}) · CNAME bound`
-        : "Domain bound in My AI Pro registry · awaiting external DNS propagation",
+        : "Domain bound in MyGen registry · awaiting external DNS propagation",
     };
   }
 

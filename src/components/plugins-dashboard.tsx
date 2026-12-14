@@ -123,7 +123,7 @@ export const INTEGRATIONS_LIST: IntegrationItem[] = [
       "blocks.create",
       "workspace.read",
     ],
-    accountPlaceholder: "My AI Workspace (Pro Plan)",
+    accountPlaceholder: "MyGen Workspace (Pro Plan)",
     authType: "OAuth 2.0",
   },
   {

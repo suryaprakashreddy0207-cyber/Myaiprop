@@ -1375,7 +1375,7 @@ function DocumentAndSpreadsheetStudio({ content = "" }: { content?: string | nul
     try {
       const dataUrl = generatePdfDataUrl({
         title: pdfTitle || "Document",
-        subtitle: `Generated & Edited in My AI Pro • ${new Date().toLocaleDateString()}`,
+        subtitle: `Generated & Edited in MyGen • ${new Date().toLocaleDateString()}`,
         content: customBody ?? pdfBody,
       });
       const cleanFile =

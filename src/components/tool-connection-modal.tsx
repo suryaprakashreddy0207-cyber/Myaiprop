@@ -81,7 +81,7 @@ export function ToolConnectionModal({
   const isConnected = Boolean(toolName && savedKeys[toolName]);
   const [apiKey, setApiKey] = useState(currentKey);
   const [secretKey, setSecretKey] = useState("");
-  const [senderName, setSenderName] = useState("My AI App");
+  const [senderName, setSenderName] = useState("MyGen App");
   const [senderEmail, setSenderEmail] = useState("suryaprakashreddy0207@gmail.com");
   const [currency, setCurrency] = useState("USD");
   const [selectedTab, setSelectedTab] = useState<"quick" | "custom">("quick");

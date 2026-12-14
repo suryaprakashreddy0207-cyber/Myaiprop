@@ -153,7 +153,7 @@ const ALL_KNOWN_APPS: Record<string, { name: string; url: string; scheme: string
   drive: { name: "Google Drive", url: "https://drive.google.com", scheme: "googledrive://", intent: "intent://#Intent;package=com.google.android.apps.docs;scheme=https;end" },
   calendar: { name: "Google Calendar", url: "https://calendar.google.com", scheme: "content://com.android.calendar/time/", intent: "intent://#Intent;package=com.google.android.calendar;scheme=https;end" },
   chatgpt: { name: "ChatGPT", url: "https://chatgpt.com", scheme: "chatgpt://", intent: "intent://#Intent;package=com.openai.chatgpt;scheme=https;end" },
-  slides: { name: "My AI Slides", url: "/presentations", scheme: "slides://", intent: "intent://#Intent;action=android.intent.action.VIEW;end" },
+  slides: { name: "MyGen Slides", url: "/presentations", scheme: "slides://", intent: "intent://#Intent;action=android.intent.action.VIEW;end" },
   builder: { name: "No-Code Platform & Code Studio", url: "/build", scheme: "build://", intent: "intent://#Intent;action=android.intent.action.VIEW;end" },
   photos: { name: "Photos", url: "https://photos.google.com", scheme: "photos://", intent: "intent:#Intent;action=android.intent.action.MAIN;category=android.intent.category.APP_GALLERY;end" },
   clock: { name: "Clock & Timer", url: "https://time.is", scheme: "clock://", intent: "intent:#Intent;action=android.intent.action.SET_ALARM;end" },
@@ -169,7 +169,7 @@ const ALL_KNOWN_APPS: Record<string, { name: string; url: string; scheme: string
   tasks: { name: "Tasks & Projects", url: "/projects", scheme: "projects://", intent: "intent://#Intent;action=android.intent.action.VIEW;end" },
   task: { name: "Tasks & Projects", url: "/projects", scheme: "projects://", intent: "intent://#Intent;action=android.intent.action.VIEW;end" },
   projects: { name: "Projects & Plugins", url: "/projects", scheme: "projects://", intent: "intent://#Intent;action=android.intent.action.VIEW;end" },
-  video: { name: "My AI Video Studio", url: "/video", scheme: "video://", intent: "intent://#Intent;action=android.intent.action.VIEW;end" },
+  video: { name: "MyGen Video Studio", url: "/video", scheme: "video://", intent: "intent://#Intent;action=android.intent.action.VIEW;end" },
   runway: { name: "Runway Video AI", url: "https://app.runwayml.com", scheme: "https://app.runwayml.com", intent: "intent://#Intent;action=android.intent.action.VIEW;end" },
   research: { name: "Deep Research", url: "/research", scheme: "research://", intent: "intent://#Intent;action=android.intent.action.VIEW;end" },
   presentations: { name: "Slide Presentations", url: "/presentations", scheme: "slides://", intent: "intent://#Intent;action=android.intent.action.VIEW;end" },
@@ -600,10 +600,10 @@ export const executeCoworkTask = createServerFn({ method: "POST" })
       enrichedContext += `\n[User uploaded Folder Structure & Codebase:\n${data.folderContext.slice(0, 2000)}]`;
     }
 
-    const systemPrompt = `You are "Maya Task" — a fast, ultra-capable multimodal task & execution agent (combining Google Tasks organization with Grok-level directness).
+    const systemPrompt = `You are "MyGen Task" — a fast, ultra-capable multimodal task & execution agent.
 You help the user do ANYTHING they ask — ALWAYS preparing actions with explicit user confirmation ("requiresConfirmation": true) before executing device installs, downloads, app launches, or automation:
 1. INSTALL APPS ("install_app"):
-   - When the user asks to install an app (this My AI Pro PWA, a web app, mobile APK, or desktop/TV tool), emit an "install_app" action with "requiresConfirmation": true, "confirmationPrompt", and "installDetails".
+   - When the user asks to install an app (this MyGen PWA, a web app, mobile APK, or desktop/TV tool), emit an "install_app" action with "requiresConfirmation": true, "confirmationPrompt", and "installDetails".
 2. WALK TO APPS ("app_launcher" / "browser_nav"):
    - When the user asks to walk to or open ANY app (Paint, Notes, YouTube, Maps, Spotify, VS Code, Calculator, Browser, Builder, Presentations, etc.), emit step-by-step "cursorPlan" waypoints AND an "app_launcher" action with "requiresConfirmation": true and "autoLaunch": false so the user confirms before launching.
 3. DOWNLOAD ANYTHING ("download_file"):
@@ -619,8 +619,8 @@ You help the user do ANYTHING they ask — ALWAYS preparing actions with explici
 
 Always return JSON strictly conforming to:
 {
-  "summary": "Clear, concise Maya Task plan explaining what is ready and asking the user to confirm execution.",
-  "reasoning": "Brief step-by-step plan for Maya Task",
+  "summary": "Clear, concise MyGen Task plan explaining what is ready and asking the user to confirm execution.",
+  "reasoning": "Brief step-by-step plan for MyGen Task",
   "suggestedCategory": "Install | Walk to App | Download | Code | Painting | Tasks | Automation",
   "cursorPlan": [
     { "id": "step-1", "label": "Scanning screen", "action": "scan", "xPct": 48, "yPct": 42 },
@@ -630,7 +630,7 @@ Always return JSON strictly conforming to:
     {
       "type": "install_app" | "download_file" | "app_launcher" | "painting" | "code_execution" | "task_item" | "editing" | "browser_nav" | "device_action" | "messaging" | "map_location" | "suggestion" | "general",
       "title": "Short action title",
-      "description": "What Maya Task will do upon confirmation",
+      "description": "What MyGen Task will do upon confirmation",
       "requiresConfirmation": true,
       "confirmationPrompt": "Confirm to proceed?",
       "autoLaunch": false,
@@ -649,7 +649,7 @@ Always return JSON strictly conforming to:
       },
       "taskDetails": {
         "title": "Task title",
-        "listName": "Maya Task",
+        "listName": "MyGen Task",
         "priority": "normal" | "high"
       },
       "paintingDetails": {
@@ -669,7 +669,7 @@ Always return JSON strictly conforming to:
     }
   ],
   "logs": [
-    "Maya Task prepared confirmation-gated actions"
+    "MyGen Task prepared confirmation-gated actions"
   ]
 }`;
 
@@ -692,7 +692,7 @@ Always return JSON strictly conforming to:
       if (parsed && parsed.summary && Array.isArray(parsed.actions)) {
         const rawActions = parsed.actions.map((act: any) => ({
           type: act.type || "general",
-          title: String(act.title || "Maya Task Action"),
+          title: String(act.title || "MyGen Task Action"),
           description: String(act.description || ""),
           requiresConfirmation: act.requiresConfirmation ?? (act.type !== "suggestion"),
           confirmationPrompt: act.confirmationPrompt ? String(act.confirmationPrompt) : undefined,
@@ -703,19 +703,19 @@ Always return JSON strictly conforming to:
           deviceCommand: act.deviceCommand || undefined,
           commandParam: act.commandParam || undefined,
           installDetails: act.installDetails ? {
-            appName: String(act.installDetails.appName || act.app || "My AI Pro"),
+            appName: String(act.installDetails.appName || act.app || "MyGen"),
             targetType: act.installDetails.targetType || "pwa",
             packageOrUrl: String(act.installDetails.packageOrUrl || act.appUrl || "/"),
           } : undefined,
           downloadDetails: act.downloadDetails ? {
-            filename: String(act.downloadDetails.filename || "maya_task_file.txt"),
+            filename: String(act.downloadDetails.filename || "mygen_task_file.txt"),
             mimeType: String(act.downloadDetails.mimeType || "text/plain"),
             content: act.downloadDetails.content ? String(act.downloadDetails.content) : undefined,
             sourceUrl: act.downloadDetails.sourceUrl ? String(act.downloadDetails.sourceUrl) : undefined,
           } : undefined,
           taskDetails: act.taskDetails ? {
             title: String(act.taskDetails.title || act.title || "New Task"),
-            listName: String(act.taskDetails.listName || "Maya Task"),
+            listName: String(act.taskDetails.listName || "MyGen Task"),
             priority: act.taskDetails.priority === "high" ? "high" : "normal",
           } : undefined,
           codeSnippet: act.codeSnippet && act.codeSnippet.code ? {
@@ -807,19 +807,19 @@ Always return JSON strictly conforming to:
 
         return {
           summary: String(parsed.summary),
-          reasoning: String(parsed.reasoning || "Prepared with confirmation gate by Maya Task."),
+          reasoning: String(parsed.reasoning || "Prepared with confirmation gate by MyGen Task."),
           suggestedCategory: parsed.suggestedCategory ? String(parsed.suggestedCategory) : undefined,
           actions: rawActions,
           cursorPlan: normalizedCursorPlan,
           logs: Array.isArray(parsed.logs) ? parsed.logs.map((l: any) => String(l)) : [
-            "Maya Task initialized",
+            "MyGen Task initialized",
             "Prepared confirmation-gated task actions",
           ],
         };
       }
     } catch (err) {
       console.warn(
-        "Maya Task structured response notice (using deterministic fallback):",
+        "MyGen Task structured response notice (using deterministic fallback):",
         err instanceof Error ? err.message : String(err),
       );
     }
@@ -827,7 +827,7 @@ Always return JSON strictly conforming to:
     // Fallback handler with Maya Task capabilities
     const lower = prompt.toLowerCase();
     const actions: CoworkAction[] = [];
-    const logs = [`Maya Task analyzed prompt: "${prompt.slice(0, 50)}..."`];
+    const logs = [`MyGen Task analyzed prompt: "${prompt.slice(0, 50)}..."`];
 
     const detectedAutomation = parseDeviceAutomationPrompt(prompt);
     if (detectedAutomation) {
@@ -839,7 +839,7 @@ Always return JSON strictly conforming to:
     if (/\b(install|setup|add to home|sideload|apk|pwa)\b/i.test(lower)) {
       const targetName =
         prompt.match(/\binstall\s+(?:the\s+)?([a-zA-Z0-9 ._-]{2,32})/i)?.[1]?.trim() ||
-        "My AI Pro";
+        "MyGen";
       const targetDeviceType: "pwa" | "mobile" | "laptop" | "desktop" =
         lower.includes("mobile") || lower.includes("android") || lower.includes("apk")
           ? "mobile"
@@ -870,7 +870,7 @@ Always return JSON strictly conforming to:
       const wantsJson = lower.includes("json");
       const wantsCsv = lower.includes("csv");
       const ext = wantsPy ? "py" : wantsJs ? "js" : wantsJson ? "json" : wantsCsv ? "csv" : "html";
-      const filename = `maya_task_export.${ext}`;
+      const filename = `mygen_task_export.${ext}`;
       const mimeType =
         ext === "json"
           ? "application/json"
@@ -881,19 +881,19 @@ Always return JSON strictly conforming to:
               : "text/plain";
       const dlContent =
         ext === "py"
-          ? `# Maya Task Export\nprint("Task: ${prompt.replace(/"/g, '\\"')}")\n`
+          ? `# MyGen Task Export\nprint("Task: ${prompt.replace(/"/g, '\\"')}")\n`
           : ext === "js"
-            ? `// Maya Task Export\nconsole.log("Task:", ${JSON.stringify(prompt)});\n`
+            ? `// MyGen Task Export\nconsole.log("Task:", ${JSON.stringify(prompt)});\n`
             : ext === "json"
-              ? JSON.stringify({ agent: "Maya Task", prompt, exportedAt: new Date().toISOString() }, null, 2)
+              ? JSON.stringify({ agent: "MyGen Task", prompt, exportedAt: new Date().toISOString() }, null, 2)
               : ext === "csv"
                 ? `task,status,created_at\n"${prompt.replace(/"/g, '""')}",ready,${new Date().toISOString()}\n`
-                : `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Maya Task Export</title></head><body style="font-family:sans-serif;padding:24px;background:#070e20;color:#fff"><h1>Maya Task Export</h1><p>${prompt.replace(/</g, "&lt;")}</p></body></html>`;
+                : `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>MyGen Task Export</title></head><body style="font-family:sans-serif;padding:24px;background:#070e20;color:#fff"><h1>MyGen Task Export</h1><p>${prompt.replace(/</g, "&lt;")}</p></body></html>`;
 
       actions.push({
         type: "download_file",
         title: `Download ${filename}`,
-        description: `Maya Task prepared ${filename} (${mimeType}) for direct download.`,
+        description: `MyGen Task prepared ${filename} (${mimeType}) for direct download.`,
         requiresConfirmation: true,
         confirmationPrompt: `Confirm saving "${filename}" to your device?`,
         downloadDetails: {
@@ -909,21 +909,21 @@ Always return JSON strictly conforming to:
     if (/\b(task|todo|to-do|remind|checklist)\b/i.test(lower)) {
       const cleanTaskTitle =
         prompt
-          .replace(/^(add|create|make|schedule|set)\s+(a\s+)?(new\s+)?(maya\s+)?(task|todo|reminder)\s*(to|for|:)?\s*/i, "")
-          .trim() || "Follow up on Maya Task";
+          .replace(/^(add|create|make|schedule|set)\s+(a\s+)?(new\s+)?(maya\s+|mygen\s+)?(task|todo|reminder)\s*(to|for|:)?\s*/i, "")
+          .trim() || "Follow up on MyGen Task";
       actions.push({
         type: "task_item",
         title: cleanTaskTitle,
-        description: "Save to your persistent Maya Tasks checklist.",
+        description: "Save to your persistent MyGen Tasks checklist.",
         requiresConfirmation: true,
-        confirmationPrompt: `Confirm adding "${cleanTaskTitle}" to Maya Tasks?`,
+        confirmationPrompt: `Confirm adding "${cleanTaskTitle}" to MyGen Tasks?`,
         taskDetails: {
           title: cleanTaskTitle,
-          listName: "Maya Task",
+          listName: "MyGen Task",
           priority: lower.includes("urgent") || lower.includes("high") ? "high" : "normal",
         },
       });
-      logs.push(`Prepared Maya Task checklist item: ${cleanTaskTitle}`);
+      logs.push(`Prepared MyGen Task checklist item: ${cleanTaskTitle}`);
     }
 
     // 1. Digital Painting & Canvas Artistry detection
@@ -977,7 +977,7 @@ Always return JSON strictly conforming to:
           highlights.push("Enhanced with modern Tailwind utility styling");
         }
       } else {
-        edited = `Executive Summary:\n\n${prompt.replace(/^edit\s+/i, "").trim()}\n\nKey Takeaways:\n• Refined for high impact and clarity\n• Structured for executive presentation\n• Delivered by My AI Pro AGI Core`;
+        edited = `Executive Summary:\n\n${prompt.replace(/^edit\s+/i, "").trim()}\n\nKey Takeaways:\n• Refined for high impact and clarity\n• Structured for executive presentation\n• Delivered by MyGen`;
         highlights = ["Professional executive tone", "Clear actionable bullets", "Grammar and diction perfection"];
       }
 
@@ -1112,7 +1112,7 @@ Always return JSON strictly conforming to:
         .replace(/^(open\s+[\w\s]+\s+and\s+)?(start\s+)?(messaging|message|send\s+message\s+to|text)\s+(my\s+)?(friends?|company\s+owner|owner|boss|team|someone)?(:|\s+that|\s+saying)?/i, "")
         .trim();
       if (!extractedMsg || extractedMsg.length < 3) {
-        extractedMsg = `Hello! Sharing a quick progress update from My AI Pro on my device.`;
+        extractedMsg = `Hello! Sharing a quick progress update from MyGen on my device.`;
       }
 
       const encodedMsg = encodeURIComponent(extractedMsg);
@@ -1124,13 +1124,13 @@ Always return JSON strictly conforming to:
         title: `Message ${recipient} on ${isEmail ? "Email" : "WhatsApp"}`,
         description: `Direct device messaging ready for ${recipient}. Tap to open and send.`,
         app: isEmail ? "Gmail" : "WhatsApp",
-        appUrl: isEmail ? `mailto:?subject=${encodeURIComponent("Update from My AI Pro")}&body=${encodedMsg}` : whatsappUrl,
+        appUrl: isEmail ? `mailto:?subject=${encodeURIComponent("Update from MyGen")}&body=${encodedMsg}` : whatsappUrl,
         appScheme: isEmail ? `mailto:?body=${encodedMsg}` : whatsappScheme,
         messagingDetails: {
           platform: isEmail ? "email" : "whatsapp",
           recipient,
           messageText: extractedMsg,
-          directSendUrl: isEmail ? `mailto:?subject=${encodeURIComponent("Update from My AI Pro")}&body=${encodedMsg}` : whatsappUrl,
+          directSendUrl: isEmail ? `mailto:?subject=${encodeURIComponent("Update from MyGen")}&body=${encodedMsg}` : whatsappUrl,
           schemeUrl: isEmail ? `mailto:?body=${encodedMsg}` : whatsappScheme,
         },
       });
@@ -1196,14 +1196,14 @@ Always return JSON strictly conforming to:
       const isBrowserQuery = lower.includes("browser");
       const prefersJs = lower.includes("javascript") || lower.includes("node") || lower.includes("js");
       const prefersHtml = isBrowserQuery || lower.includes("html") || lower.includes("web") || lower.includes("ui") || lower.includes("page") || lower.includes("app");
-      const appTitle = isBrowserQuery ? "Modern Web Browser" : isFixRequest ? "Updated & Fixed Application" : "Maya Task Application";
+      const appTitle = isBrowserQuery ? "Modern Web Browser" : isFixRequest ? "Updated & Fixed Application" : "MyGen Task Application";
       const filename = isBrowserQuery
         ? "browser.html"
         : prefersJs
-          ? "maya_task.js"
+          ? "mygen_task.js"
           : prefersHtml
             ? "index.html"
-            : "maya_task.py";
+            : "mygen_task.py";
 
       let code = "";
 
@@ -1231,7 +1231,7 @@ function handleAppAction() {
 <head>
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-  <title>My AI Pro - Modern Web Browser</title>
+  <title>MyGen - Modern Web Browser</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"/>
 </head>
@@ -1285,9 +1285,9 @@ function handleAppAction() {
 </body>
 </html>`;
       } else if (prefersJs && !prefersHtml) {
-        code = `// Maya Task - JavaScript Application Script\nexport function runTask(input) {\n  const timestamp = new Date().toISOString();\n  return {\n    status: "success",\n    agent: "Maya Task",\n    task: input,\n    timestamp,\n  };\n}\n\nconsole.log(runTask(${JSON.stringify(prompt.slice(0, 120))}));\n`;
+        code = `// MyGen Task - JavaScript Application Script\nexport function runTask(input) {\n  const timestamp = new Date().toISOString();\n  return {\n    status: "success",\n    agent: "MyGen Task",\n    task: input,\n    timestamp,\n  };\n}\n\nconsole.log(runTask(${JSON.stringify(prompt.slice(0, 120))}));\n`;
       } else if (!prefersHtml || lower.includes("python")) {
-        code = `# Maya Task - Python Script\nfrom datetime import datetime, timezone\n\ndef run_task(prompt: str) -> dict:\n    return {\n        "status": "success",\n        "agent": "Maya Task",\n        "task": prompt,\n        "timestamp": datetime.now(timezone.utc).isoformat(),\n    }\n\nif __name__ == "__main__":\n    result = run_task(${JSON.stringify(prompt.slice(0, 120))})\n    print(result)\n`;
+        code = `# MyGen Task - Python Script\nfrom datetime import datetime, timezone\n\ndef run_task(prompt: str) -> dict:\n    return {\n        "status": "success",\n        "agent": "MyGen Task",\n        "task": prompt,\n        "timestamp": datetime.now(timezone.utc).isoformat(),\n    }\n\nif __name__ == "__main__":\n    result = run_task(${JSON.stringify(prompt.slice(0, 120))})\n    print(result)\n`;
       } else {
         // Complete full-featured interactive HTML + plain JavaScript app
         code = `<!DOCTYPE html>
@@ -1307,7 +1307,7 @@ function handleAppAction() {
         </div>
         <div>
           <h1 class="text-lg font-bold text-white tracking-tight">${appTitle}</h1>
-          <p class="text-xs text-blue-300/70">Generated by Maya Task (JavaScript)</p>
+          <p class="text-xs text-blue-300/70">Generated by MyGen Task (JavaScript)</p>
         </div>
       </div>
       <span class="px-2.5 py-1 text-[11px] font-semibold rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/40">
@@ -1353,7 +1353,7 @@ function handleAppAction() {
       actions.push({
         type: "code_execution",
         title: isFixRequest ? "Fixed Code Ready" : isBrowserQuery ? "Web Browser App (JavaScript)" : `Code Ready (${detectedLang.toUpperCase()})`,
-        description: `Maya Task wrote complete runnable ${detectedLang.toUpperCase()} code. Confirm to open & run.`,
+        description: `MyGen Task wrote complete runnable ${detectedLang.toUpperCase()} code. Confirm to open & run.`,
         requiresConfirmation: true,
         confirmationPrompt: `Confirm opening ${filename} in the code workspace?`,
         codeSnippet: {
@@ -1386,7 +1386,7 @@ function handleAppAction() {
       const siteTitle =
         prompt
           .replace(/^(create|build|make|generate|launch|publish)\s+(a|an|me)?\s*(live\s*)?(website|web\s*site|landing\s*page|url|link)\s+(for|about|called|named)?\s*/i, "")
-          .trim() || "My AI Pro Live Site";
+          .trim() || "MyGen Live Site";
       const html = generateDomainPreviewHtml({
         appName: siteTitle,
         description: prompt,
@@ -1422,12 +1422,12 @@ function handleAppAction() {
 
     actions.push({
       type: "suggestion",
-      title: "Maya Task Quick Prompts",
+      title: "MyGen Task Quick Prompts",
       description: "Confirmation-gated task suggestions.",
       suggestions: [
         `Queue follow-up task for "${prompt.slice(0, 40)}"`,
         "Confirm any pending card above to walk, install, download, code, or paint",
-        "Keep talking anytime while Maya Task is ON",
+        "Keep talking anytime while MyGen Task is ON",
       ],
     });
 
@@ -1440,14 +1440,14 @@ function handleAppAction() {
 
     return {
       summary: detectedAutomation
-        ? `Maya Task prepared scheduled ${detectedAutomation.automationDetails?.targetDevice} automation (${detectedAutomation.automationDetails?.scheduledTimeText}). Review and confirm below before running.`
+        ? `MyGen Task prepared scheduled ${detectedAutomation.automationDetails?.targetDevice} automation (${detectedAutomation.automationDetails?.scheduledTimeText}). Review and confirm below before running.`
         : flaggedActions.length > 1
-          ? `Maya Task prepared your confirmation-gated plan below (install, walk to app, download, Python/JS code, or paint). Review and click Confirm to execute.${isScreenNotice}`
-          : `Maya Task is ready for "${prompt.slice(0, 60)}" — review and confirm any action below.`,
-      reasoning: "Prepared confirmation-gated Maya Task workflow across app install, cursor walking, file download, Python/JS coding, painting, and Google-Tasks-style queue.",
+          ? `MyGen Task prepared your confirmation-gated plan below (install, walk to app, download, Python/JS code, or paint). Review and click Confirm to execute.${isScreenNotice}`
+          : `MyGen Task is ready for "${prompt.slice(0, 60)}" — review and confirm any action below.`,
+      reasoning: "Prepared confirmation-gated MyGen Task workflow across app install, cursor walking, file download, Python/JS coding, painting, and checklist queue.",
       actions: flaggedActions,
       cursorPlan,
       logs,
-      suggestedCategory: detectedAutomation ? "Automation" : isCodeOrAppRequest ? "Code Execution" : "Maya Task",
+      suggestedCategory: detectedAutomation ? "Automation" : isCodeOrAppRequest ? "Code Execution" : "MyGen Task",
     };
   });

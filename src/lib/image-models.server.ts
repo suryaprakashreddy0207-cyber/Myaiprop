@@ -188,7 +188,7 @@ export async function trainImageModelServer(input: {
         .filter((u) => u.startsWith("data:image/") && !u.startsWith("data:image/svg+xml"))
         .slice(0, 3);
       const sys = `You are an expert Diffusion & LoRA Dataset Curator.
-Analyze the attached training sample images and extract their shared visual DNA into compact JSON so our open-source image generator (${normalizedBaseModel}) and Maya Imagine v2 can faithfully reproduce this exact aesthetic.
+Analyze the attached training sample images and extract their shared visual DNA into compact JSON so our open-source image generator (${normalizedBaseModel}) and MyGen Imagine v2 can faithfully reproduce this exact aesthetic.
 Return ONLY valid JSON:
 {
   "palette": ["#hex1", "#hex2", "#hex3", "#hex4"],

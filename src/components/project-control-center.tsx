@@ -698,7 +698,7 @@ export function ProjectControlCenter({
               <div className="rounded-2xl bg-[#1b1b1b] p-4 border border-white/[0.08] space-y-4">
                 <div className="flex items-center justify-between">
                   <div>
-                    <p className="text-sm font-semibold text-white">My AI 1.1 Cloud Gateway</p>
+                    <p className="text-sm font-semibold text-white">MyGen 1.1 Cloud Gateway</p>
                     <p className="text-xs text-neutral-400">
                       Zero-config LLM, Vision UI Replication & Unlimited Folder Architect
                     </p>

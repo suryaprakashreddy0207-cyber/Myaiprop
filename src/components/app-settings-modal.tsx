@@ -83,7 +83,7 @@ export function AppSettingsModal({
               <div className="flex items-center gap-3.5 rounded-2xl border border-emerald-500/25 bg-emerald-950/20 p-4">
                 <img
                   src={withBasePath("/logo.png")}
-                  alt="My AI Pro Logo"
+                  alt="MyGen Logo"
                   className="size-11 shrink-0 rounded-xl object-cover ring-1 ring-emerald-400/30"
                 />
                 <div className="min-w-0 flex-1">
@@ -92,7 +92,7 @@ export function AppSettingsModal({
                     <span>App Installed</span>
                   </div>
                   <p className="mt-0.5 text-xs text-neutral-300">
-                    Running My AI Pro directly from your device.
+                    Running MyGen directly from your device.
                   </p>
                 </div>
               </div>
@@ -119,7 +119,7 @@ export function AppSettingsModal({
                       </div>
                       <div className="min-w-0">
                         <div className="text-sm font-medium text-white">
-                          Customize My AI &amp; Theme
+                          Customize MyGen &amp; Theme
                         </div>
                         <div className="text-xs text-neutral-400 truncate">
                           Navigation modules, palette, and response style
@@ -170,7 +170,7 @@ export function AppSettingsModal({
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="text-sm font-medium text-white truncate">
-                      {activeUser.displayName || "My AI Pro User"}
+                      {activeUser.displayName || "MyGen User"}
                     </div>
                     <div className="text-xs text-neutral-400 truncate">
                       {activeUser.email}

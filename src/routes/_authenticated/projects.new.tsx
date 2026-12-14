@@ -127,7 +127,7 @@ function NewProjectPage() {
 
           {/* Context Explainer text */}
           <p className="text-xs text-neutral-400 leading-relaxed pt-2 px-1">
-            Projects give My AI shared context across chats and files, all in one place.
+            Projects give MyGen shared context across chats and files, all in one place.
           </p>
         </form>
 

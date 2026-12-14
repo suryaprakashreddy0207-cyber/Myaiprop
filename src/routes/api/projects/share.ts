@@ -164,7 +164,7 @@ export const Route = createFileRoute("/api/projects/share")({
             const senderName =
               (body.sender?.name || "").trim() ||
               senderEmail.split("@")[0] ||
-              "My AI Pro User";
+              "MyGen User";
             const senderUid = (body.sender?.uid || body.project.userId || "").trim();
             const sharedAt = new Date().toISOString();
             const shareId = `${body.project.id}__${recipientEmail.replace(/[^a-z0-9]/g, "_")}`;
@@ -247,7 +247,7 @@ export const Route = createFileRoute("/api/projects/share")({
             const senderName =
               (body.sender?.name || "").trim() ||
               senderEmail.split("@")[0] ||
-              "My AI Pro User";
+              "MyGen User";
             const senderUid = (body.sender?.uid || body.project.userId || "").trim();
             const sharedAt = new Date().toISOString();
             const linkShareId = `${body.project.id}__link`;

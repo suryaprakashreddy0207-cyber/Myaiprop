@@ -41,8 +41,8 @@ interface ProjectComment {
 export const Route = createFileRoute("/p/$appId")({
   head: ({ params }) => ({
     meta: [
-      { title: `${decodeURIComponent(params.appId)} — Live on My AI Pro` },
-      { name: "description", content: "Interactive web application published with My AI Pro No-Code Platform." },
+      { title: `${decodeURIComponent(params.appId)} — Live on MyGen` },
+      { name: "description", content: "Interactive web application published with MyGen No-Code Platform." },
       { property: "og:title", content: `${decodeURIComponent(params.appId)} — Live Web App` },
       { property: "og:description", content: "Tested and live on the internet." },
     ],
@@ -141,7 +141,7 @@ export function PublicLiveAppPage() {
         return htmlFile.content;
       }
       const safeName = escHtml(name);
-      const safeDesc = escHtml(desc || "Live Web Application deployed with My AI Pro");
+      const safeDesc = escHtml(desc || "Live Web Application deployed with MyGen");
       return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -310,7 +310,7 @@ export function PublicLiveAppPage() {
       const safeTitle = escHtml(customName || decodedName || "Interactive Web Application");
       setAppData({
         name: customName || decodedName || "Interactive Web Application",
-        description: customDesc || "A production-grade web application built and published with My AI Pro.",
+        description: customDesc || "A production-grade web application built and published with MyGen.",
         preview_html: `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -356,13 +356,13 @@ export function PublicLiveAppPage() {
             <div class="flex justify-between text-xs"><span class="text-slate-400">SSL Cert:</span><span class="text-emerald-400 font-semibold">Active & Valid</span></div>
           </div>
         </div>
-        <p class="text-[11px] text-slate-500 pt-4 border-t border-slate-700/50">Hosted by My AI Pro Edge CDN</p>
+        <p class="text-[11px] text-slate-500 pt-4 border-t border-slate-700/50">Hosted by MyGen Edge CDN</p>
       </div>
     </main>
   </div>
 
   <footer class="text-center text-xs text-slate-500 pb-4">
-    Published with My AI Pro • Autonomous No-Code Platform
+    Published with MyGen • Autonomous No-Code Platform
   </footer>
 </body>
 </html>`,
@@ -381,7 +381,7 @@ export function PublicLiveAppPage() {
   }
 
   function handleShare(platform: "whatsapp" | "x" | "email") {
-    const text = `Check out this live application "${appData?.name || decodedName}" built with My AI Pro! 🚀\n${liveUrl}`;
+    const text = `Check out this live application "${appData?.name || decodedName}" built with MyGen! 🚀\n${liveUrl}`;
     const href =
       platform === "whatsapp"
         ? `https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`

@@ -695,7 +695,7 @@ export function ImageEditorStudio({
             </div>
             <div className="min-w-0">
               <h2 className="text-sm font-semibold text-white truncate">
-                My AI Image Editor
+                MyGen Image Editor
               </h2>
               <p className="text-[11px] text-slate-400 truncate">
                 Adjustments · Filters · Draw · Crop · Text · AI Transform
@@ -1183,7 +1183,7 @@ export function ImageEditorStudio({
                     </select>
                   </div>
                   <p className="text-xs text-slate-300 leading-relaxed">
-                    Describe what to change on your current canvas. My AI Edit preserves unchanged details and applies your edit as a new layer.
+                    Describe what to change on your current canvas. MyGen Edit preserves unchanged details and applies your edit as a new layer.
                   </p>
                   <textarea
                     value={aiEditPrompt}
@@ -1219,7 +1219,7 @@ export function ImageEditorStudio({
                     {aiBusy ? (
                       <>
                         <Loader2 className="size-4 animate-spin" />
-                        <span>Applying My AI Edit…</span>
+                        <span>Applying MyGen Edit…</span>
                       </>
                     ) : (
                       <>

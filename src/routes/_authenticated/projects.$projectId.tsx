@@ -276,7 +276,7 @@ function ProjectDetailPage() {
 
     try {
       const botMsg = await addProjectChatMessage(projectId, "assistant", replyText, {
-        senderName: "My AI Assistant",
+        senderName: "MyGen Assistant",
       });
       setMessages((prev) => {
         // Prevent duplicate assistant messages
@@ -292,7 +292,7 @@ function ProjectDetailPage() {
           id: `asst-${Date.now()}`,
           role: "assistant",
           content: replyText,
-          senderName: "My AI Assistant",
+          senderName: "MyGen Assistant",
           created_at: new Date().toISOString(),
         },
       ]);
@@ -742,7 +742,7 @@ function ProjectDetailPage() {
                       {m.role === "assistant" ? (
                         <>
                           <Bot className="size-3 text-neutral-300" />
-                          <span className="font-semibold text-neutral-200">My AI</span>
+                          <span className="font-semibold text-neutral-200">MyGen</span>
                         </>
                       ) : (
                         <>
@@ -791,7 +791,7 @@ function ProjectDetailPage() {
                 {sending && (
                   <div className="flex items-center gap-2 text-xs text-neutral-400 pl-2">
                     <Loader2 className="size-3.5 animate-spin text-neutral-300" />
-                    <span>My AI is thinking with project context…</span>
+                    <span>MyGen is thinking with project context…</span>
                   </div>
                 )}
               </div>
@@ -816,10 +816,10 @@ function ProjectDetailPage() {
                 </div>
 
                 <h2 className="text-lg font-semibold text-white mb-2">
-                  Give My AI more context
+                  Give MyGen more context
                 </h2>
                 <p className="max-w-xs text-xs text-neutral-400 leading-relaxed mb-6">
-                  Upload Sources to give My AI deeper context about your project.
+                  Upload Sources to give MyGen deeper context about your project.
                 </p>
 
                 <button
@@ -923,7 +923,7 @@ function ProjectDetailPage() {
                 ? "Ask about these sources…"
                 : !aiEnabled
                   ? "Chat with your team & friends (AI is turned off)..."
-                  : "Type a message or ask My AI with project context..."
+                  : "Type a message or ask MyGen with project context..."
             }
             className="flex-1 bg-transparent py-2 px-1 text-sm text-white placeholder:text-neutral-500 outline-none"
           />

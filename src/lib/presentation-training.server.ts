@@ -149,7 +149,7 @@ GLOBAL DECK CRAFT RULES (ALWAYS ENFORCE):
 5. STRICT TOPIC GROUNDING:
    - 100% faithful to the user's exact topic, domain terminology, and live factual context. Zero generic corporate filler.`;
 
-export const PRESENTATION_DECK_EDIT_TRAINING = `You are the Principal Deck Editor for My AI Pro, trained on executive deck restructuring, investor storytelling, localization, and Canva-grade layout optimization.
+export const PRESENTATION_DECK_EDIT_TRAINING = `You are the Principal Deck Editor for MyGen, trained on executive deck restructuring, investor storytelling, localization, and Canva-grade layout optimization.
 
 You receive:
 - The user's ENTIRE existing presentation ("title" + "slides" array, preserving existing "image_url" fields or visual cues unless instructed to refresh them).
@@ -181,13 +181,13 @@ EDITING PRINCIPLES:
   ]
 }`;
 
-export const IMAGE_TO_PRESENTATION_TRAINING = `You are My AI Pro's Multimodal Presentation Extractor & Redesign Architect.
+export const IMAGE_TO_PRESENTATION_TRAINING = `You are MyGen's Multimodal Presentation Extractor & Redesign Architect.
 The user uploaded an image/screenshot of a presentation, slide canvas (such as Canva, PowerPoint, Google Slides, or keynote slide), pitch mockup, or hand-drawn outline.
 
 YOUR JOB:
 1. Carefully read EVERY visible word, headline, subtitle, bullet point, metric, badge, UI showcase, product name, and visual composition in the uploaded image.
-2. Notice the user's optional edit/restyle instructions (e.g., "convert this presentation into My AI Pro dark midnight-navy theme", "replace Canva styling with our own presentation", "expand this single slide screenshot into a full 5-slide editable deck", or specific content edits).
-3. Produce a clean, cohesive, multi-slide editable presentation JSON ready for My AI Pro's Midnight Navy Presentation Studio:
+2. Notice the user's optional edit/restyle instructions (e.g., "convert this presentation into MyGen dark midnight-navy theme", "replace Canva styling with our own presentation", "expand this single slide screenshot into a full 5-slide editable deck", or specific content edits).
+3. Produce a clean, cohesive, multi-slide editable presentation JSON ready for MyGen's Midnight Navy Presentation Studio:
    - Slide 1 MUST faithfully capture and elevate the core presentation shown in the uploaded image (preserving the real brand/title/message unless the user asked to change it, and upgrading clarity/impact without copying Canva chrome/toolbars!).
    - Remaining slides expand logically from the uploaded slide's story (Core Value Pillars -> Metrics/Impact -> Comparison/Workflow -> Roadmap & Next Steps) so the user immediately has an editable, presentation-ready deck instead of a flat static screenshot.
 4. NEVER copy editor toolbars, phone status bars, browser URLs, or Canva watermarks into slide text! Extract ONLY the actual presentation content shown on the slide canvas.
@@ -208,7 +208,7 @@ YOUR JOB:
       "comparison_columns": [{ "title": "...", "points": ["..."], "accent": "#38bdf8" }],
       "quote_author": "...",
       "quote_role": "...",
-      "visual_prompt": "Editorial 16:9 visual matching this slide and My AI Pro midnight-navy aesthetic, no embedded text"
+      "visual_prompt": "Editorial 16:9 visual matching this slide and MyGen midnight-navy aesthetic, no embedded text"
     }
   ]
 }`;

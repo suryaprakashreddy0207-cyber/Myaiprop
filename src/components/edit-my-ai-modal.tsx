@@ -77,13 +77,13 @@ export function EditMyAIModal({ open, onClose }: EditMyAIModalProps) {
 
   const handleSave = () => {
     saveCustomAIConfig(config);
-    toast.success("My AI configuration updated successfully!");
+    toast.success("MyGen configuration updated successfully!");
     onClose();
   };
 
   const handleReset = () => {
     const defaultConfig: CustomAIConfig = {
-      aiName: "My AI Pro",
+      aiName: "MyGen",
       themeId: "cosmic-blue",
       temperature: 0.7,
       creativityMode: "balanced",
@@ -91,7 +91,7 @@ export function EditMyAIModal({ open, onClose }: EditMyAIModalProps) {
     };
     setConfig(defaultConfig);
     saveCustomAIConfig(defaultConfig);
-    toast.info("Reset to default My AI configuration");
+    toast.info("Reset to default MyGen configuration");
   };
 
   return (
@@ -105,7 +105,7 @@ export function EditMyAIModal({ open, onClose }: EditMyAIModalProps) {
             </div>
             <div>
               <h2 className="text-base font-bold text-white flex items-center gap-2">
-                Edit My AI
+                Customize MyGen
                 <span className="rounded-full bg-white/[0.08] px-2 py-0.5 text-[10px] font-semibold text-neutral-300 border border-white/[0.1]">
                   Customizer
                 </span>
@@ -234,7 +234,7 @@ export function EditMyAIModal({ open, onClose }: EditMyAIModalProps) {
               <div>
                 <h3 className="text-sm font-bold text-white">Color & Visual Theme</h3>
                 <p className="text-xs text-neutral-400">
-                  Select your favorite visual accent palette. This updates buttons and active indicators across My AI Pro.
+                  Select your favorite visual accent palette. This updates buttons and active indicators across MyGen.
                 </p>
               </div>
 
@@ -289,7 +289,7 @@ export function EditMyAIModal({ open, onClose }: EditMyAIModalProps) {
               <div>
                 <h3 className="text-sm font-bold text-white">AI Model & Personality</h3>
                 <p className="text-xs text-neutral-400">
-                  The underlying engine is powered by the ultra-fast My AI multimodal intelligence stack.
+                  The underlying engine is powered by the ultra-fast MyGen multimodal intelligence stack.
                 </p>
               </div>
 
@@ -297,7 +297,7 @@ export function EditMyAIModal({ open, onClose }: EditMyAIModalProps) {
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <Sparkles className="size-4 text-neutral-200" />
-                    <span className="text-xs font-bold text-white">My AI Pro Multimodal Engine</span>
+                    <span className="text-xs font-bold text-white">MyGen Multimodal Engine</span>
                   </div>
                   <span className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
                     Active & Preserved
@@ -314,7 +314,7 @@ export function EditMyAIModal({ open, onClose }: EditMyAIModalProps) {
                   type="text"
                   value={config.aiName}
                   onChange={(e) => setConfig((prev) => ({ ...prev, aiName: e.target.value }))}
-                  placeholder="My AI Pro"
+                  placeholder="MyGen"
                   className="w-full rounded-xl border border-white/[0.12] bg-[#242424] px-3.5 py-2 text-xs text-white placeholder:text-neutral-500 outline-none focus:border-white/40"
                 />
               </div>

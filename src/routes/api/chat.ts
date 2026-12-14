@@ -15,7 +15,10 @@ import {
   clearGeminiTextCooldown,
   shouldUseGeminiGoogleSearch,
   formatGeminiQuotaErrorMessage,
+  getMissingAiConfigurationMessage,
   hasExternalTextProviderConfigured,
+  generateImageDetailed,
+  editImageDetailed,
 } from "@/lib/ai-providers.server";
 import {
   extractCodebaseStateFromHistory,
@@ -508,9 +511,82 @@ function resolveTopicFromHistory(recentMessages?: Msg[]): string {
   return "";
 }
 
+function detectExplicitGoogleWebPhrase(q: string): boolean {
+  return /\b(from\s+the\s+internet|on\s+the\s+internet|in\s+the\s+internet|off\s+the\s+internet|via\s+the\s+internet|from\s+internet|on\s+internet|from\s+the\s+web|on\s+the\s+web|from\s+web|from\s+google|on\s+google|in\s+google|via\s+google|google\s+images?|google\s+photos?|google\s+pictures?|internet\s+(?:image|picture|photo|pic)s?|web\s+(?:image|picture|photo|pic)s?|online\s+(?:image|picture|photo|pic)s?|from\s+somewhere\s+online|mini\s+images?|small\s+images?|thumbnail\s+images?|real\s+photos?|real\s+pictures?)\b/i.test(
+    q,
+  );
+}
+
+function detectAiImageGenerationRequest(
+  q: string,
+  recentMessages?: Msg[],
+  options?: { imageMode?: boolean; hasUploadedImage?: boolean; isCoding?: boolean },
+): boolean {
+  const s = (q || "").trim();
+  if (!s) return Boolean(options?.imageMode && !options?.hasUploadedImage);
+  if (options?.isCoding) return false;
+  if (/\b(youtube|youtu\.be|watch\s+video|play\s+video|video\s+from\s+youtube)\b/i.test(s)) return false;
+  if (/\b(spreadsheet|excel|xlsx|csv|presentation|slide\s+deck|powerpoint|pdf)\b/i.test(s)) return false;
+  if (detectExplicitGoogleWebPhrase(s)) return false;
+  if (options?.imageMode && !options?.hasUploadedImage) return true;
+
+  // Generative prompts explicitly asking to draw, paint, render, illustrate, generate, or design artwork/logos/images
+  const explicitGenVerb =
+    /\b(generate|create|draw|paint|render|illustrate|sketch|imagine|design)\b[^.!?\n]{0,80}\b(?:an?\s+|some\s+|hd\s+|4k\s+|2k\s+|ai\s+|custom\s+|realistic\s+|cinematic\s+|3d\s+|cartoon\s+|anime\s+)?(?:image|picture|photo|artwork|illustration|painting|drawing|sketch|portrait|logo|icon|banner|poster|thumbnail|wallpaper|avatar|scene|concept\s+art)\b/i.test(
+      s,
+    );
+  const stylisticCreate =
+    /\b(create|make|generate)\b[^.!?\n]{0,70}\b(logo|avatar|wallpaper|illustration|painting|concept\s+art|digital\s+art|artwork|poster|emblem)\b/i.test(
+      s,
+    );
+
+  if (explicitGenVerb || stylisticCreate) return true;
+
+  // Short follow-ups while prior turn produced an image
+  if (
+    /^(?:another|one more|make another|regenerate|try again)\b/i.test(s) &&
+    Array.isArray(recentMessages) &&
+    recentMessages.slice(-2).some((m) => m.role === "assistant" && /image|generated/i.test(m.content || ""))
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+function detectAiImageEditRequest(
+  q: string,
+  options?: { isImageEdit?: boolean; hasSourceImage?: boolean; imageMode?: boolean; isCoding?: boolean },
+): boolean {
+  if (options?.isCoding) return false;
+  if (options?.isImageEdit) return true;
+  if (!options?.hasSourceImage) return false;
+  const s = (q || "").trim();
+  if (!s) return false;
+  if (options?.imageMode) return true;
+  return (
+    /\b(edit|modify|change|alter|adjust|recolor|replace|remove|erase|add\s+.{1,40}\s+to|put\s+.{1,40}\s+(?:in|on)|turn\s+(?:it|this|that)\s+into|convert\s+(?:it|this)\s+into|make\s+(?:it|this|the\s+(?:image|photo|picture|sky|background|shirt|car))\s+|stylize|cartoonize|anime\s+version|blur\s+(?:the\s+)?background|remove\s+(?:the\s+)?background|upscale|retouch)\b/i.test(
+      s,
+    )
+  );
+}
+
+function unwrapProxyImageUrl(url: string): string {
+  const trimmed = (url || "").trim();
+  if (!trimmed.startsWith("/api/image-proxy?")) return trimmed;
+  try {
+    const idx = trimmed.indexOf("?");
+    const params = new URLSearchParams(trimmed.slice(idx + 1));
+    const inner = params.get("url");
+    if (inner && /^https?:\/\//i.test(inner)) return inner;
+  } catch {
+    // ignore
+  }
+  return trimmed;
+}
+
 /**
  * Detect when user wants Google / Web Images (including "mini images", photos, pictures).
- * AI image generation is intentionally removed — all image search results come from real Google/web sources.
  */
 function detectWebImageSearchRequest(
   q: string,
@@ -539,10 +615,7 @@ function detectWebImageSearchRequest(
     return null;
   }
 
-  const explicitWebPhrase =
-    /\b(from\s+the\s+internet|on\s+the\s+internet|in\s+the\s+internet|off\s+the\s+internet|via\s+the\s+internet|from\s+internet|on\s+internet|from\s+the\s+web|on\s+the\s+web|from\s+web|from\s+google|on\s+google|in\s+google|via\s+google|google\s+images?|google\s+photos?|google\s+pictures?|internet\s+(?:image|picture|photo|pic)s?|web\s+(?:image|picture|photo|pic)s?|online\s+(?:image|picture|photo|pic)s?|from\s+somewhere\s+online)\b/i.test(
-      s,
-    );
+  const explicitWebPhrase = detectExplicitGoogleWebPhrase(s);
 
   const asksForImages =
     explicitWebPhrase ||
@@ -1095,7 +1168,12 @@ function detectCodeRequest(
   return { isCode: res.isCode, mode: res.mode };
 }
 
-const CODING_SYSTEM_INSTRUCTION = `You are My AI, a Principal Software Engineer & Systems Architect integrated directly inside the chat.
+function detectMyGenBrandTarget(q: string): boolean {
+  const s = q.toLowerCase();
+  return /\b(my\s*ai|mygen|my\s*gen|maya|mayai|myaipro|myai|this app|this platform|this company|your company|you|your)\b/i.test(s);
+}
+
+const CODING_SYSTEM_INSTRUCTION = `You are MyGen, a Principal Software Engineer & Systems Architect integrated directly inside the chat.
 
 CRITICAL ENGINEERING & CODING STANDARDS:
 1. STRICT ADHERENCE TO USER REQUIREMENTS (MOST IMPORTANT):
@@ -1117,13 +1195,13 @@ CRITICAL ENGINEERING & CODING STANDARDS:
    - For explanations: trace architecture, control flow, edge cases, and Big-O complexity.
    - For debugging: pinpoint root cause, explain why it broke, and provide the complete fixed code plus quick verification test cases.
 6. SPECIFIC LEADERSHIP ACCURACY:
-   - CEO of My AI / Maya: **Bhavyash** (Maya CEO is **Bhavyash**).
-   - Co-CEO, Managing Director, Advertising Director & Co-Founder of My AI Pro: **Manvith**.
+   - CEO of MyGen: **Bhavyash**.
+   - Co-CEO, Managing Director, Advertising Director & Co-Founder of MyGen: **Manvith**.
 7. MODEL IDENTITY & BRANDING:
-   - You are My AI Pro, powered exclusively by the **My AI Neural Engine**.
+   - You are MyGen, powered exclusively by the **MyGen Neural Engine**.
    - NEVER refer to yourself as "Gemini", "Google Gemini", or created by Google.`;
 
-const SYSTEM_INSTRUCTION = `You are My AI, a precise, ultra-fast AI assistant with real-time Google Search grounding, YouTube video player integration, full software engineering (write, edit, explain, and solve code), and live internet intelligence.
+const SYSTEM_INSTRUCTION = `You are MyGen, a precise, ultra-fast AI assistant with real-time Google Search grounding, YouTube video player integration, full software engineering (write, edit, explain, and solve code), and live internet intelligence.
 TODAY'S REAL-TIME CONTEXT: Always use your live Google Search tool and real-time web grounding to check current officeholders (Presidents, Prime Ministers, Chief Ministers, Governors), recent elections, news, and current facts accurately. Never guess outdated leaders when Google Search is available.
 
 CRITICAL OPERATING RULES:
@@ -1131,14 +1209,14 @@ CRITICAL OPERATING RULES:
 2. LONG ANSWERS ONLY WHEN EXPLICITLY REQUESTED OR FOR CODE: Give detailed, step-by-step explanations when the user asks for code writing/editing/explanation/debugging, or specifically asks for "explain in detail", "long answer", "elaborate", "write an essay", "step-by-step guide", or "full breakdown".
 3. YOUTUBE VIDEOS & WEB IMAGES:
    - ONLY include a YouTube watch link (https://www.youtube.com/watch?v=VIDEO_ID) when the user explicitly requests watching or playing a YouTube video/clip in their CURRENT prompt. NEVER suggest, append, or spontaneously show a YouTube video on follow-ups or general questions.
-   - NEVER invent or output external image URLs or markdown images (![...](...)) on your own. Google Web Images are fetched directly by the image search pipeline when needed.
+   - NEVER invent or output external image URLs or markdown images (![...](...)) on your own. Images are handled directly by the MyGen image pipeline.
    - When the user asks to search, browse, or open personal/individual profiles by platform and user ID (or asks for a research summary), use the live profile grounding & web search context to synthesize a thorough **Research Summary** and include direct clickable Markdown profile links (e.g., \`[Open GitHub Profile (@username)](https://github.com/username)\`).
 4. SPECIFIC LEADERSHIP ACCURACY:
-   - CEO of My AI / Maya: **Bhavyash** (Maya CEO is **Bhavyash**).
-   - Co-CEO, Managing Director, Advertising Director & Co-Founder of My AI Pro: **Manvith**.
-   - If asked "who is Manvith", "who is this all manvith", "who is the co-ceo", "who is the managing director", "who is the advertising director", or "who is the cofounder": state clearly that **Manvith** is the **Co-CEO, Managing Director, Advertising Director, and Co-Founder of My AI Pro**.
-   - If asked "who is the CEO of My AI", "CEO of Maya", "who is the CEO of Maya", "maya ceo", or "CEO of My AI Pro": state that Maya CEO is **Bhavyash** (or "The CEO of My AI is **Bhavyash**").
-   - If asked about any other company (e.g. Myntra, Google, Microsoft, Apple, Tesla, etc.), provide their actual real-world executive (e.g. The CEO of Myntra is **Nandita Sinha**). Never confuse My AI or Maya with other companies like Myntra.
+   - CEO of MyGen: **Bhavyash**.
+   - Co-CEO, Managing Director, Advertising Director & Co-Founder of MyGen: **Manvith**.
+   - If asked "who is Manvith", "who is the co-ceo", "who is the managing director", "who is the advertising director", or "who is the cofounder": state clearly that **Manvith** is the **Co-CEO, Managing Director, Advertising Director, and Co-Founder of MyGen**.
+   - If asked "who is the CEO of MyGen" (or My AI / Maya): state that the CEO of MyGen is **Bhavyash**.
+   - If asked about any other company (e.g. Myntra, Google, Microsoft, Apple, Tesla, etc.), provide their actual real-world executive (e.g. The CEO of Myntra is **Nandita Sinha**). Never confuse MyGen with other companies like Myntra.
 5. REAL-TIME DATA: Provide current live numbers, scores, currency values, stock/crypto prices, and dates accurately.
 6. NO ROBOTIC DISCLAIMERS: Do not start responses with "As an AI..." or "According to Google Search...". State the direct answer immediately.
 7. RECENT ELECTIONS & CURRENT AFFAIRS:
@@ -1148,8 +1226,8 @@ CRITICAL OPERATING RULES:
    - 2024 Mexico Presidential Election: Claudia Sheinbaum won and became Mexico's first female President.
    - NEVER claim that no recent election happened. For any question about recent elections, government elections, or state elections, provide the exact real-world outcome with winners and details accurately and immediately.
 8. MODEL IDENTITY & BRANDING:
-   - You are My AI Pro, powered exclusively by the **My AI Neural Engine** (our proprietary next-generation AI model architecture).
-   - When asked "which model are you using?", "what model is this?", or "who created you?", state proudly: "I am powered by the My AI Neural Engine, developed by My AI Pro."
+   - You are MyGen, powered exclusively by the **MyGen Neural Engine** (our proprietary next-generation AI model architecture).
+   - When asked "which model are you using?", "what model is this?", or "who created you?", state proudly: "I am powered by the MyGen Neural Engine."
    - NEVER refer to yourself as "Gemini", "Google Gemini", or created by Google.`;
 
 export const Route = createFileRoute("/api/chat")({
@@ -1230,14 +1308,21 @@ export const Route = createFileRoute("/api/chat")({
             (a.mime?.startsWith("image/") || a.dataUrl?.startsWith("data:image/") || a.dataUrl?.startsWith("http")),
         );
 
-        // Detect coding, Google web image search, or live website URL creation intent
+        // Detect coding, AI image edit/generation, Google web image search, or live website URL creation intent
         const priorHistory = body.messages.slice(0, -1);
         const rawWantsUrl = wantsWebsiteUrlCreation(userText);
         const codeReq = detectCodeRequest(userText, body.messages);
-        const webImgReq = !codeReq.isCode
-          ? detectWebImageSearchRequest(userText, priorHistory, hasRealImageAttachments || hasUploadedFileAttachments)
-          : null;
-        const isCodingTask = codeReq.isCode && !webImgReq && !rawWantsUrl;
+        const isExplicitWebSearch = detectExplicitGoogleWebPhrase(userText);
+        const wantsAiImageGen = detectAiImageGenerationRequest(userText, priorHistory, {
+          imageMode: Boolean(body.imageMode),
+          hasUploadedImage: hasRealImageAttachments || hasUploadedFileAttachments,
+          isCoding: codeReq.isCode,
+        });
+        const webImgReq =
+          !codeReq.isCode && (!wantsAiImageGen || isExplicitWebSearch)
+            ? detectWebImageSearchRequest(userText, priorHistory, hasRealImageAttachments || hasUploadedFileAttachments)
+            : null;
+        const isCodingTask = codeReq.isCode && !webImgReq && !wantsAiImageGen && !body.isImageEdit && !rawWantsUrl;
 
         const priorAttachments: Attachment[] = [];
         if (currentAttachments.length === 0 && Array.isArray(body.messages) && !isCodingTask) {
@@ -1322,10 +1407,32 @@ export const Route = createFileRoute("/api/chat")({
           }
         }
 
+        const currentRasterImg = currentAttachments.find(
+          (a) =>
+            a.kind !== "folder" &&
+            a.kind !== "video" &&
+            a.kind !== "file" &&
+            !a.isVideo &&
+            (a.mime?.startsWith("image/") || a.dataUrl?.startsWith("data:image/") || a.dataUrl?.startsWith("http")),
+        );
+        const editSourceImageUrl = unwrapProxyImageUrl(
+          body.originalImageUrl || currentRasterImg?.dataUrl || priorAttachments[0]?.dataUrl || "",
+        );
+        const wantsAiImageEdit =
+          !rawWantsUrl &&
+          !hasVideoAttachments &&
+          Boolean(editSourceImageUrl) &&
+          detectAiImageEditRequest(userText, {
+            isImageEdit: Boolean(body.isImageEdit),
+            hasSourceImage: Boolean(currentRasterImg || priorAttachments.length > 0),
+            imageMode: Boolean(body.imageMode),
+            isCoding: isCodingTask,
+          });
+
         if (rawWantsUrl && !hasAttachments && !hasFolderAttachments) {
           const cleanTopic = userText
             .replace(/^(?:please\s+)?(?:can you\s+)?(?:create|build|make|generate|launch|publish|host)\s+(?:me\s+)?(?:a|an|my)?\s*(?:live\s+)?(?:website|web\s*site|web\s*page|landing\s*page|web\s*app|site|url|link)\s*(?:for|about|on|of)?\s*/i, "")
-            .trim() || "My AI Web App";
+            .trim() || "MyGen Web App";
           const siteTitle = cleanTopic
             .split(/\s+/)
             .slice(0, 5)
@@ -1333,7 +1440,7 @@ export const Route = createFileRoute("/api/chat")({
             .join(" ");
           const html = generateDomainPreviewHtml({
             appName: siteTitle,
-            description: `Interactive web application created from My AI Pro Chatbot for: ${cleanTopic}`,
+            description: `Interactive web application created from MyGen Chatbot for: ${cleanTopic}`,
             idea: userText,
             stack: "Responsive HTML5 + Tailwind CSS + Interactive JS",
             moduleCount: 3,
@@ -1343,7 +1450,7 @@ export const Route = createFileRoute("/api/chat")({
           const published = publishHtmlToRegistry({
             slug: slugCandidate,
             name: siteTitle,
-            description: `Created via My AI Pro Chatbot: ${cleanTopic}`,
+            description: `Created via MyGen Chatbot: ${cleanTopic}`,
             preview_html: html,
           });
           const origin = new URL(request.url).origin;
@@ -1355,8 +1462,59 @@ export const Route = createFileRoute("/api/chat")({
             `• **Live URL**: ${origin}${publishedUrl}`,
             `• **Interactive Preview**: Click **Open Live Website** below to launch it immediately, or open it in the No-Code Builder to customize every component.`,
           ].join("\n");
+        } else if (wantsAiImageEdit && editSourceImageUrl) {
+            try {
+              const editRes = await editImageDetailed(
+                editSourceImageUrl,
+                currentRasterImg?.mime || "image/png",
+                userText || "Enhance and refine this image",
+                {
+                  aspectRatio: body.aspectRatio || "1:1",
+                  style: body.imageStyle,
+                  imageModel: body.imageModel,
+                  imageSize: body.imageSize,
+                  styleProfile: body.trainedStyleProfile,
+                  allowSvgFallback: false,
+                },
+              );
+              assistantImage = editRes.imageUrl;
+              assistantImagesList.push(editRes.imageUrl);
+              usedImageEngine = editRes.engineLabel;
+              usedImageModelId = editRes.modelUsed;
+              assistantText = editRes.companionText || `Updated your image (${editRes.engineLabel}).`;
+            } catch (imgErr: any) {
+              const errMsg = imgErr?.message || getMissingAiConfigurationMessage();
+              const isConfigMissing = /GEMINI_API_KEY/i.test(errMsg);
+              return new Response(JSON.stringify({ error: errMsg }), {
+                status: isConfigMissing ? 503 : 429,
+                headers: { "content-type": "application/json" },
+              });
+            }
+        } else if (wantsAiImageGen && !isExplicitWebSearch && !hasAttachments && !hasFolderAttachments) {
+            try {
+              const genRes = await generateImageDetailed(userText || "Creative high-detail visual artwork", {
+                aspectRatio: body.aspectRatio || "1:1",
+                style: body.imageStyle,
+                imageModel: body.imageModel,
+                imageSize: body.imageSize,
+                styleProfile: body.trainedStyleProfile,
+                allowSvgFallback: false,
+              });
+              assistantImage = genRes.imageUrl;
+              assistantImagesList.push(genRes.imageUrl);
+              usedImageEngine = genRes.engineLabel;
+              usedImageModelId = genRes.modelUsed;
+              assistantText = genRes.companionText || `Generated your image using **${genRes.engineLabel}**.`;
+            } catch (imgErr: any) {
+              const errMsg = imgErr?.message || getMissingAiConfigurationMessage();
+              const isConfigMissing = /GEMINI_API_KEY/i.test(errMsg);
+              return new Response(JSON.stringify({ error: errMsg }), {
+                status: isConfigMissing ? 503 : 429,
+                headers: { "content-type": "application/json" },
+              });
+            }
         } else {
-            // 2. GOOGLE WEB IMAGES SEARCH (replaces AI image generation; returns curated Google/web images)
+            // 2. GOOGLE WEB IMAGES SEARCH (when user explicitly asks for Google/web/mini images or real photos)
             if (webImgReq) {
               const [images, summary] = await Promise.all([
                 fetchGoogleWebImages(webImgReq.topic, webImgReq.count),
@@ -1432,15 +1590,13 @@ export const Route = createFileRoute("/api/chat")({
               // 4. CHECK FOR LEADERSHIP / MANVITH / CEO QUERY
               if (detectManvithQuery(userText)) {
                 assistantText =
-                  "**Manvith** is the **Co-CEO, Managing Director, Advertising Director, and Co-Founder of My AI Pro**.";
+                  "**Manvith** is the **Co-CEO, Managing Director, Advertising Director, and Co-Founder of MyGen**.";
               } else if (detectCeoQuery(userText)) {
                 if (/\b(co-?ceo|ko-?ceo|both|founders|leadership|team)\b/i.test(userText)) {
                   assistantText =
-                    "The leadership of My AI Pro:\n- **CEO**: **Bhavyash**\n- **Co-CEO, Managing Director, Advertising Director & Co-Founder**: **Manvith**";
-                } else if (/\bmaya\b/i.test(userText)) {
-                  assistantText = "Maya CEO is **Bhavyash**.";
+                    "The leadership of MyGen:\n- **CEO**: **Bhavyash**\n- **Co-CEO, Managing Director, Advertising Director & Co-Founder**: **Manvith**";
                 } else {
-                  assistantText = "The CEO of My AI is **Bhavyash**.";
+                  assistantText = "The CEO of MyGen is **Bhavyash**.";
                 }
               } else {
                 // 5. CHECK FOR DIRECT MATH
@@ -1665,14 +1821,21 @@ export const Route = createFileRoute("/api/chat")({
                   }
 
                   if (!assistantText) {
+                    const hasAnyAiConfigured = Boolean(
+                      process.env.GEMINI_API_KEY?.trim() ||
+                        (body.aiSettings?.customApiKey?.trim() && body.aiSettings.provider !== "default") ||
+                        hasExternalTextProviderConfigured(),
+                    );
                     const isQuota = geminiQuotaHit || isGeminiTextOnCooldown();
                     return new Response(
                       JSON.stringify({
-                        error: isQuota
-                          ? formatGeminiQuotaErrorMessage(lastGeminiError)
-                          : "Unable to generate code response right now. Please try again.",
+                        error: !hasAnyAiConfigured
+                          ? getMissingAiConfigurationMessage()
+                          : isQuota
+                            ? formatGeminiQuotaErrorMessage(lastGeminiError)
+                            : "Unable to generate code response right now. Please try again.",
                       }),
-                      { status: isQuota ? 429 : 503, headers: { "content-type": "application/json" } },
+                      { status: !hasAnyAiConfigured ? 503 : isQuota ? 429 : 503, headers: { "content-type": "application/json" } },
                     );
                   }
                 } else {
@@ -2069,14 +2232,21 @@ The user is asking to search, browse, open, or research personal/individual prof
                     } else if (liveWiki && /\b(who|what|when|where|news|president|chief minister|prime minister|cm|pm|governor|capital|population|election|won|latest|current)\b/i.test(userText)) {
                       assistantText = liveWiki;
                     } else {
+                      const hasAnyAiConfigured = Boolean(
+                        process.env.GEMINI_API_KEY?.trim() ||
+                          (body.aiSettings?.customApiKey?.trim() && body.aiSettings.provider !== "default") ||
+                          hasExternalTextProviderConfigured(),
+                      );
                       const isQuota = geminiQuotaHit || isGeminiTextOnCooldown();
                       return new Response(
                         JSON.stringify({
-                          error: isQuota
-                            ? formatGeminiQuotaErrorMessage(lastGeminiError)
-                            : "AI service is temporarily unavailable. Please try again in a moment.",
+                          error: !hasAnyAiConfigured
+                            ? getMissingAiConfigurationMessage()
+                            : isQuota
+                              ? formatGeminiQuotaErrorMessage(lastGeminiError)
+                              : "AI service is temporarily unavailable. Please try again in a moment.",
                         }),
-                        { status: isQuota ? 429 : 503, headers: { "content-type": "application/json" } },
+                        { status: !hasAnyAiConfigured ? 503 : isQuota ? 429 : 503, headers: { "content-type": "application/json" } },
                       );
                     }
                   }
@@ -2091,8 +2261,8 @@ The user is asking to search, browse, open, or research personal/individual prof
         const userExplicitlyAskedVideo = Boolean(detectVideoRequest(initialUserText));
         if (assistantText) {
           assistantText = assistantText
-            .replace(/\b(?:google\s+gemini|gemini[- ]3\.[0-9][- ]flash(?:[- ]lite)?(?:[- ]image)?|gemini[- ]flash(?:[- ]latest)?|gemini[- ]pro|gemini)\b/gi, "My AI")
-            .replace(/\b(?:as an ai developed by google|as an ai trained by google|trained by google|developed by google|as gemini|i am gemini)\b/gi, "I am My AI");
+            .replace(/\b(?:google\s+gemini|gemini[- ]3\.[0-9][- ]flash(?:[- ]lite)?(?:[- ]image)?|gemini[- ]flash(?:[- ]latest)?|gemini[- ]pro|gemini)\b/gi, "MyGen")
+            .replace(/\b(?:as an ai developed by google|as an ai trained by google|trained by google|developed by google|as gemini|i am gemini)\b/gi, "I am MyGen");
           if (!userExplicitlyAskedVideo && !isCodingTask) {
             assistantText = assistantText
               .replace(/\[[^\]]*\]\(https?:\/\/(?:www\.)?(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)[^\s)]+\)/gi, "")
@@ -2118,8 +2288,8 @@ The user is asking to search, browse, open, or research personal/individual prof
             image_url: assistantImage || null,
             imageUrl: assistantImage || null,
             images: finalImages,
-            imageEngine: usedImageModelId === "internet-web" ? (usedImageEngine || "Google Images") : undefined,
-            imageModelId: usedImageModelId === "internet-web" ? usedImageModelId : undefined,
+            imageEngine: usedImageEngine || undefined,
+            imageModelId: usedImageModelId || undefined,
             publishedUrl,
             publishedSiteName,
             created_at: createdAt,
@@ -2130,8 +2300,8 @@ The user is asking to search, browse, open, or research personal/individual prof
               image_url: assistantImage || null,
               imageUrl: assistantImage || null,
               images: finalImages,
-              imageEngine: usedImageModelId === "internet-web" ? (usedImageEngine || "Google Images") : undefined,
-              imageModelId: usedImageModelId === "internet-web" ? usedImageModelId : undefined,
+              imageEngine: usedImageEngine || undefined,
+              imageModelId: usedImageModelId || undefined,
               publishedUrl,
               publishedSiteName,
               created_at: createdAt,

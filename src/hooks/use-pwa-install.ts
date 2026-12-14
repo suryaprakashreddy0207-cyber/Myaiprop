@@ -189,8 +189,8 @@ export async function downloadAppToDevice(): Promise<boolean> {
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="My AI Pro" />
-  <title>My AI Pro — Portable App</title>
+  <meta name="apple-mobile-web-app-title" content="MyGen" />
+  <title>MyGen — Portable App</title>
   <link rel="icon" type="image/png" href="${logoHref}" />
   <link rel="apple-touch-icon" href="${logoHref}" />
   <style>
@@ -349,9 +349,9 @@ export async function downloadAppToDevice(): Promise<boolean> {
   <main class="page">
     <header class="header">
       <div class="brand">
-        <img class="logo" src="${logoHref}" alt="My AI Pro Logo" />
+        <img class="logo" src="${logoHref}" alt="MyGen Logo" />
         <div>
-          <h1>My AI Pro</h1>
+          <h1>MyGen</h1>
           <p class="sub">Portable App &amp; Local Workspace</p>
         </div>
       </div>
@@ -364,7 +364,7 @@ export async function downloadAppToDevice(): Promise<boolean> {
     <section class="card">
       <div class="card-title">Cloud Workspace Launcher</div>
       <p class="hint">
-        Click <strong>Open Online App</strong> to launch your live My AI Pro session in the browser.
+        Click <strong>Open Online App</strong> to launch your live MyGen session in the browser.
         If opening on another device shows a Google 403 permission screen, open your project in Google AI Studio and click <strong>Share &rarr; Anyone with the link</strong> (or deploy it) and paste your public URL below.
       </p>
       <div class="url-row">
@@ -485,7 +485,7 @@ export async function downloadAppToDevice(): Promise<boolean> {
   const blobUrl = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = blobUrl;
-  anchor.download = "My-AI-Pro.html";
+  anchor.download = "MyGen.html";
   anchor.style.display = "none";
   document.body.appendChild(anchor);
   anchor.click();

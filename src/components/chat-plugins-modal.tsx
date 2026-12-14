@@ -182,7 +182,7 @@ export function ChatPluginsModal({
                 </span>
               </div>
               <p className="text-xs text-blue-200/70">
-                Add workspace plugins to let My AI search notes, read emails, and pick files
+                Add workspace plugins to let MyGen search notes, read emails, and pick files
               </p>
             </div>
           </div>

@@ -194,11 +194,11 @@ function ResetPasswordPage() {
           <div className="flex items-center gap-2.5">
             <img
               src={withBasePath("/logo.png")}
-              alt="My AI Pro"
+              alt="MyGen"
               className="size-9 rounded-xl object-cover border border-white/10"
             />
             <div>
-              <span className="text-base font-bold tracking-tight text-white">My AI Pro</span>
+              <span className="text-base font-bold tracking-tight text-white">MyGen</span>
               <p className="text-[11px] text-slate-400">OTP Password Recovery</p>
             </div>
           </div>
