@@ -9,8 +9,8 @@ import { useEffect, useState } from "react";
 import { useFirebaseAuth } from "@/lib/auth-context";
 import { getActiveUserSession } from "@/lib/user-session";
 import { auth, ensureAuthReady } from "@/lib/firebase";
-import { stripBasePath } from "@/lib/base-path";
-import { Loader2, Sparkles } from "lucide-react";
+import { stripBasePath, withBasePath } from "@/lib/base-path";
+import { Loader2 } from "lucide-react";
 
 export const Route = createFileRoute("/_authenticated")({
   beforeLoad: async ({ location }) => {
@@ -84,9 +84,11 @@ function ProtectedContent() {
     return (
       <div className="flex min-h-[100dvh] w-full flex-col items-center justify-center bg-[#141414] font-sans text-neutral-200 select-none">
         <div className="relative flex flex-col items-center space-y-4">
-          <div className="flex size-12 items-center justify-center rounded-2xl bg-white text-[#141414] shadow-lg">
-            <Sparkles className="size-6" />
-          </div>
+          <img
+            src={withBasePath("/logo.png")}
+            alt="MyGen Logo"
+            className="size-12 rounded-2xl object-cover shadow-lg ring-1 ring-white/15"
+          />
           <div className="flex items-center space-x-2 text-neutral-400">
             <Loader2 className="size-4 animate-spin text-neutral-300" />
             <span className="text-sm font-medium tracking-wide">

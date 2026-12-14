@@ -32,7 +32,7 @@ function NotFoundComponent() {
         <div className="mt-6">
           <Link
             to="/"
-            className="inline-flex items-center justify-center rounded-full bg-ink px-5 py-2 text-sm font-medium text-white hover:opacity-90"
+            className="inline-flex items-center justify-center rounded-full bg-white px-5 py-2 text-sm font-medium text-neutral-950 hover:bg-neutral-200 transition"
           >
             Go home
           </Link>
@@ -105,7 +105,7 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
               router.invalidate();
               reset();
             }}
-            className="rounded-full bg-ink px-4 py-2 text-sm font-medium text-white"
+            className="rounded-full bg-white px-4 py-2 text-sm font-medium text-neutral-950 hover:bg-neutral-200 transition cursor-pointer"
           >
             {isChunkErr ? "Reload page" : "Try again"}
           </button>
@@ -148,13 +148,11 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         { name: "apple-mobile-web-app-title", content: "MyGen" },
         {
           property: "og:image",
-          content:
-            "https://pub-bb2e103a32db4e198524a2e9ed8f35b4.r2.dev/e78fffd0-5436-46e0-b1f7-ce0bdcb72ddd/id-preview-bf53198e--c3cdf62b-1e53-4e06-b193-5617b777b9b6.lovable.app-1783755131420.png",
+          content: withBasePath("/logo.png"),
         },
         {
           name: "twitter:image",
-          content:
-            "https://pub-bb2e103a32db4e198524a2e9ed8f35b4.r2.dev/e78fffd0-5436-46e0-b1f7-ce0bdcb72ddd/id-preview-bf53198e--c3cdf62b-1e53-4e06-b193-5617b777b9b6.lovable.app-1783755131420.png",
+          content: withBasePath("/logo.png"),
         },
       ],
       links: [

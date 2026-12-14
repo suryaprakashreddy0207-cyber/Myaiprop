@@ -107,23 +107,11 @@ function syncUserToFirestoreBackground(user: {
 
 function MyAIKnotMark({ className = "size-16" }: { className?: string }) {
   return (
-    <svg
-      viewBox="0 0 100 100"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      className={className}
-      aria-hidden="true"
-    >
-      <g stroke="currentColor" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round">
-        {[0, 60, 120, 180, 240, 300].map((angle) => (
-          <path
-            key={angle}
-            d="M50 14 C64 14 74 25 74 39 C74 49 67 57 58 61 L36 74"
-            transform={`rotate(${angle} 50 50)`}
-          />
-        ))}
-      </g>
-    </svg>
+    <img
+      src={withBasePath("/assets/aistudio/file_00000000d47882119e0efa62d438ecf8_4933b2b1.png")}
+      alt="MyGen Logo"
+      className={`${className} rounded-2xl object-contain select-none`}
+    />
   );
 }
 
@@ -293,8 +281,13 @@ function AuthPage() {
       <header className="flex shrink-0 items-center justify-between px-5 py-4 sm:px-8 sm:py-6">
         <Link
           to="/"
-          className="inline-flex items-center gap-2 text-sm font-medium text-white/75 hover:text-white transition"
+          className="inline-flex items-center gap-2.5 text-sm font-medium text-white/75 hover:text-white transition"
         >
+          <img
+            src={withBasePath("/logo.png")}
+            alt="MyGen Logo"
+            className="size-7 rounded-lg object-cover ring-1 ring-white/15"
+          />
           <span className="font-semibold tracking-tight text-white">MyGen</span>
         </Link>
 

@@ -34,6 +34,8 @@ function resolveCustomDomainHtml(request: Request): string | null {
       !host ||
       host === "localhost" ||
       host === "127.0.0.1" ||
+      host === "mygen.online" ||
+      host === "www.mygen.online" ||
       host.endsWith(".run.app") ||
       host.endsWith(".vercel.app") ||
       host.endsWith(".aistudio.dev")

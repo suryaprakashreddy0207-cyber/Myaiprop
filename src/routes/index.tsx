@@ -6,6 +6,7 @@ import {
   normalizeEmailKey,
 } from "@/lib/user-session";
 import { auth, ensureAuthReady } from "@/lib/firebase";
+import { withBasePath } from "@/lib/base-path";
 import { onAuthStateChanged } from "firebase/auth";
 import { Lock } from "lucide-react";
 import {
@@ -166,6 +167,11 @@ function IndexPage() {
       header={
         <header className="flex items-center justify-between px-6 py-5 sm:px-10 sm:py-7">
           <div className="flex items-center gap-3 shrink-0">
+            <img
+              src={withBasePath("/logo.png")}
+              alt="MyGen Logo"
+              className="size-8 rounded-xl object-cover ring-1 ring-white/15"
+            />
             <span className="text-[22px] font-semibold tracking-tight text-white whitespace-nowrap">
               MyGen
             </span>
