@@ -1,10 +1,19 @@
 import { createFileRoute } from "@tanstack/react-router";
 import {
-  findPublishedAppFromDisk,
+  findPublishedAppAnywhere,
   normalizeDomain,
   normalizeSlug,
 } from "@/lib/published-registry.server";
 import { withBasePath } from "@/lib/base-path";
+
+function detectApexDomain(domain: string): boolean {
+  const parts = domain.split(".").filter(Boolean);
+  if (parts.length <= 2) return true;
+  if (parts.length === 3 && /^(co|com|org|net|gov|edu|ac|in)$/i.test(parts[1]) && parts[2].length === 2) {
+    return true;
+  }
+  return false;
+}
 
 async function checkPublicConnectivity(input: {
   slug: string;
@@ -13,11 +22,16 @@ async function checkPublicConnectivity(input: {
 }) {
   const cleanSlug = normalizeSlug(input.slug);
   const cleanDomain = normalizeDomain(input.customDomain);
-  const registryRecord = findPublishedAppFromDisk(cleanSlug);
+  let registryRecord = await findPublishedAppAnywhere(cleanSlug);
+  if (!registryRecord && cleanDomain) {
+    registryRecord = await findPublishedAppAnywhere(cleanDomain);
+  }
+
   const livePath = withBasePath(`/p/${cleanSlug}`);
-  const baseOrigin = input.origin && /^https?:\/\//i.test(input.origin)
-    ? input.origin.replace(/\/$/, "")
-    : "http://127.0.0.1:3000";
+  const baseOrigin =
+    input.origin && /^https?:\/\//i.test(input.origin)
+      ? input.origin.replace(/\/$/, "")
+      : "https://mygen.online";
   const localProbeUrl = `http://127.0.0.1:${process.env.PORT || 3000}${livePath}`;
 
   let httpStatus = 0;
@@ -42,29 +56,45 @@ async function checkPublicConnectivity(input: {
 
   let customDomainResult: {
     domain: string;
+    isApex: boolean;
     dnsResolved: boolean;
+    pointsToVercel: boolean;
+    vercelDomainAttached: boolean;
     records: Array<{ type: string; value: string; ttl: number }>;
     httpReachable: boolean;
+    httpStatus: number;
+    expectedRecord: { type: "A" | "CNAME"; host: string; value: string };
     statusMessage: string;
+    nextStep: string;
   } | null = null;
 
   if (cleanDomain) {
+    const isApex = detectApexDomain(cleanDomain);
+    const subdomainHost = isApex ? "@" : cleanDomain.split(".")[0] || "www";
+    const expectedRecord: { type: "A" | "CNAME"; host: string; value: string } = isApex
+      ? { type: "A", host: "@", value: "76.76.21.21" }
+      : { type: "CNAME", host: subdomainHost, value: "cname.vercel-dns.com." };
+
     const records: Array<{ type: string; value: string; ttl: number }> = [];
     let dnsResolved = false;
 
     try {
-      const [cnameRes, aRes] = await Promise.all([
+      const [cnameRes, aRes, aaaaRes] = await Promise.all([
         fetch(`https://dns.google/resolve?name=${encodeURIComponent(cleanDomain)}&type=CNAME`, {
-          signal: AbortSignal.timeout(2500),
+          signal: AbortSignal.timeout(3000),
         }).catch(() => null),
         fetch(`https://dns.google/resolve?name=${encodeURIComponent(cleanDomain)}&type=A`, {
-          signal: AbortSignal.timeout(2500),
+          signal: AbortSignal.timeout(3000),
+        }).catch(() => null),
+        fetch(`https://dns.google/resolve?name=${encodeURIComponent(cleanDomain)}&type=AAAA`, {
+          signal: AbortSignal.timeout(3000),
         }).catch(() => null),
       ]);
 
       for (const [kind, r] of [
         ["CNAME", cnameRes],
         ["A", aRes],
+        ["AAAA", aaaaRes],
       ] as const) {
         if (r && r.ok) {
           const json: any = await r.json();
@@ -84,27 +114,75 @@ async function checkPublicConnectivity(input: {
       /* ignore DNS lookup timeouts */
     }
 
+    const pointsToVercel = records.some((r) => {
+      const v = r.value.toLowerCase();
+      return (
+        v.includes("vercel-dns.com") ||
+        v === "76.76.21.21" ||
+        v.startsWith("76.76.21.") ||
+        v.includes("zeit.world")
+      );
+    });
+
+    let extStatus = 0;
     let httpReachable = false;
+    let vercelDomainAttached = false;
+
     try {
       const extRes = await fetch(`https://${cleanDomain}`, {
-        method: "HEAD",
-        signal: AbortSignal.timeout(2500),
+        method: "GET",
+        redirect: "manual",
+        signal: AbortSignal.timeout(3500),
       });
-      httpReachable = extRes.status < 500;
+      extStatus = extRes.status;
+      const serverHeader = (extRes.headers.get("server") || "").toLowerCase();
+      const vercelId = extRes.headers.get("x-vercel-id") || "";
+      const vercelErr = extRes.headers.get("x-vercel-error") || "";
+      const previewText = await extRes.text().catch(() => "");
+      const isDeploymentNotFound =
+        vercelErr.includes("DEPLOYMENT_NOT_FOUND") ||
+        /DEPLOYMENT_NOT_FOUND|This domain is not configured/i.test(previewText);
+
+      if (extStatus >= 200 && extStatus < 400) {
+        httpReachable = true;
+        vercelDomainAttached = !isDeploymentNotFound;
+      } else if (serverHeader.includes("vercel") || vercelId) {
+        vercelDomainAttached = !isDeploymentNotFound && extStatus < 404;
+      }
     } catch {
       httpReachable = false;
+      vercelDomainAttached = false;
+    }
+
+    let statusMessage = "";
+    let nextStep = "";
+
+    if (httpReachable && vercelDomainAttached) {
+      statusMessage = `Live & verified over HTTPS (${records.length} DNS record${records.length === 1 ? "" : "s"})`;
+      nextStep = `Your domain https://${cleanDomain} is connected and serving your app.`;
+    } else if (pointsToVercel || (extStatus === 404 && !vercelDomainAttached)) {
+      statusMessage = `DNS points to Vercel, waiting for domain attachment in Vercel Project Settings`;
+      nextStep = `Open Vercel -> Project -> Settings -> Domains -> Add "${cleanDomain}".`;
+    } else if (dnsResolved) {
+      statusMessage = `DNS exists (${records[0]?.type}: ${records[0]?.value}), but points elsewhere instead of Vercel`;
+      nextStep = `At your domain provider (e.g. GoDaddy), set ${expectedRecord.type} "${expectedRecord.host}" -> "${expectedRecord.value}", then add "${cleanDomain}" in Vercel -> Settings -> Domains.`;
+    } else {
+      statusMessage = `Bound in MyGen cloud registry · awaiting DNS record at your registrar`;
+      nextStep = `At your domain provider (e.g. GoDaddy), add ${expectedRecord.type} record "${expectedRecord.host}" -> "${expectedRecord.value}", and add "${cleanDomain}" in Vercel -> Settings -> Domains.`;
     }
 
     customDomainResult = {
       domain: cleanDomain,
+      isApex,
       dnsResolved,
-      records: records.slice(0, 6),
+      pointsToVercel,
+      vercelDomainAttached,
+      records: records.slice(0, 8),
       httpReachable,
-      statusMessage: dnsResolved
-        ? httpReachable
-          ? `DNS propagated (${records.length} record${records.length === 1 ? "" : "s"}) & HTTPS reachable`
-          : `DNS propagated (${records.length} record${records.length === 1 ? "" : "s"}) · CNAME bound`
-        : "Domain bound in MyGen registry · awaiting external DNS propagation",
+      httpStatus: extStatus,
+      expectedRecord,
+      statusMessage,
+      nextStep,
     };
   }
 

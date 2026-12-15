@@ -6,57 +6,91 @@ import {
   Shield,
   Copy,
   Check,
-  ExternalLink,
-  ChevronRight,
   Terminal,
   Activity,
   X,
   RefreshCw,
   Search,
+  AlertCircle,
 } from "lucide-react";
 import { toast } from "sonner";
+import { withBasePath } from "@/lib/base-path";
 
 interface CustomDnsModalProps {
   isOpen: boolean;
   onClose: () => void;
   defaultDomain?: string;
+  appSlug?: string;
   onSaveDomain?: (domain: string) => void | Promise<void>;
+}
+
+function cleanDomainName(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//i, "")
+    .replace(/\/.*$/, "")
+    .split(":")[0]
+    .trim();
+}
+
+function isRootApexDomain(domain: string): boolean {
+  const parts = domain.split(".").filter(Boolean);
+  if (parts.length <= 2) return true;
+  if (
+    parts.length === 3 &&
+    /^(co|com|org|net|gov|edu|ac|in)$/i.test(parts[1]) &&
+    parts[2].length === 2
+  ) {
+    return true;
+  }
+  return false;
 }
 
 export function CustomDnsModal({
   isOpen,
   onClose,
-  defaultDomain = "myai.com.in",
+  defaultDomain = "",
+  appSlug = "my-app",
   onSaveDomain,
 }: CustomDnsModalProps) {
   const [activeTab, setActiveTab] = useState<"guide" | "test" | "gcloud" | "database">("guide");
   const [domainInput, setDomainInput] = useState(defaultDomain);
   const [savingDomain, setSavingDomain] = useState(false);
-  const [recordType, setRecordType] = useState<"A" | "CNAME" | "NS" | "TXT">("CNAME");
+  const [recordType, setRecordType] = useState<"A" | "CNAME" | "NS" | "TXT">("A");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   useEffect(() => {
     if (defaultDomain) setDomainInput(defaultDomain);
   }, [defaultDomain]);
 
-  // Live DNS resolution state
+  // Live DNS + End-to-End Verification state
   const [testingDns, setTestingDns] = useState(false);
   const [dnsResult, setDnsResult] = useState<{
     status: string;
     records: Array<{ name: string; type: number; TTL: number; data: string }>;
     raw?: any;
   } | null>(null);
+  const [verifyInfo, setVerifyInfo] = useState<{
+    statusMessage: string;
+    nextStep: string;
+    httpReachable: boolean;
+    vercelDomainAttached: boolean;
+    pointsToVercel: boolean;
+  } | null>(null);
 
   if (!isOpen) return null;
 
+  const cleanPreviewDomain = cleanDomainName(domainInput) || "yourdomain.com";
+  const isApex = isRootApexDomain(cleanPreviewDomain);
+  const recommendedType = isApex ? "A" : "CNAME";
+  const recommendedHost = isApex ? "@" : cleanPreviewDomain.split(".")[0] || "www";
+  const recommendedValue = isApex ? "76.76.21.21" : "cname.vercel-dns.com.";
+
   async function handleSaveCustomDomain(): Promise<boolean> {
-    const cleanDomain = domainInput
-      .trim()
-      .toLowerCase()
-      .replace(/^https?:\/\//i, "")
-      .replace(/\/.*$/, "");
+    const cleanDomain = cleanDomainName(domainInput);
     if (!cleanDomain || !cleanDomain.includes(".") || cleanDomain.length < 4 || /\s/.test(cleanDomain)) {
-      toast.error("Please enter a valid custom domain (e.g. app.yourdomain.com)");
+      toast.error("Please enter a valid custom domain (e.g. yourdomain.com or app.yourdomain.com)");
       return false;
     }
     setDomainInput(cleanDomain);
@@ -82,24 +116,38 @@ export function CustomDnsModal({
     setTimeout(() => setCopiedKey(null), 2000);
   }
 
-  async function handleTestDns() {
-    const cleanDomain = domainInput.trim().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+  async function handleTestDns(overrideType?: "A" | "CNAME" | "NS" | "TXT") {
+    const cleanDomain = cleanDomainName(domainInput);
     if (!cleanDomain || !cleanDomain.includes(".")) {
-      toast.error("Please enter a valid domain name (e.g. myai.com.in)");
+      toast.error("Please enter your domain name first (e.g. yourdomain.com)");
       return;
     }
 
+    const activeRecordType = overrideType || recordType;
     setTestingDns(true);
     setDnsResult(null);
+    setVerifyInfo(null);
 
     try {
-      // Query Google Public DNS over HTTPS (DoH)
-      const res = await fetch(
-        `https://dns.google/resolve?name=${encodeURIComponent(cleanDomain)}&type=${recordType}`,
-        { signal: AbortSignal.timeout(5000) }
-      );
-      if (!res.ok) throw new Error("DNS query failed");
-      const data = await res.json();
+      const [dohRes, verifyRes] = await Promise.all([
+        fetch(
+          `https://dns.google/resolve?name=${encodeURIComponent(cleanDomain)}&type=${activeRecordType}`,
+          { signal: AbortSignal.timeout(5000) },
+        ),
+        fetch(withBasePath("/api/public/verify"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            slug: appSlug,
+            customDomain: cleanDomain,
+            origin: typeof window !== "undefined" ? window.location.origin : undefined,
+          }),
+          signal: AbortSignal.timeout(6500),
+        }).catch(() => null),
+      ]);
+
+      if (!dohRes.ok) throw new Error("DNS query failed");
+      const data = await dohRes.json();
 
       const statusCodeMap: Record<number, string> = {
         0: "NOERROR (Resolved successfully)",
@@ -116,8 +164,21 @@ export function CustomDnsModal({
         raw: data,
       });
 
+      if (verifyRes && verifyRes.ok) {
+        const vJson = await verifyRes.json();
+        if (vJson?.customDomainResult) {
+          setVerifyInfo({
+            statusMessage: vJson.customDomainResult.statusMessage,
+            nextStep: vJson.customDomainResult.nextStep,
+            httpReachable: Boolean(vJson.customDomainResult.httpReachable),
+            vercelDomainAttached: Boolean(vJson.customDomainResult.vercelDomainAttached),
+            pointsToVercel: Boolean(vJson.customDomainResult.pointsToVercel),
+          });
+        }
+      }
+
       if (data.Status === 0 && data.Answer && data.Answer.length > 0) {
-        toast.success(`Found ${data.Answer.length} live ${recordType} record(s)!`);
+        toast.success(`Found ${data.Answer.length} live ${activeRecordType} record(s) for ${cleanDomain}.`);
       } else {
         toast.info(`Query returned: ${statusCodeMap[data.Status] || "No records"}`);
       }
@@ -139,13 +200,13 @@ export function CustomDnsModal({
             </div>
             <div>
               <h2 className="text-base font-bold text-white flex items-center gap-2">
-                Custom DNS & Google Cloud Network
+                Custom Domain & DNS Setup
                 <span className="rounded-full bg-white/[0.08] border border-white/[0.12] px-2 py-0.5 text-[10px] font-semibold text-neutral-300">
-                  Production
+                  Live Routing
                 </span>
               </h2>
               <p className="text-xs text-neutral-400">
-                Setup custom authoritative DNS, domain linking, and Google Cloud database connectivity
+                Connect your own domain name cleanly with automatic HTTPS & cloud sync
               </p>
             </div>
           </div>
@@ -171,7 +232,7 @@ export function CustomDnsModal({
             }`}
           >
             <Server className="size-3.5" />
-            <span>Setup Steps (4 Stages)</span>
+            <span>Simple Setup Steps</span>
           </button>
 
           <button
@@ -184,7 +245,7 @@ export function CustomDnsModal({
             }`}
           >
             <Activity className="size-3.5" />
-            <span>Live DNS Tester</span>
+            <span>Check DNS &amp; Connection</span>
           </button>
 
           <button
@@ -197,7 +258,7 @@ export function CustomDnsModal({
             }`}
           >
             <Terminal className="size-3.5" />
-            <span>Google Cloud DNS Commands</span>
+            <span>Cloud DNS CLI</span>
           </button>
 
           <button
@@ -210,7 +271,7 @@ export function CustomDnsModal({
             }`}
           >
             <Database className="size-3.5" />
-            <span>Google Cloud Database</span>
+            <span>Cloud Storage</span>
           </button>
         </div>
 
@@ -220,7 +281,7 @@ export function CustomDnsModal({
           <div className="rounded-xl border border-white/[0.1] bg-[#242424] p-4 space-y-2.5">
             <label className="text-xs font-bold text-white flex items-center justify-between">
               <span>Your Custom Domain Name</span>
-              <span className="text-[10px] font-mono text-emerald-400">Auto-binds & publishes app</span>
+              <span className="text-[10px] font-mono text-emerald-400">Saves to cloud registry</span>
             </label>
             <div className="flex flex-col sm:flex-row gap-2">
               <input
@@ -232,7 +293,7 @@ export function CustomDnsModal({
                     void handleSaveCustomDomain();
                   }
                 }}
-                placeholder="e.g. app.yourdomain.com or myai.com.in"
+                placeholder="e.g. mydomain.com or app.mydomain.com"
                 className="flex-1 rounded-xl border border-white/[0.12] bg-[#141414] px-3.5 py-2 text-xs font-mono text-white placeholder:text-neutral-500 outline-none focus:border-white/40"
               />
               {onSaveDomain && (
@@ -243,15 +304,15 @@ export function CustomDnsModal({
                   className="flex items-center justify-center gap-1.5 rounded-xl bg-white px-4 py-2 text-xs font-bold text-neutral-950 hover:bg-neutral-200 disabled:opacity-45 transition cursor-pointer shrink-0"
                 >
                   {savingDomain ? <RefreshCw className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
-                  <span>{savingDomain ? "Binding…" : "Save & Publish Domain"}</span>
+                  <span>{savingDomain ? "Binding…" : "Bind & Publish Domain"}</span>
                 </button>
               )}
             </div>
           </div>
 
-          {/* TAB 1: STEP-BY-STEP SETUP GUIDE */}
+          {/* TAB 1: SIMPLE 3-STEP SETUP GUIDE */}
           {activeTab === "guide" && (
-            <div className="space-y-6">
+            <div className="space-y-4">
               {/* Step 1 */}
               <div className="rounded-xl border border-white/[0.08] bg-[#242424] p-4.5 space-y-3">
                 <div className="flex items-center justify-between">
@@ -259,82 +320,45 @@ export function CustomDnsModal({
                     <span className="flex size-6 items-center justify-center rounded-full bg-white text-neutral-950 font-black text-xs">
                       1
                     </span>
-                    <h3 className="font-bold text-sm text-white">Create a Custom DNS Zone in Google Cloud</h3>
+                    <h3 className="font-bold text-sm text-white">
+                      Add This Exact DNS Record at Your Domain Provider (GoDaddy / Cloudflare)
+                    </h3>
                   </div>
-                  <span className="text-[10px] text-neutral-400 font-mono">Google Cloud DNS</span>
-                </div>
-                <p className="text-xs text-neutral-400 leading-relaxed">
-                  Google Cloud DNS provides 100% SLA authoritative nameservers running across Google's global Anycast network.
-                </p>
-                <div className="rounded-lg bg-[#141414] p-3 border border-white/[0.08] font-mono text-xs text-neutral-200 flex items-center justify-between">
-                  <span className="truncate">
-                    gcloud dns managed-zones create mygen-zone --dns-name="{domainInput}." --description="MyGen DNS"
+                  <span className="text-[10px] text-emerald-400 font-mono">
+                    {isApex ? "Root Domain" : "Subdomain"}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      copyText(
-                        `gcloud dns managed-zones create mygen-zone --dns-name="${domainInput}." --description="MyGen DNS" --visibility="public"`,
-                        "step1"
-                      )
-                    }
-                    className="p-1 text-neutral-400 hover:text-white transition cursor-pointer shrink-0 ml-2"
-                  >
-                    {copiedKey === "step1" ? <Check className="size-3.5 text-emerald-400" /> : <Copy className="size-3.5" />}
-                  </button>
-                </div>
-              </div>
-
-              {/* Step 2 */}
-              <div className="rounded-xl border border-white/[0.08] bg-[#242424] p-4.5 space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2.5">
-                    <span className="flex size-6 items-center justify-center rounded-full bg-white text-neutral-950 font-black text-xs">
-                      2
-                    </span>
-                    <h3 className="font-bold text-sm text-white">Link Domain at Your Registrar (Nameservers)</h3>
-                  </div>
-                  <span className="text-[10px] text-neutral-400 font-mono">NS Delegation</span>
                 </div>
                 <p className="text-xs text-neutral-400 leading-relaxed">
-                  Log in to your domain registrar (GoDaddy, Namecheap, Cloudflare, or BigRock) and change the Custom Nameservers to Google Cloud DNS:
+                  Open your domain DNS settings for <strong className="text-white">{cleanPreviewDomain}</strong> and add or update this record (remove any conflicting &ldquo;WebsiteBuilder&rdquo; or old A record on <code className="text-neutral-200">{recommendedHost}</code>):
                 </p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs font-mono">
-                  {[
-                    "ns-cloud-a1.googledomains.com.",
-                    "ns-cloud-a2.googledomains.com.",
-                    "ns-cloud-a3.googledomains.com.",
-                    "ns-cloud-a4.googledomains.com.",
-                  ].map((ns, idx) => (
-                    <div
-                      key={idx}
-                      className="flex items-center justify-between rounded-lg bg-[#141414] p-2.5 border border-white/[0.08] text-neutral-200"
-                    >
-                      <span>{ns}</span>
-                      <button
-                        type="button"
-                        onClick={() => copyText(ns, `ns-${idx}`)}
-                        className="p-1 text-neutral-400 hover:text-white transition cursor-pointer"
-                      >
-                        {copiedKey === `ns-${idx}` ? <Check className="size-3 text-emerald-400" /> : <Copy className="size-3" />}
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
 
-              {/* Step 3 */}
-              <div className="rounded-xl border border-white/[0.08] bg-[#242424] p-4.5 space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2.5">
-                    <span className="flex size-6 items-center justify-center rounded-full bg-white text-neutral-950 font-black text-xs">
-                      3
-                    </span>
-                    <h3 className="font-bold text-sm text-white">Add DNS Records for MyGen on Vercel</h3>
+                <div className="rounded-xl border border-white/[0.1] bg-[#141414] p-3 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs font-mono">
+                  <div>
+                    <span className="text-[10px] text-neutral-500 block">Record Type</span>
+                    <span className="text-emerald-400 font-bold">{recommendedType}</span>
                   </div>
-                  <span className="text-[10px] text-neutral-400 font-mono">Vercel DNS</span>
+                  <div className="flex items-center justify-between sm:block">
+                    <div>
+                      <span className="text-[10px] text-neutral-500 block">Host / Name</span>
+                      <span className="text-white font-bold">{recommendedHost}</span>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="text-[10px] text-neutral-500 block">Value / Points To</span>
+                      <span className="text-amber-300 font-bold truncate block">{recommendedValue}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => copyText(recommendedValue, "rec-val")}
+                      className="p-1.5 rounded-lg bg-[#242424] text-neutral-300 hover:text-white transition cursor-pointer shrink-0"
+                    >
+                      {copiedKey === "rec-val" ? <Check className="size-3.5 text-emerald-400" /> : <Copy className="size-3.5" />}
+                    </button>
+                  </div>
                 </div>
-                <div className="overflow-x-auto">
+
+                <div className="overflow-x-auto pt-1">
                   <table className="w-full text-left text-xs border-collapse">
                     <thead>
                       <tr className="border-b border-white/[0.08] text-neutral-400">
@@ -346,44 +370,68 @@ export function CustomDnsModal({
                     </thead>
                     <tbody className="divide-y divide-white/[0.06] font-mono text-neutral-200">
                       <tr>
-                        <td className="py-2 px-3 font-bold text-amber-400">CNAME</td>
-                        <td className="py-2 px-3">app</td>
-                        <td className="py-2 px-3 truncate max-w-[200px]">
-                          cname.vercel-dns.com.
-                        </td>
-                        <td className="py-2 px-3 text-neutral-500">300</td>
-                      </tr>
-                      <tr>
-                        <td className="py-2 px-3 font-bold text-neutral-300">CNAME</td>
-                        <td className="py-2 px-3">www</td>
-                        <td className="py-2 px-3">cname.vercel-dns.com.</td>
-                        <td className="py-2 px-3 text-neutral-500">300</td>
-                      </tr>
-                      <tr>
                         <td className="py-2 px-3 font-bold text-emerald-400">A</td>
                         <td className="py-2 px-3">@</td>
-                        <td className="py-2 px-3">76.76.21.21 (Vercel Edge IP)</td>
-                        <td className="py-2 px-3 text-neutral-500">300</td>
+                        <td className="py-2 px-3">76.76.21.21</td>
+                        <td className="py-2 px-3 text-neutral-500">600</td>
+                      </tr>
+                      <tr>
+                        <td className="py-2 px-3 font-bold text-amber-400">CNAME</td>
+                        <td className="py-2 px-3">www</td>
+                        <td className="py-2 px-3">cname.vercel-dns.com.</td>
+                        <td className="py-2 px-3 text-neutral-500">600</td>
+                      </tr>
+                      <tr>
+                        <td className="py-2 px-3 font-bold text-amber-400">CNAME</td>
+                        <td className="py-2 px-3">app</td>
+                        <td className="py-2 px-3">cname.vercel-dns.com.</td>
+                        <td className="py-2 px-3 text-neutral-500">600</td>
                       </tr>
                     </tbody>
                   </table>
                 </div>
               </div>
 
-              {/* Step 4 */}
-              <div className="rounded-xl border border-white/[0.08] bg-[#242424] p-4.5 space-y-3">
+              {/* Step 2 */}
+              <div className="rounded-xl border border-white/[0.08] bg-[#242424] p-4.5 space-y-2.5">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2.5">
                     <span className="flex size-6 items-center justify-center rounded-full bg-white text-neutral-950 font-black text-xs">
-                      4
+                      2
                     </span>
-                    <h3 className="font-bold text-sm text-white">Connect Database & VPC Network</h3>
+                    <h3 className="font-bold text-sm text-white">Attach Domain in Vercel Settings</h3>
                   </div>
-                  <span className="text-[10px] text-emerald-400 font-mono">Google Cloud Firestore</span>
+                  <span className="text-[10px] text-neutral-400 font-mono">SSL Certificate</span>
                 </div>
                 <p className="text-xs text-neutral-400 leading-relaxed">
-                  Your project is connected to Google Cloud Firestore with real-time multi-region replication. For VPC isolation, attach Google Cloud Private Service Connect (PSC) so all traffic stays within Google's private fiber network.
+                  Open your Vercel dashboard &rarr; select this project &rarr; tap <strong className="text-white">Settings</strong> &rarr; tap <strong className="text-white">Domains</strong> &rarr; enter <code className="text-white">{cleanPreviewDomain}</code> and tap <strong className="text-white">Add</strong>. Vercel automatically creates the HTTPS certificate once Step 1 is saved.
                 </p>
+              </div>
+
+              {/* Step 3 */}
+              <div className="rounded-xl border border-white/[0.08] bg-[#242424] p-4.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2.5">
+                    <span className="flex size-6 items-center justify-center rounded-full bg-white text-neutral-950 font-black text-xs">
+                      3
+                    </span>
+                    <h3 className="font-bold text-sm text-white">Test Live DNS &amp; HTTPS Status</h3>
+                  </div>
+                  <p className="text-xs text-neutral-400 pl-8">
+                    Check right now whether your domain points to Vercel and is live over HTTPS.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRecordType(recommendedType);
+                    setActiveTab("test");
+                    void handleTestDns(recommendedType);
+                  }}
+                  className="rounded-xl bg-white hover:bg-neutral-200 px-4 py-2 text-xs font-bold text-neutral-950 transition cursor-pointer shrink-0"
+                >
+                  Check DNS Now
+                </button>
               </div>
             </div>
           )}
@@ -393,13 +441,13 @@ export function CustomDnsModal({
             <div className="space-y-4">
               <div className="rounded-xl border border-white/[0.08] bg-[#242424] p-4 space-y-3">
                 <label className="text-xs font-semibold text-white block">
-                  Verify Live DNS Resolution with Google Public DNS:
+                  Verify Live DNS Records &amp; HTTPS Reachability:
                 </label>
                 <div className="flex flex-col sm:flex-row gap-2">
                   <input
                     value={domainInput}
                     onChange={(e) => setDomainInput(e.target.value)}
-                    placeholder="e.g. myai.com.in or app.myai.com.in"
+                    placeholder="e.g. mydomain.com or app.mydomain.com"
                     className="flex-1 rounded-xl border border-white/[0.12] bg-[#141414] px-3.5 py-2.5 text-xs text-white placeholder:text-neutral-500 outline-none focus:border-white/40"
                   />
                   <div className="flex gap-2">
@@ -408,24 +456,44 @@ export function CustomDnsModal({
                       onChange={(e) => setRecordType(e.target.value as any)}
                       className="rounded-xl border border-white/[0.12] bg-[#141414] px-3 py-2.5 text-xs text-white outline-none focus:border-white/40 cursor-pointer"
                     >
-                      <option value="A">A Record (IPv4)</option>
-                      <option value="CNAME">CNAME (Alias)</option>
-                      <option value="NS">NS (Name Server)</option>
-                      <option value="TXT">TXT (Verification)</option>
+                      <option value="A">A Record (Root)</option>
+                      <option value="CNAME">CNAME (Subdomain)</option>
+                      <option value="NS">NS (Nameserver)</option>
+                      <option value="TXT">TXT (Verify)</option>
                     </select>
 
                     <button
                       type="button"
-                      onClick={handleTestDns}
+                      onClick={() => void handleTestDns()}
                       disabled={testingDns}
                       className="flex items-center gap-1.5 rounded-xl bg-white px-4 py-2.5 text-xs font-bold text-neutral-950 hover:bg-neutral-200 disabled:opacity-50 transition cursor-pointer shrink-0"
                     >
                       {testingDns ? <RefreshCw className="size-3.5 animate-spin" /> : <Search className="size-3.5" />}
-                      <span>Query DNS</span>
+                      <span>Verify DNS</span>
                     </button>
                   </div>
                 </div>
               </div>
+
+              {verifyInfo && (
+                <div
+                  className={`rounded-xl border p-4 space-y-2 text-xs ${
+                    verifyInfo.httpReachable && verifyInfo.vercelDomainAttached
+                      ? "border-emerald-500/40 bg-emerald-950/20 text-emerald-100"
+                      : "border-amber-500/35 bg-amber-950/20 text-amber-100"
+                  }`}
+                >
+                  <div className="flex items-center gap-2 font-bold">
+                    {verifyInfo.httpReachable && verifyInfo.vercelDomainAttached ? (
+                      <Check className="size-4 text-emerald-400 shrink-0" />
+                    ) : (
+                      <AlertCircle className="size-4 text-amber-400 shrink-0" />
+                    )}
+                    <span>{verifyInfo.statusMessage}</span>
+                  </div>
+                  <p className="text-neutral-300 leading-relaxed">{verifyInfo.nextStep}</p>
+                </div>
+              )}
 
               {dnsResult && (
                 <div className="rounded-xl border border-white/[0.08] bg-[#141414] p-4 space-y-3 font-mono text-xs">
@@ -456,7 +524,7 @@ export function CustomDnsModal({
                     </div>
                   ) : (
                     <div className="py-4 text-center text-neutral-400">
-                      No {recordType} records found yet for {domainInput}. DNS propagation may take up to 24 hours.
+                      No {recordType} records found yet for {cleanPreviewDomain}. Try adding the {recommendedType} record shown in Simple Setup Steps.
                     </div>
                   )}
                 </div>
@@ -468,9 +536,9 @@ export function CustomDnsModal({
           {activeTab === "gcloud" && (
             <div className="space-y-4">
               <div className="rounded-xl border border-white/[0.08] bg-[#242424] p-4 space-y-3">
-                <h4 className="text-xs font-bold text-white">Full Automated Setup Script (Google Cloud CLI)</h4>
+                <h4 className="text-xs font-bold text-white">Optional Google Cloud DNS CLI Commands</h4>
                 <p className="text-xs text-neutral-400">
-                  Run these commands in your Google Cloud Shell or terminal with <code className="text-neutral-200">gcloud</code> installed:
+                  For managing DNS via Google Cloud Shell (<code className="text-neutral-200">gcloud</code>):
                 </p>
 
                 <div className="relative rounded-xl bg-[#141414] p-4 font-mono text-xs text-neutral-200 border border-white/[0.08] overflow-x-auto space-y-2">
@@ -478,28 +546,8 @@ export function CustomDnsModal({
                     type="button"
                     onClick={() =>
                       copyText(
-                        `# 1. Enable Cloud DNS API
-gcloud services enable dns.googleapis.com
-
-# 2. Create Public Managed DNS Zone
-gcloud dns managed-zones create mygen-zone \\
-    --description="MyGen Authoritative DNS" \\
-    --dns-name="${domainInput}." \\
-    --visibility="public" \\
-    --dnssec-state="on"
-
-# 3. Add CNAME record pointing to Vercel Edge
-gcloud dns record-sets transaction start --zone="mygen-zone"
-gcloud dns record-sets transaction add "cname.vercel-dns.com." \\
-    --name="app.${domainInput}." \\
-    --ttl="300" \\
-    --type="CNAME" \\
-    --zone="mygen-zone"
-gcloud dns record-sets transaction execute --zone="mygen-zone"
-
-# 4. Print assigned Google Nameservers for registrar delegation
-gcloud dns managed-zones describe mygen-zone --format="value(nameServers)"`,
-                        "gcloud-script"
+                        `gcloud dns managed-zones create mygen-zone --description="MyGen DNS" --dns-name="${cleanPreviewDomain}." --visibility="public"\ngcloud dns record-sets transaction start --zone="mygen-zone"\ngcloud dns record-sets transaction add "76.76.21.21" --name="${cleanPreviewDomain}." --ttl="300" --type="A" --zone="mygen-zone"\ngcloud dns record-sets transaction execute --zone="mygen-zone"`,
+                        "gcloud-script",
                       )
                     }
                     className="absolute right-3 top-3 flex items-center gap-1 rounded-lg bg-[#242424] border border-white/[0.12] px-2.5 py-1 text-[11px] text-neutral-300 hover:text-white transition cursor-pointer"
@@ -508,27 +556,20 @@ gcloud dns managed-zones describe mygen-zone --format="value(nameServers)"`,
                     <span>Copy Script</span>
                   </button>
 
-                  <pre className="text-neutral-200 text-[11px] leading-relaxed whitespace-pre-wrap">{`# 1. Enable Cloud DNS API
-gcloud services enable dns.googleapis.com
-
-# 2. Create Public Managed DNS Zone
+                  <pre className="text-neutral-200 text-[11px] leading-relaxed whitespace-pre-wrap">{`# 1. Create Public Managed DNS Zone
 gcloud dns managed-zones create mygen-zone \\
-    --description="MyGen Authoritative DNS" \\
-    --dns-name="${domainInput}." \\
-    --visibility="public" \\
-    --dnssec-state="on"
+    --description="MyGen DNS" \\
+    --dns-name="${cleanPreviewDomain}." \\
+    --visibility="public"
 
-# 3. Add CNAME record pointing to Vercel Edge
+# 2. Point root domain to Vercel Edge IP
 gcloud dns record-sets transaction start --zone="mygen-zone"
-gcloud dns record-sets transaction add "cname.vercel-dns.com." \\
-    --name="app.${domainInput}." \\
+gcloud dns record-sets transaction add "76.76.21.21" \\
+    --name="${cleanPreviewDomain}." \\
     --ttl="300" \\
-    --type="CNAME" \\
+    --type="A" \\
     --zone="mygen-zone"
-gcloud dns record-sets transaction execute --zone="mygen-zone"
-
-# 4. Print assigned Google Nameservers
-gcloud dns managed-zones describe mygen-zone --format="value(nameServers)"`}</pre>
+gcloud dns record-sets transaction execute --zone="mygen-zone"`}</pre>
                 </div>
               </div>
             </div>
@@ -541,40 +582,28 @@ gcloud dns managed-zones describe mygen-zone --format="value(nameServers)"`}</pr
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <Database className="size-4 text-emerald-400" />
-                    <h3 className="font-bold text-sm text-white">Active Google Cloud Firestore Database</h3>
+                    <h3 className="font-bold text-sm text-white">Cloud Firestore Custom Domain Registry</h3>
                   </div>
                   <span className="flex items-center gap-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-300">
                     <span className="size-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                    Online & Linked
+                    Cloud Synced
                   </span>
                 </div>
 
                 <p className="text-xs text-neutral-400 leading-relaxed">
-                  Your application is pre-connected to Google Cloud Firestore with real-time multi-region replication and automated security rules.
+                  Published apps and custom domain mappings are stored in Cloud Firestore so visitors arriving on your custom domain receive your live app across serverless deployments.
                 </p>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs font-mono">
                   <div className="rounded-lg bg-[#141414] p-3 border border-white/[0.08]">
-                    <span className="text-neutral-400 block text-[10px]">Database Instance ID:</span>
-                    <span className="text-emerald-300 font-bold truncate block">
-                      ai-studio-myaipros-b2f7148a-4657-440c-af72-4fa2aca2048b
-                    </span>
+                    <span className="text-neutral-400 block text-[10px]">Registry Collection:</span>
+                    <span className="text-emerald-300 font-bold block">published_apps</span>
                   </div>
 
                   <div className="rounded-lg bg-[#141414] p-3 border border-white/[0.08]">
-                    <span className="text-neutral-400 block text-[10px]">GCP Region:</span>
-                    <span className="text-white font-bold block">asia-east1 (Multi-zone HA)</span>
+                    <span className="text-neutral-400 block text-[10px]">Edge Host Routing:</span>
+                    <span className="text-white font-bold block">Auto HTTPS / Host Lookup</span>
                   </div>
-                </div>
-
-                <div className="mt-2 rounded-lg bg-[#141414] p-3 border border-white/[0.08] text-xs font-mono space-y-1">
-                  <span className="text-neutral-400 text-[10px] block">Database Connection in TypeScript:</span>
-                  <p className="text-emerald-300">
-                    import &#123; db &#125; from "@/lib/firebase";
-                  </p>
-                  <p className="text-neutral-300">
-                    const doc = await getDoc(doc(db, "projects", projectId));
-                  </p>
                 </div>
               </div>
             </div>
@@ -585,7 +614,7 @@ gcloud dns managed-zones describe mygen-zone --format="value(nameServers)"`}</pr
         <div className="flex items-center justify-between border-t border-white/[0.08] px-6 py-3.5 bg-[#141414] text-xs">
           <div className="flex items-center gap-2 text-neutral-400">
             <Shield className="size-3.5 text-emerald-400" />
-            <span>DNSSEC & TLS 1.3 encryption enabled</span>
+            <span>Automatic HTTPS / TLS via Vercel + Cloud Firestore routing</span>
           </div>
           <div className="flex items-center gap-2">
             {onSaveDomain && (

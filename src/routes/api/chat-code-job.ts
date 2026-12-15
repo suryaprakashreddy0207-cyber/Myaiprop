@@ -21,7 +21,9 @@ import {
   buildCodingSystemPrompt,
   applyIncrementalPatches,
   GAME_MODEL_GRAPHICS_ARCHITECTURE,
+  THREE_ANIMATION_ARCHITECTURE,
   detectGameOrGraphicsPrompt,
+  detect3DOrAnimationPrompt,
 } from "@/lib/ai-coding-config.server";
 import {
   type ClarificationQuestion,
@@ -1338,10 +1340,11 @@ async function runGameClonePipeline(params: {
     )
     .join("\n");
 
+  const is3DScene = detect3DOrAnimationPrompt(params.prompt);
   const gameSystem = `You are MyGen Principal Game Engineer, 3D Graphics Architect & Technical Artist.
-YOUR MISSION: Build faithful, deeply playable, visually stunning single-file HTML5 3D/2D games, game clones, and interactive 3D worlds with universal game model integration.
+YOUR MISSION: Build faithful, deeply playable, visually stunning single-file HTML5 3D/2D games, 3D animations, and interactive 3D worlds with universal game model integration.
 
-${GAME_MODEL_GRAPHICS_ARCHITECTURE}
+${is3DScene ? THREE_ANIMATION_ARCHITECTURE : GAME_MODEL_GRAPHICS_ARCHITECTURE}
 
 CRITICAL NON-NEGOTIABLE STANDARDS:
 1. Deliver ONE complete, self-contained, immediately runnable \`\`\`html file starting with <!DOCTYPE html> and ending with </html> (950–1,600+ clean well-structured lines for rich full-featured games).
@@ -1539,6 +1542,7 @@ function detectCodeTruncationOrStub(output: string): string | null {
     const selfManagedSystem = buildCodingSystemPrompt({
       mode: "write",
       isGame: detectGameOrGraphicsPrompt(params.prompt),
+      is3DAnimation: detect3DOrAnimationPrompt(params.prompt),
       clarificationsContext,
       memoryContext: params.memoryContext,
       wantsDeepScale: deepScale,

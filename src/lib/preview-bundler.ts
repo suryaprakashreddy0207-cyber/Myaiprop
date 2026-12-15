@@ -192,6 +192,41 @@ export function buildExecutablePreviewHtml(params: {
         modules: moduleMap,
       });
 
+      const threePreloadHead = usesThreeJs
+        ? `<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+<script type="module">
+import * as THREE_MOD from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { OBJLoader } from "three/addons/loaders/OBJLoader.js";
+window.THREE = Object.assign({}, THREE_MOD, {
+  OrbitControls: OrbitControls,
+  RoomEnvironment: RoomEnvironment,
+  RoundedBoxGeometry: RoundedBoxGeometry,
+  GLTFLoader: GLTFLoader,
+  OBJLoader: OBJLoader,
+});
+window.__MYGEN_THREE_ADDONS__ = {
+  OrbitControls: OrbitControls,
+  RoomEnvironment: RoomEnvironment,
+  RoundedBoxGeometry: RoundedBoxGeometry,
+  GLTFLoader: GLTFLoader,
+  OBJLoader: OBJLoader,
+};
+window.__MYGEN_THREE_READY__ = true;
+window.dispatchEvent(new Event("mygen-three-ready"));
+</script>`
+        : "";
+
       return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -202,7 +237,7 @@ export function buildExecutablePreviewHtml(params: {
   <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
   <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
-  ${usesThreeJs ? '<script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>' : ""}
+  ${threePreloadHead}
   <style>${cssChunks.join("\n").replace(/<\/style>/gi, "<\\/style>")}</style>
 </head>
 <body class="bg-slate-950 text-white min-h-screen antialiased">
@@ -223,6 +258,7 @@ export function buildExecutablePreviewHtml(params: {
       try { window.parent.postMessage({ type: "MYAI_CODE_ERROR", message: String(msg) }, "*"); } catch (e) {}
     }
 
+    function bootBundle() {
     try {
       try {
         window.alert = function () {};
@@ -358,70 +394,24 @@ export function buildExecutablePreviewHtml(params: {
             return Object.assign({}, threeObj, { __esModule: true, default: threeObj });
           }
           if (req.indexOf("three/") === 0) {
-            if (/GLTFLoader/i.test(req)) {
-              function DynamicGLTFLoader() {}
-              DynamicGLTFLoader.prototype.load = function (url, onLoad, onProgress, onError) {
-                import("https://unpkg.com/three@0.160.0/examples/jsm/loaders/GLTFLoader.js")
-                  .then(function (m) {
-                    var loader = new m.GLTFLoader();
-                    loader.load(url, onLoad, onProgress, onError);
-                  })
-                  .catch(function (err) {
-                    if (onError) onError(err);
-                  });
-              };
-              DynamicGLTFLoader.prototype.parse = function (data, path, onLoad, onError) {
-                import("https://unpkg.com/three@0.160.0/examples/jsm/loaders/GLTFLoader.js")
-                  .then(function (m) {
-                    var loader = new m.GLTFLoader();
-                    loader.parse(data, path, onLoad, onError);
-                  })
-                  .catch(function (err) {
-                    if (onError) onError(err);
-                  });
-              };
-              return { __esModule: true, GLTFLoader: DynamicGLTFLoader, default: DynamicGLTFLoader };
+            var addons = window.__MYGEN_THREE_ADDONS__ || {};
+            if (/GLTFLoader/i.test(req) && addons.GLTFLoader) {
+              return { __esModule: true, GLTFLoader: addons.GLTFLoader, default: addons.GLTFLoader };
             }
-            if (/OBJLoader/i.test(req)) {
-              function DynamicOBJLoader() {}
-              DynamicOBJLoader.prototype.load = function (url, onLoad, onProgress, onError) {
-                import("https://unpkg.com/three@0.160.0/examples/jsm/loaders/OBJLoader.js")
-                  .then(function (m) {
-                    var loader = new m.OBJLoader();
-                    loader.load(url, onLoad, onProgress, onError);
-                  })
-                  .catch(function (err) {
-                    if (onError) onError(err);
-                  });
-              };
-              DynamicOBJLoader.prototype.parse = function (text) {
-                return (window.THREE && window.THREE.Group) ? new window.THREE.Group() : {};
-              };
-              return { __esModule: true, OBJLoader: DynamicOBJLoader, default: DynamicOBJLoader };
+            if (/OBJLoader/i.test(req) && addons.OBJLoader) {
+              return { __esModule: true, OBJLoader: addons.OBJLoader, default: addons.OBJLoader };
             }
-            if (/OrbitControls/i.test(req)) {
-              function SafeOrbitControls(camera, domElement) {
-                var ctrl = this;
-                this.enableDamping = true;
-                this.dampingFactor = 0.06;
-                this.update = function () {
-                  if (ctrl._real && ctrl._real.update) ctrl._real.update();
-                };
-                this.dispose = function () {
-                  if (ctrl._real && ctrl._real.dispose) ctrl._real.dispose();
-                };
-                import("https://unpkg.com/three@0.160.0/examples/jsm/controls/OrbitControls.js")
-                  .then(function (m) {
-                    ctrl._real = new m.OrbitControls(camera, domElement);
-                    ctrl._real.enableDamping = ctrl.enableDamping;
-                    ctrl._real.dampingFactor = ctrl.dampingFactor;
-                  })
-                  .catch(function () {});
-              }
-              return { __esModule: true, OrbitControls: SafeOrbitControls, default: SafeOrbitControls };
+            if (/OrbitControls/i.test(req) && addons.OrbitControls) {
+              return { __esModule: true, OrbitControls: addons.OrbitControls, default: addons.OrbitControls };
+            }
+            if (/RoomEnvironment/i.test(req) && addons.RoomEnvironment) {
+              return { __esModule: true, RoomEnvironment: addons.RoomEnvironment, default: addons.RoomEnvironment };
+            }
+            if (/RoundedBoxGeometry/i.test(req) && addons.RoundedBoxGeometry) {
+              return { __esModule: true, RoundedBoxGeometry: addons.RoundedBoxGeometry, default: addons.RoundedBoxGeometry };
             }
             var threeSubObj = window.THREE || {};
-            return Object.assign({}, threeSubObj, { __esModule: true, default: threeSubObj });
+            return Object.assign({}, threeSubObj, addons, { __esModule: true, default: threeSubObj });
           }
           if (/^(lucide-react|react-icons(\\/.*)?|@heroicons\\/.*|@tabler\\/icons-react|feather-icons-react)$/i.test(req)) return lucideProxy;
           if (req === "framer-motion" || req === "motion/react") {
@@ -580,6 +570,21 @@ export function buildExecutablePreviewHtml(params: {
       }
     } catch (err) {
       showError("Preview Runtime Notice", err && err.stack ? err.stack : String(err));
+    }
+    }
+
+    var needsThree = ${usesThreeJs ? "true" : "false"};
+    if (needsThree && !window.__MYGEN_THREE_READY__) {
+      var booted = false;
+      var launchOnce = function () {
+        if (booted) return;
+        booted = true;
+        bootBundle();
+      };
+      window.addEventListener("mygen-three-ready", launchOnce, { once: true });
+      setTimeout(launchOnce, 2500);
+    } else {
+      bootBundle();
     }
   })();
   </script>

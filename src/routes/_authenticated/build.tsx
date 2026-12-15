@@ -12,7 +12,7 @@ import {
   Code2, MonitorPlay, Search, Trash2, SlidersHorizontal, LayoutGrid, Telescope,
   Presentation, MessageSquare, Blocks, CreditCard, BookOpen, Bell, Maximize2,
   Mail, ShoppingBag, HardDrive, FileText, Flame, PhoneCall, FileCode2, Download, MoreVertical,
-  Smartphone, Monitor, AlertTriangle, Cpu, ShieldCheck, Package,
+  Smartphone, Monitor, AlertTriangle, Cpu, ShieldCheck, Package, RefreshCw,
 } from "lucide-react";
 import JSZip from "jszip";
 import amberWavesBg from "@/assets/images/amber_waves_bg_1791883311977.jpg";
@@ -1150,9 +1150,15 @@ function BuildPage() {
     reachable: boolean;
     customDomainResult?: {
       domain: string;
+      isApex?: boolean;
       dnsResolved: boolean;
+      pointsToVercel?: boolean;
+      vercelDomainAttached?: boolean;
       httpReachable: boolean;
+      httpStatus?: number;
+      expectedRecord?: { type: "A" | "CNAME"; host: string; value: string };
       statusMessage: string;
+      nextStep?: string;
     } | null;
     verifiedAt: string;
   } | null>(null);
@@ -2759,11 +2765,12 @@ function BuildPage() {
       slug: cleanSlug,
       name: targetBuilt.name,
       description: targetBuilt.description || "",
-      preview_html: ensuredPreviewHtml,
+      preview_html: ensuredPreviewHtml.slice(0, 880_000),
       customDomain: activeCustomDomain || null,
       published_at: record.published_at,
     };
-    Promise.race([
+
+    const clientFirestoreSync = Promise.race([
       Promise.all([
         setDoc(doc(db, "published_apps", cleanSlug), firestorePayload, { merge: true }),
         record.id && record.id !== cleanSlug
@@ -2773,11 +2780,11 @@ function BuildPage() {
           ? setDoc(doc(db, "published_apps", activeCustomDomain), firestorePayload, { merge: true })
           : Promise.resolve(),
       ]),
-      new Promise((resolve) => setTimeout(resolve, 3000)),
+      new Promise((resolve) => setTimeout(resolve, 3500)),
     ]).catch(() => undefined);
 
-    try {
-      await publishAppFn({
+    const [serverPublishRes] = await Promise.all([
+      publishAppFn({
         data: {
           id: currentProjectId || cleanSlug,
           slug: cleanSlug,
@@ -2787,9 +2794,12 @@ function BuildPage() {
           files: targetBuilt.files,
           customDomain: activeCustomDomain || undefined,
         },
-      });
-    } catch {
-      /* ignore */
+      }),
+      clientFirestoreSync,
+    ]);
+
+    if (!serverPublishRes?.success) {
+      throw new Error("Could not publish app to server registry. Please try again.");
     }
 
     setIsPublished(true);
@@ -5820,34 +5830,67 @@ function BuildPage() {
                       <div className="rounded-xl bg-[#141414] p-3 border border-emerald-500/30 text-[11px] space-y-2 text-white">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <p className="font-semibold text-emerald-400 flex items-center gap-1.5">
-                            <Check className="size-3.5" /> Domain {customDomain} bound and published!
+                            <Check className="size-3.5" /> Domain {customDomain} bound in cloud registry!
                           </p>
-                          <a
-                            href={`/p/${publishSlug}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-1 text-[10px] font-semibold text-emerald-300 hover:bg-emerald-500/25 transition whitespace-nowrap"
-                          >
-                            <ExternalLink className="size-3" />
-                            <span>Open Live URL</span>
-                          </a>
-                        </div>
-                        <p className="text-[10px] text-neutral-400">
-                          Point a <strong className="text-white">CNAME</strong> record at your registrar (<code className="text-white">{customDomain}</code> ➔ <code className="text-white">{typeof window !== "undefined" ? window.location.host : "cdn.myaipro.app"}</code>) or preview via <code className="text-white">/p/{publishSlug}</code>.
-                        </p>
-                        {connectivityStatus?.customDomainResult && (
-                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/[0.08] bg-[#1b1b1b] px-2.5 py-1.5 text-[10px]">
-                            <span className="text-neutral-300">{connectivityStatus.customDomainResult.statusMessage}</span>
-                            <span className="font-mono text-neutral-200 tabular-nums whitespace-nowrap">
-                              {connectivityStatus.latencyMs} ms · HTTP {connectivityStatus.httpStatus}
-                            </span>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={verifyingConnectivity}
+                              onClick={() => void verifyPublishedConnectivity(publishSlug, customDomain)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-white/[0.12] bg-[#242424] px-2.5 py-1 text-[10px] font-semibold text-neutral-200 hover:text-white transition cursor-pointer disabled:opacity-50"
+                            >
+                              <RefreshCw className={`size-3 ${verifyingConnectivity ? "animate-spin" : ""}`} />
+                              <span>Re-check DNS</span>
+                            </button>
+                            <a
+                              href={
+                                connectivityStatus?.customDomainResult?.httpReachable &&
+                                connectivityStatus?.customDomainResult?.vercelDomainAttached
+                                  ? `https://${customDomain}`
+                                  : `/p/${publishSlug}`
+                              }
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-1 text-[10px] font-semibold text-emerald-300 hover:bg-emerald-500/25 transition whitespace-nowrap"
+                            >
+                              <ExternalLink className="size-3" />
+                              <span>Open Live URL</span>
+                            </a>
                           </div>
+                        </div>
+                        {connectivityStatus?.customDomainResult ? (
+                          <div className="space-y-1.5 rounded-lg border border-white/[0.08] bg-[#1b1b1b] p-2.5 text-[10px]">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span
+                                className={
+                                  connectivityStatus.customDomainResult.httpReachable &&
+                                  connectivityStatus.customDomainResult.vercelDomainAttached
+                                    ? "font-semibold text-emerald-300"
+                                    : "font-semibold text-amber-300"
+                                }
+                              >
+                                {connectivityStatus.customDomainResult.statusMessage}
+                              </span>
+                              <span className="font-mono text-neutral-300 tabular-nums whitespace-nowrap">
+                                {connectivityStatus.latencyMs} ms · HTTP {connectivityStatus.httpStatus}
+                              </span>
+                            </div>
+                            {connectivityStatus.customDomainResult.nextStep && (
+                              <p className="text-neutral-300 leading-relaxed">
+                                {connectivityStatus.customDomainResult.nextStep}
+                              </p>
+                            )}
+                          </div>
+                        ) : (
+                          <p className="text-[10px] text-neutral-400">
+                            For root domains set <strong className="text-white">A</strong> (<code className="text-white">@</code> &rarr; <code className="text-white">76.76.21.21</code>); for subdomains set <strong className="text-white">CNAME</strong> &rarr; <code className="text-white">cname.vercel-dns.com.</code>, and add <code className="text-white">{customDomain}</code> inside Vercel &rarr; Settings &rarr; Domains.
+                          </p>
                         )}
                       </div>
                     ) : (
                       <div className="rounded-xl bg-[#141414] p-2.5 text-[10px] text-neutral-400 space-y-0.5 border border-white/[0.08]">
                         <p className="font-medium text-white">DNS Setup Tip:</p>
-                        <p>Add a <strong className="text-white">CNAME</strong> record pointing to <strong className="text-white">{typeof window !== "undefined" ? window.location.host : "cdn.myaipro.app"}</strong>, or click <strong className="text-white">Open DNS Config Modal</strong> for step-by-step setup &amp; live resolution check.</p>
+                        <p>Add an <strong className="text-white">A</strong> record (<strong className="text-white">@</strong> &rarr; <strong className="text-white">76.76.21.21</strong>) for root domains or <strong className="text-white">CNAME</strong> &rarr; <strong className="text-white">cname.vercel-dns.com.</strong> for subdomains, then click <strong className="text-white">Open DNS Config Modal</strong> for live checking.</p>
                       </div>
                     )}
                   </div>
@@ -5932,7 +5975,8 @@ function BuildPage() {
         <CustomDnsModal
           isOpen={customDnsModalOpen}
           onClose={() => setCustomDnsModalOpen(false)}
-          defaultDomain={customDomain || "myai.com.in"}
+          defaultDomain={customDomain}
+          appSlug={publishSlug}
           onSaveDomain={async (domain) => {
             setCustomDomain(domain);
             await publishAppWithPipeline(built, publishSlug, domain);
@@ -6505,7 +6549,8 @@ function BuildPage() {
           <CustomDnsModal
             isOpen={customDnsModalOpen}
             onClose={() => setCustomDnsModalOpen(false)}
-            defaultDomain={customDomain || "myai.com.in"}
+            defaultDomain={customDomain}
+            appSlug={publishSlug || undefined}
             onSaveDomain={async (domain) => {
               setCustomDomain(domain);
               const target = built || {

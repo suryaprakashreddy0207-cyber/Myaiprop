@@ -12,14 +12,20 @@ import {
 } from "@/lib/ai-providers.server";
 import {
   generateDomainDashboardTsx,
-  generateDomainPreviewHtml,
 } from "@/lib/builder-templates.server";
 import { buildExecutablePreviewHtml } from "@/lib/preview-bundler";
 import { extractRequestedWorkDuration } from "@/lib/code-workflow";
 import {
   GAME_MODEL_GRAPHICS_ARCHITECTURE,
+  THREE_ANIMATION_ARCHITECTURE,
   detectGameOrGraphicsPrompt,
+  detect3DOrAnimationPrompt,
 } from "@/lib/ai-coding-config.server";
+import {
+  generateUnifiedCode,
+  generateSelfContainedAppHtml,
+  validateHtmlDocumentScripts,
+} from "@/lib/unified-coding-engine.server";
 
 export type BuilderQuestion = {
   question: string;
@@ -4039,62 +4045,12 @@ export const buildPreview = createServerFn({ method: "POST" })
       .parse(d),
   )
   .handler(async ({ data }) => {
-    try {
-      const html = await askCode(
-        data.model as ModelId,
-        applyModelIntelligenceBoost(
-          data.model,
-          `You are an award-winning UI/UX & full-stack engineer who builds bespoke, vibrantly colorful, ultra-smooth interactive single-file web applications.
-CRITICAL RULES:
-1. Build 100% faithfully to the user's requested subject, domain, features, and aesthetic preferences — NEVER output a generic placeholder admin template.
-2. When the user requests colorful, smooth UI, vibrant colors, or modern websites, use rich multi-stop gradients, expressive saturated accent cards, fluid CSS keyframe transitions (@keyframes, cubic-bezier(0.22,1,0.36,1)), hover lift animations, animated tab transitions, and luminous typography with crisp readability.
-3. Include Tailwind CSS CDN (<script src="https://cdn.tailwindcss.com"></script>), clean inline SVG icons/illustrations where appropriate, and complete interactive JavaScript so every button, tab, filter, form, and state transition works immediately.
-4. Output ONLY one complete standalone HTML document — NO markdown code fences, NO explanations.`,
-        ),
-        `Build a complete, bespoke, vibrantly styled, smooth-animated interactive web application specifically for:
-App Title: "${data.name}"
-User Request: ${data.idea}
-
-Design it with genuine domain-specific sections, realistic sample data matching the topic, rich visual hierarchy, smooth micro-interactions, and interactive working controls.`,
-      );
-
-      // Clean any markdown fences
-      let clean = html
-        .replace(/^```html?\s*/i, "")
-        .replace(/^```\s*/, "")
-        .replace(/```\s*$/, "")
-        .trim();
-
-      if (!clean.includes("<html") && !clean.includes("<!DOCTYPE")) {
-        clean = `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8"/>
-  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-  <title>${data.name}</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-</head>
-<body class="min-h-screen bg-gradient-to-br from-indigo-50 via-pink-50 to-cyan-50 text-slate-900 font-sans p-6">
-  <div class="max-w-5xl mx-auto">
-    ${clean}
-  </div>
-</body>
-</html>`;
-      } else if (!clean.includes("cdn.tailwindcss.com") && clean.includes("<head>")) {
-        clean = clean.replace("<head>", '<head>\n  <script src="https://cdn.tailwindcss.com"></script>');
-      }
-
-      return { preview_html: clean };
-    } catch {
-      return {
-        preview_html: generateDomainPreviewHtml({
-          appName: data.name,
-          description: data.idea,
-          idea: data.idea,
-          model: data.model,
-        }),
-      };
-    }
+    const generated = await generateSelfContainedAppHtml({
+      idea: data.idea,
+      appName: data.name,
+      model: data.model as ModelId,
+    });
+    return { preview_html: generated.html };
   });
 
 import fs from "node:fs";
@@ -4478,25 +4434,8 @@ function isValidGeneratedFileContent(filePath: string, code: string): boolean {
 }
 
 async function hasValidInlineScripts(html: string): Promise<boolean> {
-  if (!html || !html.trim()) return false;
-  const scriptOpens = (html.match(/<script[\s>]/gi) || []).length;
-  const scriptCloses = (html.match(/<\/script>/gi) || []).length;
-  if (scriptOpens > scriptCloses) return false;
-  try {
-    const vmMod = await import("node:vm");
-    const scripts = html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi);
-    for (const m of scripts) {
-      const attrs = m[1] || "";
-      const body = (m[2] || "").trim();
-      if (!body || /type\s*=\s*["']application\/json["']/i.test(attrs) || /\bsrc\s*=/i.test(attrs)) continue;
-      if (!/type\s*=\s*["']module["']/i.test(attrs) && !/^\s*import\s+/m.test(body)) {
-        new vmMod.Script(body);
-      }
-    }
-    return true;
-  } catch {
-    return false;
-  }
+  const result = await validateHtmlDocumentScripts(html);
+  return result.valid;
 }
 
 async function verifyAndRepairBuiltFiles(params: {
@@ -5101,24 +5040,23 @@ Output ONLY raw JSON (no markdown fences):
           .map((f) => `--- ${f.path} ---\n${f.content.slice(0, 1200)}`)
           .join("\n\n");
 
-        const updatedCodeRaw = await Promise.race([
-          askCode(
+        const updatedCodeRaw = await generateUnifiedCode({
+          model,
+          system: applyModelIntelligenceBoost(
             model,
-            applyModelIntelligenceBoost(
-              model,
-              `You are an elite React/JavaScript engineer updating "${target.path}" inside "${appName}" to integrate a user's live addition.
+            `You are an elite React/JavaScript engineer updating "${target.path}" inside "${appName}" to integrate a user's live addition.
 ${platformDirective}
 RULES:
 - Output ONLY complete, runnable JavaScript/JSX code for ${target.path}. No markdown fences, no commentary.
 - Preserve all existing working features and exports while integrating the requested addition cleanly.`,
-            ),
-            currentFile
-              ? `New User Requirement: ${instruction}\nGoal: ${target.purpose}\n\nSibling Context:\n${siblingSummary}\n\nExisting ${target.path}:\n${currentFile.content}`
-              : `New User Requirement: ${instruction}\nStack: ${appStack}\nSibling Context:\n${siblingSummary}\n\nCreate complete new file ${target.path}:`,
-            { thinkingLevel: "LOW", timeoutMs: 55000, maxOutputTokens: 32768 },
           ),
-          new Promise<string>((_, rej) => setTimeout(() => rej(new Error("Mid-build file write timeout")), 58000)),
-        ]);
+          userPrompt: currentFile
+            ? `New User Requirement: ${instruction}\nGoal: ${target.purpose}\n\nSibling Context:\n${siblingSummary}\n\nExisting ${target.path}:\n${currentFile.content}`
+            : `New User Requirement: ${instruction}\nStack: ${appStack}\nSibling Context:\n${siblingSummary}\n\nCreate complete new file ${target.path}:`,
+          thinkingLevel: "LOW",
+          timeoutMs: 65000,
+          maxOutputTokens: 32768,
+        });
 
         const cleaned = cleanGeneratedFileContent(updatedCodeRaw || "", target.path);
         if (cleaned && isValidGeneratedFileContent(target.path, cleaned)) {
@@ -5429,6 +5367,130 @@ export const startBackgroundBuild = createServerFn({ method: "POST" })
             ? `${resolvedExistingDesc.replace(/\s*\(Integrated:.*?\)\s*$/i, "")} (Updated: ${idea.slice(0, 90)})`
             : `Application with integrated feature: ${idea}`;
 
+          const existingHtmlFile = currentFiles.find((f) => /^index\.html$/i.test(f.path));
+          const hasMultiFileReactSrc =
+            currentFiles.some((f) => /^src\/App\.(jsx|tsx)$/i.test(f.path)) &&
+            currentFiles.filter((f) => /^src\/.+\.(jsx|js)$/i.test(f.path)).length >= 3;
+          const baseHtmlToEdit =
+            resolvedExistingPreview?.trim() ||
+            (existingHtmlFile?.content?.includes("<html") ? existingHtmlFile.content : "");
+
+          // Self-contained single-file HTML apps, 3D animations & games edit directly via unified Chatbot coding engine
+          if (baseHtmlToEdit && !hasMultiFileReactSrc) {
+            const editDecisions: AutonomousDecision[] = [
+              {
+                category: "Unified Coding Engine",
+                decision: `Edit "${appName}" in-place using MyGen unified coding engine`,
+                rationale: "Preserves existing working UI, 3D graphics, and interactivity while cleanly applying requested changes.",
+              },
+            ];
+
+            const jobWriting = activeBuildJobs.get(buildId);
+            if (jobWriting) {
+              jobWriting.name = appName;
+              jobWriting.description = appDesc;
+              jobWriting.stack = appStack;
+              jobWriting.totalFiles = Math.max(1, currentFiles.length);
+              jobWriting.status = "writing";
+              jobWriting.phaseLabel = `Updating "${appName}" with unified coding engine…`;
+              jobWriting.decisions = editDecisions;
+              jobWriting.checklist = buildUserPromptChecklist({
+                idea,
+                isEditingExisting: true,
+                existingName: appName,
+              });
+              jobWriting.progress = [
+                `Editing "${appName}" in-place via unified coding engine…`,
+              ];
+              persistJobs(activeBuildJobs);
+            }
+
+            const editedResult = await generateSelfContainedAppHtml({
+              idea,
+              appName,
+              model: model as ModelId,
+              targetPlatform,
+              spec,
+              visionUiBlueprint,
+              githubContext: effectiveGithubContext,
+              folderContext,
+              attachedImages,
+              existingPreviewHtml: baseHtmlToEdit,
+              isEditingExisting: true,
+            });
+
+            if (activeBuildJobs.get(buildId)?.status === "cancelled") return;
+
+            let updatedHtml = editedResult.html;
+
+            // Drain any live mid-build instructions queued during this edit
+            while (true) {
+              const live = activeBuildJobs.get(buildId);
+              if (!live || live.status === "cancelled") return;
+              const pending = live.pendingInstructions || [];
+              if (pending.length === 0) break;
+              const nextInstr = pending[0];
+              live.pendingInstructions = pending.slice(1);
+              live.processedInstructions = [...(live.processedInstructions || []), nextInstr];
+              live.phaseLabel = `Integrating live addition: "${nextInstr.slice(0, 48)}"…`;
+              persistJobs(activeBuildJobs);
+              const refined = await generateSelfContainedAppHtml({
+                idea: nextInstr,
+                appName,
+                model: model as ModelId,
+                targetPlatform,
+                spec,
+                existingPreviewHtml: updatedHtml,
+                isEditingExisting: true,
+              });
+              updatedHtml = refined.html;
+            }
+
+            const updatedFilesMap = new Map<string, BuiltFile>();
+            for (const ef of currentFiles) {
+              if (!/^(src\/App\.jsx|index\.html)$/i.test(ef.path)) {
+                updatedFilesMap.set(ef.path, { ...ef });
+              }
+            }
+            updatedFilesMap.set("index.html", {
+              path: "index.html",
+              language: "html",
+              content: updatedHtml,
+            });
+            const finalBuiltFiles = Array.from(updatedFilesMap.values());
+
+            const finalJob = activeBuildJobs.get(buildId);
+            if (!finalJob || finalJob.status === "cancelled") return;
+            finalJob.name = appName;
+            finalJob.description = appDesc;
+            finalJob.stack = appStack;
+            finalJob.files = finalBuiltFiles;
+            finalJob.completedFiles = finalBuiltFiles.length;
+            finalJob.totalFiles = finalBuiltFiles.length;
+            finalJob.preview_html = updatedHtml;
+            finalJob.decisions = editDecisions;
+            finalJob.checklist = applyChecklistProgress(finalJob.checklist || [], 1, "completed");
+            finalJob.status = "completed";
+            finalJob.phaseLabel = "Update Complete · Ready to Preview";
+            finalJob.progress = [`Integrated changes cleanly into "${appName}"!`];
+            if (existingProjectId && existingProjectId !== buildId) {
+              const origJob = activeBuildJobs.get(existingProjectId);
+              if (origJob) {
+                origJob.name = appName;
+                origJob.description = appDesc;
+                origJob.stack = appStack;
+                origJob.files = finalBuiltFiles;
+                origJob.completedFiles = finalBuiltFiles.length;
+                origJob.totalFiles = finalBuiltFiles.length;
+                origJob.preview_html = updatedHtml;
+                origJob.decisions = editDecisions;
+                origJob.status = "completed";
+              }
+            }
+            persistJobs(activeBuildJobs);
+            return;
+          }
+
           const existingPathsList = currentFiles.map((f) => f.path);
 
           // Determine which existing files to edit AND any number of new folders/files required
@@ -5467,7 +5529,6 @@ CRITICAL RULES:
           }
 
           if (filesToModify.length === 0) {
-            // Pick primary UI/app files from currentFiles to edit in-place
             const primaryCandidates = currentFiles.filter((f) =>
               /\.(tsx|jsx|ts|js|html|py)$/i.test(f.path) && !f.path.endsWith("package.json"),
             );
@@ -5551,62 +5612,31 @@ CRITICAL RULES:
               keyInstructions = `\nAPI KEY CONFIGURATION:\n${keyList}\nWire in these API keys where needed.`;
             }
 
-            try {
-              const rawCode = await (attachedImages?.length
-                ? askVisionCode(
-                    applyModelIntelligenceBoost(
-                      model,
-                      `You are an elite senior software engineer performing an IN-PLACE EDIT on an existing application ("${appName}").
-CRITICAL RULES:
-1. You MUST edit and integrate the new form/feature/changes (and match the attached UI reference screenshot if applicable) directly into the existing code file without removing or breaking existing features, views, or state.
-2. Output ONLY the complete updated file contents — no markdown code fences, no commentary, no placeholders like "// rest of code".
-3. Keep the existing app branding ("${appName}"), structure, and components intact while seamlessly integrating the requested changes.${keyInstructions}`,
-                    ),
-                    existingFileObj
-                      ? `Existing Application: ${appName}\nAll Project Files:\n${allExistingSummary}\n\nUser Edit / Integration Request: ${idea}${visionUiBlueprint ? `\nAttached UI Screenshot Specification:\n${visionUiBlueprint}` : ""}\nScoping Decisions:\n${spec}\n\nTarget File to Edit In-Place: ${target.path}\nModification Goal: ${target.purpose}\n\nEXISTING FILE CONTENT OF ${target.path}:\n${existingFileObj.content}\n\nReturn the COMPLETE updated content of ${target.path} with the requested changes integrated in-place:`
-                      : `Existing Application: ${appName}\nAll Project Files:\n${allExistingSummary}\n\nUser Edit / Integration Request: ${idea}${visionUiBlueprint ? `\nAttached UI Screenshot Specification:\n${visionUiBlueprint}` : ""}\nScoping Decisions:\n${spec}\n\nWrite new file ${target.path} (${target.language}) to integrate with ${appName} — ${target.purpose}:`,
-                    attachedImages,
-                  )
-                : askCode(
-                    model as ModelId,
-                    applyModelIntelligenceBoost(
-                      model,
-                      `You are an elite senior software engineer performing an IN-PLACE EDIT on an existing application ("${appName}").
+            const rawCode = await generateUnifiedCode({
+              model: model as ModelId,
+              system: applyModelIntelligenceBoost(
+                model,
+                `You are an elite senior software engineer performing an IN-PLACE EDIT on an existing application ("${appName}").
 CRITICAL RULES:
 1. You MUST edit and integrate the new form/feature/changes directly into the existing code file without removing or breaking existing features, views, or state.
 2. Output ONLY the complete updated file contents — no markdown code fences, no commentary, no placeholders like "// rest of code".
 3. Keep the existing app branding ("${appName}"), structure, and components intact while seamlessly integrating the requested changes.${keyInstructions}`,
-                    ),
-                    existingFileObj
-                      ? `Existing Application: ${appName}\nAll Project Files:\n${allExistingSummary}\n\nUser Edit / Integration Request: ${idea}\nScoping Decisions:\n${spec}\n\nTarget File to Edit In-Place: ${target.path}\nModification Goal: ${target.purpose}\n\nEXISTING FILE CONTENT OF ${target.path}:\n${existingFileObj.content}\n\nReturn the COMPLETE updated content of ${target.path} with the requested changes integrated in-place:`
-                      : `Existing Application: ${appName}\nAll Project Files:\n${allExistingSummary}\n\nUser Edit / Integration Request: ${idea}\nScoping Decisions:\n${spec}\n\nWrite new file ${target.path} (${target.language}) to integrate with ${appName} — ${target.purpose}:`,
-                  ));
+              ),
+              userPrompt: existingFileObj
+                ? `Existing Application: ${appName}\nAll Project Files:\n${allExistingSummary}\n\nUser Edit / Integration Request: ${idea}${visionUiBlueprint ? `\nAttached UI Screenshot Specification:\n${visionUiBlueprint}` : ""}\nScoping Decisions:\n${spec}\n\nTarget File to Edit In-Place: ${target.path}\nModification Goal: ${target.purpose}\n\nEXISTING FILE CONTENT OF ${target.path}:\n${existingFileObj.content}\n\nReturn the COMPLETE updated content of ${target.path} with the requested changes integrated in-place:`
+                : `Existing Application: ${appName}\nAll Project Files:\n${allExistingSummary}\n\nUser Edit / Integration Request: ${idea}${visionUiBlueprint ? `\nAttached UI Screenshot Specification:\n${visionUiBlueprint}` : ""}\nScoping Decisions:\n${spec}\n\nWrite new file ${target.path} (${target.language}) to integrate with ${appName} — ${target.purpose}:`,
+              imageDataUrls: attachedImages,
+              timeoutMs: 95000,
+              maxOutputTokens: 65536,
+            });
 
-              if (
-                rawCode &&
-                isValidGeneratedFileContent(target.path, rawCode)
-              ) {
-                const cleanedCode = cleanGeneratedFileContent(rawCode, target.path);
-                updatedFilesMap.set(target.path, {
-                  path: target.path,
-                  language: target.language,
-                  content: cleanedCode,
-                });
-              } else if (!existingFileObj) {
-                updatedFilesMap.set(target.path, {
-                  path: target.path,
-                  language: target.language,
-                  content: generateProductionFileTemplate(target.path, target.purpose, idea, appStack, model),
-                });
-              }
-            } catch {
-              if (!existingFileObj) {
-                updatedFilesMap.set(target.path, {
-                  path: target.path,
-                  language: target.language,
-                  content: generateProductionFileTemplate(target.path, target.purpose, idea, appStack, model),
-                });
-              }
+            if (rawCode && isValidGeneratedFileContent(target.path, rawCode)) {
+              const cleanedCode = cleanGeneratedFileContent(rawCode, target.path);
+              updatedFilesMap.set(target.path, {
+                path: target.path,
+                language: target.language,
+                content: cleanedCode,
+              });
             }
 
             const jobUpdated = activeBuildJobs.get(buildId);
@@ -5665,88 +5695,20 @@ CRITICAL RULES:
               language: appStack,
             });
           } else {
-            const isEditGameOrGraphics =
-              detectGameOrGraphicsPrompt(latestIdea) ||
-              /THREE\.|GLTFLoader|ModelRegistry|requestAnimationFrame/i.test(resolvedExistingPreview || "");
-            previewHtml = resolvedExistingPreview || "";
-            try {
-              const rawPreview = await (attachedImages?.length
-                ? askVisionCode(
-                    applyModelIntelligenceBoost(
-                      model,
-                      `You are an expert full-stack developer updating an EXISTING live interactive web application preview ("${appName}") IN-PLACE and matching the attached UI reference image(s).
-CRITICAL RULES:
-1. Replicate the exact visual style, layout, colors, and components shown in the attached image(s) while keeping "${appName}" working interactively.
-2. Output ONLY one complete standalone HTML document with Tailwind CSS CDN (<script src="https://cdn.tailwindcss.com"></script>). Do NOT output markdown code fences or explanations.`,
-                    ),
-                    `Existing Application Name: "${appName}"
-Edit / Feature to Integrate In-Place: "${latestIdea}"
-Attached UI Visual Spec:
-${visionUiBlueprint}
-User Integration Decisions:
-${spec}
-
-${resolvedExistingPreview ? `CURRENT LIVE HTML PREVIEW TO EDIT IN-PLACE:\n${resolvedExistingPreview.slice(0, 36000)}` : `Existing Codebase Files:\n${finalBuiltFiles.slice(0, 3).map((f) => `--- ${f.path} ---\n${f.content.slice(0, 4000)}`).join("\n\n")}`}
-
-Return the complete updated HTML document with "${latestIdea}" integrated inside "${appName}":`,
-                    attachedImages,
-                  )
-                : askCode(
-                    model as ModelId,
-                    applyModelIntelligenceBoost(
-                      model,
-                      `You are an expert full-stack developer & 3D graphics engineer updating an EXISTING live interactive web application preview ("${appName}") IN-PLACE.
-CRITICAL RULES:
-1. Do NOT create a brand-new unrelated app. Keep the existing "${appName}" layout, header, existing widgets, forms, and workflows intact.
-2. Integrate the newly requested form / edit / model / graphics / feature ("${latestIdea}") directly into this existing application's HTML/JS so both the original features and the new integration work together seamlessly on the same page.
-3. Output ONLY one complete standalone HTML document with Tailwind CSS CDN (<script src="https://cdn.tailwindcss.com"></script>). Do NOT output markdown code fences or explanations.${isEditGameOrGraphics ? `\n\n${GAME_MODEL_GRAPHICS_ARCHITECTURE}` : ""}`,
-                    ),
-                    `Existing Application Name: "${appName}"
-Edit / Feature to Integrate In-Place: "${latestIdea}"
-User Integration Decisions:
-${spec}
-
-${resolvedExistingPreview ? `CURRENT LIVE HTML PREVIEW TO EDIT IN-PLACE:\n${resolvedExistingPreview.slice(0, 36000)}` : `Existing Codebase Files:\n${finalBuiltFiles.slice(0, 3).map((f) => `--- ${f.path} ---\n${f.content.slice(0, 4000)}`).join("\n\n")}`}
-
-Return the complete updated HTML document with "${latestIdea}" integrated directly inside "${appName}":`,
-                    {
-                      thinkingLevel: "MEDIUM",
-                      timeoutMs: 105000,
-                      maxOutputTokens: 65536,
-                    },
-                  ));
-              if (
-                rawPreview &&
-                (rawPreview.includes("<html") ||
-                  rawPreview.includes("<!DOCTYPE") ||
-                  rawPreview.includes("<div"))
-              ) {
-                let candidate = rawPreview
-                  .replace(/^```html?\s*/i, "")
-                  .replace(/^```\s*/, "")
-                  .replace(/```\s*$/, "")
-                  .trim();
-                if (!candidate.includes("cdn.tailwindcss.com") && candidate.includes("<head>")) {
-                  candidate = candidate.replace(
-                    "<head>",
-                    '<head>\n  <script src="https://cdn.tailwindcss.com"></script>',
-                  );
-                }
-                if (await hasValidInlineScripts(candidate)) {
-                  previewHtml = candidate;
-                }
-              }
-            } catch {
-              // fallback below
-            }
-            if (!previewHtml || !(await hasValidInlineScripts(previewHtml))) {
-              previewHtml = buildExecutablePreviewHtml({
-                name: appName,
-                description: appDesc,
-                files: finalBuiltFiles,
-                language: appStack,
-              });
-            }
+            const updatedSelfContained = await generateSelfContainedAppHtml({
+              idea: latestIdea,
+              appName,
+              model: model as ModelId,
+              targetPlatform,
+              spec,
+              visionUiBlueprint,
+              githubContext: effectiveGithubContext,
+              folderContext,
+              attachedImages,
+              existingPreviewHtml: resolvedExistingPreview || undefined,
+              isEditingExisting: Boolean(resolvedExistingPreview),
+            });
+            previewHtml = updatedSelfContained.html;
           }
 
           // Respect explicit user-requested work duration only if requested
@@ -5803,14 +5765,195 @@ Return the complete updated HTML document with "${latestIdea}" integrated direct
         }
 
         // ============================================================================
-        // NEW PROJECT BUILD FLOW — UNLIMITED FOLDERS & FULL-SCALE CODE GENERATION
+        // NEW PROJECT BUILD FLOW — POWERED BY UNIFIED CHATBOT CODING ENGINE
         // ============================================================================
-        // 1. Autonomous Decision Maker & modular multi-folder architecture plan
         const wantsPython = /\b(python|flask|fastapi|django|ml|pytorch|pandas|numpy|script)\b/i.test(idea);
         const wantsBackendApi = /\b(backend|express|rest\s+api|server|database|postgres|mongodb|sql|auth)\b/i.test(idea);
         const wantsTests = /\b(unit\s+test|integration\s+test|jest|vitest|pytest|tdd)\b/i.test(idea);
+        const is3DAnimation = detect3DOrAnimationPrompt(idea);
         const isGameOrGraphics = detectGameOrGraphicsPrompt(idea);
         const isWorkflowOrNodeRed = /\b(node-?red|flow\s*editor|visual\s*workflow|node\s*editor|flow\s*builder|dag|wiring|mqtt|inject\s*node|debug\s*node|automation\s*flow)\b/i.test(idea);
+        const wantsExplicitMultiFile = Boolean(
+          fetchedRepoFiles.length > 0 ||
+            (effectiveGithubContext && effectiveGithubContext.trim()) ||
+            wantsPython ||
+            wantsBackendApi ||
+            isWorkflowOrNodeRed,
+        );
+
+        const autoRegisterPublished = (appTitle: string, appDesc: string, htmlContent: string, currentFiles: BuiltFile[]) => {
+          try {
+            const cleanSlug =
+              appTitle
+                .toLowerCase()
+                .replace(/[^a-z0-9-]+/g, "-")
+                .replace(/^-|-$/g, "") || "my-app";
+            const pubAll = loadPublishedApps();
+            const rec: PublishedAppRecord = {
+              id: existingProjectId || buildId,
+              slug: cleanSlug,
+              name: appTitle,
+              description: appDesc,
+              preview_html: htmlContent,
+              files: currentFiles,
+              published_at: new Date().toISOString(),
+            };
+            pubAll[cleanSlug] = rec;
+            pubAll[appTitle] = rec;
+            pubAll[appTitle.toLowerCase()] = rec;
+            pubAll[buildId] = rec;
+            if (existingProjectId) pubAll[existingProjectId] = rec;
+            savePublishedApps(pubAll);
+            void syncPublishedAppToFirestore(rec);
+          } catch {
+            /* ignore */
+          }
+        };
+
+        // Fast, coherent single-file build for apps, mobile UIs, websites, 2D/3D games & 3D animations
+        if (!wantsExplicitMultiFile) {
+          const cleanName = deriveCleanAppName(idea);
+          const unifiedDecisions: AutonomousDecision[] = [
+            {
+              category: "Unified Coding Engine",
+              decision: is3DAnimation
+                ? "Cinema-grade Three.js ES Module + RoomEnvironment 3D Animation"
+                : isGameOrGraphics
+                  ? "Playable HTML5 Game Engine with CanvasTextures & Web Audio"
+                  : `Single-file bespoke ${targetPlatform === "app" ? "Mobile App" : "Web App"} via MyGen Chatbot engine`,
+              rationale: "Eliminates broken multi-file template stubs and delivers verified, complete runnable code.",
+            },
+          ];
+
+          const jobWriting = activeBuildJobs.get(buildId);
+          if (jobWriting) {
+            jobWriting.name = cleanName;
+            jobWriting.description = `Custom ${is3DAnimation ? "3D animation" : isGameOrGraphics ? "interactive game" : targetPlatform === "app" ? "mobile app" : "web application"}: ${idea.slice(0, 120)}`;
+            jobWriting.stack = is3DAnimation
+              ? "Three.js ES Module, WebGL, HTML5, CSS3"
+              : isGameOrGraphics
+                ? "HTML5, Three.js / Canvas2D, Web Audio, JavaScript"
+                : "HTML5, Tailwind CSS, JavaScript";
+            jobWriting.totalFiles = 3;
+            jobWriting.completedFiles = 0;
+            jobWriting.preview_html = "";
+            jobWriting.status = "writing";
+            jobWriting.startedAt = Date.now();
+            jobWriting.phaseLabel = is3DAnimation
+              ? `Crafting 3D animation & lighting for ${cleanName}…`
+              : isGameOrGraphics
+                ? `Building playable game & physics for ${cleanName}…`
+                : `Writing bespoke code for ${cleanName}…`;
+            jobWriting.modelUsed = model;
+            jobWriting.apiKeysUsed = apiKeys;
+            jobWriting.attachedImagesRef = attachedImages;
+            jobWriting.visionUiBlueprint = visionUiBlueprint;
+            jobWriting.scopingSpec = spec;
+            jobWriting.decisions = unifiedDecisions;
+            jobWriting.progress = [
+              `Generating complete code via unified MyGen coding engine…`,
+              is3DAnimation
+                ? "✓ Three.js ES module importmap + RoomEnvironment studio lighting + OrbitControls"
+                : isGameOrGraphics
+                  ? "✓ Real-time game loop, procedural textures, Web Audio & HUD"
+                  : "✓ Bespoke UI, domain seed records, full interactive controls",
+            ];
+            persistJobs(activeBuildJobs);
+          }
+
+          const keySummary =
+            apiKeyList.length > 0
+              ? `\nAPI keys configured for integration: ${apiKeyList.join(", ")}`
+              : "";
+
+          const generated = await generateSelfContainedAppHtml({
+            idea,
+            appName: cleanName,
+            model: model as ModelId,
+            targetPlatform,
+            spec: `${spec}${keySummary}`.trim(),
+            visionUiBlueprint,
+            githubContext: effectiveGithubContext,
+            folderContext,
+            attachedImages,
+          });
+
+          if (activeBuildJobs.get(buildId)?.status === "cancelled") return;
+
+          let finalHtml = generated.html;
+
+          // Drain any live instructions queued while AI was writing
+          while (true) {
+            const live = activeBuildJobs.get(buildId);
+            if (!live || live.status === "cancelled") return;
+            const queue = live.pendingInstructions || [];
+            if (queue.length === 0) break;
+            const nextInstr = queue[0];
+            live.pendingInstructions = queue.slice(1);
+            live.processedInstructions = [...(live.processedInstructions || []), nextInstr];
+            live.phaseLabel = `Integrating your live addition: "${nextInstr.slice(0, 48)}"…`;
+            persistJobs(activeBuildJobs);
+            const refined = await generateSelfContainedAppHtml({
+              idea: nextInstr,
+              appName: cleanName,
+              model: model as ModelId,
+              targetPlatform,
+              spec,
+              existingPreviewHtml: finalHtml,
+              isEditingExisting: true,
+            });
+            finalHtml = refined.html;
+          }
+
+          const titleMatch = finalHtml.match(/<title>([^<]{2,64})<\/title>/i);
+          const resolvedTitle =
+            titleMatch?.[1]?.trim() && !/^(app|document|react|my-app)$/i.test(titleMatch[1].trim())
+              ? titleMatch[1].trim()
+              : cleanName;
+
+          const packageJson = JSON.stringify(
+            {
+              name: resolvedTitle.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "") || "mygen-app",
+              version: "1.0.0",
+              private: true,
+              scripts: {
+                dev: "npx serve .",
+                preview: "npx serve .",
+              },
+              dependencies: is3DAnimation || isGameOrGraphics ? { three: "^0.160.0" } : {},
+            },
+            null,
+            2,
+          );
+
+          const readmeMd = `# ${resolvedTitle}\n\n${idea}\n\n## Run Locally\nOpen \`index.html\` directly in a modern browser or run:\n\`\`\`bash\nnpx serve .\n\`\`\`\n`;
+
+          const finalBuiltList: BuiltFile[] = [
+            { path: "index.html", language: "html", content: finalHtml },
+            { path: "package.json", language: "json", content: packageJson },
+            { path: "README.md", language: "markdown", content: readmeMd },
+          ];
+
+          const finalJob = activeBuildJobs.get(buildId);
+          if (!finalJob || finalJob.status === "cancelled") return;
+          finalJob.name = resolvedTitle;
+          finalJob.description = `${generated.modeLabel} — ${idea.slice(0, 120)}`;
+          finalJob.files = finalBuiltList;
+          finalJob.completedFiles = finalBuiltList.length;
+          finalJob.totalFiles = finalBuiltList.length;
+          finalJob.preview_html = finalHtml;
+          finalJob.decisions = unifiedDecisions;
+          finalJob.checklist = applyChecklistProgress(finalJob.checklist || [], 1, "completed");
+          finalJob.status = "completed";
+          finalJob.phaseLabel = `Build Complete (${generated.modeLabel}) · Ready to Preview & Deploy`;
+          finalJob.remainingPaths = [];
+          finalJob.awaitingTimeMessage = undefined;
+          finalJob.progress = ["Build complete! App is ready to preview and deploy."];
+          persistJobs(activeBuildJobs);
+          autoRegisterPublished(resolvedTitle, finalJob.description, finalHtml, finalBuiltList);
+          return;
+        }
+
         const defaultMultiFolderFiles = (
           isGameOrGraphics
             ? [
@@ -5902,7 +6045,6 @@ Return the complete updated HTML document with "${latestIdea}" integrated direct
 
         const planText = plan.files.map((f) => `${f.path} (${f.language}) — ${f.purpose}`).join("\n");
 
-        // Count unique folders planned
         const folderSet = new Set<string>();
         for (const f of plan.files) {
           const parts = f.path.split("/");
@@ -5915,34 +6057,6 @@ Return the complete updated HTML document with "${latestIdea}" integrated direct
           }
         }
 
-        const autoRegisterPublished = (htmlContent: string, currentFiles: BuiltFile[]) => {
-          try {
-            const cleanSlug =
-              plan.name
-                .toLowerCase()
-                .replace(/[^a-z0-9-]+/g, "-")
-                .replace(/^-|-$/g, "") || "my-app";
-            const pubAll = loadPublishedApps();
-            const rec: PublishedAppRecord = {
-              id: existingProjectId || buildId,
-              slug: cleanSlug,
-              name: plan.name,
-              description: plan.description,
-              preview_html: htmlContent,
-              files: currentFiles,
-              published_at: new Date().toISOString(),
-            };
-            pubAll[cleanSlug] = rec;
-            pubAll[plan.name] = rec;
-            pubAll[plan.name.toLowerCase()] = rec;
-            pubAll[buildId] = rec;
-            if (existingProjectId) pubAll[existingProjectId] = rec;
-            savePublishedApps(pubAll);
-          } catch {
-            /* ignore */
-          }
-        };
-
         const buildChecklist = buildUserPromptChecklist({
           idea,
           aiChecklist: autonomousPlan.checklist,
@@ -5950,7 +6064,6 @@ Return the complete updated HTML document with "${latestIdea}" integrated direct
         });
 
         const buildStartedAt = Date.now();
-        // Keep preview_html empty during active writing — deliver finished app only once code & QA complete
         const jobWriting = activeBuildJobs.get(buildId);
         if (jobWriting) {
           jobWriting.name = plan.name;
@@ -5981,7 +6094,6 @@ Return the complete updated HTML document with "${latestIdea}" integrated direct
           persistJobs(activeBuildJobs);
         }
 
-        // 2. Write complete JavaScript/Python code for planned files in layered batches (foundation -> context -> components -> screens -> App)
         const builtFilesMap = new Map<string, BuiltFile>();
         for (const rf of fetchedRepoFiles) {
           builtFilesMap.set(rf.path, rf);
@@ -5989,6 +6101,7 @@ Return the complete updated HTML document with "${latestIdea}" integrated direct
         const CONCURRENCY = 2;
         let pausedForTime = false;
         let aiFilesWritten = 0;
+        let lastFileWriteError = "";
 
         const buildFoundationContractsSummary = () => {
           const codeFiles = Array.from(builtFilesMap.values()).filter((bf) =>
@@ -6031,7 +6144,7 @@ Return the complete updated HTML document with "${latestIdea}" integrated direct
           }
 
           if (batchStart > 0) {
-            await new Promise((r) => setTimeout(r, 450));
+            await new Promise((r) => setTimeout(r, 350));
           }
 
           const foundationContracts = buildFoundationContractsSummary();
@@ -6072,26 +6185,14 @@ ${planText}${foundationContracts ? `\n\nEXISTING MODULE CONTRACTS ALREADY WRITTE
 
 Write the COMPLETE, unabridged, runnable contents of: ${f.path} (${f.language}) — ${f.purpose}`;
 
-              for (let writeAttempt = 0; writeAttempt < 2 && !fileContent; writeAttempt++) {
-                if (writeAttempt > 0) {
-                  await new Promise((r) => setTimeout(r, 2200));
-                }
-                try {
-                  const rawCode = await Promise.race([
-                    attachedImages?.length && (f.path.includes("App") || f.path.includes("components/") || f.path.includes("pages/") || f.path.includes("screens/"))
-                      ? askVisionCode(
-                          applyModelIntelligenceBoost(
-                            model,
-                            `You are an elite senior principal software engineer writing comprehensive, production-ready JavaScript or Python source code replicating the attached screenshot(s). NEVER output TypeScript syntax or type annotations. Output ONLY the full contents of the requested file — no markdown code fences, no explanations, no placeholders.${keyInstructions}`,
-                          ),
-                          writeSingleFilePrompt,
-                          attachedImages,
-                        )
-                      : askCode(
-                          model as ModelId,
-                          applyModelIntelligenceBoost(
-                            model,
-                            `You are an elite senior principal software engineer writing bespoke, domain-authentic, production-ready JavaScript (ES2022/JSX) or Python source code matching the exact app requested by the user ("${plan.name}").
+              const isPureBoilerplate = /(^|\/)(package\.json|requirements\.txt|README\.md|src\/styles\/globals\.css|src\/main\.jsx)$/i.test(f.path);
+
+              try {
+                const rawCode = await generateUnifiedCode({
+                  model: model as ModelId,
+                  system: applyModelIntelligenceBoost(
+                    model,
+                    `You are an elite senior principal software engineer writing bespoke, domain-authentic, production-ready JavaScript (ES2022/JSX) or Python source code matching the exact app requested by the user ("${plan.name}").
 ${platformDirective}
 CRITICAL RULES:
 - Follow the Autonomous Architecture & Design Decisions strictly (colors, realistic entity fields, workflows, and state).
@@ -6100,34 +6201,32 @@ CRITICAL RULES:
 - NEVER call window.alert(), window.confirm(), or window.prompt() — use inline React state or modal confirmations instead.
 - Match all imports and exported names cleanly with EXISTING MODULE CONTRACTS ALREADY WRITTEN above.
 - Zero TODO comments, zero "// rest of file", zero incomplete functions.
-${isGameOrGraphics ? `- For Three.js modules: use standard \`import * as THREE from "three"\` (browser preview automatically injects window.THREE for \`require("three")\`!), implement procedural CanvasTextures, articulated THREE.Group rigs, and optional .glb/.gltf/.obj URL/upload loading cleanly with zero missing assets.` : ""}
+${is3DAnimation ? `\n${THREE_ANIMATION_ARCHITECTURE}` : isGameOrGraphics ? `\n${GAME_MODEL_GRAPHICS_ARCHITECTURE}` : ""}
 ${effectiveGithubContext ? "- GitHub repository code is provided below — paste, preserve, and integrate its real modules and logic instead of inventing unrelated stubs." : ""}
 Output ONLY the full source code of the requested file — NEVER echo the file path header line, markdown code fences, or commentary.${keyInstructions}`,
-                          ),
-                          writeSingleFilePrompt,
-                          {
-                            thinkingLevel: isLightweightFile ? "LOW" : "MEDIUM",
-                            timeoutMs: isLightweightFile ? 45000 : 95000,
-                            maxOutputTokens: 65536,
-                          },
-                        ),
-                    new Promise<string>((_, rej) =>
-                      setTimeout(() => rej(new Error("File write timeout")), isLightweightFile ? 48000 : 98000),
-                    ),
-                  ]);
+                  ),
+                  userPrompt: writeSingleFilePrompt,
+                  imageDataUrls: attachedImages?.length && (f.path.includes("App") || f.path.includes("components/") || f.path.includes("pages/") || f.path.includes("screens/")) ? attachedImages : undefined,
+                  thinkingLevel: isLightweightFile ? "LOW" : "MEDIUM",
+                  timeoutMs: isLightweightFile ? 48000 : 105000,
+                  maxOutputTokens: 65536,
+                });
 
-                  const cleanedCandidate = cleanGeneratedFileContent(rawCode || "", f.path);
-                  if (isValidGeneratedFileContent(f.path, cleanedCandidate)) {
-                    fileContent = cleanedCandidate;
-                    aiFilesWritten++;
-                  }
-                } catch {
-                  // retry once if transient/timeout, else fallback below
+                const cleanedCandidate = cleanGeneratedFileContent(rawCode || "", f.path);
+                if (isValidGeneratedFileContent(f.path, cleanedCandidate)) {
+                  fileContent = cleanedCandidate;
+                  aiFilesWritten++;
                 }
+              } catch (err: any) {
+                lastFileWriteError = err?.message || lastFileWriteError;
               }
 
               if (!fileContent) {
-                fileContent = generateProductionFileTemplate(f.path, f.purpose, latestPromptIdea, plan.stack, model);
+                if (isPureBoilerplate) {
+                  fileContent = generateProductionFileTemplate(f.path, f.purpose, latestPromptIdea, plan.stack, model);
+                } else {
+                  return;
+                }
               }
 
               builtFilesMap.set(f.path, {
@@ -6161,6 +6260,13 @@ Output ONLY the full source code of the requested file — NEVER echo the file p
           return;
         }
 
+        if (aiFilesWritten === 0 && fetchedRepoFiles.length === 0) {
+          throw new Error(
+            lastFileWriteError ||
+              "MyGen coding engine could not generate project source files right now. Please try again.",
+          );
+        }
+
         // Drain any new user instructions added mid-build
         await drainPendingBuildInstructions({
           buildId,
@@ -6176,7 +6282,7 @@ Output ONLY the full source code of the requested file — NEVER echo the file p
         if (!jobBeforeQa || jobBeforeQa.status === "cancelled") {
           return;
         }
-        jobBeforeQa.phaseLabel = "Verifying cross-file exports & repairing broken stubs…";
+        jobBeforeQa.phaseLabel = "Verifying cross-file exports & compiling preview…";
         if (jobBeforeQa.checklist) {
           jobBeforeQa.checklist = applyChecklistProgress(jobBeforeQa.checklist, 0.9, "writing");
         }
@@ -6186,7 +6292,6 @@ Output ONLY the full source code of the requested file — NEVER echo the file p
         ].slice(0, 24);
         persistJobs(activeBuildJobs);
 
-        // Pass built files through syntax & cross-file export repair (eliminates stubs & React error #130)
         const builtFiles = await verifyAndRepairBuiltFiles({
           files: Array.from(builtFilesMap.values()),
           appName: plan.name,
@@ -6211,46 +6316,18 @@ Output ONLY the full source code of the requested file — NEVER echo the file p
         }
 
         if (!verifiedPreviewHtml || !(await hasValidInlineScripts(verifiedPreviewHtml))) {
-          try {
-            const previewSysPrompt = applyModelIntelligenceBoost(
-              model,
-              `You are an award-winning UI/UX, 3D Graphics & principal full-stack engineer crafting a complete, interactive single-file HTML application for "${plan.name}".
-${platformDirective}
-CRITICAL RULES:
-- Match the codebase already written below and implement every requested feature interactively with zero runtime JS errors.
-- Output ONLY one complete standalone HTML document starting with <!DOCTYPE html> and ending cleanly with </html>, including Tailwind CSS CDN (<script src="https://cdn.tailwindcss.com"></script>). NO markdown fences.${isGameOrGraphics ? `\n\n${GAME_MODEL_GRAPHICS_ARCHITECTURE}` : ""}`,
-            );
-            const rawHtml = await Promise.race([
-              askCode(
-                model as ModelId,
-                previewSysPrompt,
-                `App Name: "${plan.name}"\nUser Request: ${currentIdea}\n${architectureBrief}\n\nCodebase Summary:\n${builtFiles.slice(0, 5).map((f) => `--- ${f.path} ---\n${f.content.slice(0, 1400)}`).join("\n\n")}\n\nOutput the complete standalone <!DOCTYPE html>...</html> application:`,
-                { thinkingLevel: "MEDIUM", timeoutMs: 95000, maxOutputTokens: 65536 },
-              ),
-              new Promise<string>((_, rej) => setTimeout(() => rej(new Error("HTML fallback timeout")), 98000)),
-            ]);
-            const cleanedHtml = (rawHtml || "")
-              .replace(/^```html?\s*/i, "")
-              .replace(/^```\s*/, "")
-              .replace(/```\s*$/, "")
-              .trim();
-            if (cleanedHtml && (await hasValidInlineScripts(cleanedHtml))) {
-              verifiedPreviewHtml = cleanedHtml;
-            }
-          } catch {
-            // fallback below
-          }
-        }
-
-        if (!verifiedPreviewHtml || !(await hasValidInlineScripts(verifiedPreviewHtml))) {
-          verifiedPreviewHtml = buildExecutablePreviewHtml({
-            name: plan.name,
-            description: plan.description,
-            files: builtFiles,
-            branch: fetchedRepoMeta?.defaultBranch || "main",
-            language: fetchedRepoMeta?.language || plan.stack,
-            readmeSnippet: fetchedRepoMeta?.readmeSnippet,
+          const generatedHtml = await generateSelfContainedAppHtml({
+            idea: `${currentIdea}\n\nCodebase files:\n${builtFiles.slice(0, 5).map((f) => `--- ${f.path} ---\n${f.content.slice(0, 1400)}`).join("\n\n")}`,
+            appName: plan.name,
+            model: model as ModelId,
+            targetPlatform,
+            spec,
+            visionUiBlueprint,
+            githubContext: effectiveGithubContext,
+            folderContext,
+            attachedImages,
           });
+          verifiedPreviewHtml = generatedHtml.html;
         }
 
         // Only honor an explicit user-requested duration if specified in the prompt
@@ -6317,7 +6394,7 @@ CRITICAL RULES:
         finalJob.awaitingTimeMessage = undefined;
         finalJob.progress = ["Build complete! App is ready to preview and deploy."];
         persistJobs(activeBuildJobs);
-        autoRegisterPublished(verifiedPreviewHtml, finalBuiltList);
+        autoRegisterPublished(plan.name, plan.description, verifiedPreviewHtml, finalBuiltList);
       } catch (err: any) {
         const errorJob = activeBuildJobs.get(buildId);
         if (errorJob) {
@@ -6405,22 +6482,17 @@ export const respondToBuildTimeLimit = createServerFn({ method: "POST" })
               if (activeBuildJobs.get(data.buildId)?.status === "cancelled") return;
               let content = "";
               try {
-                const rawCode = await Promise.race([
-                  askCode(
+                const rawCode = await generateUnifiedCode({
+                  model,
+                  system: applyModelIntelligenceBoost(
                     model,
-                    applyModelIntelligenceBoost(
-                      model,
-                      "You are an elite senior software engineer writing complete production code. Output ONLY the full file contents with no markdown fences or placeholders.",
-                    ),
-                    `Project: ${job!.idea}\nStack: ${job!.stack}\nWrite complete file: ${f.path} (${f.language}) — ${f.purpose}`,
-                    {
-                      thinkingLevel: /\.(css|json|md|txt)$/i.test(f.path) ? "LOW" : "MEDIUM",
-                      timeoutMs: 90000,
-                      maxOutputTokens: 65536,
-                    },
+                    "You are an elite senior software engineer writing complete production code. Output ONLY the full file contents with no markdown fences or placeholders.",
                   ),
-                  new Promise<string>((_, rej) => setTimeout(() => rej(new Error("timeout")), 93000)),
-                ]);
+                  userPrompt: `Project: ${job!.idea}\nStack: ${job!.stack}\nWrite complete file: ${f.path} (${f.language}) — ${f.purpose}`,
+                  thinkingLevel: /\.(css|json|md|txt)$/i.test(f.path) ? "LOW" : "MEDIUM",
+                  timeoutMs: 95000,
+                  maxOutputTokens: 65536,
+                });
                 if (rawCode && isValidGeneratedFileContent(f.path, rawCode)) {
                   content = cleanGeneratedFileContent(rawCode, f.path);
                 }
@@ -6666,6 +6738,7 @@ export const publishBuiltApp = createServerFn({ method: "POST" })
           .toLowerCase()
           .replace(/^https?:\/\//i, "")
           .replace(/\/.*$/, "")
+          .split(":")[0]
           .trim() || undefined
       : undefined;
     const record: PublishedAppRecord = {
@@ -6688,8 +6761,16 @@ export const publishBuiltApp = createServerFn({ method: "POST" })
       all[normalizedDomain.replace(/^www\./, "")] = record;
     }
     savePublishedApps(all);
-    await syncPublishedAppToFirestore(record);
-    return { success: true, app: record, slug: cleanSlug, customDomain: normalizedDomain };
+    const syncRes = await syncPublishedAppToFirestore(record);
+    return {
+      success: true,
+      app: record,
+      slug: cleanSlug,
+      customDomain: normalizedDomain,
+      registrySynced: syncRes.synced,
+      syncBackend: syncRes.backend,
+      syncError: syncRes.error,
+    };
   });
 
 /** Retrieve a published app by slug, name, custom domain, or id from server registry, Firestore, or build jobs */

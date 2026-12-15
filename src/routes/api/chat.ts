@@ -25,6 +25,7 @@ import {
   buildCodingSystemPrompt,
   applyIncrementalPatches,
   detectGameOrGraphicsPrompt,
+  detect3DOrAnimationPrompt,
 } from "@/lib/ai-coding-config.server";
 import {
   detectElectionQuery,
@@ -1615,7 +1616,8 @@ export const Route = createFileRoute("/api/chat")({
                           : "\n[ACTIVE TASK: WRITE CODE] Write complete, clean, well-structured, runnable code in a fenced markdown block with a clear explanation of how to use it.";
 
                   const codeIntentFull = classifyCodingIntent(userText, body.messages);
-                  const isGameOrGraphics = codeIntentFull.isGame || detectGameOrGraphicsPrompt(userText);
+                  const is3DAnimation = detect3DOrAnimationPrompt(userText);
+                  const isGameOrGraphics = is3DAnimation || codeIntentFull.isGame || detectGameOrGraphicsPrompt(userText);
                   const wantsDeepScale =
                     isGameOrGraphics ||
                     /\b(1000|thousand|long\s+code|full|complete|entire|production|advanced|rich\s+graphics|3d|game\s+model)\b/i.test(
@@ -1625,6 +1627,7 @@ export const Route = createFileRoute("/api/chat")({
                   const statefulCodingSystem = buildCodingSystemPrompt({
                     mode: codeReq.mode,
                     isGame: isGameOrGraphics,
+                    is3DAnimation,
                     priorCodeState,
                     memoryContext: body.memoryContext,
                     wantsDeepScale,

@@ -5,6 +5,7 @@ import "./lib/error-capture";
 import { consumeLastCapturedError, isAbortError } from "./lib/error-capture";
 import { renderErrorPage } from "./lib/error-page";
 import { stripBasePath, withBasePath } from "./lib/base-path";
+import { findPublishedAppAnywhere } from "./lib/published-registry.server";
 
 type ServerEntry = {
   fetch: (request: Request, env: unknown, ctx: unknown) => Promise<Response> | Response;
@@ -21,21 +22,42 @@ async function getServerEntry(): Promise<ServerEntry> {
   return serverEntryPromise;
 }
 
-function resolveCustomDomainHtml(request: Request): string | null {
-  if (request.method !== "GET") return null;
+const RESERVED_PLATFORM_HOSTS = new Set([
+  "localhost",
+  "127.0.0.1",
+  "mygen.online",
+  "www.mygen.online",
+]);
+
+function isSystemAssetOrApiPath(cleanPath: string): boolean {
+  if (!cleanPath || cleanPath === "/") return false;
+  if (
+    cleanPath.startsWith("/api/") ||
+    cleanPath.startsWith("/p/") ||
+    cleanPath.startsWith("/_build/") ||
+    cleanPath.startsWith("/assets/") ||
+    cleanPath === "/sw.js" ||
+    cleanPath === "/manifest.webmanifest" ||
+    cleanPath === "/manifest.json"
+  ) {
+    return true;
+  }
+  return /\.(?:png|jpg|jpeg|webp|gif|svg|ico|js|css|map|woff2?|ttf|json|txt|xml)$/i.test(cleanPath);
+}
+
+async function resolveCustomDomainHtml(request: Request): Promise<string | null> {
+  if (request.method !== "GET" && request.method !== "HEAD") return null;
   try {
     const url = new URL(request.url);
     const cleanPath = stripBasePath(url.pathname);
-    if (cleanPath !== "/" && cleanPath !== "") return null;
+    if (isSystemAssetOrApiPath(cleanPath)) return null;
+
     const rawHost =
       request.headers.get("x-forwarded-host") || request.headers.get("host") || url.host || "";
     const host = rawHost.split(",")[0].split(":")[0].trim().toLowerCase();
     if (
       !host ||
-      host === "localhost" ||
-      host === "127.0.0.1" ||
-      host === "mygen.online" ||
-      host === "www.mygen.online" ||
+      RESERVED_PLATFORM_HOSTS.has(host) ||
       host.endsWith(".run.app") ||
       host.endsWith(".vercel.app") ||
       host.endsWith(".aistudio.dev")
@@ -43,23 +65,15 @@ function resolveCustomDomainHtml(request: Request): string | null {
       return null;
     }
 
-    const regPaths = [
-      "/tmp/myaibro_published_apps.json",
-      path.join(process.cwd(), ".data", "published_apps.json"),
-    ];
-    for (const regPath of regPaths) {
-      if (!fs.existsSync(regPath)) continue;
-      const parsed = JSON.parse(fs.readFileSync(regPath, "utf8")) as Record<
-        string,
-        { customDomain?: string; preview_html?: string }
-      >;
-      const direct = parsed[host];
-      if (direct?.preview_html) return direct.preview_html;
-      for (const key of Object.keys(parsed)) {
-        const entry = parsed[key];
-        if (entry?.customDomain?.toLowerCase() === host && entry.preview_html) {
-          return entry.preview_html;
-        }
+    const match = await findPublishedAppAnywhere(host);
+    if (match?.preview_html && match.preview_html.trim().length > 20) {
+      return match.preview_html;
+    }
+
+    if (host.startsWith("www.")) {
+      const apexMatch = await findPublishedAppAnywhere(host.slice(4));
+      if (apexMatch?.preview_html && apexMatch.preview_html.trim().length > 20) {
+        return apexMatch.preview_html;
       }
     }
   } catch {
@@ -244,11 +258,14 @@ export default {
       if (pwaStaticResponse) {
         return pwaStaticResponse;
       }
-      const customDomainHtml = resolveCustomDomainHtml(request);
+      const customDomainHtml = await resolveCustomDomainHtml(request);
       if (customDomainHtml) {
-        return new Response(customDomainHtml, {
+        return new Response(request.method === "HEAD" ? null : customDomainHtml, {
           status: 200,
-          headers: { "content-type": "text/html; charset=utf-8" },
+          headers: {
+            "content-type": "text/html; charset=utf-8",
+            "cache-control": "public, max-age=60",
+          },
         });
       }
       const handler = await getServerEntry();
