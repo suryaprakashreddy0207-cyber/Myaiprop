@@ -13,6 +13,7 @@ import {
   inMemoryPersistence,
   sendEmailVerification,
   sendPasswordResetEmail,
+  sendSignInLinkToEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
   signInWithRedirect,
@@ -264,6 +265,32 @@ export async function signUpWithEmailFirebase(params: {
 
 export async function sendPasswordResetFirebase(email: string): Promise<void> {
   return sendPasswordResetEmail(auth, email.trim().toLowerCase());
+}
+
+export async function sendVerificationEmailToCurrentUser(): Promise<boolean> {
+  if (!auth.currentUser) return false;
+  await sendEmailVerification(auth.currentUser);
+  return true;
+}
+
+export async function reloadCurrentFirebaseUser(): Promise<User | null> {
+  if (!auth.currentUser) return null;
+  await auth.currentUser.reload();
+  return auth.currentUser;
+}
+
+export async function sendFirebaseEmailLink(email: string, continueUrl?: string): Promise<void> {
+  const clean = email.trim().toLowerCase();
+  const redirectUrl =
+    continueUrl ||
+    (typeof window !== "undefined" ? `${window.location.origin}/auth` : "https://mygen.app/auth");
+  await sendSignInLinkToEmail(auth, clean, {
+    url: redirectUrl,
+    handleCodeInApp: true,
+  });
+  if (typeof window !== "undefined") {
+    localStorage.setItem("myaipro_email_for_signin", clean);
+  }
 }
 
 export async function signOutFirebase(): Promise<void> {

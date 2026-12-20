@@ -197,6 +197,14 @@ export function wantsExplicitStaticLiveUrl(prompt: string): boolean {
   );
 }
 
+export function isNoPromptDecline(text: string): boolean {
+  const s = (text || "").trim().toLowerCase();
+  if (!s) return true;
+  return /^(?:no+|nope|nah|none|nothing|nothing\s+(?:else|now|right\s+now|for\s+now|to\s+add|needed)|no\s+prompt|no\s+prompts|no\s+thanks?|no\s+thank\s+you|no\s+changes?|no\s+more|not\s+now|skip|pass|never\s*mind|cancel|leave\s+it)[.!?, ]*$/i.test(
+    s,
+  );
+}
+
 export function classifyCodingIntent(
   userText: string,
   messages?: { role: string; content?: string; isError?: boolean }[],
@@ -208,6 +216,10 @@ export function classifyCodingIntent(
 } {
   const text = (userText || "").trim();
   const s = text.toLowerCase();
+
+  if (isNoPromptDecline(text)) {
+    return { isCode: false, mode: "write", isFollowUpEdit: false, isGame: false };
+  }
 
   // Exclude explicit non-coding document/media deliverables
   const isNonCodeDeliverable =
@@ -267,7 +279,7 @@ export function classifyCodingIntent(
     : false;
 
   const isBrandNewTopicQuery =
-    /^(hi|hello|hey|yo|thanks|thank\s+you|ok|okay|bye|good\s+morning|good\s+evening|good\s+night)[!.\s]*$/i.test(
+    /^(hi|hello|hey|yo|thanks|thank\s+you|ok|okay|yes|yeah|yep|sure|cool|nice|great|good|bye|good\s+morning|good\s+evening|good\s+night)[!.\s]*$/i.test(
       s,
     ) ||
     /\b(who\s+is|what\s+is\s+the\s+(?:capital|president|prime\s+minister|chief\s+minister|weather|price|time|date)|latest\s+news|generate\s+an?\s+image|play\s+.*\byoutube|joke|poem|story|meaning\s+of)\b/i.test(
@@ -283,9 +295,10 @@ export function classifyCodingIntent(
     hasPriorCodeInThread &&
     !isFreshScratch &&
     !isBrandNewTopicQuery &&
-    /\b(edit|modify|update|refactor|rewrite|optimize|improve|convert|translate|change|adapt|clean\s+up|add|also\s+add|put|include|insert|append|integrate|remove|delete|replace|fix|debug|repair|enhance|upgrade|make\s+(?:it|this|the)|give\s+(?:it|this)|in\s+(?:that|this|the)\s+(?:code|app|game|script|page|component)|this\s+code|the\s+code|above\s+code|previous\s+code)\b/i.test(
+    (/\b(edit|modify|update|refactor|rewrite|optimize|improve|convert|translate|change|adapt|clean\s+up|add|also\s+add|put|include|insert|append|integrate|remove|delete|replace|fix|debug|repair|enhance|upgrade|style|theme|dark\s+mode|light\s+mode|mobile|responsive|sound|audio|music|levels?|scores?|timer|animations?|make\s+(?:it|this|the)|give\s+(?:it|this)|with\s+(?:a|an|more)|in\s+(?:that|this|the)\s+(?:code|app|game|script|page|component)|this\s+code|the\s+code|above\s+code|previous\s+code)\b/i.test(
       s,
-    );
+    ) ||
+      (s.length <= 80 && !/\?$/.test(s) && /\b(color|button|btn|font|layout|speed|difficulty|controls|feature|mode|screen|menu|page|panel|chart|card)\b/i.test(s)));
 
   const isExplainIntent = /\b(explain|how\s+does\s+(?:this|the|it)\s+work|what\s+does\s+(?:this|the)\s+(?:code|function|script|line|method)\s+do|walk\s+me\s+through|break\s+down|analyze\s+this\s+code)\b/i.test(
     s,

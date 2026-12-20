@@ -1,0 +1,23 @@
+{
+  "appName": "MyGen",
+  "appSlug": "mygen-app",
+  "provider": "cloud-run",
+  "customDomain": "mygen.online",
+  "subdomain": "www",
+  "verifyEndpoint": "/api/public/verify",
+  "dnsRecords": {
+    "cloudRun": {
+      "rootARecords": [
+        "216.239.32.21",
+        "216.239.34.21",
+        "216.239.36.21",
+        "216.239.38.21"
+      ],
+      "cnameTarget": "ghs.googlehosted.com."
+    },
+    "vercel": {
+      "rootARecord": "76.76.21.21",
+      "cnameTarget": "cname.vercel-dns.com."
+    }
+  }
+}

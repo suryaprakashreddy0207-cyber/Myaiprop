@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import {
   auth,
+  reloadCurrentFirebaseUser,
   resolvedFirebaseConfig,
+  sendFirebaseEmailLink,
   sendPasswordResetFirebase,
+  sendVerificationEmailToCurrentUser,
   signInWithAppleFirebase,
   signInWithEmailFirebase,
   signInWithGoogleFirebase,
@@ -152,8 +155,8 @@ export function FirebaseOtpSignIn({
   // Mode: "signin" | "signup"
   const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
 
-  // Step: "credentials" | "otp"
-  const [step, setStep] = useState<"credentials" | "otp">("credentials");
+  // Step: "credentials" | "otp" | "firebase_verify"
+  const [step, setStep] = useState<"credentials" | "otp" | "firebase_verify">("credentials");
 
   // Form inputs
   const [email, setEmail] = useState("");
@@ -164,13 +167,13 @@ export function FirebaseOtpSignIn({
 
   // OTP inputs & delivery state
   const [otpSentNotice, setOtpSentNotice] = useState<string | null>(null);
-  const [issuedPinPreview, setIssuedPinPreview] = useState<string | null>(null);
   const [otpCountdown, setOtpCountdown] = useState<number>(45);
   const [resendLoading, setResendLoading] = useState(false);
   const [otpToken, setOtpToken] = useState<string | null>(null);
   const [otpServerError, setOtpServerError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [needsEmailSetup, setNeedsEmailSetup] = useState(false);
+  const [checkingVerification, setCheckingVerification] = useState(false);
   const [transportStatus, setTransportStatus] = useState<{
     emailTransportConfigured: boolean;
     firebaseAdminConfigured: boolean;
@@ -189,7 +192,6 @@ export function FirebaseOtpSignIn({
   const [forgotOtpToken, setForgotOtpToken] = useState<string | null>(null);
   const [forgotResetSessionToken, setForgotResetSessionToken] = useState<string | null>(null);
   const [forgotOtpNotice, setForgotOtpNotice] = useState<string | null>(null);
-  const [forgotIssuedPinPreview, setForgotIssuedPinPreview] = useState<string | null>(null);
   const [forgotOtpError, setForgotOtpError] = useState<string | null>(null);
   const [forgotOtpCountdown, setForgotOtpCountdown] = useState(45);
   const [forgotNewPassword, setForgotNewPassword] = useState("");
@@ -230,7 +232,7 @@ export function FirebaseOtpSignIn({
 
   // Notify parent layout about active view state
   useEffect(() => {
-    if (step === "otp") {
+    if (step === "otp" || step === "firebase_verify") {
       onViewModeChange?.("otp");
     } else {
       onViewModeChange?.(viewMode);
@@ -466,14 +468,110 @@ export function FirebaseOtpSignIn({
     }
   }
 
+  async function triggerFirebaseInboxVerification(
+    cleanEmail: string,
+    targetPassword: string,
+  ): Promise<"verified_signin" | "email_sent" | "error"> {
+    const targetName =
+      pendingCredentialsRef.current.fullName || fullName.trim() || cleanEmail.split("@")[0];
+    const modeHint = pendingCredentialsRef.current.mode;
+
+    try {
+      let cred;
+      if (modeHint === "signup") {
+        try {
+          cred = await withTimeout(
+            signUpWithEmailFirebase({
+              email: cleanEmail,
+              password: targetPassword,
+              displayName: targetName,
+              sendVerificationEmail: true,
+            }),
+            8000,
+          );
+        } catch (signupErr: any) {
+          if (signupErr?.code === "auth/email-already-in-use") {
+            cred = await withTimeout(signInWithEmailFirebase(cleanEmail, targetPassword), 8000);
+          } else {
+            throw signupErr;
+          }
+        }
+      } else {
+        try {
+          cred = await withTimeout(signInWithEmailFirebase(cleanEmail, targetPassword), 8000);
+        } catch (signInErr: any) {
+          if (signInErr?.code === "auth/user-not-found") {
+            cred = await withTimeout(
+              signUpWithEmailFirebase({
+                email: cleanEmail,
+                password: targetPassword,
+                displayName: targetName,
+                sendVerificationEmail: true,
+              }),
+              8000,
+            );
+          } else {
+            throw signInErr;
+          }
+        }
+      }
+
+      if (cred.user.emailVerified) {
+        await onAuthenticated({
+          email: cred.user.email || cleanEmail,
+          displayName: cred.user.displayName || targetName,
+          photoURL: cred.user.photoURL,
+          firebaseUid: cred.user.uid,
+          password: rememberMe ? targetPassword : undefined,
+          modeHint,
+          otpVerified: true,
+        });
+        return "verified_signin";
+      }
+
+      if (modeHint === "signin") {
+        await sendVerificationEmailToCurrentUser().catch(() => false);
+      }
+
+      setOtpSentNotice(
+        `A verification email has been sent to ${cleanEmail}. Open your inbox and verify your email, then click "I Verified My Email — Continue".`,
+      );
+      setOtpCountdown(45);
+      toast.success(`Verification email sent to ${cleanEmail}. Check your inbox.`);
+      return "email_sent";
+    } catch (fbErr: any) {
+      const code = fbErr?.code || "";
+      if (code === "auth/operation-not-allowed") {
+        try {
+          await withTimeout(sendFirebaseEmailLink(cleanEmail), 8000);
+          setOtpSentNotice(
+            `A sign-in verification link has been sent to ${cleanEmail}. Open your inbox to complete verification.`,
+          );
+          toast.success(`Verification email sent to ${cleanEmail}. Check your inbox.`);
+          return "email_sent";
+        } catch {
+          // fall through
+        }
+      }
+      const friendly = formatFirebaseAuthError(
+        fbErr,
+        "Could not send Firebase verification email. Check your credentials and try again.",
+      );
+      setFormError(friendly);
+      setOtpServerError(friendly);
+      toast.error(friendly);
+      return "error";
+    }
+  }
+
   /**
-   * Send or resend 6-digit email OTP strictly via server handler
+   * Send or resend 6-digit email OTP strictly via server handler (falls back to Firebase email verification if SMTP not configured)
    */
   async function triggerSendOtp(
     targetEmail: string,
     targetPassword: string,
     action: "send" | "resend" = "send",
-  ) {
+  ): Promise<"otp_sent" | "firebase_sent" | "verified_signin" | false> {
     const cleanEmail = normalizeEmailKey(targetEmail);
     onPendingOtpChange?.(true);
     setOtpServerError(null);
@@ -494,23 +592,20 @@ export function FirebaseOtpSignIn({
       if (res.ok && data.success) {
         setOtpCountdown(45);
         setOtpToken(data.otpToken || null);
-        setIssuedPinPreview(
-          data.deliveryMode === "app_inbox" && typeof data.issuedPin === "string"
-            ? data.issuedPin
-            : null,
-        );
         const noticeText =
-          data.deliveryMode === "email"
-            ? data.message ||
-              `A 6-digit verification PIN has been sent to ${cleanEmail}. Check your inbox.`
-            : `Email SMTP is not configured in this preview environment. Use the 6-digit verification PIN below to complete authentication for ${cleanEmail}.`;
+          data.message ||
+          `A 6-digit verification PIN has been sent to ${cleanEmail}. Check your inbox.`;
         setOtpSentNotice(noticeText);
-        toast.success(
-          data.deliveryMode === "email"
-            ? `6-digit verification PIN sent to ${cleanEmail}. Check your email inbox.`
-            : `6-digit verification PIN issued for ${cleanEmail}. Enter the PIN to continue.`,
-        );
-        return true;
+        toast.success(`6-digit verification PIN sent to ${cleanEmail}. Check your email inbox.`);
+        return "otp_sent";
+      }
+
+      if (data.needsEmailSetup && data.canUseFirebaseVerification) {
+        const fbOutcome = await triggerFirebaseInboxVerification(cleanEmail, targetPassword);
+        if (fbOutcome === "verified_signin") return "verified_signin";
+        if (fbOutcome === "email_sent") return "firebase_sent";
+        onPendingOtpChange?.(false);
+        return false;
       }
 
       const errMsg = data.error || "Failed to send verification OTP to your email.";
@@ -562,12 +657,51 @@ export function FirebaseOtpSignIn({
     };
 
     setLoading(true);
-    const sent = await triggerSendOtp(cleanEmail, password, "send");
+    const outcome = await triggerSendOtp(cleanEmail, password, "send");
     setLoading(false);
 
-    if (sent === true) {
+    if (outcome === "otp_sent") {
       setOtpServerError(null);
       setStep("otp");
+    } else if (outcome === "firebase_sent") {
+      setOtpServerError(null);
+      setStep("firebase_verify");
+    }
+  }
+
+  async function handleCheckFirebaseEmailVerified() {
+    setCheckingVerification(true);
+    setOtpServerError(null);
+    try {
+      const reloaded = await reloadCurrentFirebaseUser();
+      const cleanEmail = normalizeEmailKey(pendingCredentialsRef.current.email || email);
+      const targetPassword = pendingCredentialsRef.current.password || password;
+      const targetName =
+        pendingCredentialsRef.current.fullName || fullName.trim() || cleanEmail.split("@")[0];
+
+      if (reloaded?.emailVerified) {
+        toast.success("Email verified! Signing in…");
+        await onAuthenticated({
+          email: reloaded.email || cleanEmail,
+          displayName: reloaded.displayName || targetName,
+          photoURL: reloaded.photoURL,
+          firebaseUid: reloaded.uid,
+          password: rememberMe ? targetPassword : undefined,
+          modeHint: pendingCredentialsRef.current.mode,
+          otpVerified: true,
+        });
+        return;
+      }
+
+      const msg = "Your email is not verified yet. Open the Firebase verification email in your inbox and click the verification link first.";
+      setOtpServerError(msg);
+      toast.info(msg);
+    } catch (err: any) {
+      const msg = formatFirebaseAuthError(err, "Could not verify email status yet.");
+      setOtpServerError(msg);
+      toast.error(msg);
+    } finally {
+      setCheckingVerification(false);
     }
   }
 
@@ -739,7 +873,6 @@ export function FirebaseOtpSignIn({
     setForgotOtpToken(null);
     setForgotResetSessionToken(null);
     setForgotOtpNotice(null);
-    setForgotIssuedPinPreview(null);
     setForgotOtpError(null);
     setForgotError(null);
     setFirebaseResetSentNotice(null);
@@ -786,6 +919,7 @@ export function FirebaseOtpSignIn({
     setForgotLoading(true);
     setForgotError(null);
     setForgotOtpError(null);
+    setFirebaseResetSentNotice(null);
     try {
       const serverRes = await fetch(withBasePath("/api/auth/password-reset"), {
         method: "POST",
@@ -796,6 +930,22 @@ export function FirebaseOtpSignIn({
         }),
       });
       const serverData = await serverRes.json().catch(() => ({}));
+
+      if (serverData.needsEmailSetup && serverData.canUseFirebaseResetEmail) {
+        try {
+          await withTimeout(sendPasswordResetFirebase(clean), 8000);
+          setForgotEmail(clean);
+          setFirebaseResetSentNotice(
+            `A password reset email has been sent to ${clean} via Firebase Auth. Open your inbox to reset your password.`,
+          );
+          toast.success(`Password reset email sent to ${clean}!`);
+        } catch (fbErr: any) {
+          const msg = formatFirebaseAuthError(fbErr, "Could not send Firebase password reset email.");
+          setForgotError(msg);
+          toast.error(msg);
+        }
+        return;
+      }
 
       if (!serverRes.ok || !serverData.success) {
         const msg =
@@ -812,23 +962,12 @@ export function FirebaseOtpSignIn({
       setForgotEmail(clean);
       setForgotOtpToken(serverData.otpToken || null);
       setForgotOtpCountdown(45);
-      setForgotIssuedPinPreview(
-        serverData.deliveryMode === "app_inbox" && typeof serverData.issuedPin === "string"
-          ? serverData.issuedPin
-          : null,
-      );
       setForgotOtpNotice(
-        serverData.deliveryMode === "email"
-          ? serverData.message ||
-              `A 6-digit password reset OTP was sent to ${clean}. Enter it below to set your new password.`
-          : `Use the 6-digit password reset PIN below to verify ${clean} and set your new password.`,
+        serverData.message ||
+          `A 6-digit password reset OTP was sent to ${clean}. Enter it below to set your new password.`,
       );
       setForgotStep("otp");
-      toast.success(
-        serverData.deliveryMode === "email"
-          ? `6-digit reset OTP sent to ${clean}. Check your email inbox.`
-          : `6-digit reset PIN issued for ${clean}. Enter it below.`,
-      );
+      toast.success(`6-digit reset OTP sent to ${clean}. Check your email inbox.`);
     } catch (err: any) {
       const msg = err?.message || "Could not send password reset OTP.";
       setForgotError(msg);
@@ -1256,7 +1395,6 @@ export function FirebaseOtpSignIn({
             resendLoading={resendLoading}
             countdown={otpCountdown}
             notice={otpSentNotice}
-            issuedPinPreview={issuedPinPreview}
             serverError={otpServerError}
             onClearServerError={() => setOtpServerError(null)}
             onVerify={(code) => verifyOtpCode(code)}
@@ -1272,11 +1410,87 @@ export function FirebaseOtpSignIn({
             onBack={() => {
               onPendingOtpChange?.(false);
               setOtpServerError(null);
-              setIssuedPinPreview(null);
               setStep("credentials");
               setViewMode("credentials");
             }}
           />
+        </div>
+      )}
+
+      {step === "firebase_verify" && (
+        <div className="w-full rounded-[24px] border border-white/[0.14] bg-[#0a0a0e] p-6 sm:p-7 shadow-[0_24px_80px_rgba(0,0,0,0.85)] space-y-5">
+          <div className="flex items-center justify-between">
+            <button
+              type="button"
+              onClick={() => {
+                onPendingOtpChange?.(false);
+                setOtpServerError(null);
+                setStep("credentials");
+                setViewMode("credentials");
+              }}
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-3 py-1.5 text-xs font-medium text-white/80 hover:bg-white/15 hover:text-white transition cursor-pointer"
+            >
+              <ArrowLeft className="size-3.5" />
+              <span>Back</span>
+            </button>
+            <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-300">
+              <Mail className="size-3.5" />
+              <span>Inbox Verification</span>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <h2 className="text-xl font-semibold tracking-tight text-white">Check your email</h2>
+            <p className="text-xs text-white/65 leading-relaxed">
+              {otpSentNotice ||
+                `We sent a verification email to ${pendingCredentialsRef.current.email || email}. Click the link in your inbox, then continue below.`}
+            </p>
+          </div>
+
+          {otpServerError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2.5 text-xs text-red-200"
+            >
+              <AlertCircle className="size-3.5 shrink-0 mt-0.5 text-red-400" />
+              <span>{otpServerError}</span>
+            </div>
+          )}
+
+          <div className="space-y-2.5">
+            <button
+              type="button"
+              onClick={handleCheckFirebaseEmailVerified}
+              disabled={checkingVerification}
+              className="flex w-full min-h-[46px] items-center justify-center gap-2 rounded-full bg-white hover:bg-neutral-200 text-neutral-950 font-semibold py-2.5 px-4 text-sm transition disabled:opacity-50 cursor-pointer"
+            >
+              {checkingVerification ? (
+                <>
+                  <Loader2 className="size-4 animate-spin" />
+                  <span>Checking verification…</span>
+                </>
+              ) : (
+                <>
+                  <span>I Verified My Email — Continue</span>
+                  <ArrowRight className="size-4" />
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              disabled={resendLoading}
+              onClick={async () => {
+                setResendLoading(true);
+                await sendVerificationEmailToCurrentUser().catch(() => false);
+                setResendLoading(false);
+                toast.success(`Verification email resent to ${pendingCredentialsRef.current.email || email}`);
+              }}
+              className="flex w-full items-center justify-center gap-2 rounded-full border border-white/20 bg-black hover:bg-white/[0.08] py-2.5 px-4 text-xs font-semibold text-white/85 transition disabled:opacity-50 cursor-pointer"
+            >
+              {resendLoading ? "Sending…" : "Resend Verification Email"}
+            </button>
+          </div>
         </div>
       )}
 
@@ -1377,7 +1591,6 @@ export function FirebaseOtpSignIn({
                 resendLoading={forgotLoading}
                 countdown={forgotOtpCountdown}
                 notice={forgotOtpNotice}
-                issuedPinPreview={forgotIssuedPinPreview}
                 serverError={forgotOtpError}
                 onClearServerError={() => setForgotOtpError(null)}
                 onVerify={(code) => handleForgotVerifyOtp(code)}

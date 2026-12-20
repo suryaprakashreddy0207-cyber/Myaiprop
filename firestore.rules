@@ -73,6 +73,36 @@ service cloud.firestore {
       allow get, list, create, update, delete: if true;
     }
 
+    function isValidMygenDatabase(data) {
+      return data.keys().hasAll(['dbId', 'projectId', 'projectName', 'userId', 'apiKeyPrefix', 'endpoint', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['dbId', 'projectId', 'projectName', 'userId', 'apiKeyPrefix', 'endpoint', 'collections', 'createdAt', 'updatedAt'])
+        && isValidId(data.dbId)
+        && isValidId(data.projectId)
+        && data.projectName is string && data.projectName.size() > 0 && data.projectName.size() <= 120
+        && data.userId is string && data.userId == request.auth.uid && data.userId.size() <= 128
+        && data.apiKeyPrefix is string && data.apiKeyPrefix.size() > 0 && data.apiKeyPrefix.size() <= 64
+        && data.endpoint is string && data.endpoint.size() > 0 && data.endpoint.size() <= 200
+        && data.createdAt is string && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() <= 64
+        && (!('collections' in data) || (data.collections is list && data.collections.size() <= 32 && (data.collections.size() == 0 || data.collections[0] is string)));
+    }
+
+    match /mygen_databases/{dbId} {
+      allow get: if isSignedIn() && isValidId(dbId) && (resource == null || existing().userId == request.auth.uid);
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(dbId) && isValidMygenDatabase(incoming()) && incoming().dbId == dbId;
+      allow update: if isSignedIn()
+        && isValidId(dbId)
+        && isValidMygenDatabase(incoming())
+        && existing().userId == request.auth.uid
+        && incoming().dbId == existing().dbId
+        && incoming().projectId == existing().projectId
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['projectName', 'apiKeyPrefix', 'collections', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(dbId) && existing().userId == request.auth.uid;
+    }
+
     match /otp_verifications/{emailKey} {
       allow read, write: if false;
     }

@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { findPublishedAppAnywhere } from "@/lib/published-registry.server";
+import { buildExecutablePreviewHtml } from "@/lib/preview-bundler";
 
 function escHtml(val: string): string {
   return String(val || "")
@@ -30,6 +31,13 @@ export const Route = createFileRoute("/api/public/app/$appId")({
         }
 
         let html = entry.preview_html || "";
+        if (!html.trim() && entry.files?.length) {
+          html = buildExecutablePreviewHtml({
+            name: entry.name,
+            description: entry.description,
+            files: entry.files,
+          });
+        }
         if (!html.trim()) {
           const indexFile = entry.files?.find((f) =>
             f.path.toLowerCase().endsWith("index.html"),

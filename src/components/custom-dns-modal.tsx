@@ -584,14 +584,14 @@ gcloud dns record-sets transaction execute --zone="mygen-zone"`}</pre>
                     <Database className="size-4 text-emerald-400" />
                     <h3 className="font-bold text-sm text-white">Cloud Firestore Custom Domain Registry</h3>
                   </div>
-                  <span className="flex items-center gap-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-300">
-                    <span className="size-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                    <Check className="size-3 text-emerald-400" />
                     Cloud Synced
                   </span>
                 </div>
 
                 <p className="text-xs text-neutral-400 leading-relaxed">
-                  Published apps and custom domain mappings are stored in Cloud Firestore so visitors arriving on your custom domain receive your live app across serverless deployments.
+                  Published apps work immediately for free at your MyGen link with no payment details required. Custom domains are optional and stored in Cloud Firestore for cross-deployment routing.
                 </p>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs font-mono">
@@ -614,7 +614,7 @@ gcloud dns record-sets transaction execute --zone="mygen-zone"`}</pre>
         <div className="flex items-center justify-between border-t border-white/[0.08] px-6 py-3.5 bg-[#141414] text-xs">
           <div className="flex items-center gap-2 text-neutral-400">
             <Shield className="size-3.5 text-emerald-400" />
-            <span>Automatic HTTPS / TLS via Vercel + Cloud Firestore routing</span>
+            <span>Free instant hosting included · Optional custom domain HTTPS routing</span>
           </div>
           <div className="flex items-center gap-2">
             {onSaveDomain && (

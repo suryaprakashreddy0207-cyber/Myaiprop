@@ -81,7 +81,9 @@ function withAppBase(path: string): string {
   return appBase === "/" ? clean : `${appBase.slice(0, -1)}${clean}`;
 }
 
-const nitroPreset = (process.env.NITRO_PRESET || "vercel").trim();
+const nitroPreset = (
+  process.env.NITRO_PRESET || (process.env.VERCEL ? "vercel" : "node-server")
+).trim();
 const pwaStaticOutDir =
   nitroPreset === "vercel" || nitroPreset === "vercel-edge"
     ? ".vercel/output/static"
@@ -215,10 +217,12 @@ export default defineConfig({
         "protobufjs*",
       ],
       rolldownConfig: {
+        external: ["typescript"],
         onLog: handleNitroLog,
         onwarn: handleNitroWarn,
       },
       rollupConfig: {
+        external: ["typescript"],
         onwarn: handleNitroWarn,
       },
     } as Record<string, unknown>),

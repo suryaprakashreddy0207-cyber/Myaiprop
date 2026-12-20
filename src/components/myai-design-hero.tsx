@@ -188,10 +188,10 @@ export function MyAIDesignHero({
           <>
             <div className="w-full max-w-[760px] text-center">
               <h1 className="mx-auto max-w-[640px] text-4xl font-semibold tracking-[-0.025em] text-white leading-[1.1] sm:text-5xl md:text-[54px] text-balance">
-                Design at the speed of AI
+                Build at the speed of thought
               </h1>
               <p className="mx-auto mt-4 max-w-xl text-sm font-normal text-neutral-400 sm:text-[15.5px]">
-                Transform ideas into UI designs for mobile and web applications
+                Describe any web app, mobile app, game, or 3D experience and watch it come to life
               </p>
             </div>
 
@@ -214,8 +214,8 @@ export function MyAIDesignHero({
                   rows={isMultilineCode ? 9 : 3}
                   placeholder={
                     mode === "app"
-                      ? "What native mobile app shall we design?"
-                      : "What web application shall we design?"
+                      ? "What mobile app should we build together?"
+                      : "What web app, game, or tool should we build?"
                   }
                   className={cn(
                     "w-full resize-none bg-transparent leading-relaxed text-white placeholder:text-neutral-500 outline-none",

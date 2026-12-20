@@ -20,6 +20,7 @@ import { supabase, isSupabaseConfigured } from "@/integrations/supabase/client";
 import { Toaster } from "@/components/ui/sonner";
 import { OfflineIndicator } from "@/components/offline-indicator";
 import { initPWAInstallListener } from "@/hooks/use-pwa-install";
+import { deductUsageMinuteCredit, resetUsageTickTimestamp } from "@/lib/subscription";
 
 function NotFoundComponent() {
   return (
@@ -121,26 +122,29 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       meta: [
         { charSet: "utf-8" },
         { name: "viewport", content: "width=device-width, initial-scale=1" },
-        { title: "MyGen" },
+        { title: "MyGen — Build Web Apps, AI Chat & Presentations" },
         {
           name: "description",
           content:
-            "All-in-one AI platform with code builder, chat, presentations, voice assistant, and project workspace.",
+            "Build and publish web apps with no-code tools, auto-provisioned MyGen Databases, AI chat, research, and slide presentations at mygen.online.",
         },
-        { property: "og:title", content: "MyGen" },
+        { property: "og:site_name", content: "MyGen" },
+        { property: "og:title", content: "MyGen — Build Web Apps, AI Chat & Presentations" },
         {
           property: "og:description",
           content:
-            "All-in-one AI platform with code builder, chat, presentations, voice assistant, and project workspace.",
+            "Build and publish web apps with no-code tools, auto-provisioned MyGen Databases, AI chat, research, and slide presentations at mygen.online.",
         },
+        { property: "og:url", content: "https://mygen.online/" },
         { property: "og:type", content: "website" },
         { name: "twitter:card", content: "summary_large_image" },
-        { name: "twitter:title", content: "MyGen" },
+        { name: "twitter:title", content: "MyGen — Build Web Apps, AI Chat & Presentations" },
         {
           name: "twitter:description",
           content:
-            "All-in-one AI platform with code builder, chat, presentations, voice assistant, and project workspace.",
+            "Build and publish web apps with no-code tools, auto-provisioned MyGen Databases, AI chat, research, and slide presentations at mygen.online.",
         },
+        { name: "robots", content: "index, follow" },
         { name: "theme-color", content: "#141414" },
         { name: "mobile-web-app-capable", content: "yes" },
         { name: "apple-mobile-web-app-capable", content: "yes" },
@@ -148,14 +152,15 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         { name: "apple-mobile-web-app-title", content: "MyGen" },
         {
           property: "og:image",
-          content: withBasePath("/logo.png"),
+          content: "https://mygen.online/logo.png",
         },
         {
           name: "twitter:image",
-          content: withBasePath("/logo.png"),
+          content: "https://mygen.online/logo.png",
         },
       ],
       links: [
+        { rel: "canonical", href: "https://mygen.online/" },
         { rel: "stylesheet", href: appCss },
         { rel: "preconnect", href: "https://fonts.googleapis.com" },
         {
@@ -179,11 +184,31 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
   },
 );
 
+const JSON_LD_SCHEMA = JSON.stringify({
+  "@context": "https://schema.org",
+  "@type": "WebApplication",
+  name: "MyGen",
+  url: "https://mygen.online/",
+  applicationCategory: "DeveloperApplication",
+  operatingSystem: "All",
+  description:
+    "Build and publish web apps with no-code tools, auto-provisioned MyGen Databases, AI chat, research, and slide presentations.",
+  offers: {
+    "@type": "Offer",
+    price: "0",
+    priceCurrency: "USD",
+  },
+});
+
 function RootShell({ children }: { children: ReactNode }) {
   return (
     <html lang="en">
       <head>
         <HeadContent />
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON_LD_SCHEMA }}
+        />
         <script
           dangerouslySetInnerHTML={{
             __html: `(function(){try{window.__pwaInstalled=(window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches)||window.navigator.standalone===true;window.addEventListener('beforeinstallprompt',function(e){e.preventDefault();window.__deferredPWAInstallPrompt=e;window.dispatchEvent(new Event('myaipro:pwa-ready'));});window.addEventListener('appinstalled',function(){window.__pwaInstalled=true;window.__deferredPWAInstallPrompt=null;window.dispatchEvent(new Event('myaipro:pwa-ready'));});}catch(e){}})();`,
@@ -326,6 +351,35 @@ function RootComponent() {
       .catch(() => {
         ensureSafeSW();
       });
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const isAuthRoute = () => {
+      const p = window.location.pathname || "";
+      return p.startsWith("/auth") || p.startsWith("/reset-password");
+    };
+    resetUsageTickTimestamp();
+    const tick = () => {
+      if (document.visibilityState !== "visible" || isAuthRoute()) {
+        resetUsageTickTimestamp();
+        return;
+      }
+      deductUsageMinuteCredit();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        resetUsageTickTimestamp();
+      } else {
+        tick();
+      }
+    };
+    const id = window.setInterval(tick, 15_000);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, []);
 
   return (

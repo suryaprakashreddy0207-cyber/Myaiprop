@@ -1,5 +1,5 @@
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   establishUserSession,
   getActiveUserSession,
@@ -68,6 +68,33 @@ function IndexPage() {
   const [mode, setMode] = useState<DesignPlatformMode>("app");
   const [selectedModel, setSelectedModel] = useState<DesignModelId>("terra");
   const [loginRequiredNotice, setLoginRequiredNotice] = useState<string | null>(null);
+  const draftHydratedRef = useRef(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (!draftHydratedRef.current) {
+      draftHydratedRef.current = true;
+      try {
+        const saved = localStorage.getItem("myaipro_draft_landing");
+        if (saved) setPrompt(saved);
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !draftHydratedRef.current) return;
+    try {
+      if (prompt) {
+        localStorage.setItem("myaipro_draft_landing", prompt);
+      } else {
+        localStorage.removeItem("myaipro_draft_landing");
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [prompt]);
 
   const enterAppIfAuthenticated = useCallback(
     (preferBuild = false) => {
@@ -123,6 +150,7 @@ function IndexPage() {
       if (trimmed) {
         sessionStorage.setItem("myaipro_builder_prompt_transfer", trimmed);
         localStorage.setItem("myaipro_builder_prompt_transfer", trimmed);
+        localStorage.removeItem("myaipro_draft_landing");
       }
       sessionStorage.setItem("myaipro_landing_mode", mode);
       sessionStorage.setItem("myaipro_landing_model", selectedModel);

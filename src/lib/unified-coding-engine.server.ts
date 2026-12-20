@@ -13,6 +13,8 @@ import {
   isGeminiTransientError,
   markGeminiModelQuotaHit,
   markGeminiModelSlowCooldown,
+  searchInternetImages,
+  fetchInternetWebContext,
   type ModelId,
 } from "@/lib/ai-providers.server";
 import {
@@ -108,6 +110,10 @@ export async function validateHtmlDocumentScripts(
   if (opens > closes) {
     return { valid: false, error: `Unclosed <script> tag (${opens} open, ${closes} closed)` };
   }
+  const bodyMatch = html.match(/<body[^>]*>([\s\S]*)<\/body>/i);
+  if (bodyMatch && bodyMatch[1].replace(/<script[\s\S]*?<\/script>/gi, "").trim().length === 0) {
+    return { valid: false, error: "HTML <body> has no mount container element" };
+  }
 
   try {
     const vmMod = await import("node:vm");
@@ -193,31 +199,37 @@ export async function generateUnifiedCode(params: {
   timeoutMs?: number;
   thinkingLevel?: "LOW" | "MEDIUM" | "HIGH";
   maxOutputTokens?: number;
+  onChunk?: (accumulated: string) => void;
 }): Promise<string> {
   const {
     model,
     system,
     userPrompt,
     imageDataUrls,
-    timeoutMs = 115000,
+    timeoutMs = 75000,
     thinkingLevel,
     maxOutputTokens = 65536,
+    onChunk,
   } = params;
 
+  // Use LOW thinking by default on code stages: ThinkingLevel.MEDIUM on gemini-4-hydrogen
+  // can stall 120-240s before emitting a single token, whereas LOW / flash-lite streams in 2-12s.
   const desiredThinking =
-    thinkingLevel === "HIGH"
-      ? ThinkingLevel.HIGH
-      : thinkingLevel === "LOW"
-        ? ThinkingLevel.LOW
-        : model === "terra"
-          ? ThinkingLevel.HIGH
-          : ThinkingLevel.MEDIUM;
+    thinkingLevel === "HIGH" || thinkingLevel === "MEDIUM"
+      ? ThinkingLevel.MEDIUM
+      : ThinkingLevel.LOW;
 
   let lastErr: unknown = null;
   let quotaHit = false;
   let output = "";
 
-  const ai = !isGeminiTextOnCooldown() ? await getGeminiClient() : null;
+  // If all models were parked in transient slow cooldown (not daily quota), give one fresh recovery pass
+  if (isGeminiTextOnCooldown() && process.env.GEMINI_API_KEY) {
+    const { clearGeminiTextCooldown } = await import("@/lib/ai-providers.server");
+    clearGeminiTextCooldown();
+  }
+
+  const ai = await getGeminiClient();
   if (ai) {
     const contentsPayload = buildMultimodalContents(userPrompt, imageDataUrls);
 
@@ -228,9 +240,21 @@ export async function generateUnifiedCode(params: {
       }
 
       for (let attempt = 0; attempt < 2; attempt++) {
+        let accumulated = "";
+        let lastFinishReason = "";
+        let firstChunkTimer: ReturnType<typeof setTimeout> | null = null;
+        let totalTimer: ReturnType<typeof setTimeout> | null = null;
+
         try {
-          const response = await raceWithTimeout(
-            ai.models.generateContent({
+          const perModelBudgetMs = modelName.startsWith("gemini-4")
+            ? Math.min(timeoutMs, 50000)
+            : timeoutMs;
+          const firstTokenBudgetMs = modelName.startsWith("gemini-4")
+            ? Math.min(20000, perModelBudgetMs - 1000)
+            : Math.min(24000, perModelBudgetMs - 1000);
+
+          const streamPromise = (async () => {
+            const stream = await ai.models.generateContentStream({
               model: modelName,
               contents: contentsPayload,
               config: {
@@ -240,20 +264,63 @@ export async function generateUnifiedCode(params: {
                   ? { thinkingConfig: { thinkingLevel: desiredThinking } }
                   : {}),
               },
-            }),
-            timeoutMs,
-            `UnifiedCode(${modelName})`,
-          );
+            });
 
-          let text = stripThinkingAndFences(extractTextFromGeminiResult(response));
-          const finishReason = (response as any)?.candidates?.[0]?.finishReason;
+            for await (const chunk of stream) {
+              const piece = extractTextFromGeminiResult(chunk);
+              const fr = (chunk as any)?.candidates?.[0]?.finishReason;
+              if (fr) lastFinishReason = String(fr);
+              if (piece) {
+                accumulated += piece;
+                if (firstChunkTimer) {
+                  clearTimeout(firstChunkTimer);
+                  firstChunkTimer = null;
+                }
+                if (onChunk) {
+                  try {
+                    onChunk(accumulated);
+                  } catch {
+                    /* ignore observer callback errors */
+                  }
+                }
+              }
+            }
+            return accumulated;
+          })();
 
-          if (text && finishReason === "MAX_TOKENS") {
+          const watchdogPromise = new Promise<never>((_, reject) => {
+            firstChunkTimer = setTimeout(() => {
+              if (!accumulated.trim()) {
+                reject(new Error(`UnifiedCode(${modelName}) first-token timed out after ${firstTokenBudgetMs}ms`));
+              }
+            }, firstTokenBudgetMs);
+
+            totalTimer = setTimeout(() => {
+              reject(new Error(`UnifiedCode(${modelName}) timed out after ${perModelBudgetMs}ms`));
+            }, perModelBudgetMs);
+          });
+
+          let text = "";
+          try {
+            text = stripThinkingAndFences(await Promise.race([streamPromise, watchdogPromise]));
+          } catch (raceErr) {
+            // Preserve valid substantial streamed draft if stream timed out near completion
+            if (accumulated.trim().length > 600) {
+              text = stripThinkingAndFences(accumulated);
+            } else {
+              throw raceErr;
+            }
+          } finally {
+            if (firstChunkTimer) clearTimeout(firstChunkTimer);
+            if (totalTimer) clearTimeout(totalTimer);
+          }
+
+          if (text && lastFinishReason === "MAX_TOKENS") {
             try {
               const contRes = await raceWithTimeout(
                 ai.models.generateContent({
                   model: modelName,
-                  contents: `Your previous code output hit the token limit. Continue SEAMLESSLY starting from the EXACT next character after the tail below (no repetition, no restarting from <!DOCTYPE html>, finish all functions, close </script>, </body>, </html>, and close any open markdown fences):\n\n${text.slice(-3800)}`,
+                  contents: `Your previous code output hit the token limit. Continue SEAMLESSLY starting from the EXACT next character after the tail below (no repetition, finish all functions, close </script>, </body>, </html>, and close any open markdown fences):\n\n${text.slice(-3800)}`,
                   config: {
                     systemInstruction: system,
                     maxOutputTokens: 65536,
@@ -262,7 +329,7 @@ export async function generateUnifiedCode(params: {
                       : {}),
                   },
                 }),
-                75000,
+                45000,
                 `UnifiedCodeCont(${modelName})`,
               );
               const contText = stripThinkingAndFences(extractTextFromGeminiResult(contRes));
@@ -294,7 +361,7 @@ export async function generateUnifiedCode(params: {
                         : {}),
                     },
                   }),
-                  70000,
+                  45000,
                   `UnifiedHtmlClose(${modelName})`,
                 );
                 const closeText = stripThinkingAndFences(extractTextFromGeminiResult(closeRes));
@@ -316,6 +383,8 @@ export async function generateUnifiedCode(params: {
           }
           break;
         } catch (err: any) {
+          if (firstChunkTimer) clearTimeout(firstChunkTimer);
+          if (totalTimer) clearTimeout(totalTimer);
           lastErr = err;
           if (isGeminiQuotaOrRateLimitError(err)) {
             quotaHit = true;
@@ -326,8 +395,13 @@ export async function generateUnifiedCode(params: {
             markGeminiModelSlowCooldown(modelName, 60_000);
             break;
           }
-          if (attempt === 0 && isGeminiTransientError(err) && !String(err?.message || "").includes("timed out")) {
-            await new Promise((r) => setTimeout(r, 450 + Math.random() * 300));
+          if (String(err?.message || "").includes("timed out")) {
+            // Do not stall again on the same slow model; immediately fail over to the next model
+            markGeminiModelSlowCooldown(modelName, 90_000);
+            break;
+          }
+          if (attempt === 0 && isGeminiTransientError(err)) {
+            await new Promise((r) => setTimeout(r, 400 + Math.random() * 250));
             continue;
           }
           if (isGeminiTransientError(err)) {
@@ -338,16 +412,14 @@ export async function generateUnifiedCode(params: {
       }
       if (output) break;
     }
-  } else if (isGeminiTextOnCooldown()) {
-    quotaHit = true;
   }
 
   if (!output && hasExternalTextProviderConfigured()) {
     const fallback = await askModel(model, system, userPrompt, {
       allowTemplateFallback: false,
-      thinkingLevel: thinkingLevel || (model === "terra" ? "HIGH" : "MEDIUM"),
+      thinkingLevel: "LOW",
       maxOutputTokens,
-      timeoutMs: Math.min(timeoutMs, 95000),
+      timeoutMs: Math.min(timeoutMs, 60000),
     });
     if (fallback && fallback.trim()) {
       output = sanitizeBranding(fallback.trim());
@@ -382,11 +454,13 @@ export async function generateSelfContainedAppHtml(params: {
   targetPlatform?: "app" | "web";
   spec?: string;
   visionUiBlueprint?: string;
+  internetContext?: string;
   githubContext?: string;
   folderContext?: string;
   attachedImages?: string[];
   existingPreviewHtml?: string;
   isEditingExisting?: boolean;
+  onChunk?: (partialCode: string) => void;
 }): Promise<{ html: string; modeLabel: string }> {
   const {
     idea,
@@ -395,25 +469,63 @@ export async function generateSelfContainedAppHtml(params: {
     targetPlatform,
     spec,
     visionUiBlueprint,
+    internetContext: providedInternetContext,
     githubContext,
     folderContext,
     attachedImages,
     existingPreviewHtml,
     isEditingExisting,
+    onChunk,
   } = params;
+
+  let internetContext = providedInternetContext || "";
+  if (
+    !internetContext &&
+    /\b(image|photo|picture|gallery|store|shop|ecommerce|product|catalog|restaurant|menu|food|recipe|travel|hotel|car|bike|real\s*estate|property|movie|music|fashion|fitness|animal|pet|nature|portfolio|avatar|internet|online)\b/i.test(
+      idea,
+    )
+  ) {
+    try {
+      const cleanQ = idea.replace(/^(build|create|make|design|develop)\s+(a|an|the)?\s*/i, "").slice(0, 75);
+      const [imgs, facts] = await Promise.all([
+        searchInternetImages(cleanQ || appName, 5).catch(() => []),
+        fetchInternetWebContext(cleanQ || appName).catch(() => ""),
+      ]);
+      const pieces: string[] = [];
+      if (imgs.length > 0) {
+        pieces.push(
+          `VERIFIED LIVE INTERNET IMAGE URLS (USE THESE REAL HTTPS <img src="..."> URLS DIRECTLY):\n${imgs
+            .map((im, idx) => `  ${idx + 1}. "${im.title}" -> ${im.url}`)
+            .join("\n")}`,
+        );
+      }
+      if (facts) pieces.push(`LIVE INTERNET WEB CONTEXT:\n${facts}`);
+      internetContext = pieces.join("\n\n");
+    } catch {
+      internetContext = "";
+    }
+  }
 
   const is3D = detect3DOrAnimationPrompt(idea);
   const isGame = detectGameOrGraphicsPrompt(idea);
   const mode: "write" | "edit" = isEditingExisting && existingPreviewHtml?.trim() ? "edit" : "write";
 
+  const cleanedExistingHtml = existingPreviewHtml
+    ? existingPreviewHtml.replace(/<script\s+id=["']myaipro-uploaded-assets["'][^>]*>[\s\S]*?<\/script>\s*/gi, "")
+    : "";
+  const compactExistingHtml =
+    cleanedExistingHtml.length <= 150000
+      ? cleanedExistingHtml
+      : `${cleanedExistingHtml.slice(0, 95000)}\n<!-- [Middle section omitted for length] -->\n${cleanedExistingHtml.slice(-45000)}`;
+
   const priorCodeState: CodebaseState | undefined =
-    mode === "edit" && existingPreviewHtml
+    mode === "edit" && compactExistingHtml
       ? {
           hasExistingCode: true,
           language: "html",
-          latestCode: existingPreviewHtml.slice(0, 48000),
-          lineCount: existingPreviewHtml.split("\n").length,
-          charCount: existingPreviewHtml.length,
+          latestCode: compactExistingHtml,
+          lineCount: compactExistingHtml.split("\n").length,
+          charCount: compactExistingHtml.length,
           detectedSymbols: [],
           detectedFiles: ["index.html"],
           priorRequirements: [],
@@ -432,6 +544,7 @@ export async function generateSelfContainedAppHtml(params: {
 
   const extraContext = [
     visionUiBlueprint ? `ATTACHED UI SCREENSHOT SPEC (REPLICATE ACCURATELY):\n${visionUiBlueprint}` : "",
+    internetContext ? `INTERNET DATA & VERIFIED IMAGES:\n${internetContext}` : "",
     githubContext ? `GITHUB REPOSITORY CODE CONTEXT (PRESERVE & INTEGRATE):\n${githubContext.slice(0, 14000)}` : "",
     folderContext ? `LOCAL FOLDER CONTEXT:\n${folderContext.slice(0, 8000)}` : "",
   ]
@@ -445,8 +558,8 @@ export async function generateSelfContainedAppHtml(params: {
       : `Deliver ONE complete, bespoke, deeply interactive application inside a single \`\`\`html\`\`\` document (<!DOCTYPE html> to </html>) using Tailwind CSS CDN (<script src="https://cdn.tailwindcss.com"></script>). Every button, search, filter, form, modal, chart/visual, tab, and state mutation must genuinely work with realistic domain seed data (never generic admin filler) and try/catch localStorage persistence.`;
 
   const userPrompt =
-    mode === "edit" && existingPreviewHtml
-      ? `EXISTING APPLICATION HTML ("${appName}"):\n\`\`\`html\n${existingPreviewHtml.slice(0, 42000)}\n\`\`\`\n\nUSER EDIT REQUEST:\n${idea}${spec ? `\n\nScoping Notes:\n${spec}` : ""}${extraContext ? `\n\n${extraContext}` : ""}\n\nIntegrate the requested changes cleanly into "${appName}" without breaking existing working controls. Return either surgical SEARCH/REPLACE patches or ONE complete updated \`\`\`html\`\`\` document (<!DOCTYPE html> to </html>).`
+    mode === "edit" && compactExistingHtml
+      ? `EXISTING APPLICATION HTML ("${appName}"):\n\`\`\`html\n${compactExistingHtml}\n\`\`\`\n\nUSER EDIT REQUEST:\n${idea}${spec ? `\n\nScoping Notes:\n${spec}` : ""}${extraContext ? `\n\n${extraContext}` : ""}\n\nIntegrate the requested changes cleanly into "${appName}" without breaking existing working controls. Return either surgical SEARCH/REPLACE patches or ONE complete updated \`\`\`html\`\`\` document (<!DOCTYPE html> to </html>).`
       : `APPLICATION TITLE: "${appName}"\nUSER REQUEST:\n${idea}${spec ? `\n\nUSER CHOICES & REQUIREMENTS:\n${spec}` : ""}${extraContext ? `\n\n${extraContext}` : ""}\n\n${craftTypeDirective}\nOutput ONLY the complete <!DOCTYPE html> ... </html> inside a \`\`\`html block.`;
 
   let rawResponse = await generateUnifiedCode({
@@ -454,19 +567,33 @@ export async function generateSelfContainedAppHtml(params: {
     system,
     userPrompt,
     imageDataUrls: attachedImages,
-    timeoutMs: 115000,
-    thinkingLevel: model === "terra" ? "HIGH" : "MEDIUM",
+    timeoutMs: 75000,
+    thinkingLevel: "LOW",
     maxOutputTokens: 65536,
+    onChunk,
   });
 
-  if (mode === "edit" && existingPreviewHtml) {
-    const patched = applyIncrementalPatches(existingPreviewHtml, "html", rawResponse);
+  if (mode === "edit" && compactExistingHtml) {
+    const patched = applyIncrementalPatches(compactExistingHtml, "html", rawResponse);
     if (patched.usedPatches) {
       rawResponse = patched.mergedResponse;
     }
   }
 
   let html = extractHtmlDocument(rawResponse);
+  if (!html || (!/<html/i.test(html) && !/<!doctype/i.test(html) && !/<body/i.test(html))) {
+    const retryRaw = await generateUnifiedCode({
+      model,
+      system: `Return ONLY ONE complete, valid HTML5 document starting with <!DOCTYPE html> and ending with </html>.`,
+      userPrompt: `Build "${appName}" cleanly for this request:\n${idea}\n${extraContext}`,
+      imageDataUrls: attachedImages,
+      timeoutMs: 65000,
+      thinkingLevel: "LOW",
+      maxOutputTokens: 65536,
+      onChunk,
+    });
+    html = extractHtmlDocument(retryRaw);
+  }
   if (!html || (!/<html/i.test(html) && !/<!doctype/i.test(html) && !/<body/i.test(html))) {
     throw new Error("Generated build output was not valid HTML. Please retry the build.");
   }
@@ -476,27 +603,27 @@ export async function generateSelfContainedAppHtml(params: {
     html = html.replace(/<head[^>]*>/i, (m) => `${m}\n  <script src="https://cdn.tailwindcss.com"></script>`);
   }
 
-  // Validate inline JS + ESM <script type="module"> syntax; run 1 AI auto-repair pass if broken
-  const validation = await validateHtmlDocumentScripts(html);
-  if (!validation.valid) {
+  // Validate inline JS + ESM <script type="module"> syntax; run up to 2 AI auto-repair passes immediately if broken
+  for (let fixPass = 0; fixPass < 2; fixPass++) {
+    const validation = await validateHtmlDocumentScripts(html);
+    if (validation.valid) break;
     try {
       const repairRaw = await generateUnifiedCode({
         model,
         system: `You are a Principal Debugger fixing a JavaScript syntax or unclosed tag error in a single-file HTML application. Fix the exact bug without deleting features and return ONLY the complete valid <!DOCTYPE html>...</html> document.`,
-        userPrompt: `Validation Error:\n${validation.error}\n\nBroken HTML Draft:\n${html.slice(0, 48000)}\n\nReturn the complete fixed <!DOCTYPE html>...</html> document:`,
-        timeoutMs: 75000,
+        userPrompt: `Validation Error:\n${validation.error}\n\nBroken HTML Draft:\n${html.slice(0, 75000)}\n\nReturn the complete fixed <!DOCTYPE html>...</html> document:`,
+        timeoutMs: 60000,
         thinkingLevel: "LOW",
         maxOutputTokens: 65536,
       });
       const repairedHtml = extractHtmlDocument(repairRaw);
-      if (repairedHtml) {
-        const recheck = await validateHtmlDocumentScripts(repairedHtml);
-        if (recheck.valid) {
-          html = repairedHtml;
-        }
+      if (repairedHtml && repairedHtml.length > 100) {
+        html = repairedHtml;
+      } else {
+        break;
       }
     } catch {
-      // Keep original html if repair fails; iframe runtime trap will report cleanly if still broken
+      break;
     }
   }
 

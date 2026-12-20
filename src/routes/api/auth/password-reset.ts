@@ -314,6 +314,22 @@ export const Route = createFileRoute("/api/auth/password-reset")({
               );
             }
 
+            if (!emailRes.sent) {
+              return new Response(
+                JSON.stringify({
+                  success: false,
+                  sentViaServer: false,
+                  needsEmailSetup: true,
+                  canUseFirebaseResetEmail: true,
+                  provider: "firebase_auth",
+                  configured: false,
+                  message:
+                    "Server SMTP is not configured. Sending Firebase password reset email to your inbox instead.",
+                }),
+                { status: 200, headers: { "Content-Type": "application/json" } },
+              );
+            }
+
             memoryResetOtpStore.set(emailKey, record);
             writeDiskRecord(emailKey, record);
             const adminDb = getAdminFirestore();
@@ -326,21 +342,17 @@ export const Route = createFileRoute("/api/auth/password-reset")({
             }
 
             const otpToken = signOtpToken(emailKey, codeHash, expiresAt, salt);
-            const isEmailSent = emailRes.sent;
 
             return new Response(
               JSON.stringify({
                 success: true,
-                sentViaServer: isEmailSent,
-                deliveryMode: isEmailSent ? "email" : "app_inbox",
-                provider: isEmailSent ? emailRes.provider : "Verification Mail Dispatch",
+                sentViaServer: true,
+                deliveryMode: "email",
+                provider: emailRes.provider,
                 configured: emailRes.configured,
                 otpToken,
                 expiresAt,
-                ...(isEmailSent ? {} : { issuedPin: code }),
-                message: isEmailSent
-                  ? `A 6-digit password reset OTP has been sent to ${cleanEmail}.`
-                  : `6-digit password reset PIN for ${cleanEmail}: ${code}. Enter this PIN below to set your new password.`,
+                message: `A 6-digit password reset OTP has been sent to ${cleanEmail}.`,
               }),
               { status: 200, headers: { "Content-Type": "application/json" } },
             );

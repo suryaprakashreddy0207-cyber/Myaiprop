@@ -1,7 +1,7 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import {
   listPresentations,
   generatePresentation,
@@ -72,7 +72,34 @@ function PresentationsIndexPage() {
 
   const [activeTab, setActiveTab] = useState<TabType>("created");
   const [topic, setTopic] = useState("");
+  const topicDraftHydratedRef = useRef(false);
   const [count, setCount] = useState<number>(5);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (!topicDraftHydratedRef.current) {
+      topicDraftHydratedRef.current = true;
+      try {
+        const saved = localStorage.getItem("myaipro_draft_presentations");
+        if (saved) setTopic(saved);
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !topicDraftHydratedRef.current) return;
+    try {
+      if (topic) {
+        localStorage.setItem("myaipro_draft_presentations", topic);
+      } else {
+        localStorage.removeItem("myaipro_draft_presentations");
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [topic]);
   const [selectedModel, setSelectedModel] = useState<"myai" | "terra">("myai");
   const [selectedStyle, setSelectedStyle] = useState<string>("photorealistic");
   const [autoGenerateImages, setAutoGenerateImages] = useState<boolean>(true);

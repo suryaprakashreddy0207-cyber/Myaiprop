@@ -540,7 +540,34 @@ export function AgentCoworkPage() {
   const coworkFn = useServerFn(executeCoworkTask);
 
   const [prompt, setPrompt] = useState("");
+  const promptDraftHydratedRef = useRef(false);
   const [tasks, setTasks] = useState<TaskItem[]>([]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (!promptDraftHydratedRef.current) {
+      promptDraftHydratedRef.current = true;
+      try {
+        const saved = localStorage.getItem("myaipro_draft_agent");
+        if (saved) setPrompt(saved);
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !promptDraftHydratedRef.current) return;
+    try {
+      if (prompt) {
+        localStorage.setItem("myaipro_draft_agent", prompt);
+      } else {
+        localStorage.removeItem("myaipro_draft_agent");
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [prompt]);
   const [deviceTarget, setDeviceTarget] = useState<"mobile" | "laptop">("mobile");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [showPlusMenu, setShowPlusMenu] = useState(false);

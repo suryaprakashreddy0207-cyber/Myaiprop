@@ -78,10 +78,15 @@ import {
   extractRequestedWorkDuration,
   formatDurationCompact,
   isHardCodingProjectPrompt,
+  isNoPromptDecline,
   MAX_WORK_DURATION_MS,
   wantsExplicitStaticLiveUrl,
   type ClarificationPromptState,
 } from "@/lib/code-workflow";
+import {
+  wantsDeviceDiagnostics,
+  type DeviceDiagnosticReport,
+} from "@/lib/device-diagnostics";
 
 export const Route = createFileRoute("/_authenticated/chat/$threadId")({
   component: ChatThread,
@@ -274,6 +279,7 @@ function ChatThread() {
   const [imageTrainerSeed, setImageTrainerSeed] = useState<string | undefined>(undefined);
   const {
     trainedModels: trainedImageModels,
+    allSelectableModels: selectableImageModels,
     activeModelId: activeImageModelId,
     selectModel: selectActiveImageModel,
   } = useImageModelsCatalog();
@@ -611,6 +617,7 @@ function ChatThread() {
       customNote?: string;
       clarificationQuestions?: ClarificationPromptState["questions"];
       requestedDurationMs?: number | null;
+      skipDeviceCheck?: boolean;
     },
   ) {
     const text = (overrideText ?? composerRef.current?.getValue() ?? "").trim();
@@ -627,6 +634,12 @@ function ChatThread() {
     }
 
     const currentAttachments = [...attachments];
+    const isDecliningPrompt =
+      !options?.isImageEdit &&
+      !options?.clarificationMsgId &&
+      currentAttachments.length === 0 &&
+      isNoPromptDecline(text);
+
     let baseMessages = messages;
     if (options?.replaceErrorId) {
       const errIdx = baseMessages.findIndex((m) => m.id === options.replaceErrorId);
@@ -660,6 +673,18 @@ function ChatThread() {
             }
           : m,
       );
+    } else if (isDecliningPrompt) {
+      baseMessages = baseMessages.map((m) =>
+        m.clarification && m.clarification.status === "pending"
+          ? {
+              ...m,
+              clarification: {
+                ...m.clarification,
+                status: "skipped",
+              },
+            }
+          : m,
+      );
     }
 
     let nextMessages = baseMessages;
@@ -689,12 +714,19 @@ function ChatThread() {
         .map(toPersistableUrl)
         .filter((u): u is string => Boolean(u));
 
+      const attachmentLabelList = currentAttachments
+        .map((a) => a.name)
+        .filter(Boolean)
+        .slice(0, 3)
+        .join(", ");
+      const safeUserContent = options?.isImageEdit
+        ? `[Image Edit Request]: ${text || "Edit this image"}`
+        : text || (attachmentLabelList ? `Attached: ${attachmentLabelList}` : "Please inspect the attached files.");
+
       const userMsg: Msg = {
         id: `usr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         role: "user",
-        content: options?.isImageEdit
-          ? `[Image Edit Request]: ${text}`
-          : text,
+        content: safeUserContent,
         image_url: options?.originalImageUrl || uiMediaList[0] || null,
         images: uiMediaList.length > 0
           ? uiMediaList
@@ -730,7 +762,7 @@ function ChatThread() {
       });
       recordUserMemory({
         source: "chat",
-        userStatement: text,
+        userStatement: safeUserContent,
         threadId: effectiveThreadId,
       });
       saveMsgFn({
@@ -1153,6 +1185,13 @@ function ChatThread() {
         a.kind === "file" &&
         /\.(glb|gltf|obj|stl|fbx|dae|ply|svg|png|jpe?g|webp|pdf)$/i.test(a.name || ""),
     );
+    const hasUploadedCodeFile = currentAttachments.some(
+      (a) =>
+        a.kind === "file" &&
+        /\.(js|jsx|ts|tsx|mjs|cjs|py|html|htm|css|scss|json|md|sql|java|kt|go|rs|cpp|c|h|php|rb|vue|svelte|astro|dart|sh|yaml|yml|toml|xml|env)$/i.test(
+          a.name || "",
+        ),
+    );
 
     const serializedAttachments = currentAttachments.slice(0, 6).map((a) => {
       const safeDataUrl = a.dataUrl.startsWith("blob:") ? a.posterDataUrl || "" : a.dataUrl;
@@ -1185,12 +1224,16 @@ function ChatThread() {
       ) &&
         !wantsInternetImages);
 
-    const codeIntent = classifyCodingIntent(text, nextMessages);
+    const codeIntent = isDecliningPrompt
+      ? { isCode: false, mode: "write" as const, isGame: false }
+      : classifyCodingIntent(text, nextMessages);
     const wantsClientImage =
+      !isDecliningPrompt &&
       !codeIntent.isCode &&
       !hasVideoAttachment &&
       !hasFolderAttachment &&
       !hasUploadedDesignFile &&
+      !hasUploadedCodeFile &&
       !/\b(youtube|video|in python|python|typescript|javascript|html\s+code|css\s+code|write\s+code|build\s+an?\s+app|react\s+component|sql|c\+\+|algorithm|program|script|spreadsheet|excel|xlsx|csv|presentation|slide\s+deck|pdf|profile|github|instagram|linkedin)\b/i.test(
         lowerText,
       ) &&
@@ -1202,16 +1245,23 @@ function ChatThread() {
             ))));
 
     const wantsDeviceAutomation =
+      !isDecliningPrompt &&
       /\b(switch\s*off|turn\s*off|shut\s*down|power\s*off|lock(?:\s+the)?\s*(?:mobile|phone|device|laptop|screen))\b/i.test(lowerText) &&
       /\b(particular\s*time|schedule|timer|at\s+\d{1,2}|in\s+\d+\s*(?:sec|second|min|minute)|after\s+\d+|auto\s*(?:on|wake)|turn\s*on|power\s*on|on\s+the\s+device|oning|unlock|password|passcode|pin|complete\s+(?:the\s+)?task)\b/i.test(lowerText);
 
-    const wantsWebsiteUrl = wantsExplicitStaticLiveUrl(text);
+    const wantsWebsiteUrl = !isDecliningPrompt && wantsExplicitStaticLiveUrl(text);
+    const wantsUploadedCodeEdit =
+      (hasUploadedCodeFile || hasFolderAttachment) &&
+      /\b(fix|debug|edit|update|refactor|improve|convert|add|change|modify|rewrite|build|explain|review|clean|optimize|complete|finish)\b/i.test(
+        lowerText,
+      );
     const wantsClientCode =
+      !isDecliningPrompt &&
       !wantsClientImage &&
       !wantsWebsiteUrl &&
       !wantsDeviceAutomation &&
       !options?.isImageEdit &&
-      codeIntent.isCode;
+      (codeIntent.isCode || wantsUploadedCodeEdit);
 
     const durationParse = extractRequestedWorkDuration(text);
     const requestedDurationMs =
@@ -1232,6 +1282,56 @@ function ChatThread() {
         lowerText,
       ) &&
       isHardCodingProjectPrompt(text, nextMessages);
+
+    // Prompt-triggered Claude-style Device, Wi-Fi & Smart TV Diagnostic Permission Gate (ONLY when explicitly prompted)
+    const deviceDiagMatch =
+      !options?.skipDeviceCheck &&
+      !options?.isImageEdit &&
+      !options?.clarificationMsgId &&
+      !isDecliningPrompt &&
+      !hasFolderAttachment &&
+      !hasUploadedCodeFile &&
+      !hasStandaloneImageAttachment &&
+      !hasVideoAttachment &&
+      !wantsClientImage &&
+      !wantsWebsiteUrl &&
+      !codeIntent.isCode
+        ? wantsDeviceDiagnostics(text)
+        : { match: false as const, targetHint: "device" as const };
+
+    if (deviceDiagMatch.match) {
+      const targetDesc =
+        deviceDiagMatch.targetHint === "tv" || deviceDiagMatch.targetHint === "mixed"
+          ? "your active Wi-Fi connection, DNS, local router gateway, and Smart TV reachability"
+          : "your active Wi-Fi interface, DNS resolution, and local router gateway";
+      const permMsg: Msg = {
+        id: `asst-diag-${Date.now()}`,
+        role: "assistant",
+        content: `I can inspect ${targetDesc} from your browser to pinpoint the exact error. Click **Allow & Run Check** below to grant permission for this check.`,
+        image_url: null,
+        deviceDiagnostic: {
+          status: "awaiting_permission",
+          targetHint: deviceDiagMatch.targetHint,
+          originalPrompt: text,
+          tvIp: deviceDiagMatch.suggestedIp,
+        },
+        created_at: new Date().toISOString(),
+      };
+      const updated = [...nextMessages, permMsg];
+      setMessages(updated);
+      saveLocalMessages(effectiveThreadId, updated as LocalMessage[]);
+      if (threadId === "default") {
+        navigate({
+          to: "/chat/$threadId",
+          params: { threadId: effectiveThreadId },
+          replace: true,
+        });
+      }
+      setSending(false);
+      setSendingKind("chat");
+      setCodingProgress(null);
+      return;
+    }
 
     if (wantsClientImage) {
       setSendingKind("image");
@@ -1426,6 +1526,8 @@ function ChatThread() {
           !hasVideoAttachment &&
           (codeIntent.isGame ||
             hasUploadedDesignFile ||
+            hasUploadedCodeFile ||
+            hasFolderAttachment ||
             hasStandaloneImageAttachment ||
             text.length > 100 ||
             /\b(app|website|web\s*page|page|dashboard|tracker|kanban|portal|ecommerce|e-?commerce|store|landing\s+page|calculator|clone|component|form|api|platform|game|chart|table|widget|editor|planner|booking|saas|portfolio|3d|three\.?js|webgl|glb|gltf|shader|graphics|game\s*model|3d\s*model|1000|1,000|simulation)\b/i.test(
@@ -1466,7 +1568,9 @@ function ChatThread() {
           .slice(-12)
           .map((m) => ({
             role: m.role,
-            content: m.content,
+            content:
+              (m.content || "").trim() ||
+              (m.image_url || m.images?.length ? "[Shared media attachment]" : "Please continue."),
           }));
 
         try {
@@ -1766,7 +1870,9 @@ function ChatThread() {
                       : undefined;
                     return {
                       role: m.role,
-                      content: m.content,
+                      content:
+                        (m.content || "").trim() ||
+                        (safeImg || safeImgs?.length ? "[Shared media attachment]" : "Please continue."),
                       image_url: safeImg,
                       images: safeImgs && safeImgs.length > 0 ? safeImgs : undefined,
                     };
@@ -1843,7 +1949,9 @@ function ChatThread() {
                     : undefined;
                   return {
                     role: m.role,
-                    content: m.content,
+                    content:
+                      (m.content || "").trim() ||
+                      (safeImg || safeImgs?.length ? "[Shared media attachment]" : "Please continue."),
                     image_url: safeImg,
                     images: safeImgs && safeImgs.length > 0 ? safeImgs : undefined,
                   };
@@ -1890,8 +1998,13 @@ function ChatThread() {
       }
       const content = data.content ?? data.message?.content ?? data.text ?? "";
 
-      let resolvedContent = content;
+      let resolvedContent =
+        content ||
+        (isDecliningPrompt
+          ? "Got it! No prompt needed right now — let me know whenever you want to continue or ask something new."
+          : "");
       const isProjectRequest =
+        !isDecliningPrompt &&
         /dream project|work on it|please work on|work on my|develop this|work on this project|build this project|start a project|long-term/i.test(
           text,
         );
@@ -1900,10 +2013,10 @@ function ChatThread() {
       }
 
       // Update memory with assistant's key summary
-      if (resolvedContent) {
+      if (resolvedContent && !isDecliningPrompt) {
         recordUserMemory({
           source: "chat",
-          userStatement: text,
+          userStatement: text || "media upload",
           assistantSummary: resolvedContent.slice(0, 180),
           threadId: effectiveThreadId,
         });
@@ -2976,6 +3089,57 @@ function ChatThread() {
     void sendWithOptionsRef.current(text);
   }, []);
 
+  const handleCompleteDeviceDiagnostic = useCallback(
+    (msgId: string, report: DeviceDiagnosticReport, tvIpUsed?: string) => {
+      const targetMsg = messagesRef.current.find((m) => m.id === msgId);
+      const originalPrompt = targetMsg?.deviceDiagnostic?.originalPrompt || "Check my Wi-Fi and device error";
+      const updated = messagesRef.current.map((m) =>
+        m.id === msgId && m.deviceDiagnostic
+          ? {
+              ...m,
+              deviceDiagnostic: {
+                ...m.deviceDiagnostic,
+                status: "completed" as const,
+                tvIp: tvIpUsed || m.deviceDiagnostic.tvIp,
+                report,
+              },
+            }
+          : m,
+      );
+      messagesRef.current = updated;
+      setMessages(updated);
+      saveLocalMessages(threadId, updated as LocalMessage[]);
+
+      const diagnosticPrompt = `User request: "${originalPrompt}"\n\nApproved diagnostic telemetry collected from the user's device:\n${report.summaryForAi}\n\nAnalyze these exact results and explain concisely: (1) what failed or looks suspicious, (2) the exact cause on Wi-Fi / DNS / Router / Smart TV, and (3) clear numbered steps to fix it.`;
+      void sendWithOptionsRef.current(diagnosticPrompt, {
+        skipUserBubble: true,
+        skipDeviceCheck: true,
+      });
+    },
+    [threadId],
+  );
+
+  const handleDeclineDeviceDiagnostic = useCallback(
+    (msgId: string) => {
+      const updated = messagesRef.current.map((m) =>
+        m.id === msgId && m.deviceDiagnostic
+          ? {
+              ...m,
+              deviceDiagnostic: {
+                ...m.deviceDiagnostic,
+                status: "declined" as const,
+              },
+            }
+          : m,
+      );
+      messagesRef.current = updated;
+      setMessages(updated);
+      saveLocalMessages(threadId, updated as LocalMessage[]);
+      toast.info("Device & Wi-Fi diagnostic cancelled.");
+    },
+    [threadId],
+  );
+
   const handleToggleAgentModeStable = useCallback(() => {
     void handleToggleAgentMode();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -3037,6 +3201,7 @@ function ChatThread() {
 
             <ChatComposer
               ref={composerRef}
+              draftKey={`myaipro_draft_chat_${threadId || "default"}`}
               centeredEmpty
               attachments={attachments}
               sending={sending}
@@ -3050,6 +3215,13 @@ function ChatThread() {
               onToggleMic={toggleMic}
               onToggleAgentMode={handleToggleAgentModeStable}
               onOpenDeviceInstall={handleOpenDeviceInstallFromUrl}
+              imageModelOptions={selectableImageModels}
+              activeImageModelId={activeImageModelId}
+              onSelectImageModel={(id) => {
+                selectActiveImageModel(id);
+                const chosen = selectableImageModels.find((m) => m.id === id);
+                if (chosen) toast.success(`Image engine set to ${chosen.name}`);
+              }}
             />
           </div>
         </div>
@@ -3099,6 +3271,8 @@ function ChatThread() {
                   onToggleClarificationOption={toggleClarificationOption}
                   onUpdateClarificationNote={updateClarificationNote}
                   onSubmitClarification={handleSubmitClarification}
+                  onCompleteDeviceDiagnostic={handleCompleteDeviceDiagnostic}
+                  onDeclineDeviceDiagnostic={handleDeclineDeviceDiagnostic}
                 />
               ))}
 
@@ -3219,6 +3393,7 @@ function ChatThread() {
           {/* Composer - Isolated for lag-free typing */}
           <ChatComposer
             ref={composerRef}
+            draftKey={`myaipro_draft_chat_${threadId || "default"}`}
             attachments={attachments}
             sending={sending}
             listening={listening}
@@ -3231,6 +3406,13 @@ function ChatThread() {
             onToggleMic={toggleMic}
             onToggleAgentMode={handleToggleAgentModeStable}
             onOpenDeviceInstall={handleOpenDeviceInstallFromUrl}
+            imageModelOptions={selectableImageModels}
+            activeImageModelId={activeImageModelId}
+            onSelectImageModel={(id) => {
+              selectActiveImageModel(id);
+              const chosen = selectableImageModels.find((m) => m.id === id);
+              if (chosen) toast.success(`Image engine set to ${chosen.name}`);
+            }}
           />
         </>
       )}

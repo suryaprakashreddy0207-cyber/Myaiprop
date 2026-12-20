@@ -1,5 +1,6 @@
 import { getActiveUserSession, getActiveUserStorageKey } from "@/lib/user-session";
 import type { ClarificationPromptState } from "@/lib/code-workflow";
+import type { DeviceDiagnosticState } from "@/components/device-diagnostic-card";
 
 export interface LocalThread {
   id: string;
@@ -22,6 +23,7 @@ export interface LocalMessage {
   image_url: string | null;
   images?: string[];
   clarification?: ClarificationPromptState;
+  deviceDiagnostic?: DeviceDiagnosticState;
   publishedUrl?: string;
   publishedSiteName?: string;
   isError?: boolean;

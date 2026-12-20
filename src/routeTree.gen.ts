@@ -23,6 +23,7 @@ import { Route as AuthenticatedResearchRouteImport } from './routes/_authenticat
 import { Route as AuthenticatedVideoRouteImport } from './routes/_authenticated/video'
 import { Route as ApiChatRouteImport } from './routes/api/chat'
 import { Route as ApiChatCodeJobRouteImport } from './routes/api/chat-code-job'
+import { Route as ApiHealthRouteImport } from './routes/api/health'
 import { Route as ApiImageModelsRouteImport } from './routes/api/image-models'
 import { Route as ApiImageProxyRouteImport } from './routes/api/image-proxy'
 import { Route as ApiOtpRouteImport } from './routes/api/otp'
@@ -112,6 +113,11 @@ const ApiChatRoute = ApiChatRouteImport.update({
 const ApiChatCodeJobRoute = ApiChatCodeJobRouteImport.update({
   id: '/api/chat-code-job',
   path: '/api/chat-code-job',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiHealthRoute = ApiHealthRouteImport.update({
+  id: '/api/health',
+  path: '/api/health',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiImageModelsRoute = ApiImageModelsRouteImport.update({
@@ -235,6 +241,7 @@ export interface FileRoutesByFullPath {
   '/video': typeof AuthenticatedVideoRoute
   '/api/chat': typeof ApiChatRoute
   '/api/chat-code-job': typeof ApiChatCodeJobRoute
+  '/api/health': typeof ApiHealthRoute
   '/api/image-models': typeof ApiImageModelsRoute
   '/api/image-proxy': typeof ApiImageProxyRoute
   '/api/otp': typeof ApiOtpRoute
@@ -268,6 +275,7 @@ export interface FileRoutesByTo {
   '/video': typeof AuthenticatedVideoRoute
   '/api/chat': typeof ApiChatRoute
   '/api/chat-code-job': typeof ApiChatCodeJobRoute
+  '/api/health': typeof ApiHealthRoute
   '/api/image-models': typeof ApiImageModelsRoute
   '/api/image-proxy': typeof ApiImageProxyRoute
   '/api/otp': typeof ApiOtpRoute
@@ -305,6 +313,7 @@ export interface FileRoutesById {
   '/_authenticated/video': typeof AuthenticatedVideoRoute
   '/api/chat': typeof ApiChatRoute
   '/api/chat-code-job': typeof ApiChatCodeJobRoute
+  '/api/health': typeof ApiHealthRoute
   '/api/image-models': typeof ApiImageModelsRoute
   '/api/image-proxy': typeof ApiImageProxyRoute
   '/api/otp': typeof ApiOtpRoute
@@ -342,6 +351,7 @@ export interface FileRouteTypes {
     | '/video'
     | '/api/chat'
     | '/api/chat-code-job'
+    | '/api/health'
     | '/api/image-models'
     | '/api/image-proxy'
     | '/api/otp'
@@ -375,6 +385,7 @@ export interface FileRouteTypes {
     | '/video'
     | '/api/chat'
     | '/api/chat-code-job'
+    | '/api/health'
     | '/api/image-models'
     | '/api/image-proxy'
     | '/api/otp'
@@ -411,6 +422,7 @@ export interface FileRouteTypes {
     | '/_authenticated/video'
     | '/api/chat'
     | '/api/chat-code-job'
+    | '/api/health'
     | '/api/image-models'
     | '/api/image-proxy'
     | '/api/otp'
@@ -440,6 +452,7 @@ export interface RootRouteChildren {
   ResetPasswordRoute: typeof ResetPasswordRoute
   ApiChatRoute: typeof ApiChatRoute
   ApiChatCodeJobRoute: typeof ApiChatCodeJobRoute
+  ApiHealthRoute: typeof ApiHealthRoute
   ApiImageModelsRoute: typeof ApiImageModelsRoute
   ApiImageProxyRoute: typeof ApiImageProxyRoute
   ApiOtpRoute: typeof ApiOtpRoute
@@ -553,6 +566,13 @@ declare module '@tanstack/react-router' {
       path: '/api/chat-code-job'
       fullPath: '/api/chat-code-job'
       preLoaderRoute: typeof ApiChatCodeJobRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/health': {
+      id: '/api/health'
+      path: '/api/health'
+      fullPath: '/api/health'
+      preLoaderRoute: typeof ApiHealthRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/image-models': {
@@ -765,6 +785,7 @@ const rootRouteChildren: RootRouteChildren = {
   ResetPasswordRoute: ResetPasswordRoute,
   ApiChatRoute: ApiChatRoute,
   ApiChatCodeJobRoute: ApiChatCodeJobRoute,
+  ApiHealthRoute: ApiHealthRoute,
   ApiImageModelsRoute: ApiImageModelsRoute,
   ApiImageProxyRoute: ApiImageProxyRoute,
   ApiOtpRoute: ApiOtpRoute,

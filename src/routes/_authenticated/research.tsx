@@ -207,7 +207,34 @@ function ResearchPage() {
   const sweepFn = useServerFn(researchSweep);
   const synthFn = useServerFn(synthesizeResearch);
   const [topic, setTopic] = useState("");
+  const topicDraftHydratedRef = useRef(false);
   const [questions, setQuestions] = useState<BuilderQuestion[] | null>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (!topicDraftHydratedRef.current) {
+      topicDraftHydratedRef.current = true;
+      try {
+        const saved = localStorage.getItem("myaipro_draft_research");
+        if (saved) setTopic(saved);
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !topicDraftHydratedRef.current) return;
+    try {
+      if (topic) {
+        localStorage.setItem("myaipro_draft_research", topic);
+      } else {
+        localStorage.removeItem("myaipro_draft_research");
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [topic]);
   const [step, setStep] = useState(0);
   const [answers, setAnswers] = useState<string[]>([]);
   const [report, setReport] = useState<string | null>(null);
@@ -258,6 +285,11 @@ function ResearchPage() {
       setQuestions(r.questions);
       setAnswers(new Array(r.questions.length).fill(""));
       setStep(0);
+      try {
+        localStorage.removeItem("myaipro_draft_research");
+      } catch {
+        // ignore
+      }
     },
     onError: (e: any) => toast.error(e.message ?? "Could not start research."),
   });
@@ -473,6 +505,11 @@ The synthesized findings demonstrate that **${topic}** has advanced from experim
     setTopic("");
     setAnswers([]);
     setStep(0);
+    try {
+      localStorage.removeItem("myaipro_draft_research");
+    } catch {
+      // ignore
+    }
   }
 
   const sections = useMemo(() => parseReportSections(report ?? "", topic), [report, topic]);

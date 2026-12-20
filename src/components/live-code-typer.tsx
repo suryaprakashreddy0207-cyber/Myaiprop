@@ -259,13 +259,13 @@ export function LiveCodeTyper({
           <span className="text-[12px] font-medium text-zinc-200 truncate">
             {activeFile
               ? `${isCurrentlyTypingActive ? "Writing" : "Written"} ${activeFile.path}`
-              : phaseLabel || "Preparing source files…"}
+              : phaseLabel || "Planning architecture and generating code…"}
           </span>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
           {activeFile && (
-            <span className="text-[11px] font-mono text-zinc-400 whitespace-nowrap">
+            <span className="text-[11px] font-mono text-zinc-400 whitespace-nowrap tabular-nums">
               {totalCharPct}%
             </span>
           )}

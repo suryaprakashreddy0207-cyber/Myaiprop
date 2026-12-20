@@ -32,7 +32,8 @@ async function checkPublicConnectivity(input: {
     input.origin && /^https?:\/\//i.test(input.origin)
       ? input.origin.replace(/\/$/, "")
       : "https://mygen.online";
-  const localProbeUrl = `http://127.0.0.1:${process.env.PORT || 3000}${livePath}`;
+  const probePort = process.env.PORT || process.env.NITRO_PORT || 3000;
+  const localProbeUrl = `http://127.0.0.1:${probePort}${livePath}`;
 
   let httpStatus = 0;
   let latencyMs = 0;
@@ -60,6 +61,8 @@ async function checkPublicConnectivity(input: {
     dnsResolved: boolean;
     pointsToVercel: boolean;
     vercelDomainAttached: boolean;
+    pointsToHosting: boolean;
+    domainAttached: boolean;
     records: Array<{ type: string; value: string; ttl: number }>;
     httpReachable: boolean;
     httpStatus: number;
@@ -70,10 +73,15 @@ async function checkPublicConnectivity(input: {
 
   if (cleanDomain) {
     const isApex = detectApexDomain(cleanDomain);
+    const isCloudRunEnv = !process.env.VERCEL;
     const subdomainHost = isApex ? "@" : cleanDomain.split(".")[0] || "www";
-    const expectedRecord: { type: "A" | "CNAME"; host: string; value: string } = isApex
-      ? { type: "A", host: "@", value: "76.76.21.21" }
-      : { type: "CNAME", host: subdomainHost, value: "cname.vercel-dns.com." };
+    const expectedRecord: { type: "A" | "CNAME"; host: string; value: string } = isCloudRunEnv
+      ? isApex
+        ? { type: "A", host: "@", value: "216.239.32.21" }
+        : { type: "CNAME", host: subdomainHost, value: "ghs.googlehosted.com." }
+      : isApex
+        ? { type: "A", host: "@", value: "76.76.21.21" }
+        : { type: "CNAME", host: subdomainHost, value: "cname.vercel-dns.com." };
 
     const records: Array<{ type: string; value: string; ttl: number }> = [];
     let dnsResolved = false;
@@ -114,19 +122,25 @@ async function checkPublicConnectivity(input: {
       /* ignore DNS lookup timeouts */
     }
 
-    const pointsToVercel = records.some((r) => {
+    const pointsToHosting = records.some((r) => {
       const v = r.value.toLowerCase();
       return (
         v.includes("vercel-dns.com") ||
         v === "76.76.21.21" ||
         v.startsWith("76.76.21.") ||
-        v.includes("zeit.world")
+        v.includes("zeit.world") ||
+        v.includes("ghs.googlehosted.com") ||
+        v.includes(".run.app") ||
+        v === "216.239.32.21" ||
+        v === "216.239.34.21" ||
+        v === "216.239.36.21" ||
+        v === "216.239.38.21"
       );
     });
 
     let extStatus = 0;
     let httpReachable = false;
-    let vercelDomainAttached = false;
+    let domainAttached = false;
 
     try {
       const extRes = await fetch(`https://${cleanDomain}`, {
@@ -138,6 +152,7 @@ async function checkPublicConnectivity(input: {
       const serverHeader = (extRes.headers.get("server") || "").toLowerCase();
       const vercelId = extRes.headers.get("x-vercel-id") || "";
       const vercelErr = extRes.headers.get("x-vercel-error") || "";
+      const cloudTrace = extRes.headers.get("x-cloud-trace-context") || "";
       const previewText = await extRes.text().catch(() => "");
       const isDeploymentNotFound =
         vercelErr.includes("DEPLOYMENT_NOT_FOUND") ||
@@ -145,38 +160,45 @@ async function checkPublicConnectivity(input: {
 
       if (extStatus >= 200 && extStatus < 400) {
         httpReachable = true;
-        vercelDomainAttached = !isDeploymentNotFound;
-      } else if (serverHeader.includes("vercel") || vercelId) {
-        vercelDomainAttached = !isDeploymentNotFound && extStatus < 404;
+        domainAttached = !isDeploymentNotFound;
+      } else if (
+        serverHeader.includes("vercel") ||
+        vercelId ||
+        cloudTrace ||
+        serverHeader.includes("google frontend")
+      ) {
+        domainAttached = !isDeploymentNotFound && extStatus < 404;
       }
     } catch {
       httpReachable = false;
-      vercelDomainAttached = false;
+      domainAttached = false;
     }
 
     let statusMessage = "";
     let nextStep = "";
 
-    if (httpReachable && vercelDomainAttached) {
+    if (httpReachable && domainAttached) {
       statusMessage = `Live & verified over HTTPS (${records.length} DNS record${records.length === 1 ? "" : "s"})`;
       nextStep = `Your domain https://${cleanDomain} is connected and serving your app.`;
-    } else if (pointsToVercel || (extStatus === 404 && !vercelDomainAttached)) {
-      statusMessage = `DNS points to Vercel, waiting for domain attachment in Vercel Project Settings`;
-      nextStep = `Open Vercel -> Project -> Settings -> Domains -> Add "${cleanDomain}".`;
+    } else if (pointsToHosting || (extStatus === 404 && !domainAttached)) {
+      statusMessage = `DNS points to hosting, waiting for domain mapping activation`;
+      nextStep = `Your free live link /p/${cleanSlug} is already active with no payment needed. Complete the domain mapping in your hosting console to serve ${cleanDomain}.`;
     } else if (dnsResolved) {
-      statusMessage = `DNS exists (${records[0]?.type}: ${records[0]?.value}), but points elsewhere instead of Vercel`;
-      nextStep = `At your domain provider (e.g. GoDaddy), set ${expectedRecord.type} "${expectedRecord.host}" -> "${expectedRecord.value}", then add "${cleanDomain}" in Vercel -> Settings -> Domains.`;
+      statusMessage = `Free app link /p/${cleanSlug} is live · ${cleanDomain} points elsewhere`;
+      nextStep = `Your free app URL is ready now. If you want ${cleanDomain} to load it too, set ${expectedRecord.type} "${expectedRecord.host}" -> "${expectedRecord.value}" at your domain provider.`;
     } else {
-      statusMessage = `Bound in MyGen cloud registry · awaiting DNS record at your registrar`;
-      nextStep = `At your domain provider (e.g. GoDaddy), add ${expectedRecord.type} record "${expectedRecord.host}" -> "${expectedRecord.value}", and add "${cleanDomain}" in Vercel -> Settings -> Domains.`;
+      statusMessage = `Free app link /p/${cleanSlug} is live · awaiting optional DNS record`;
+      nextStep = `Your app is published free at /p/${cleanSlug} with zero payment needed. Connecting ${cleanDomain} is optional via ${expectedRecord.type} "${expectedRecord.host}" -> "${expectedRecord.value}".`;
     }
 
     customDomainResult = {
       domain: cleanDomain,
       isApex,
       dnsResolved,
-      pointsToVercel,
-      vercelDomainAttached,
+      pointsToVercel: pointsToHosting,
+      vercelDomainAttached: domainAttached,
+      pointsToHosting,
+      domainAttached,
       records: records.slice(0, 8),
       httpReachable,
       httpStatus: extStatus,

@@ -101,6 +101,23 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "userId", "title"]
+    },
+    "mygen_databases": {
+      "title": "MyGen Project Database Metadata",
+      "description": "Metadata for auto-provisioned project databases in MyGen Databases (secret API keys stored hashed server-side only)",
+      "type": "object",
+      "properties": {
+        "dbId": { "type": "string" },
+        "projectId": { "type": "string" },
+        "projectName": { "type": "string" },
+        "userId": { "type": "string" },
+        "apiKeyPrefix": { "type": "string" },
+        "endpoint": { "type": "string" },
+        "collections": { "type": "array", "items": { "type": "string" } },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["dbId", "projectId", "projectName", "userId", "apiKeyPrefix", "endpoint"]
     }
   },
   "firestore": {
@@ -127,6 +144,10 @@
     "/otp_verifications/{emailKey}": {
       "schema": "otp_verifications",
       "description": "Server-only 6-digit email OTP verification records"
+    },
+    "/mygen_databases/{dbId}": {
+      "schema": "mygen_databases",
+      "description": "Owner-scoped MyGen project database registry metadata"
     }
   }
 }

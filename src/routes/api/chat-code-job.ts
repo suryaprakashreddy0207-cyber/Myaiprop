@@ -493,7 +493,7 @@ async function streamWithStageGuard(params: {
   const { ai, modelName, userPrompt, fullSystem, fastMode, perModelBudgetMs, mediaParts } = params;
   const firstTokenBudgetMs = Math.min(
     Math.max(12000, perModelBudgetMs - 2000),
-    fastMode ? 20000 : 42000,
+    modelName.startsWith("gemini-4") ? 22000 : fastMode ? 20000 : 32000,
   );
   const startAt = Date.now();
   let accumulated = "";
@@ -516,7 +516,7 @@ async function streamWithStageGuard(params: {
         ...(modelName.startsWith("gemini-4")
           ? {
               thinkingConfig: {
-                thinkingLevel: fastMode ? ThinkingLevel.LOW : ThinkingLevel.MEDIUM,
+                thinkingLevel: ThinkingLevel.LOW,
               },
             }
           : {}),
@@ -748,8 +748,16 @@ function extractLatestPriorCode(
       }
     }
     if (best) {
+      const cleaned = best.code.replace(
+        /<script\s+id=["']myaipro-uploaded-assets["'][^>]*>[\s\S]*?<\/script>\s*/gi,
+        "",
+      );
+      const bounded =
+        cleaned.length <= 130000
+          ? cleaned
+          : `${cleaned.slice(0, 85000)}\n<!-- [Middle section omitted for length] -->\n${cleaned.slice(-38000)}`;
       return {
-        code: best.code.slice(0, 45000),
+        code: bounded,
         language: best.language,
       };
     }
@@ -767,7 +775,7 @@ function isFollowUpCodeEdit(prompt: string, prior: ExtractedCodeBlock | null): b
   if (wantsFreshScratch) return false;
 
   const isNonCodeQuestion =
-    /^(hi|hello|hey|yo|thanks|thank you|ok|okay|bye|good morning|good night)[!.\s]*$/i.test(
+    /^(hi|hello|hey|yo|thanks|thank you|ok|okay|yes|yeah|no|no prompt|none|nothing|skip|bye|good morning|good night)[!.\s]*$/i.test(
       s,
     ) ||
     /\b(who\s+is|what\s+is\s+the\s+(?:capital|president|prime\s+minister|weather|price)|latest\s+news|presentation|slide\s+deck|powerpoint|spreadsheet|excel|pdf|generate\s+an?\s+image|play\s+.*\byoutube|joke|poem)\b/i.test(
@@ -775,8 +783,11 @@ function isFollowUpCodeEdit(prompt: string, prior: ExtractedCodeBlock | null): b
     );
   if (isNonCodeQuestion) return false;
 
-  return /\b(add|also\s+add|put|include|insert|update|edit|modify|change|replace|remove|delete|fix|debug|repair|improve|enhance|upgrade|make\s+(?:it|this|the)|give\s+(?:it|this)|convert|refactor|with\s+(?:a|an|more)|in\s+(?:this|that|the)\s+(?:code|app|game|script|page|component)|this\s+code|the\s+code|above\s+code)\b/i.test(
-    s,
+  return (
+    /\b(add|also\s+add|put|include|insert|update|edit|modify|change|replace|remove|delete|fix|debug|repair|improve|enhance|upgrade|style|theme|dark\s+mode|light\s+mode|mobile|responsive|sound|audio|music|levels?|scores?|timer|animations?|make\s+(?:it|this|the)|give\s+(?:it|this)|convert|refactor|with\s+(?:a|an|more)|in\s+(?:this|that|the)\s+(?:code|app|game|script|page|component)|this\s+code|the\s+code|above\s+code)\b/i.test(
+      s,
+    ) ||
+    (s.length <= 80 && !/\?$/.test(s) && /\b(color|button|btn|font|layout|speed|difficulty|controls|feature|mode|screen|menu|page|panel|chart|card)\b/i.test(s))
   );
 }
 
@@ -911,7 +922,7 @@ async function runTimedStep(params: {
       : PRINCIPAL_CODE_SYSTEM;
 
     const implPrompt = isEditFollowUp && priorCode
-      ? `EXISTING CODE (${priorCode.language}):\n\`\`\`${priorCode.language}\n${priorCode.code.slice(0, 36000)}\n\`\`\`\n\nUSER EDIT REQUEST:\n${job.prompt}${clarificationsNote}${folderNote}${job.planDraft ? `\n\nEngineering Plan:\n${job.planDraft.slice(0, 1200)}` : ""}\n\nTask: Merge the requested changes cleanly into ONE complete, unabridged, immediately runnable \`\`\`${priorCode.language} file preserving all working logic.`
+      ? `EXISTING CODE (${priorCode.language}):\n\`\`\`${priorCode.language}\n${priorCode.code.slice(0, 120000)}\n\`\`\`\n\nUSER EDIT REQUEST:\n${job.prompt}${clarificationsNote}${folderNote}${job.planDraft ? `\n\nEngineering Plan:\n${job.planDraft.slice(0, 1200)}` : ""}\n\nTask: Merge the requested changes cleanly into ONE complete, unabridged, immediately runnable \`\`\`${priorCode.language} file preserving all working logic.`
       : isGame
         ? `${historySummary ? `Context:\n${historySummary}\n\n` : ""}Game / Interactive 3D Request:\n${job.prompt}${clarificationsNote}${folderNote}${job.planDraft ? `\n\nEngineering Blueprint:\n${job.planDraft.slice(0, 1600)}` : ""}\n\nTask: Write ONE complete, self-contained, immediately playable <!DOCTYPE html>...</html> file in a \`\`\`html code block (aim for 950–1,600+ clean lines structured across Config, Procedural PBR Texture Factory, Universal ModelRegistry supporting .glb/.gltf/.obj upload & URL swap + articulated procedural 3D/2D rigs, Physics & AI Engine, Particle/Lighting/Camera FX, Web Audio Synth, and HUD/Model Picker/Touch Controls). Include start/pause/game-over screens, keyboard + mobile touch controls, and score persistence.`
         : isWebUiApp
@@ -1827,12 +1838,42 @@ export const Route = createFileRoute("/api/chat-code-job")({
           // 4. INIT: Create a stepped timed coding job (runs cleanly step-by-step over requested duration)
           if (body?.action === "init") {
             const threadId = String(body.threadId || "default");
-            const prompt = String(body.prompt || "").trim();
+            const rawPrompt = String(body.prompt || "").trim();
+            const jobAttachments = normalizeJobAttachments(body.attachments);
+            const hasFolder = typeof body.folderContext === "string" && Boolean(body.folderContext.trim());
+            const prompt =
+              rawPrompt ||
+              ((jobAttachments?.length ?? 0) > 0 || hasFolder
+                ? "Inspect the attached files/images and build or update the requested implementation."
+                : "");
             if (!prompt) {
-              return new Response(JSON.stringify({ error: "Missing coding prompt" }), {
-                status: 400,
-                headers: { "content-type": "application/json" },
-              });
+              const ackId = `codejob-ack-${Date.now()}`;
+              return new Response(
+                JSON.stringify({
+                  job: {
+                    id: ackId,
+                    threadId,
+                    prompt: "no prompt",
+                    status: "completed",
+                    scope: "small",
+                    phase: "Ready",
+                    detail: "No prompt provided — awaiting your instructions",
+                    progressPct: 100,
+                    startedAt: Date.now(),
+                    elapsedMs: 0,
+                    minTargetMs: 0,
+                    maxTargetMs: 0,
+                    targetDurationMs: 0,
+                    requestedDurationMs: null,
+                    stageIndex: 0,
+                    stages: [],
+                    planDraft: "",
+                    codeDraft: "",
+                    content: "Got it — no prompt needed right now. Tell me what you'd like to build or update whenever you're ready!",
+                  },
+                }),
+                { status: 200, headers: { "content-type": "application/json" } },
+              );
             }
 
             clearGeminiTextCooldown();
@@ -1861,7 +1902,6 @@ export const Route = createFileRoute("/api/chat-code-job")({
               typeof body.folderContext === "string" && body.folderContext.trim()
                 ? body.folderContext.slice(0, 65000)
                 : undefined;
-            const jobAttachments = normalizeJobAttachments(body.attachments);
 
             const jobId = `codejob-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
             const targetDurationMs = rawRequestedMs || scopeInfo.targetDurationMs;
@@ -1952,12 +1992,42 @@ export const Route = createFileRoute("/api/chat-code-job")({
           // 6. START / EXECUTE: Direct synchronous execution
           if (body?.action === "start" || body?.action === "execute") {
             const threadId = String(body.threadId || "default");
-            const prompt = String(body.prompt || "").trim();
+            const rawPrompt = String(body.prompt || "").trim();
+            const jobAttachments = normalizeJobAttachments(body.attachments);
+            const hasFolder = typeof body.folderContext === "string" && Boolean(body.folderContext.trim());
+            const prompt =
+              rawPrompt ||
+              ((jobAttachments?.length ?? 0) > 0 || hasFolder
+                ? "Inspect the attached files/images and build or update the requested implementation."
+                : "");
             if (!prompt) {
-              return new Response(JSON.stringify({ error: "Missing coding prompt" }), {
-                status: 400,
-                headers: { "content-type": "application/json" },
-              });
+              const ackId = `codejob-ack-${Date.now()}`;
+              return new Response(
+                JSON.stringify({
+                  job: {
+                    id: ackId,
+                    threadId,
+                    prompt: "no prompt",
+                    status: "completed",
+                    scope: "small",
+                    phase: "Ready",
+                    detail: "No prompt provided — awaiting your instructions",
+                    progressPct: 100,
+                    startedAt: Date.now(),
+                    elapsedMs: 0,
+                    minTargetMs: 0,
+                    maxTargetMs: 0,
+                    targetDurationMs: 0,
+                    requestedDurationMs: null,
+                    stageIndex: 0,
+                    stages: [],
+                    planDraft: "",
+                    codeDraft: "",
+                    content: "Got it — no prompt needed right now. Tell me what you'd like to build or update whenever you're ready!",
+                  },
+                }),
+                { status: 200, headers: { "content-type": "application/json" } },
+              );
             }
 
             if (body.isRetry || body.action === "execute") {
@@ -1977,7 +2047,6 @@ export const Route = createFileRoute("/api/chat-code-job")({
               typeof body.folderContext === "string" && body.folderContext.trim()
                 ? body.folderContext.slice(0, 65000)
                 : undefined;
-            const jobAttachments = normalizeJobAttachments(body.attachments);
             const jobId = `codejob-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
             const newJob: ChatCodeJob = {
               id: jobId,

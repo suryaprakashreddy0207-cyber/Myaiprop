@@ -257,6 +257,15 @@ window.dispatchEvent(new Event("mygen-three-ready"));
         String(msg).replace(/</g, "&lt;") + '</pre></div>';
       try { window.parent.postMessage({ type: "MYAI_CODE_ERROR", message: String(msg) }, "*"); } catch (e) {}
     }
+    window.addEventListener("error", function (ev) {
+      if (ev && ev.message) {
+        try { window.parent.postMessage({ type: "MYAI_CODE_ERROR", message: String(ev.message) }, "*"); } catch (e) {}
+      }
+    });
+    window.addEventListener("unhandledrejection", function (ev) {
+      var reason = ev && ev.reason ? (ev.reason.stack || ev.reason.message || String(ev.reason)) : "Unhandled async error";
+      try { window.parent.postMessage({ type: "MYAI_CODE_ERROR", message: String(reason) }, "*"); } catch (e) {}
+    });
 
     function bootBundle() {
     try {
@@ -441,6 +450,141 @@ window.dispatchEvent(new Event("mygen-three-ready"));
             });
             var AnimatePresence = function (props) { return (props && props.children) || null; };
             return { __esModule: true, motion: motionProxy, m: motionProxy, AnimatePresence: AnimatePresence, useAnimation: function () { return { start: function () {}, stop: function () {} }; }, useInView: function () { return true; }, default: { motion: motionProxy, AnimatePresence: AnimatePresence } };
+          }
+          if (req === "recharts") {
+            var ChartShell = function (props) {
+              var data = Array.isArray(props && props.data) ? props.data : [];
+              var w = 420;
+              var h = Number((props && props.height) || 200);
+              var numericKey = "";
+              if (data[0] && typeof data[0] === "object") {
+                var ks = Object.keys(data[0]);
+                for (var ki = 0; ki < ks.length; ki++) {
+                  if (typeof data[0][ks[ki]] === "number") { numericKey = ks[ki]; break; }
+                }
+              }
+              var vals = numericKey ? data.map(function (d) { return Number(d[numericKey] || 0); }) : [24, 48, 36, 62, 54, 78];
+              var maxV = Math.max.apply(null, vals.concat([1]));
+              var pts = vals.map(function (v, idx) {
+                var x = vals.length > 1 ? Math.round((idx / (vals.length - 1)) * (w - 32) + 16) : w / 2;
+                var y = Math.round(h - 24 - (v / maxV) * (h - 48));
+                return x + "," + y;
+              }).join(" ");
+              return React.createElement(
+                "div",
+                { className: "w-full rounded-xl bg-slate-900/40 border border-slate-800/70 p-3", style: { minHeight: Math.min(260, Math.max(140, h)) } },
+                React.createElement(
+                  "svg",
+                  { viewBox: "0 0 " + w + " " + h, className: "w-full h-full overflow-visible" },
+                  React.createElement("polyline", { fill: "none", stroke: "#38bdf8", strokeWidth: 3, strokeLinecap: "round", strokeLinejoin: "round", points: pts }),
+                  vals.map(function (v, idx) {
+                    var x = vals.length > 1 ? Math.round((idx / (vals.length - 1)) * (w - 32) + 16) : w / 2;
+                    var y = Math.round(h - 24 - (v / maxV) * (h - 48));
+                    return React.createElement("circle", { key: idx, cx: x, cy: y, r: 4, fill: "#22d3ee" });
+                  })
+                )
+              );
+            };
+            var Container = function (props) {
+              return React.createElement("div", { className: "w-full", style: { height: (props && props.height) || 240 } }, props && props.children);
+            };
+            var NoopChartPart = function () { return null; };
+            return {
+              __esModule: true,
+              ResponsiveContainer: Container,
+              LineChart: ChartShell,
+              AreaChart: ChartShell,
+              BarChart: ChartShell,
+              PieChart: ChartShell,
+              RadarChart: ChartShell,
+              RadialBarChart: ChartShell,
+              ComposedChart: ChartShell,
+              ScatterChart: ChartShell,
+              XAxis: NoopChartPart,
+              YAxis: NoopChartPart,
+              CartesianGrid: NoopChartPart,
+              Tooltip: NoopChartPart,
+              Legend: NoopChartPart,
+              Line: NoopChartPart,
+              Area: NoopChartPart,
+              Bar: NoopChartPart,
+              Pie: NoopChartPart,
+              Cell: NoopChartPart,
+              Radar: NoopChartPart,
+              PolarGrid: NoopChartPart,
+              PolarAngleAxis: NoopChartPart,
+              ReferenceLine: NoopChartPart,
+            };
+          }
+          if (req === "sonner" || req === "react-hot-toast") {
+            var toastFn = function () {};
+            toastFn.success = function () {};
+            toastFn.error = function () {};
+            toastFn.info = function () {};
+            toastFn.warning = function () {};
+            toastFn.loading = function () {};
+            toastFn.dismiss = function () {};
+            return { __esModule: true, toast: toastFn, Toaster: function () { return null; }, default: toastFn };
+          }
+          if (req === "date-fns") {
+            return {
+              __esModule: true,
+              format: function (d) { try { return new Date(d).toLocaleDateString(); } catch (_e) { return String(d || ""); } },
+              formatDistanceToNow: function () { return "just now"; },
+              subDays: function (d, n) { var dt = new Date(d); dt.setDate(dt.getDate() - (n || 0)); return dt; },
+              addDays: function (d, n) { var dt = new Date(d); dt.setDate(dt.getDate() + (n || 0)); return dt; },
+              startOfWeek: function (d) { var dt = new Date(d); dt.setDate(dt.getDate() - dt.getDay()); return dt; },
+              isToday: function (d) { return new Date(d).toDateString() === new Date().toDateString(); },
+              parseISO: function (s) { return new Date(s); },
+              differenceInDays: function (a, b) { return Math.round((new Date(a).getTime() - new Date(b).getTime()) / 86400000); },
+            };
+          }
+          if (req === "zustand" || req === "zustand/middleware") {
+            var createStore = function (initializer) {
+              var state = {};
+              var listeners = new Set();
+              var setState = function (partial) {
+                var next = typeof partial === "function" ? partial(state) : partial;
+                state = Object.assign({}, state, next);
+                listeners.forEach(function (l) { l(state); });
+              };
+              var getState = function () { return state; };
+              state = initializer(setState, getState);
+              return function useStore(selector) {
+                var _useState = React.useState(0);
+                var tick = _useState[1];
+                React.useEffect(function () {
+                  var sub = function () { tick(function (v) { return v + 1; }); };
+                  listeners.add(sub);
+                  return function () { listeners.delete(sub); };
+                }, []);
+                return typeof selector === "function" ? selector(state) : state;
+              };
+            };
+            return {
+              __esModule: true,
+              create: function (init) { return typeof init === "function" ? createStore(init) : function (fn) { return createStore(fn); }; },
+              persist: function (fn) { return fn; },
+              default: createStore,
+            };
+          }
+          if (req === "axios") {
+            var axReq = function (method, url, body) {
+              return fetch(url, {
+                method: method,
+                headers: body ? { "Content-Type": "application/json" } : undefined,
+                body: body ? JSON.stringify(body) : undefined,
+              }).then(function (r) { return r.json().then(function (data) { return { data: data, status: r.status }; }); });
+            };
+            var ax = {
+              get: function (u) { return axReq("GET", u); },
+              post: function (u, b) { return axReq("POST", u, b); },
+              put: function (u, b) { return axReq("PUT", u, b); },
+              patch: function (u, b) { return axReq("PATCH", u, b); },
+              delete: function (u) { return axReq("DELETE", u); },
+              create: function () { return ax; },
+            };
+            return Object.assign(ax, { __esModule: true, default: ax });
           }
           if (req === "uuid") {
             var v4 = function () { return "id-" + Math.random().toString(36).slice(2, 10) + "-" + Date.now().toString(36); };

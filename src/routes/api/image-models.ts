@@ -150,10 +150,12 @@ export const Route = createFileRoute("/api/image-models")({
           );
         } catch (err: any) {
           const msg = err?.message || "Image model operation failed";
-          const isConfig = /GEMINI_API_KEY/i.test(msg);
+          const isConfig = /GEMINI_API_KEY|configured/i.test(msg);
+          const requiresPaidKey = Boolean(err?.requiresPaidKey);
+          const status = Number(err?.statusCode) || (requiresPaidKey ? 429 : isConfig ? 503 : 500);
           return new Response(
-            JSON.stringify({ error: msg }),
-            { status: isConfig ? 503 : 500, headers: { "content-type": "application/json" } },
+            JSON.stringify({ error: msg, requiresPaidKey }),
+            { status, headers: { "content-type": "application/json" } },
           );
         }
       },

@@ -397,3 +397,399 @@ export function applyProprietaryImageEditOverlay(
 
   return `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
 }
+
+/**
+ * Uses Gemini text/reasoning model to synthesize bespoke multi-layer vector artwork SVG
+ * whenever direct raster image endpoints are quota-exhausted.
+ */
+export async function generateAiCraftedSvgDataUrl(
+  prompt: string,
+  aspectRatio: AspectRatioOption = "1:1",
+  style?: string,
+  trainedStyle?: TrainedStyleProfile,
+): Promise<string> {
+  const [w, h] = aspectRatioToSize(aspectRatio);
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (apiKey) {
+    try {
+      const { GoogleGenAI, ThinkingLevel } = await import("@google/genai");
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+      });
+      const paletteHint = trainedStyle?.palette?.length
+        ? `Color palette: ${trainedStyle.palette.join(", ")}. Mood: ${trainedStyle.mood || "rich cinematic contrast"}.`
+        : "Use rich layered gradients, atmospheric depth, crisp highlights, and cohesive dramatic colors.";
+      const artPrompt = `Design a stunning, rich, multi-layered SVG artwork illustration (${w}x${h} viewBox) for:
+"${prompt.slice(0, 320)}"
+${style ? `Visual Style: ${style}` : ""}
+${paletteHint}
+
+STRICT OUTPUT RULES:
+- Return ONLY raw valid <svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">...</svg> XML (no markdown code fences, no prose).
+- Include <defs> with radialGradient/linearGradient and soft blur glow filters.
+- Compose 25-70 crisp vector shapes/paths depicting the actual requested subject clearly with foreground, midground, lighting reflections, and background atmosphere.
+- Keep XML valid, escaped properly, zero <script> or external <image> tags.`;
+
+      for (const model of ["gemini-4-hydrogen", "gemini-3.5-flash-lite"]) {
+        try {
+          const res = await Promise.race([
+            ai.models.generateContent({
+              model,
+              contents: artPrompt,
+              ...(model.startsWith("gemini-4")
+                ? { config: { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW }, maxOutputTokens: 8192 } }
+                : { config: { maxOutputTokens: 8192 } }),
+            }),
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), 16000)),
+          ]);
+          const rawText = res
+            ? (typeof (res as any).text === "function" ? (res as any).text() : (res as any).text) || ""
+            : "";
+          const cleaned = String(rawText)
+            .replace(/<think>[\s\S]*?<\/think>/gi, "")
+            .replace(/^```[a-zA-Z]*\s*\n?/i, "")
+            .replace(/\n?```\s*$/g, "")
+            .trim();
+          const svgStart = cleaned.indexOf("<svg");
+          const svgEnd = cleaned.lastIndexOf("</svg>");
+          if (svgStart !== -1 && svgEnd > svgStart) {
+            const svgSnippet = cleaned.slice(svgStart, svgEnd + 6);
+            if (!/<script|on\w+=/i.test(svgSnippet) && svgSnippet.length > 350) {
+              return `data:image/svg+xml;base64,${Buffer.from(svgSnippet).toString("base64")}`;
+            }
+          }
+        } catch {
+          // try next model or deterministic engine
+        }
+      }
+    } catch {
+      // fall through to OpenRouter or deterministic synthesizer
+    }
+  }
+
+  const openRouterKey = process.env.OPENROUTER_API_KEY?.trim();
+  if (openRouterKey) {
+    const paletteHint = trainedStyle?.palette?.length
+      ? `Color palette: ${trainedStyle.palette.join(", ")}. Mood: ${trainedStyle.mood || "rich cinematic contrast"}.`
+      : "Use rich layered gradients, atmospheric depth, crisp highlights, and cohesive dramatic colors.";
+    const artPrompt = `Design a stunning, rich, multi-layered SVG artwork illustration (${w}x${h} viewBox) for:
+"${prompt.slice(0, 320)}"
+${style ? `Visual Style: ${style}` : ""}
+${paletteHint}
+
+STRICT OUTPUT RULES:
+- Return ONLY raw valid <svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">...</svg> XML (no markdown code fences, no prose).
+- Include <defs> with radialGradient/linearGradient and soft blur glow filters.
+- Compose 25-70 crisp vector shapes/paths depicting the actual requested subject clearly with foreground, midground, lighting reflections, and background atmosphere.
+- Keep XML valid, escaped properly, zero <script> or external <image> tags.`;
+    for (const model of ["google/gemini-2.5-flash", "openai/gpt-4o-mini"]) {
+      try {
+        const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${openRouterKey}`,
+            "Content-Type": "application/json",
+            "HTTP-Referer": process.env.APP_URL || "https://mygen.app",
+            "X-Title": "MyGen",
+          },
+          body: JSON.stringify({
+            model,
+            messages: [{ role: "user", content: artPrompt }],
+            max_tokens: 8192,
+          }),
+          signal: AbortSignal.timeout(16000),
+        });
+        if (!res.ok) continue;
+        const j: any = await res.json().catch(() => null);
+        const rawText = String(j?.choices?.[0]?.message?.content || "");
+        const cleaned = rawText
+          .replace(/<think>[\s\S]*?<\/think>/gi, "")
+          .replace(/^```[a-zA-Z]*\s*\n?/i, "")
+          .replace(/\n?```\s*$/g, "")
+          .trim();
+        const svgStart = cleaned.indexOf("<svg");
+        const svgEnd = cleaned.lastIndexOf("</svg>");
+        if (svgStart !== -1 && svgEnd > svgStart) {
+          const svgSnippet = cleaned.slice(svgStart, svgEnd + 6);
+          if (!/<script|on\w+=/i.test(svgSnippet) && svgSnippet.length > 350) {
+            return `data:image/svg+xml;base64,${Buffer.from(svgSnippet).toString("base64")}`;
+          }
+        }
+      } catch {
+        // try next model or deterministic synthesizer
+      }
+    }
+  }
+
+  return renderMyAIArtworkSvgDataUrl(prompt, aspectRatio, style, trainedStyle);
+}
+
+/**
+ * Multimodal Vision-Guided Image Edit Compositor:
+ * Inspects the actual source image bytes alongside the edit instruction to compute precise
+ * SVG color grading matrices, vignette/rim lighting, crop framing, and safe atmospheric overlays
+ * while keeping the original photo pixels intact.
+ */
+export async function applyAiGuidedImageEdit(
+  sourceDataUrl: string,
+  mimeType: string,
+  editInstruction: string,
+  aspectRatio: AspectRatioOption = "1:1",
+  trainedStyle?: TrainedStyleProfile,
+): Promise<string> {
+  const [w, h] = aspectRatioToSize(aspectRatio);
+  const safeHref = escapeXml(sourceDataUrl);
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+
+  if (apiKey && sourceDataUrl.startsWith("data:image/") && !mimeType.includes("svg")) {
+    const commaIdx = sourceDataUrl.indexOf(",");
+    const b64 = commaIdx > -1 ? sourceDataUrl.slice(commaIdx + 1).replace(/\s/g, "") : "";
+    if (b64.length > 100 && b64.length < 12_000_000) {
+      try {
+        const { GoogleGenAI, ThinkingLevel } = await import("@google/genai");
+        const ai = new GoogleGenAI({
+          apiKey,
+          httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+        });
+        const guidePrompt = `Analyze this image and the user's edit request: "${editInstruction.slice(0, 260)}".
+Return ONLY raw JSON (no markdown) specifying a tasteful pixel-preserving SVG compositor recipe:
+{
+  "saturate": 1.18,
+  "slopeR": 1.05,
+  "slopeG": 1.02,
+  "slopeB": 1.0,
+  "interceptR": 0.01,
+  "interceptG": 0.0,
+  "interceptB": 0.02,
+  "glowColor": "#fde047",
+  "glowOpacity": 0.22,
+  "glowX": 70,
+  "glowY": 22,
+  "tintColorA": "#38bdf8",
+  "tintColorB": "#6366f1",
+  "tintOpacity": 0.14,
+  "vignetteOpacity": 0.26,
+  "zoomScale": 1.0,
+  "captionText": ""
+}`;
+        for (const model of ["gemini-4-hydrogen", "gemini-3.5-flash-lite"]) {
+          try {
+            const res = await Promise.race([
+              ai.models.generateContent({
+                model,
+                contents: {
+                  parts: [
+                    { inlineData: { data: b64, mimeType: mimeType || "image/png" } },
+                    { text: guidePrompt },
+                  ],
+                },
+                ...(model.startsWith("gemini-4")
+                  ? { config: { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW }, responseMimeType: "application/json" } }
+                  : { config: { responseMimeType: "application/json" } }),
+              }),
+              new Promise<null>((resolve) => setTimeout(() => resolve(null), 10000)),
+            ]);
+            const rawText = res
+              ? (typeof (res as any).text === "function" ? (res as any).text() : (res as any).text) || ""
+              : "";
+            const jsonMatch = String(rawText).match(/\{[\s\S]*\}/);
+            if (jsonMatch) {
+              const cfg = JSON.parse(jsonMatch[0]);
+              const clamp = (v: unknown, min: number, max: number, def: number) => {
+                const n = Number(v);
+                return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : def;
+              };
+              const sat = clamp(cfg.saturate, 0, 2.2, 1.15);
+              const sr = clamp(cfg.slopeR, 0.5, 1.6, 1.05);
+              const sg = clamp(cfg.slopeG, 0.5, 1.6, 1.02);
+              const sb = clamp(cfg.slopeB, 0.5, 1.6, 1.0);
+              const ir = clamp(cfg.interceptR, -0.2, 0.2, 0);
+              const ig = clamp(cfg.interceptG, -0.2, 0.2, 0);
+              const ib = clamp(cfg.interceptB, -0.2, 0.2, 0);
+              const glowC = normalizeHex(cfg.glowColor, "#fde047");
+              const glowOp = clamp(cfg.glowOpacity, 0, 0.55, 0.18);
+              const gx = clamp(cfg.glowX, 0, 100, 72);
+              const gy = clamp(cfg.glowY, 0, 100, 20);
+              const tintA = normalizeHex(cfg.tintColorA, "#38bdf8");
+              const tintB = normalizeHex(cfg.tintColorB, "#6366f1");
+              const tintOp = clamp(cfg.tintOpacity, 0, 0.45, 0.12);
+              const vigOp = clamp(cfg.vignetteOpacity, 0, 0.6, 0.22);
+              const zoom = clamp(cfg.zoomScale, 1.0, 1.35, 1.0);
+              const caption = typeof cfg.captionText === "string" && cfg.captionText.trim()
+                ? `<g transform="translate(${Math.round(w / 2)}, ${h - 46})"><rect x="-240" y="-26" width="480" height="44" rx="22" fill="#090d16" fill-opacity="0.72"/><text x="0" y="2" text-anchor="middle" fill="#ffffff" font-family="system-ui,sans-serif" font-size="18" font-weight="600">${escapeXml(cfg.captionText.trim().slice(0, 44))}</text></g>`
+                : "";
+              const zoomTransform = zoom > 1.01
+                ? `transform="translate(${Math.round(w * (1 - zoom) * 0.5)}, ${Math.round(h * (1 - zoom) * 0.5)}) scale(${zoom.toFixed(3)})"`
+                : "";
+
+              const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
+  <defs>
+    <filter id="aiGrade">
+      <feColorMatrix type="saturate" values="${sat.toFixed(2)}"/>
+      <feComponentTransfer>
+        <feFuncR type="linear" slope="${sr.toFixed(2)}" intercept="${ir.toFixed(2)}"/>
+        <feFuncG type="linear" slope="${sg.toFixed(2)}" intercept="${ig.toFixed(2)}"/>
+        <feFuncB type="linear" slope="${sb.toFixed(2)}" intercept="${ib.toFixed(2)}"/>
+      </feComponentTransfer>
+    </filter>
+    <radialGradient id="aiGlow" cx="${gx}%" cy="${gy}%" r="65%">
+      <stop offset="0%" stop-color="${glowC}" stop-opacity="${glowOp.toFixed(2)}"/>
+      <stop offset="100%" stop-color="${glowC}" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="aiTint" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="${tintA}" stop-opacity="${tintOp.toFixed(2)}"/>
+      <stop offset="100%" stop-color="${tintB}" stop-opacity="${(tintOp * 0.9).toFixed(2)}"/>
+    </linearGradient>
+    <radialGradient id="aiVig" cx="50%" cy="50%" r="72%">
+      <stop offset="55%" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="${vigOp.toFixed(2)}"/>
+    </radialGradient>
+  </defs>
+  <rect width="${w}" height="${h}" fill="#050b16"/>
+  <g ${zoomTransform}>
+    <image href="${safeHref}" x="0" y="0" width="${w}" height="${h}" preserveAspectRatio="xMidYMid meet" filter="url(#aiGrade)"/>
+  </g>
+  <rect width="${w}" height="${h}" fill="url(#aiTint)"/>
+  <rect width="${w}" height="${h}" fill="url(#aiGlow)"/>
+  <rect width="${w}" height="${h}" fill="url(#aiVig)"/>
+  ${caption}
+</svg>`;
+              return `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
+            }
+          } catch {
+            // fallback
+          }
+        }
+      } catch {
+        // fallback below
+      }
+    }
+  }
+
+  const openRouterKey = process.env.OPENROUTER_API_KEY?.trim();
+  if (openRouterKey && sourceDataUrl.startsWith("data:image/") && !mimeType.includes("svg")) {
+    const commaIdx = sourceDataUrl.indexOf(",");
+    const b64 = commaIdx > -1 ? sourceDataUrl.slice(commaIdx + 1).replace(/\s/g, "") : "";
+    if (b64.length > 100 && b64.length < 12_000_000) {
+      const guidePrompt = `Analyze this image and the user's edit request: "${editInstruction.slice(0, 260)}".
+Return ONLY raw JSON (no markdown) specifying a tasteful pixel-preserving SVG compositor recipe:
+{
+  "saturate": 1.18,
+  "slopeR": 1.05,
+  "slopeG": 1.02,
+  "slopeB": 1.0,
+  "interceptR": 0.01,
+  "interceptG": 0.0,
+  "interceptB": 0.02,
+  "glowColor": "#fde047",
+  "glowOpacity": 0.22,
+  "glowX": 70,
+  "glowY": 22,
+  "tintColorA": "#38bdf8",
+  "tintColorB": "#6366f1",
+  "tintOpacity": 0.14,
+  "vignetteOpacity": 0.26,
+  "zoomScale": 1.0,
+  "captionText": ""
+}`;
+      for (const model of ["google/gemini-2.5-flash", "openai/gpt-4o-mini"]) {
+        try {
+          const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${openRouterKey}`,
+              "Content-Type": "application/json",
+              "HTTP-Referer": process.env.APP_URL || "https://mygen.app",
+              "X-Title": "MyGen",
+            },
+            body: JSON.stringify({
+              model,
+              messages: [
+                {
+                  role: "user",
+                  content: [
+                    { type: "text", text: guidePrompt },
+                    { type: "image_url", image_url: { url: sourceDataUrl } },
+                  ],
+                },
+              ],
+            }),
+            signal: AbortSignal.timeout(12000),
+          });
+          if (!res.ok) continue;
+          const j: any = await res.json().catch(() => null);
+          const rawText = String(j?.choices?.[0]?.message?.content || "");
+          const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+          if (jsonMatch) {
+            const cfg = JSON.parse(jsonMatch[0]);
+            const clamp = (v: unknown, min: number, max: number, def: number) => {
+              const n = Number(v);
+              return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : def;
+            };
+            const sat = clamp(cfg.saturate, 0, 2.2, 1.15);
+            const sr = clamp(cfg.slopeR, 0.5, 1.6, 1.05);
+            const sg = clamp(cfg.slopeG, 0.5, 1.6, 1.02);
+            const sb = clamp(cfg.slopeB, 0.5, 1.6, 1.0);
+            const ir = clamp(cfg.interceptR, -0.2, 0.2, 0);
+            const ig = clamp(cfg.interceptG, -0.2, 0.2, 0);
+            const ib = clamp(cfg.interceptB, -0.2, 0.2, 0);
+            const glowC = normalizeHex(cfg.glowColor, "#fde047");
+            const glowOp = clamp(cfg.glowOpacity, 0, 0.55, 0.18);
+            const gx = clamp(cfg.glowX, 0, 100, 72);
+            const gy = clamp(cfg.glowY, 0, 100, 20);
+            const tintA = normalizeHex(cfg.tintColorA, "#38bdf8");
+            const tintB = normalizeHex(cfg.tintColorB, "#6366f1");
+            const tintOp = clamp(cfg.tintOpacity, 0, 0.45, 0.12);
+            const vigOp = clamp(cfg.vignetteOpacity, 0, 0.6, 0.22);
+            const zoom = clamp(cfg.zoomScale, 1.0, 1.35, 1.0);
+            const caption = typeof cfg.captionText === "string" && cfg.captionText.trim()
+              ? `<g transform="translate(${Math.round(w / 2)}, ${h - 46})"><rect x="-240" y="-26" width="480" height="44" rx="22" fill="#090d16" fill-opacity="0.72"/><text x="0" y="2" text-anchor="middle" fill="#ffffff" font-family="system-ui,sans-serif" font-size="18" font-weight="600">${escapeXml(cfg.captionText.trim().slice(0, 44))}</text></g>`
+              : "";
+            const zoomTransform = zoom > 1.01
+              ? `transform="translate(${Math.round(w * (1 - zoom) * 0.5)}, ${Math.round(h * (1 - zoom) * 0.5)}) scale(${zoom.toFixed(3)})"`
+              : "";
+            const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
+  <defs>
+    <filter id="aiGrade">
+      <feColorMatrix type="saturate" values="${sat.toFixed(2)}"/>
+      <feComponentTransfer>
+        <feFuncR type="linear" slope="${sr.toFixed(2)}" intercept="${ir.toFixed(2)}"/>
+        <feFuncG type="linear" slope="${sg.toFixed(2)}" intercept="${ig.toFixed(2)}"/>
+        <feFuncB type="linear" slope="${sb.toFixed(2)}" intercept="${ib.toFixed(2)}"/>
+      </feComponentTransfer>
+    </filter>
+    <radialGradient id="aiGlow" cx="${gx}%" cy="${gy}%" r="65%">
+      <stop offset="0%" stop-color="${glowC}" stop-opacity="${glowOp.toFixed(2)}"/>
+      <stop offset="100%" stop-color="${glowC}" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="aiTint" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="${tintA}" stop-opacity="${tintOp.toFixed(2)}"/>
+      <stop offset="100%" stop-color="${tintB}" stop-opacity="${(tintOp * 0.9).toFixed(2)}"/>
+    </linearGradient>
+    <radialGradient id="aiVig" cx="50%" cy="50%" r="72%">
+      <stop offset="55%" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="${vigOp.toFixed(2)}"/>
+    </radialGradient>
+  </defs>
+  <rect width="${w}" height="${h}" fill="#050b16"/>
+  <g ${zoomTransform}>
+    <image href="${safeHref}" x="0" y="0" width="${w}" height="${h}" preserveAspectRatio="xMidYMid meet" filter="url(#aiGrade)"/>
+  </g>
+  <rect width="${w}" height="${h}" fill="url(#aiTint)"/>
+  <rect width="${w}" height="${h}" fill="url(#aiGlow)"/>
+  <rect width="${w}" height="${h}" fill="url(#aiVig)"/>
+  ${caption}
+</svg>`;
+            return `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
+          }
+        } catch {
+          // try next model
+        }
+      }
+    }
+  }
+
+  return applyProprietaryImageEditOverlay(sourceDataUrl, editInstruction, aspectRatio, trainedStyle);
+}
+

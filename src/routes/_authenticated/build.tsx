@@ -18,11 +18,13 @@ import JSZip from "jszip";
 import amberWavesBg from "@/assets/images/amber_waves_bg_1791883311977.jpg";
 import amberGlassOrb from "@/assets/images/amber_glass_orb_1791883331076.jpg";
 import { TopTabs } from "@/components/top-tabs";
-import { getUserCredits, getActiveSubscription, deductUserCredit } from "@/lib/subscription";
+import { RecentProjectsGrid } from "@/components/recent-projects-grid";
+import { getUserCredits, getActiveSubscription } from "@/lib/subscription";
 import {
   planQuestions,
   planProject,
   startBackgroundBuild,
+  resumeBuildJob,
   getBuildJobStatus,
   cancelBuildJob,
   addInstructionToBuildJob,
@@ -39,6 +41,12 @@ import {
   type GitHubRepoInfo,
   suggestUpgrades,
 } from "@/lib/builder.functions";
+import {
+  processFolderFiles,
+  processZipArchive,
+  processLargeFileAsset,
+} from "@/lib/chat-attachments";
+import { isNoPromptDecline } from "@/lib/code-workflow";
 import { buildExecutablePreviewHtml } from "@/lib/preview-bundler";
 import { supabase } from "@/integrations/supabase/client";
 import { CodeExplorer, type TerminalLogEntry } from "@/components/code-explorer";
@@ -187,8 +195,9 @@ function deriveBuildChecklist(params: {
   files: BuiltFile[];
   totalFiles?: number;
   appName?: string;
+  isEditingExisting?: boolean;
 }): BuildChecklistItem[] {
-  const { status, idea = "", serverChecklist, files, totalFiles = 0, appName } = params;
+  const { status, idea = "", serverChecklist, files, totalFiles = 0, appName, isEditingExisting } = params;
 
   // Prefer server-computed prompt-based checklist (always strictly 4-5 items)
   if (serverChecklist && serverChecklist.length > 0) {
@@ -228,10 +237,14 @@ function deriveBuildChecklist(params: {
     .filter((c) => c.length >= 4);
 
   if (clauses.length > 0) {
-    pushUnique(`Design ${clauses[0].slice(0, 38)} layout & flows`);
+    pushUnique(
+      isEditingExisting
+        ? `Update ${clauses[0].slice(0, 38)} layout & flows`
+        : `Build ${clauses[0].slice(0, 38)} structure`,
+    );
     for (const c of clauses.slice(1)) {
       if (labels.length >= 4) break;
-      pushUnique(`Build ${c}`);
+      pushUnique(isEditingExisting ? `Apply ${c}` : `Build ${c}`);
     }
   }
 
@@ -346,6 +359,7 @@ type HistoryItem = Built & {
   id: string;
   idea: string;
   at: number;
+  lastOpenedAt?: number;
   published?: boolean;
   status?: "planning" | "writing" | "completed" | "failed" | "awaiting_time" | "cancelled";
   progress?: string[];
@@ -353,6 +367,14 @@ type HistoryItem = Built & {
   completedFiles?: number;
   stack?: string;
   turns?: ChatTurn[];
+  activeJobId?: string;
+  mygenDb?: {
+    dbId: string;
+    endpoint: string;
+    apiKeyPrefix: string;
+    collections?: string[];
+    provisionedAt?: number;
+  };
 };
 
 const APP_STARTER_TEMPLATES: { title: string; subtitle: string; prompt: string }[] = [
@@ -621,6 +643,7 @@ function BuildPage() {
   const planFn = useServerFn(planQuestions);
   const planProjectFn = useServerFn(planProject);
   const startBgBuildFn = useServerFn(startBackgroundBuild);
+  const resumeBuildFn = useServerFn(resumeBuildJob);
   const getBuildStatusFn = useServerFn(getBuildJobStatus);
   const cancelBuildFn = useServerFn(cancelBuildJob);
   const addInstructionFn = useServerFn(addInstructionToBuildJob);
@@ -876,6 +899,7 @@ function BuildPage() {
     return "Suryaprakash";
   }, [name]);
   const [idea, setIdea] = useState("");
+  const ideaDraftHydratedRef = useRef(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [openGroup, setOpenGroup] = useState<string | null>(null);
   const [connected, setConnected] = useState<string[]>([]);
@@ -977,6 +1001,9 @@ function BuildPage() {
   const pollTimerRef = useRef<any>(null);
   const pollRunIdRef = useRef(0);
   const lastSavedBuildsAtRef = useRef(0);
+  const autoResumeAttemptsRef = useRef<Record<string, number>>({});
+  const userCancelledJobRef = useRef<Set<string>>(new Set());
+  const autoHealRef = useRef<{ count: number; lastMsg: string }>({ count: 0, lastMsg: "" });
 
   async function handleDownloadApp(format: "zip" | "html" | "json" = "zip") {
     const activeBuilt = built;
@@ -1086,6 +1113,7 @@ function BuildPage() {
 
   const folderInputRef = useRef<HTMLInputElement>(null);
   const imagesInputRef = useRef<HTMLInputElement>(null);
+  const codeFilesInputRef = useRef<HTMLInputElement>(null);
 
   const [built, setBuilt] = useState<Built | null>(null);
   const [turns, setTurns] = useState<ChatTurn[]>([]);
@@ -1164,8 +1192,51 @@ function BuildPage() {
   } | null>(null);
 
   const [upgrade, setUpgrade] = useState("");
+  const hydratedUpgradeDraftKeyRef = useRef<string | null>(null);
   const [ideas, setIdeas] = useState<string[]>([]);
   const speechPrefixRef = useRef<string>("");
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !ideaDraftHydratedRef.current) return;
+    try {
+      if (idea) {
+        localStorage.setItem("myaipro_draft_builder_idea", idea);
+      } else {
+        localStorage.removeItem("myaipro_draft_builder_idea");
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [idea]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const upgradeDraftKey = `myaipro_draft_builder_upgrade_${currentProjectId || "workspace"}`;
+    if (hydratedUpgradeDraftKeyRef.current !== upgradeDraftKey) {
+      hydratedUpgradeDraftKeyRef.current = upgradeDraftKey;
+      try {
+        const saved = localStorage.getItem(upgradeDraftKey);
+        if (saved) setUpgrade(saved);
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }, [currentProjectId]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const upgradeDraftKey = `myaipro_draft_builder_upgrade_${currentProjectId || "workspace"}`;
+    if (hydratedUpgradeDraftKeyRef.current !== upgradeDraftKey) return;
+    try {
+      if (upgrade) {
+        localStorage.setItem(upgradeDraftKey, upgrade);
+      } else {
+        localStorage.removeItem(upgradeDraftKey);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [upgrade, currentProjectId]);
 
   const { listening, toggle: rawToggleSpeech } = useSpeech((transcript, isFinalFromRecorder) => {
     const prefix = speechPrefixRef.current;
@@ -1226,6 +1297,64 @@ function BuildPage() {
     return getActiveUserStorageKey("myaibro_active_build_v2");
   }
 
+  function getLastProjectStorageKey(): string {
+    return getActiveUserStorageKey("myaibro_last_project_v1");
+  }
+
+  function saveLastProjectId(projectId: string | null) {
+    try {
+      if (projectId) {
+        localStorage.setItem(getLastProjectStorageKey(), projectId);
+      } else {
+        localStorage.removeItem(getLastProjectStorageKey());
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
+  function saveActiveBuildPointer(buildId: string, projectId: string) {
+    try {
+      const payload = JSON.stringify({
+        buildId,
+        projectId: projectId || buildId,
+        at: Date.now(),
+      });
+      localStorage.setItem(getActiveBuildStorageKey(), payload);
+    } catch {
+      /* ignore */
+    }
+  }
+
+  function readActiveBuildPointer(): { buildId: string; projectId?: string; at?: number } | null {
+    try {
+      const raw =
+        localStorage.getItem(getActiveBuildStorageKey()) ||
+        localStorage.getItem("myaibro_active_build_v2") ||
+        (() => {
+          const anyBuildKey = Object.keys(localStorage).find((k) => k.startsWith("myaibro_active_build"));
+          return anyBuildKey ? localStorage.getItem(anyBuildKey) : null;
+        })();
+      if (!raw) return null;
+      const trimmed = raw.trim();
+      if (!trimmed) return null;
+      if (trimmed.startsWith("{")) {
+        const parsed = JSON.parse(trimmed);
+        if (parsed && typeof parsed.buildId === "string" && parsed.buildId.trim()) {
+          return {
+            buildId: parsed.buildId.trim(),
+            projectId: typeof parsed.projectId === "string" ? parsed.projectId.trim() : undefined,
+            at: typeof parsed.at === "number" ? parsed.at : undefined,
+          };
+        }
+        return null;
+      }
+      return { buildId: trimmed };
+    } catch {
+      return null;
+    }
+  }
+
   const DELETED_PROJECTS_KEY = "myaipro_deleted_project_ids_v1";
 
   function getDeletedProjectIds(): Set<string> {
@@ -1266,26 +1395,50 @@ function BuildPage() {
   }
 
   function saveUserBuilds(items: HistoryItem[]) {
-    try {
-      const deletedSet = getDeletedProjectIds();
-      const filtered = items
-        .filter(
-          (x) => !deletedSet.has(x.id) && !deletedSet.has(x.name) && !deletedSet.has(x.name?.toLowerCase()),
-        )
-        .slice(0, 20)
-        .map((item, idx) =>
-          idx < 5
+    const storageKey = getBuildsStorageKey();
+    const deletedSet = getDeletedProjectIds();
+    const baseItems = items
+      .filter(
+        (x) => !deletedSet.has(x.id) && !deletedSet.has(x.name) && !deletedSet.has(x.name?.toLowerCase()),
+      )
+      .slice(0, 20);
+
+    const writeCompact = (mode: "normal" | "compact" | "minimal") => {
+      const mapped = baseItems.map((item, idx) => {
+        if (mode === "normal") {
+          return idx < 5
             ? item
             : {
                 ...item,
-                // Compact older cached entries so synchronous localStorage serialization stays instant on mobile
                 preview_html: item.preview_html && item.preview_html.length > 60000 ? "" : item.preview_html,
-              },
-        );
-      lastSavedBuildsAtRef.current = Date.now();
-      localStorage.setItem(getBuildsStorageKey(), JSON.stringify(filtered));
-    } catch {
-      /* ignore */
+                turns: item.turns,
+              };
+        }
+        if (mode === "compact") {
+          return {
+            ...item,
+            preview_html: idx < 2 && (item.preview_html?.length || 0) <= 250_000 ? item.preview_html : "",
+            turns: item.turns?.slice(-30),
+          };
+        }
+        // Minimal mode preserves completed status, files metadata, and chat turns without large cached HTML strings
+        return {
+          ...item,
+          preview_html: "",
+          turns: item.turns?.slice(-15).map((t) => ({ ...t, attachedImages: undefined })),
+        };
+      });
+      localStorage.setItem(storageKey, JSON.stringify(mapped));
+    };
+
+    lastSavedBuildsAtRef.current = Date.now();
+    for (const mode of ["normal", "compact", "minimal"] as const) {
+      try {
+        writeCompact(mode);
+        return;
+      } catch {
+        // Retry with smaller representation when localStorage quota is tight
+      }
     }
   }
 
@@ -1374,52 +1527,208 @@ function BuildPage() {
         /* ignore */
       }
 
-      // 2. Check URL search param (?id=... or ?openLatest=true)
+      // 2. Check URL search param (?id=... or ?openLatest=true), or remember last open project
+      const hasTransferredPrompt = (() => {
+        try {
+          return Boolean(
+            sessionStorage.getItem("myaipro_builder_prompt_transfer") ||
+              localStorage.getItem("myaipro_builder_prompt_transfer"),
+          );
+        } catch {
+          return false;
+        }
+      })();
       if (!projectToOpen) {
         if (search?.id) {
           projectToOpen = loaded.find((h) => h.id === search.id) || null;
         } else if (search?.openLatest && loaded.length > 0) {
           projectToOpen = loaded[0];
+        } else if (!hasTransferredPrompt && loaded.length > 0) {
+          try {
+            const lastProjId = localStorage.getItem(getLastProjectStorageKey());
+            if (lastProjId) {
+              projectToOpen = loaded.find((h) => h.id === lastProjId) || null;
+            }
+          } catch {
+            /* ignore */
+          }
         }
       }
 
-      // 3. Check active background build in localStorage ONLY if server confirms it is still running
-      const candidateActiveId =
-        localStorage.getItem(getActiveBuildStorageKey()) ||
-        localStorage.getItem("myaibro_active_build_v2") ||
-        (() => {
-          const anyBuildKey = Object.keys(localStorage).find((k) => k.startsWith("myaibro_active_build"));
-          return anyBuildKey ? localStorage.getItem(anyBuildKey) : null;
-        })();
+      // 3. Check active background build in localStorage ONLY to re-attach to a live running job
+      //    (never blindly restart/rewrite a finished, failed, or already-built app from scratch!)
+      const activePointer = readActiveBuildPointer();
+      const candidateActiveId = activePointer?.buildId || null;
+      const candidateProjectId = activePointer?.projectId || null;
 
       if (candidateActiveId) {
-        const matchingJob = loaded.find((h) => h.id === candidateActiveId);
-        void (async () => {
-          try {
-            const statusRes = await getBuildStatusFn({ data: { buildId: candidateActiveId } });
-            const liveJob = statusRes?.job;
-            const isRecentActive =
-              liveJob &&
-              (liveJob.status === "planning" || liveJob.status === "writing") &&
-              (!liveJob.startedAt || Date.now() - liveJob.startedAt < 12 * 60 * 1000);
+        const findMatchingProject = (liveJob?: any) =>
+          loaded.find(
+            (h) =>
+              (candidateProjectId && h.id === candidateProjectId) ||
+              h.id === candidateActiveId ||
+              h.activeJobId === candidateActiveId ||
+              (liveJob?.existingProjectId && h.id === liveJob.existingProjectId) ||
+              (liveJob?.name && h.name?.toLowerCase() === String(liveJob.name).toLowerCase()),
+          );
 
-            if (isRecentActive) {
-              if (matchingJob) {
-                openHistoryProject(matchingJob);
-                goToSlide("preview");
+        const initialMatch = findMatchingProject();
+        // If the project we are tracking is already marked completed locally, clear stale pointer and keep it safe
+        if (initialMatch && initialMatch.status === "completed" && (!initialMatch.activeJobId || initialMatch.activeJobId === candidateActiveId)) {
+          clearAllActiveBuildKeys();
+          if (!projectToOpen && (initialMatch.files?.length || initialMatch.preview_html)) {
+            projectToOpen = initialMatch;
+          }
+        } else {
+          void (async () => {
+            try {
+              const statusRes = await getBuildStatusFn({ data: { buildId: candidateActiveId } });
+              const liveJob = statusRes?.job;
+              const matchingJob = findMatchingProject(liveJob);
+              const isRecentActive =
+                liveJob &&
+                (liveJob.status === "planning" || liveJob.status === "writing") &&
+                (!liveJob.startedAt || Date.now() - liveJob.startedAt < 10 * 60 * 1000);
+
+              if (isRecentActive) {
+                if (matchingJob && !projectToOpen) {
+                  openHistoryProject(matchingJob);
+                }
+                startPollingJob(
+                  candidateActiveId,
+                  undefined,
+                  matchingJob?.id || liveJob.existingProjectId || candidateProjectId || candidateActiveId,
+                );
+                return;
               }
-              startPollingJob(candidateActiveId, undefined, matchingJob?.id || candidateActiveId);
-            } else {
+
+              if (liveJob?.status === "completed") {
+                clearAllActiveBuildKeys();
+                setIsBuilding(false);
+                setActiveJobId(null);
+                const mergedFiles = liveJob.files?.length ? liveJob.files : matchingJob?.files || [];
+                const mergedPreview = liveJob.preview_html || matchingJob?.preview_html || "";
+                const targetId = matchingJob?.id || liveJob.existingProjectId || candidateProjectId || candidateActiveId;
+                const syncedItem: HistoryItem = {
+                  ...(matchingJob || {
+                    id: targetId,
+                    idea: liveJob.idea || liveJob.name || "Built Application",
+                    at: liveJob.at || Date.now(),
+                    name: liveJob.name || "Built Application",
+                    description: liveJob.description || "",
+                    preview_html: mergedPreview,
+                    files: mergedFiles,
+                  }),
+                  id: targetId,
+                  name: matchingJob?.name && liveJob.isEditingExisting ? matchingJob.name : liveJob.name || matchingJob?.name || "Built Application",
+                  description: liveJob.description || matchingJob?.description || "",
+                  files: mergedFiles,
+                  preview_html: mergedPreview,
+                  status: "completed",
+                  activeJobId: undefined,
+                };
+                setHistory((prev) => {
+                  const idx = prev.findIndex((h) => h.id === targetId);
+                  const next = idx >= 0
+                    ? prev.map((h, i) => (i === idx ? { ...h, ...syncedItem, turns: h.turns?.length ? h.turns : syncedItem.turns } : h))
+                    : [syncedItem, ...prev];
+                  saveUserBuilds(next);
+                  return next;
+                });
+                if (!projectToOpen && (mergedFiles.length > 0 || mergedPreview)) {
+                  openHistoryProject(syncedItem);
+                  goToSlide("preview");
+                }
+                return;
+              }
+
+              if (liveJob?.status === "awaiting_time") {
+                if (matchingJob && !projectToOpen) {
+                  openHistoryProject(matchingJob);
+                }
+                setIsBuilding(false);
+                setActiveJobId(candidateActiveId);
+                setAwaitingTimeJob({
+                  buildId: candidateActiveId,
+                  historyId: matchingJob?.id || candidateProjectId || candidateActiveId,
+                  message:
+                    liveJob.awaitingTimeMessage ||
+                    `Completed ${liveJob.completedFiles || liveJob.files?.length || 0} of ${liveJob.totalFiles || liveJob.files?.length || 0} files cleanly.`,
+                  completedFiles: liveJob.completedFiles || liveJob.files?.length || 0,
+                  totalFiles: liveJob.totalFiles || liveJob.files?.length || 0,
+                  elapsedMs: liveJob.startedAt ? Date.now() - liveJob.startedAt : liveJob.budgetMs || 5 * 60 * 1000,
+                });
+                return;
+              }
+
+              // If the server job was interrupted mid-build with a real saved checkpoint & remaining files,
+              // silently continue ONLY the remaining unwritten files inside the exact same project & chat.
+              const hasRealCheckpointToContinue =
+                liveJob &&
+                liveJob.status === "failed" &&
+                !userCancelledJobRef.current.has(candidateActiveId) &&
+                (!liveJob.startedAt || Date.now() - liveJob.startedAt < 15 * 60 * 1000) &&
+                Array.isArray(liveJob.planFiles) &&
+                liveJob.planFiles.length > 0 &&
+                Array.isArray(liveJob.remainingPaths) &&
+                liveJob.remainingPaths.length > 0;
+
+              if (hasRealCheckpointToContinue) {
+                const targetId = matchingJob?.id || liveJob.existingProjectId || candidateProjectId || candidateActiveId;
+                if (matchingJob && !projectToOpen) {
+                  openHistoryProject(matchingJob);
+                }
+                const resumeRes = await resumeBuildFn({
+                  data: {
+                    buildId: candidateActiveId,
+                    idea: liveJob.idea || matchingJob?.idea,
+                    model: liveJob.modelUsed || model,
+                    targetPlatform: liveJob.targetPlatform || matchingJob?.targetPlatform || targetPlatform,
+                    existingFiles: liveJob.files?.length ? liveJob.files : matchingJob?.files,
+                    existingName: liveJob.name || matchingJob?.name,
+                    existingDescription: liveJob.description || matchingJob?.description,
+                    existingStack: liveJob.stack || matchingJob?.stack,
+                  },
+                });
+                if (resumeRes?.success && resumeRes.job?.status !== "completed") {
+                  startPollingJob(candidateActiveId, undefined, targetId);
+                  toast.info(
+                    `Continuing your project "${resumeRes.job?.name || matchingJob?.name || "App"}" from ${liveJob.files?.length || 0} saved file(s)…`,
+                  );
+                  return;
+                }
+              }
+
+              // Stale, cancelled, failed without checkpoint, or evicted job: DO NOT auto-rebuild from scratch!
+              clearAllActiveBuildKeys();
+              setIsBuilding(false);
+              setActiveJobId(null);
+              if (matchingJob) {
+                const hasExistingCode = Boolean(
+                  matchingJob.files?.length || (matchingJob.preview_html && matchingJob.preview_html.trim().length > 30),
+                );
+                const settledStatus: HistoryItem["status"] = hasExistingCode ? "completed" : "failed";
+                const settledItem: HistoryItem = {
+                  ...matchingJob,
+                  status: settledStatus,
+                  activeJobId: undefined,
+                };
+                setHistory((prev) => {
+                  const next = prev.map((h) => (h.id === matchingJob.id ? settledItem : h));
+                  saveUserBuilds(next);
+                  return next;
+                });
+                if (!projectToOpen && hasExistingCode) {
+                  openHistoryProject(settledItem);
+                }
+              }
+            } catch {
               clearAllActiveBuildKeys();
               setIsBuilding(false);
               setActiveJobId(null);
             }
-          } catch {
-            clearAllActiveBuildKeys();
-            setIsBuilding(false);
-            setActiveJobId(null);
-          }
-        })();
+          })();
+        }
       }
 
       if (projectToOpen) {
@@ -1468,9 +1777,15 @@ function BuildPage() {
           sessionStorage.removeItem("myaipro_builder_prompt_transfer");
           localStorage.removeItem("myaipro_builder_prompt_transfer");
           toast.success("Loaded project prompt into builder!");
+        } else {
+          const savedIdeaDraft = localStorage.getItem("myaipro_draft_builder_idea");
+          if (savedIdeaDraft) {
+            setIdea(savedIdeaDraft);
+          }
         }
+        ideaDraftHydratedRef.current = true;
       } catch {
-        /* ignore */
+        ideaDraftHydratedRef.current = true;
       }
     } catch {
       setHistory([]);
@@ -1525,6 +1840,9 @@ function BuildPage() {
 
   async function handleStopActiveBuild() {
     const jobIdToCancel = activeJobId;
+    if (jobIdToCancel) {
+      userCancelledJobRef.current.add(jobIdToCancel);
+    }
     stopPolling();
     setIsBuilding(false);
     setActiveJobStartedAt(null);
@@ -1549,6 +1867,72 @@ function BuildPage() {
     toast.info("Code generation stopped.");
   }
 
+  async function attemptAutoResumeBuild(params: {
+    buildId: string;
+    turnId?: string;
+    targetHistoryId?: string;
+    jobSnapshot?: any;
+  }): Promise<boolean> {
+    const { buildId, turnId, targetHistoryId, jobSnapshot } = params;
+    if (userCancelledJobRef.current.has(buildId)) return false;
+    // Never auto-resume if the job has no active server checkpoint with remaining work
+    if (!jobSnapshot || jobSnapshot.status !== "failed") return false;
+    if (!Array.isArray(jobSnapshot.planFiles) || jobSnapshot.planFiles.length === 0) return false;
+    if (!Array.isArray(jobSnapshot.remainingPaths) || jobSnapshot.remainingPaths.length === 0) return false;
+    const attempts = autoResumeAttemptsRef.current[buildId] || 0;
+    if (attempts >= 1) return false;
+    autoResumeAttemptsRef.current[buildId] = attempts + 1;
+
+    stopPolling();
+    const preservedFiles =
+      jobSnapshot?.files?.length
+        ? jobSnapshot.files
+        : built?.files?.length
+          ? built.files
+          : undefined;
+    const savedCount = preservedFiles?.length || 0;
+    const phaseMsg = `Re-tasking automatically where it stopped (${savedCount} file(s) preserved)…`;
+    setIsBuilding(true);
+    setActiveJobPhase(phaseMsg);
+    setTurns((prev) =>
+      prev.map((t) =>
+        (turnId && t.id === turnId) || t.status === "building"
+          ? { ...t, status: "building", activityLabel: phaseMsg }
+          : t,
+      ),
+    );
+
+    try {
+      const matchedHist = history.find(
+        (h) => h.id === (targetHistoryId || buildId) || h.id === buildId,
+      );
+      const res = await resumeBuildFn({
+        data: {
+          buildId,
+          idea: jobSnapshot?.idea || matchedHist?.idea || built?.description,
+          model,
+          targetPlatform: jobSnapshot?.targetPlatform || built?.targetPlatform || targetPlatform,
+          existingFiles: preservedFiles,
+          existingName: jobSnapshot?.name || built?.name || matchedHist?.name,
+          existingDescription: jobSnapshot?.description || built?.description || matchedHist?.description,
+          existingStack: matchedHist?.stack,
+        },
+      });
+      if (res?.success) {
+        toast.info(
+          savedCount > 0
+            ? `Continuing automatically from checkpoint (${savedCount} file(s) saved)…`
+            : "Retrying code generation automatically…",
+        );
+        startPollingJob(buildId, turnId, targetHistoryId);
+        return true;
+      }
+    } catch {
+      /* fall through to terminal failure handler */
+    }
+    return false;
+  }
+
   function startPollingJob(buildId: string, turnId?: string, targetHistoryId?: string) {
     stopPolling();
     setActiveJobId(buildId);
@@ -1570,6 +1954,7 @@ function BuildPage() {
           if (missingJobRetries < 5) {
             return;
           }
+          // Server job evicted or completed before final poll — keep existing code intact instead of rebuilding from scratch
           stopPolling();
           setIsBuilding(false);
           setActiveJobStartedAt(null);
@@ -1595,6 +1980,21 @@ function BuildPage() {
                 : t,
             ),
           );
+          if (targetHistoryId) {
+            setHistory((prev) => {
+              const next = prev.map((h) =>
+                h.id === targetHistoryId
+                  ? {
+                      ...h,
+                      status: (h.files?.length || h.preview_html ? "completed" : "failed") as HistoryItem["status"],
+                      activeJobId: undefined,
+                    }
+                  : h,
+              );
+              saveUserBuilds(next);
+              return next;
+            });
+          }
           if (!hasAnyOutput) {
             toast.error("Build session could not be reached. Please try submitting again.");
           }
@@ -1695,6 +2095,7 @@ function BuildPage() {
               files: job.files || [],
               totalFiles: job.totalFiles || job.files?.length || 0,
               appName: job.name,
+              isEditingExisting: Boolean(job.isEditingExisting),
             });
             const prevChecklistSig = JSON.stringify(t.checklist || []);
             const nextChecklistSig = JSON.stringify(nextChecklist);
@@ -1748,7 +2149,9 @@ function BuildPage() {
             preview_html: job.preview_html || updated[idx].preview_html,
             targetPlatform: updated[idx].targetPlatform || resolvedPlatform,
             decisions: job.decisions?.length ? job.decisions : updated[idx].decisions,
+            lastOpenedAt: isTerminal ? Date.now() : updated[idx].lastOpenedAt,
             status: job.status,
+            activeJobId: isTerminal ? undefined : buildId,
             progress: job.progress || [],
             totalFiles: job.totalFiles,
             completedFiles: job.completedFiles,
@@ -1810,6 +2213,15 @@ function BuildPage() {
               : `"${job.name}" built successfully!`,
           );
         } else if (job.status === "failed" || job.status === "cancelled") {
+          if (job.status === "failed" && !userCancelledJobRef.current.has(buildId)) {
+            const resumed = await attemptAutoResumeBuild({
+              buildId,
+              turnId,
+              targetHistoryId,
+              jobSnapshot: job,
+            });
+            if (resumed) return;
+          }
           stopPolling();
           setIsBuilding(false);
           setActiveJobStartedAt(null);
@@ -1828,6 +2240,12 @@ function BuildPage() {
         console.debug("Poll error notice:", err);
         pollFailures++;
         if (pollFailures >= 20) {
+          const resumed = await attemptAutoResumeBuild({
+            buildId,
+            turnId,
+            targetHistoryId,
+          });
+          if (resumed) return;
           stopPolling();
           setIsBuilding(false);
           setActiveJobId(null);
@@ -1907,21 +2325,92 @@ function BuildPage() {
     saveUserBuilds(items);
   }
 
+  async function collectDirEntriesRecursively(
+    dirHandle: any,
+    prefix = "",
+    acc: Array<{ file: File; relativePath: string }> = [],
+  ): Promise<Array<{ file: File; relativePath: string }>> {
+    const ignored = new Set(["node_modules", ".git", "dist", "build", ".next", ".output", ".vercel"]);
+    for await (const [entryName, handle] of dirHandle.entries()) {
+      if (acc.length >= 200) break;
+      const relPath = prefix ? `${prefix}/${entryName}` : entryName;
+      if (handle.kind === "directory") {
+        if (!ignored.has(String(entryName).toLowerCase())) {
+          await collectDirEntriesRecursively(handle, relPath, acc);
+        }
+      } else if (handle.kind === "file") {
+        try {
+          const file = await handle.getFile();
+          acc.push({ file, relativePath: relPath });
+        } catch {
+          // skip unreadable file
+        }
+      }
+    }
+    return acc;
+  }
+
+  async function applyProcessedFolderResult(
+    processed: Awaited<ReturnType<typeof processFolderFiles>>,
+    fallbackLabel: string,
+  ) {
+    const { folderMeta, mediaFiles } = processed;
+    const contextText = [
+      `Folder: ${folderMeta.folderName || fallbackLabel}`,
+      `Files (${folderMeta.fileCount} total, ${folderMeta.includedFiles} code/config files read):`,
+      folderMeta.tree,
+      folderMeta.digest ? `\n--- SOURCE CODE & FILES ---\n${folderMeta.digest}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n")
+      .slice(0, 54_000);
+
+    setFolderName(folderMeta.folderName || fallbackLabel);
+    setFolderContext(contextText);
+
+    if (mediaFiles.length > 0) {
+      try {
+        const { compressImageToDataUrl } = await import("@/lib/image-compressor");
+        const imgUrls: string[] = [];
+        for (const item of mediaFiles) {
+          if (!item.file.type.startsWith("image/") && !/\.(png|jpe?g|webp|gif|bmp)$/i.test(item.relativePath)) {
+            continue;
+          }
+          try {
+            const compressed = await compressImageToDataUrl(item.file, 1024, 0.8);
+            if (compressed?.dataUrl) imgUrls.push(compressed.dataUrl);
+          } catch {
+            // skip
+          }
+          if (imgUrls.length >= 4) break;
+        }
+        if (imgUrls.length > 0) {
+          setAttachedImages((prev) => [...prev, ...imgUrls].slice(0, 6));
+        }
+      } catch {
+        // ignore image compression errors
+      }
+    }
+
+    toast.success(
+      `Imported ${folderMeta.folderName || fallbackLabel} (${folderMeta.includedFiles} source files loaded)`,
+    );
+  }
+
   // Handle Directory Picker for Folder Sharing on Device
   async function handleShareFolder() {
     setMenuOpen(false);
     try {
       if ("showDirectoryPicker" in window) {
         const dirHandle = await (window as any).showDirectoryPicker();
-        const files: string[] = [];
-        for await (const [entryName, handle] of (dirHandle as any).entries()) {
-          files.push(`${entryName} (${handle.kind})`);
-        }
         const dirName = dirHandle.name || "device-folder";
-        setFolderName(dirName);
-        const summary = `Folder: ${dirName}\nFiles (${files.length}):\n${files.join("\n")}`;
-        setFolderContext(summary);
-        toast.success(`Attached folder: ${dirName} (${files.length} items)`);
+        const collected = await collectDirEntriesRecursively(dirHandle, dirName);
+        if (collected.length === 0) {
+          toast.info("Selected folder has no readable files.");
+          return;
+        }
+        const processed = await processFolderFiles(collected, dirName);
+        await applyProcessedFolderResult(processed, dirName);
       } else {
         folderInputRef.current?.click();
       }
@@ -1932,7 +2421,7 @@ function BuildPage() {
     }
   }
 
-  function handleFolderInputChange(e: React.ChangeEvent<HTMLInputElement>) {
+  async function handleFolderInputChange(e: React.ChangeEvent<HTMLInputElement>) {
     setMenuOpen(false);
     const files = e.target.files;
     if (!files || files.length === 0) {
@@ -1940,13 +2429,85 @@ function BuildPage() {
       return;
     }
     const list = Array.from(files);
-    const root = list[0]?.webkitRelativePath.split("/")[0] || "project-folder";
-    setFolderName(root);
-    const paths = list.slice(0, 200).map((f) => f.webkitRelativePath || f.name);
-    const overflow = list.length > 200 ? `\n...and ${list.length - 200} more files` : "";
-    setFolderContext(`Folder: ${root}\nFiles (${list.length}):\n${paths.join("\n")}${overflow}`);
     e.target.value = "";
-    toast.success(`Attached folder: ${root} (${list.length} files)`);
+    try {
+      const root = list[0]?.webkitRelativePath.split("/")[0] || "project-folder";
+      const entries = list.map((file) => ({
+        file,
+        relativePath: file.webkitRelativePath || file.name,
+      }));
+      const processed = await processFolderFiles(entries, root);
+      await applyProcessedFolderResult(processed, root);
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to read selected folder.");
+    }
+  }
+
+  async function handleCodeFilesInputChange(e: React.ChangeEvent<HTMLInputElement>) {
+    setMenuOpen(false);
+    const files = e.target.files;
+    if (!files || files.length === 0) {
+      e.target.value = "";
+      return;
+    }
+    const selected = Array.from(files).slice(0, 15);
+    e.target.value = "";
+
+    try {
+      const imageCandidates: File[] = [];
+      const digests: string[] = [];
+      let labelName = selected.length === 1 ? selected[0].name : `${selected.length} files imported`;
+      let loadedCount = 0;
+
+      for (const file of selected) {
+        const lower = file.name.toLowerCase();
+        if (file.type.startsWith("image/") || /\.(png|jpe?g|webp|gif|bmp|ico|avif)$/i.test(lower)) {
+          imageCandidates.push(file);
+          continue;
+        }
+        if (lower.endsWith(".zip")) {
+          const zipResult = await processZipArchive(file);
+          await applyProcessedFolderResult(zipResult, file.name.replace(/\.zip$/i, ""));
+          loadedCount += Math.max(1, zipResult.folderMeta.includedFiles);
+          continue;
+        }
+        const asset = await processLargeFileAsset(file);
+        if (asset?.digest) {
+          digests.push(asset.digest);
+          loadedCount++;
+        }
+      }
+
+      if (imageCandidates.length > 0) {
+        const { compressImageToDataUrl } = await import("@/lib/image-compressor");
+        const urls: string[] = [];
+        for (const imgFile of imageCandidates.slice(0, 6)) {
+          try {
+            const compressed = await compressImageToDataUrl(imgFile, 1024, 0.8);
+            if (compressed?.dataUrl) urls.push(compressed.dataUrl);
+          } catch {
+            // ignore bad image
+          }
+        }
+        if (urls.length > 0) {
+          setAttachedImages((prev) => [...prev, ...urls].slice(0, 6));
+          if (digests.length === 0 && loadedCount === 0) {
+            toast.success(`Uploaded ${urls.length} image(s)`);
+          }
+        }
+      }
+
+      if (digests.length > 0) {
+        const mergedDigest = digests.join("\n\n").slice(0, 54_000);
+        setFolderName((prev) => (prev ? `${prev} + ${labelName}` : labelName));
+        setFolderContext((prev) =>
+          [prev, mergedDigest].filter(Boolean).join("\n\n").slice(0, 54_000),
+        );
+        toast.success(`Imported ${loadedCount} code/file(s) cleanly`);
+      }
+    } catch (err: any) {
+      toast.error(err?.message || "Could not import selected file(s).");
+    }
   }
 
   async function handleImagesInputChange(e: React.ChangeEvent<HTMLInputElement>) {
@@ -2058,11 +2619,10 @@ function BuildPage() {
           ],
         },
         {
-          question: "How should your application data be saved?",
+          question: "Should I add a MyGen Database for this project?",
           options: [
-            "Instant local browser persistence with JSON import/export",
-            "Full-stack API endpoints with local state fallback",
-            "In-memory live session with starter templates",
+            "Add MyGen Database (auto-creates database & API key)",
+            "Skip database (use local browser storage only)",
           ],
         },
       ];
@@ -2094,13 +2654,13 @@ function BuildPage() {
 
   function looksLikeNewAppRequest(text: string): boolean {
     const s = (text || "").trim();
-    if (!s) return false;
+    if (!s || isNoPromptDecline(s)) return false;
     if (isBuilderQuestionPrompt(s)) {
       return false;
     }
-    // Explicit references to updating/modifying the currently open app stay in-place
+    // Explicit edits, UI refinements, or feature additions to the currently open app stay in-place
     if (
-      /\b(this\s+app|this\s+site|this\s+website|this\s+project|this\s+preview|current\s+app|current\s+project|existing\s+app|same\s+app|previous\s+app|last\s+app|above\s+code|the\s+sidebar|the\s+header|the\s+footer|the\s+navbar|the\s+hero|in\s+that\s+code)\b/i.test(
+      /\b(this\s+app|this\s+site|this\s+website|this\s+project|this\s+preview|current\s+app|current\s+project|existing\s+app|same\s+app|previous\s+app|last\s+app|above\s+code|the\s+sidebar|the\s+header|the\s+footer|the\s+navbar|the\s+hero|in\s+that\s+code|dark\s+mode|light\s+mode|theme|color|colors|font|logo|responsive|mobile\s+view|button|section|modal|tab|card|field|form|chart|filter|menu|animation|sound)\b/i.test(
         s,
       )
     ) {
@@ -2114,21 +2674,20 @@ function BuildPage() {
     ) {
       return true;
     }
-    // Imperative full-app creation or clone prompts
-    if (
-      /^(?:please\s+|can\s+you\s+|i\s+want\s+(?:you\s+to\s+|to\s+)?|let'?s\s+|now\s+)?(build|create|make|design|develop|generate|clone|recreate|copy)\s+/i.test(
-        s,
-      ) &&
-      !/\b(?:button|section|modal|tab|card|field|form|chart|filter|menu|route|endpoint|sidebar|header|footer|color|font|logo)\b/i.test(s)
-    ) {
-      return true;
+    // Clear follow-up edit verbs stay in the same workspace
+    if (/^(?:please\s+|can\s+you\s+|now\s+)?(change|update|modify|fix|adjust|edit|improve|polish|refactor|add|remove|delete|replace|integrate|connect|make\s+it|make\s+the)\b/i.test(s)) {
+      return false;
     }
-    if (
-      /\b(app|application|website|site|platform|store|shop|marketplace|dashboard|portal|game|tracker|tool|manager|clone|studio|portfolio|blog|forum|network|system|landing\s+page|booking|saas|crm|erp|lms)\b/i.test(
-        s,
-      )
-    ) {
-      return true;
+    // When a workspace is already open, follow-up creation verbs (e.g. "build a booking page" or "create a dashboard")
+    // stay inside the current chat/app unless the user explicitly asks for a new/another/different/separate app.
+    if (!built) {
+      if (
+        /^(?:please\s+|can\s+you\s+|i\s+want\s+(?:you\s+to\s+|to\s+)?|let'?s\s+)?(build|create|design|develop|generate|clone|recreate|copy)\s+(?:a\s+|an\s+)?(?:new\s+)?(?:app|application|website|site|platform|store|shop|marketplace|dashboard|portal|game|tracker|tool|manager|portfolio|blog|forum|system|landing\s+page)\b/i.test(
+          s,
+        )
+      ) {
+        return true;
+      }
     }
     return false;
   }
@@ -2149,7 +2708,6 @@ function BuildPage() {
     displayPrompt?: string,
     forceInPlaceEdit?: boolean,
   ) {
-    deductUserCredit();
     setCredits(getUserCredits());
 
     const cleanIdeaText = (ideaText || activeScopingIdea || idea || "Custom Application").trim() || "Custom Application";
@@ -2163,6 +2721,10 @@ function BuildPage() {
             forceInPlaceEdit ||
               (built && !looksLikeNewAppRequest(cleanIdeaText)),
           );
+
+    if (!isEditingExistingApp) {
+      autoHealRef.current = { count: 0, lastMsg: "" };
+    }
 
     // Resolve the existing target project strictly by active project ID or name ONLY when editing an existing app
     const matchedHistoryProject = isEditingExistingApp
@@ -2192,6 +2754,7 @@ function BuildPage() {
         : buildId;
 
     setCurrentProjectId(projectHistoryId);
+    saveLastProjectId(projectHistoryId);
 
     const turnId = `turn-${Date.now()}`;
     const userVisiblePrompt = displayPrompt || cleanIdeaText;
@@ -2229,6 +2792,7 @@ function BuildPage() {
         progress: [],
         files: [],
         appName: derivedName,
+        isEditingExisting: isEditingExistingApp,
       }),
     };
 
@@ -2242,10 +2806,13 @@ function BuildPage() {
     const nextTurns = [...baseTurns, newTurn];
     setTurns(nextTurns);
 
+    const currentFolderContext = folderContext || undefined;
+
     // Clear temporary composer attachments & pending scoping state
     setAttachedImages([]);
     setScopingImages([]);
     setFolderName(null);
+    setFolderContext(null);
     setQuestions(null);
     setPendingEditIdea(null);
     setShowHistory(false);
@@ -2293,6 +2860,7 @@ function BuildPage() {
           updatedHistory[existingIdx] = {
             ...updatedHistory[existingIdx],
             status: "writing",
+            activeJobId: buildId,
             progress: [`Editing "${updatedHistory[existingIdx].name}" in-place…`],
             turns: nextTurns,
           };
@@ -2309,6 +2877,7 @@ function BuildPage() {
           idea: userVisiblePrompt,
           at: Date.now(),
           status: "writing",
+          activeJobId: buildId,
           progress: [`Editing "${derivedName}" in-place…`],
           turns: nextTurns,
         };
@@ -2327,17 +2896,97 @@ function BuildPage() {
         idea: userVisiblePrompt,
         at: Date.now(),
         status: "writing",
+        activeJobId: buildId,
         progress: ["Starting dynamic build engine…", `Writing source code and modules for ${derivedName}…`],
         turns: nextTurns,
       };
       setHistory((prev) => {
-        const updatedHistory = [initialItem, ...prev.filter((h) => h.id !== projectHistoryId)];
+        const updatedHistory = [
+          { ...initialItem, lastOpenedAt: Date.now() },
+          ...prev.filter((h) => h.id !== projectHistoryId),
+        ];
         saveUserBuilds(updatedHistory);
         return updatedHistory;
       });
     }
 
-    localStorage.setItem(getActiveBuildStorageKey(), buildId);
+    saveActiveBuildPointer(buildId, projectHistoryId);
+
+    // Auto-provision a MyGen Database with API key if the user opted in during scoping questions
+    const wantsMyGenDb = answered.some(
+      (a) =>
+        /mygen\s*database|database/i.test(a.question || "") &&
+        !/skip|local\s*browser|no\b/i.test(a.answer || "") &&
+        /add|yes|mygen|auto-?create|api\s*key/i.test(a.answer || ""),
+    );
+    let ideaWithDbWiring = cleanIdeaText;
+    let provisionedDbMeta: HistoryItem["mygenDb"] | undefined = matchedHistoryProject?.mygenDb;
+
+    if (wantsMyGenDb && !provisionedDbMeta) {
+      try {
+        const provRes = await fetch("/api/mygen-db/provision", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            projectId: projectHistoryId,
+            projectName: derivedName,
+            ownerId: auth.currentUser?.uid || undefined,
+            tables: ["items", "users", "settings"],
+          }),
+        });
+        if (provRes.ok) {
+          const provJson = (await provRes.json()) as {
+            database?: {
+              dbId: string;
+              endpoint: string;
+              apiKey: string;
+              apiKeyPrefix: string;
+              collections: string[];
+              createdAt: string;
+              updatedAt: string;
+            };
+          };
+          const dbInfo = provJson?.database;
+          if (dbInfo?.dbId) {
+            provisionedDbMeta = {
+              dbId: dbInfo.dbId,
+              endpoint: dbInfo.endpoint,
+              apiKeyPrefix: dbInfo.apiKeyPrefix,
+              collections: dbInfo.collections,
+              provisionedAt: Date.now(),
+            };
+            setHistory((prev) => {
+              const next = prev.map((h) =>
+                h.id === projectHistoryId ? { ...h, mygenDb: provisionedDbMeta } : h,
+              );
+              saveUserBuilds(next);
+              return next;
+            });
+            // Persist non-secret metadata to Firestore under authenticated owner
+            if (auth.currentUser?.uid) {
+              void setDoc(doc(db, "mygen_databases", dbInfo.dbId), {
+                dbId: dbInfo.dbId,
+                projectId: projectHistoryId.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 128),
+                projectName: derivedName.slice(0, 120),
+                userId: auth.currentUser.uid,
+                apiKeyPrefix: dbInfo.apiKeyPrefix,
+                endpoint: dbInfo.endpoint,
+                collections: (dbInfo.collections || []).slice(0, 32),
+                createdAt: dbInfo.createdAt || new Date().toISOString(),
+                updatedAt: dbInfo.updatedAt || new Date().toISOString(),
+              }).catch(() => {
+                // Non-fatal if user rules/auth are still initializing
+              });
+            }
+            const dbWiringNote = `\n\n[AUTO-PROVISIONED MYGEN DATABASE]\nEndpoint: ${dbInfo.endpoint}\nAPI Key: ${dbInfo.apiKey || dbInfo.apiKeyPrefix}\nAuth Header: x-mygen-db-key: ${dbInfo.apiKey || "<key>"}\nCollections: ${(dbInfo.collections || ["items", "settings"]).join(", ")}\nUse fetch("${dbInfo.endpoint}?collection=<name>", { headers: { "x-mygen-db-key": "${dbInfo.apiKey || ""}" } }) for GET, POST (create), PATCH (update by id), DELETE (delete by id) with clean localStorage caching fallback.`;
+            ideaWithDbWiring = `${cleanIdeaText}${dbWiringNote}`;
+            toast.success("MyGen Database provisioned with API key and wired into your app!");
+          }
+        }
+      } catch {
+        toast.info("Could not reach MyGen Database service — continuing with local storage fallback.");
+      }
+    }
 
     setProgress([
       isEditingExistingApp
@@ -2355,12 +3004,12 @@ function BuildPage() {
       const startedRes = await startBgBuildFn({
         data: {
           buildId,
-          idea: cleanIdeaText,
+          idea: ideaWithDbWiring,
           model,
           targetPlatform,
           answers: answered,
           apiKeys: Object.keys({ ...apiKeys, ...userToolKeys }).length > 0 ? { ...apiKeys, ...userToolKeys } : undefined,
-          folderContext: folderContext || undefined,
+          folderContext: currentFolderContext,
           attachedImages: currentAttachedImages,
           isEditingExisting: isEditingExistingApp,
           existingProjectId: projectHistoryId,
@@ -2390,6 +3039,29 @@ function BuildPage() {
       toast.error(e?.message || "Could not start build job.");
     }
   }
+
+  // Automatically fix runtime errors reported by live preview up to 2 times per project
+  useEffect(() => {
+    if (!detectedCodeError || isBuilding || !built || !built.files?.length) return;
+    const msg = detectedCodeError.message.trim();
+    if (!msg) return;
+    if (autoHealRef.current.count >= 2 || autoHealRef.current.lastMsg === msg) {
+      return;
+    }
+    autoHealRef.current = {
+      count: autoHealRef.current.count + 1,
+      lastMsg: msg,
+    };
+    setDetectedCodeError(null);
+    toast.info(`Detected a mistake ("${msg.slice(0, 60)}") — fixing automatically…`);
+    void triggerBuild(
+      `Fix this runtime error automatically in ${built.name}: "${msg}". Fix undefined variables, missing imports, invalid syntax, or null checks so the app runs cleanly.`,
+      [],
+      `Auto-fix runtime mistake: ${msg.slice(0, 90)}`,
+      true,
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [detectedCodeError, isBuilding, built?.name]);
 
   /* ---------- Dynamic App Suggestions ---------- */
   useEffect(() => {
@@ -2506,9 +3178,35 @@ function BuildPage() {
     targetMode: "auto" | "edit" | "new" = composerTarget,
   ) {
     if (!built) return;
-    const cleanText = upgradeText.trim();
-    if (!cleanText) return;
+    const rawTrimmed = upgradeText.trim();
+    const hasContextAttachments = attachedImages.length > 0 || Boolean(folderContext);
+    if (!rawTrimmed && !hasContextAttachments) return;
     setUpgrade("");
+
+    // Gracefully acknowledge "no" / "no prompt" / "nothing" without raising any error
+    if (rawTrimmed && isNoPromptDecline(rawTrimmed) && !hasContextAttachments) {
+      const ackTurn: ChatTurn = {
+        id: `turn-${Date.now()}`,
+        prompt: rawTrimmed,
+        at: Date.now(),
+        thoughtSeconds: 1,
+        aiSummary: `No problem! "${built.name}" is untouched and ready whenever you'd like to ask a question or request an update.`,
+        activityLabel: "No changes requested",
+        status: "completed",
+        isChatReply: true,
+      };
+      setTurns((prev) => [...prev, ackTurn]);
+      setTimeout(() => {
+        chatBottomRef.current?.scrollIntoView({ behavior: "smooth" });
+      }, 60);
+      return;
+    }
+
+    const cleanText =
+      rawTrimmed ||
+      (attachedImages.length > 0
+        ? "Update the app design and features using the attached image."
+        : "Update the app using the attached project folder context.");
 
     const autoQuestionIntent =
       targetMode !== "edit" && targetMode !== "new" && isBuilderQuestionPrompt(cleanText);
@@ -2693,9 +3391,20 @@ function BuildPage() {
       .replace(/\/.*$/, "")
       .trim();
 
-    const ensuredPreviewHtml =
+    const reconstructedHtml =
       targetBuilt.preview_html && targetBuilt.preview_html.trim().length > 30
         ? targetBuilt.preview_html
+        : targetBuilt.files && targetBuilt.files.length > 0
+          ? buildExecutablePreviewHtml({
+              name: targetBuilt.name,
+              description: targetBuilt.description,
+              files: targetBuilt.files,
+            })
+          : "";
+
+    const ensuredPreviewHtml =
+      reconstructedHtml && reconstructedHtml.trim().length > 30
+        ? reconstructedHtml
         : `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -2765,7 +3474,7 @@ function BuildPage() {
       slug: cleanSlug,
       name: targetBuilt.name,
       description: targetBuilt.description || "",
-      preview_html: ensuredPreviewHtml.slice(0, 880_000),
+      ...(ensuredPreviewHtml.length <= 680_000 ? { preview_html: ensuredPreviewHtml } : {}),
       customDomain: activeCustomDomain || null,
       published_at: record.published_at,
     };
@@ -2849,59 +3558,73 @@ function BuildPage() {
       `[1/5] Pending build queue -> Compiling ${targetBuilt.files.length || 1} module(s) for "${targetBuilt.name}"...`,
     ]);
 
-    await waitStep(240);
-    if (deployRunIdRef.current !== runId) return cleanSlug;
+    try {
+      await waitStep(240);
+      if (deployRunIdRef.current !== runId) return cleanSlug;
 
-    setDeployStage("bundling");
-    setDeployProgress(45);
-    setDeployLogs((p) => [
-      ...p,
-      `[2/5] Packaging standalone HTML/CSS/JS preview bundle & manifest...`,
-    ]);
+      setDeployStage("bundling");
+      setDeployProgress(45);
+      setDeployLogs((p) => [
+        ...p,
+        `[2/5] Packaging standalone HTML/CSS/JS preview bundle & manifest...`,
+      ]);
 
-    const publishedSlug = await persistPublishedApp(targetBuilt, cleanSlug, domainOverride);
-    if (deployRunIdRef.current !== runId) return publishedSlug;
+      const publishedSlug = await persistPublishedApp(targetBuilt, cleanSlug, domainOverride);
+      if (deployRunIdRef.current !== runId) return publishedSlug;
 
-    setDeployStage("cdn");
-    setDeployProgress(72);
-    setDeployLogs((p) => [
-      ...p,
-      `[3/5] Distributing bundle to public Preview Edge (/p/${publishedSlug})...`,
-    ]);
+      setDeployStage("cdn");
+      setDeployProgress(72);
+      setDeployLogs((p) => [
+        ...p,
+        `[3/5] Distributing bundle to public Preview Edge (/p/${publishedSlug})...`,
+      ]);
 
-    await waitStep(220);
-    if (deployRunIdRef.current !== runId) return publishedSlug;
+      await waitStep(220);
+      if (deployRunIdRef.current !== runId) return publishedSlug;
 
-    setDeployStage("ssl");
-    setDeployProgress(90);
-    setDeployLogs((p) => [
-      ...p,
-      domainOverride
-        ? `[4/5] Verifying HTTP reachability & DoH DNS binding for ${domainOverride}...`
-        : `[4/5] Verifying live HTTP reachability & TLS 1.3 health check on /p/${publishedSlug}...`,
-    ]);
+      setDeployStage("ssl");
+      setDeployProgress(90);
+      setDeployLogs((p) => [
+        ...p,
+        domainOverride
+          ? `[4/5] Verifying HTTP reachability & DoH DNS binding for ${domainOverride}...`
+          : `[4/5] Verifying live HTTP reachability & TLS 1.3 health check on /p/${publishedSlug}...`,
+      ]);
 
-    const verified = await verifyPublishedConnectivity(publishedSlug, domainOverride || (domainVerified ? customDomain : undefined));
-    if (deployRunIdRef.current !== runId) return publishedSlug;
+      const verified = await verifyPublishedConnectivity(publishedSlug, domainOverride || (domainVerified ? customDomain : undefined));
+      if (deployRunIdRef.current !== runId) return publishedSlug;
 
-    const origin = typeof window !== "undefined" ? window.location.origin : "";
-    const domainMsg = domainOverride ? ` & custom domain ${domainOverride}` : "";
-    const latencyLabel = verified?.latencyMs ? ` (${verified.httpStatus} OK · ${verified.latencyMs}ms)` : "";
-    setDeployStage("live");
-    setDeployProgress(100);
-    setIsPublished(true);
-    setIsDeploying(false);
-    setDeployLogs((p) => [
-      ...p,
-      `✔ [5/5] Live at ${origin}/p/${publishedSlug}${domainMsg}${latencyLabel}`,
-    ]);
-    toast.success(
-      domainOverride
-        ? `Published "${targetBuilt.name}" publicly and bound to ${domainOverride}!`
-        : `Published "${targetBuilt.name}"! Verified live at /p/${publishedSlug}.`,
-    );
+      const origin = typeof window !== "undefined" ? window.location.origin : "";
+      const domainMsg = domainOverride ? ` & custom domain ${domainOverride}` : "";
+      const latencyLabel = verified?.latencyMs ? ` (${verified.httpStatus} OK · ${verified.latencyMs}ms)` : "";
+      setDeployStage("live");
+      setDeployProgress(100);
+      setIsPublished(true);
+      setDeployLogs((p) => [
+        ...p,
+        `✔ [5/5] Live at ${origin}/p/${publishedSlug}${domainMsg}${latencyLabel}`,
+      ]);
+      toast.success(
+        domainOverride
+          ? `Published "${targetBuilt.name}" publicly and bound to ${domainOverride}!`
+          : `Published "${targetBuilt.name}"! Verified live at /p/${publishedSlug}.`,
+      );
 
-    return publishedSlug;
+      return publishedSlug;
+    } catch (err: any) {
+      if (deployRunIdRef.current === runId) {
+        setDeployStage("idle");
+        setDeployLogs((p) => [
+          ...p,
+          `✖ Publish error: ${err?.message || "Could not complete deployment. Please try again."}`,
+        ]);
+      }
+      throw err;
+    } finally {
+      if (deployRunIdRef.current === runId) {
+        setIsDeploying(false);
+      }
+    }
   }
 
   function openPublishModal() {
@@ -2965,6 +3688,8 @@ function BuildPage() {
   function reset() {
     stopPolling();
     clearAllActiveBuildKeys();
+    saveLastProjectId(null);
+    autoHealRef.current = { count: 0, lastMsg: "" };
     setIsBuilding(false);
     setActiveJobId(null);
     setActiveJobStartedAt(null);
@@ -3010,6 +3735,7 @@ function BuildPage() {
   }
 
   function openHistoryProject(h: HistoryItem) {
+    autoHealRef.current = { count: 0, lastMsg: "" };
     setShowHistory(false);
     setProjectMenuOpen(false);
     setTerminalDefaultOpen(false);
@@ -3024,14 +3750,34 @@ function BuildPage() {
     setBuildMode("build");
     setComposerTarget("auto");
     setCurrentProjectId(h.id);
+    saveLastProjectId(h.id);
+    const openedNow = Date.now();
+    setHistory((prev) => {
+      const updated = prev.map((item) =>
+        item.id === h.id ? { ...item, lastOpenedAt: openedNow } : item,
+      );
+      saveUserBuilds(updated);
+      return updated;
+    });
     setPendingEditIdea(null);
     setQuestions(null);
     const itemPlatform: DesignPlatformMode = h.targetPlatform || targetPlatform;
     setPreviewViewport(itemPlatform === "app" ? "mobile" : "desktop");
+    const hydratedPreviewHtml =
+      h.preview_html && h.preview_html.trim().length > 30
+        ? h.preview_html
+        : h.files && h.files.length > 0
+          ? buildExecutablePreviewHtml({
+              name: h.name,
+              description: h.description,
+              files: h.files,
+              language: h.stack,
+            })
+          : h.preview_html || "";
     setBuilt({
       name: h.name,
       description: h.description,
-      preview_html: h.preview_html,
+      preview_html: hydratedPreviewHtml,
       files: h.files || [],
       targetPlatform: itemPlatform,
     });
@@ -3135,6 +3881,13 @@ function BuildPage() {
         multiple
         className="hidden"
       />
+      <input
+        type="file"
+        ref={codeFilesInputRef}
+        onChange={handleCodeFilesInputChange}
+        multiple
+        className="hidden"
+      />
     </>
   );
 
@@ -3143,7 +3896,7 @@ function BuildPage() {
     <>
       <div className="fixed inset-0 z-40 bg-black/60 backdrop-blur-xs" onClick={() => setMenuOpen(false)} />
       {!built ? (
-        <div className="fixed inset-x-3 bottom-12 z-50 mx-auto max-w-sm rounded-[28px] bg-[#1b1b1b] border border-white/[0.12] p-5 shadow-2xl space-y-4 text-white font-sans">
+        <div className="fixed inset-x-3 bottom-12 z-50 mx-auto max-w-md rounded-[28px] bg-[#1b1b1b] border border-white/[0.12] p-5 shadow-2xl space-y-4 text-white font-sans">
           <div className="flex items-center justify-between pb-3 border-b border-white/[0.08]">
             <div className="flex items-center gap-2">
               <Plus className="size-4 text-neutral-300" />
@@ -3159,7 +3912,7 @@ function BuildPage() {
             </button>
           </div>
 
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <button
               type="button"
               onClick={() => {
@@ -3172,6 +3925,20 @@ function BuildPage() {
                 <ImageIcon className="size-4" />
               </div>
               <span className="text-xs font-semibold text-white">Images</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setMenuOpen(false);
+                codeFilesInputRef.current?.click();
+              }}
+              className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-white/[0.1] bg-[#242424] p-4 text-center hover:bg-[#2d2d2d] hover:border-white/20 transition group cursor-pointer"
+            >
+              <div className="flex size-10 items-center justify-center rounded-xl bg-[#141414] border border-white/[0.08] text-white shadow-xs group-hover:scale-105 transition">
+                <FileCode2 className="size-4" />
+              </div>
+              <span className="text-xs font-semibold text-white leading-tight">Code / Files</span>
             </button>
 
             <button
@@ -3200,7 +3967,7 @@ function BuildPage() {
               <div className="flex size-10 items-center justify-center rounded-xl bg-[#141414] border border-white/[0.08] text-white shadow-xs group-hover:scale-105 transition">
                 <Github className="size-4" />
               </div>
-              <span className="text-xs font-semibold text-white leading-tight">Import from GitHub</span>
+              <span className="text-xs font-semibold text-white leading-tight">GitHub</span>
             </button>
           </div>
         </div>
@@ -3329,8 +4096,8 @@ function BuildPage() {
           })}
         </div>
 
-        {/* Primary Action Tiles: Upload Images, Folder, Import from GitHub, Connectors */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+        {/* Primary Action Tiles: Upload Images, Code/Files, Folder, Import from GitHub, Connectors */}
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-1">
           <button
             type="button"
             onClick={() => {
@@ -3343,6 +4110,20 @@ function BuildPage() {
               <ImageIcon className="size-3.5" />
             </div>
             <span className="text-[10px] font-semibold text-neutral-200 leading-tight">Images</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setMenuOpen(false);
+              codeFilesInputRef.current?.click();
+            }}
+            className="flex flex-col items-center justify-center gap-1.5 rounded-2xl border border-white/[0.08] bg-[#242424] p-2.5 text-center hover:bg-[#2d2d2d] transition group cursor-pointer"
+          >
+            <div className="flex size-8 items-center justify-center rounded-xl bg-[#141414] border border-white/[0.08] text-white shadow-xs group-hover:scale-105 transition">
+              <FileCode2 className="size-3.5" />
+            </div>
+            <span className="text-[10px] font-semibold text-neutral-200 leading-tight">Code / Files</span>
           </button>
 
           <button
@@ -3371,7 +4152,7 @@ function BuildPage() {
             <div className="flex size-8 items-center justify-center rounded-xl bg-[#141414] border border-white/[0.08] text-white shadow-xs group-hover:scale-105 transition">
               <Github className="size-3.5" />
             </div>
-            <span className="text-[10px] font-semibold text-neutral-200 leading-tight">Import GitHub</span>
+            <span className="text-[10px] font-semibold text-neutral-200 leading-tight">GitHub</span>
           </button>
 
           <button
@@ -3924,6 +4705,9 @@ function BuildPage() {
     if (built?.files && built.files.length > 0) {
       return built.files;
     }
+    if (isBuilding) {
+      return [];
+    }
     const html = built?.preview_html || "<div>Application Preview</div>";
     return [
       {
@@ -3947,7 +4731,7 @@ function BuildPage() {
         content: `# ${built?.name || "My Application"}\n\n${built?.description || "Built with MyGen no-coding platform."}\n\n## Getting Started\n\`\`\`bash\nnpm install\nnpm run dev\n\`\`\`\n`,
       },
     ];
-  }, [built]);
+  }, [built, isBuilding]);
 
   const preparedPreviewHtml = useMemo(
     () => preparePreviewSrcDoc(built?.preview_html || ""),
@@ -4097,31 +4881,120 @@ function BuildPage() {
         {sharedFileInputs}
         {projectControlCenterModal}
 
-        {/* Top Bar */}
+        {/* Minimal Top Bar: ONLY Cancel (left) and Three Dots menu (right) */}
         <header className="flex h-14 shrink-0 items-center justify-between px-4 sm:px-6 bg-[#1b1b1b]/95 z-30 border-b border-white/[0.08] backdrop-blur-md">
-          {/* Left: Close / Back button + Three Dots Menu */}
-          <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => reset()}
+            className="flex size-8 items-center justify-center rounded-full bg-[#242424] border border-white/[0.1] text-neutral-300 hover:text-white hover:bg-white/[0.12] transition cursor-pointer"
+            title="Cancel and return to no-code platform"
+            aria-label="Cancel"
+          >
+            <X className="size-4" />
+          </button>
+
+          <div className="relative">
             <button
               type="button"
-              onClick={() => reset()}
+              onClick={() => setPreviewMenuOpen((v) => !v)}
               className="flex size-8 items-center justify-center rounded-full bg-[#242424] border border-white/[0.1] text-neutral-300 hover:text-white hover:bg-white/[0.12] transition cursor-pointer"
-              title="Cancel and return to no-code platform"
+              title="Menu"
+              aria-label="Menu"
             >
-              <X className="size-4" />
+              <MoreVertical className="size-4" />
             </button>
 
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setPreviewMenuOpen(!previewMenuOpen)}
-                className="flex size-8 items-center justify-center rounded-full bg-[#242424] border border-white/[0.1] text-neutral-300 hover:text-white hover:bg-white/[0.12] transition cursor-pointer"
-                title="More options"
-              >
-                <MoreVertical className="size-4" />
-              </button>
+            {previewMenuOpen && (
+              <>
+                <div
+                  className="fixed inset-0 z-40"
+                  onClick={() => setPreviewMenuOpen(false)}
+                />
+                <div className="absolute right-0 top-full mt-1.5 w-60 rounded-2xl border border-white/[0.1] bg-[#1b1b1b] p-1.5 shadow-2xl z-50 animate-in fade-in zoom-in-95 duration-150">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPreviewMenuOpen(false);
+                      setTab("preview");
+                      goToSlide("preview");
+                    }}
+                    className={cn(
+                      "flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium transition text-left cursor-pointer",
+                      tab === "preview" && activeSlide === "preview"
+                        ? "bg-white text-neutral-950 font-semibold"
+                        : "text-neutral-200 hover:bg-white/[0.08] hover:text-white",
+                    )}
+                  >
+                    <MonitorPlay className="size-4 shrink-0" />
+                    <span>Preview</span>
+                  </button>
 
-              {previewMenuOpen && (
-                <div className="absolute left-0 top-full mt-1.5 w-52 rounded-2xl border border-white/[0.1] bg-[#1b1b1b] p-1.5 shadow-2xl z-50 animate-in fade-in zoom-in-95 duration-150">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPreviewMenuOpen(false);
+                      setTab("code");
+                      goToSlide("preview");
+                    }}
+                    className={cn(
+                      "flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium transition text-left cursor-pointer",
+                      tab === "code" && activeSlide === "preview"
+                        ? "bg-white text-neutral-950 font-semibold"
+                        : "text-neutral-200 hover:bg-white/[0.08] hover:text-white",
+                    )}
+                  >
+                    <Code2 className="size-4 shrink-0" />
+                    <span>Code ({userProjectFiles.length})</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPreviewMenuOpen(false);
+                      goToSlide("chat");
+                    }}
+                    className={cn(
+                      "flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium transition text-left cursor-pointer",
+                      activeSlide === "chat"
+                        ? "bg-white/[0.12] text-white font-semibold"
+                        : "text-neutral-200 hover:bg-white/[0.08] hover:text-white",
+                    )}
+                  >
+                    <MessageSquare className="size-4 shrink-0" />
+                    <span>Back to chat</span>
+                  </button>
+
+                  <div className="my-1 border-t border-white/[0.08]" />
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPreviewMenuOpen(false);
+                      setProjectMenuOpen(true);
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-neutral-200 hover:bg-white/[0.08] hover:text-white transition text-left cursor-pointer"
+                  >
+                    <History className="size-4 text-neutral-400 shrink-0" />
+                    <span className="truncate">Switch Project ({built.name})</span>
+                  </button>
+
+                  {isBuilding && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPreviewMenuOpen(false);
+                        setWaitGameOpen((v) => !v);
+                        if (activeSlide !== "chat") goToSlide("chat");
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-neutral-200 hover:bg-white/[0.08] hover:text-white transition text-left cursor-pointer"
+                    >
+                      <Blocks className="size-4 text-neutral-400 shrink-0" />
+                      <span>{waitGameOpen ? "Hide Wait Mini-Game" : "Play Wait Mini-Game"}</span>
+                    </button>
+                  )}
+
+                  <div className="my-1 border-t border-white/[0.08]" />
+
                   <button
                     type="button"
                     onClick={() => {
@@ -4130,20 +5003,16 @@ function BuildPage() {
                     }}
                     className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-white hover:bg-white/[0.08] transition text-left cursor-pointer"
                   >
-                    <Rocket className="size-4 text-neutral-300" />
-                    <span>Publish</span>
+                    <Rocket className="size-4 text-neutral-300 shrink-0" />
+                    <span>
+                      {domainVerified && customDomain
+                        ? `Live: ${customDomain}`
+                        : isPublished
+                          ? "Publish & Custom DNS (Live)"
+                          : "Publish & Custom DNS"}
+                    </span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPreviewMenuOpen(false);
-                      goToSlide("chat");
-                    }}
-                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-neutral-200 hover:bg-white/[0.08] hover:text-white transition text-left cursor-pointer"
-                  >
-                    <ChevronLeft className="size-4 text-neutral-400" />
-                    <span>Back to chat</span>
-                  </button>
+
                   <button
                     type="button"
                     onClick={() => {
@@ -4152,9 +5021,10 @@ function BuildPage() {
                     }}
                     className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-neutral-200 hover:bg-white/[0.08] hover:text-white transition text-left cursor-pointer"
                   >
-                    <FileCode2 className="size-4 text-neutral-400" />
+                    <FileCode2 className="size-4 text-neutral-400 shrink-0" />
                     <span>See the code</span>
                   </button>
+
                   <button
                     type="button"
                     onClick={() => {
@@ -4163,9 +5033,10 @@ function BuildPage() {
                     }}
                     className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-neutral-200 hover:bg-white/[0.08] hover:text-white transition text-left cursor-pointer"
                   >
-                    <Download className="size-4 text-neutral-400" />
+                    <Download className="size-4 text-neutral-400 shrink-0" />
                     <span>Download the app</span>
                   </button>
+
                   <button
                     type="button"
                     onClick={() => {
@@ -4174,119 +5045,12 @@ function BuildPage() {
                     }}
                     className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-neutral-200 hover:bg-white/[0.08] hover:text-white transition text-left cursor-pointer"
                   >
-                    <Github className="size-4 text-neutral-300" />
+                    <Github className="size-4 text-neutral-300 shrink-0" />
                     <span>Export to GitHub</span>
                   </button>
                 </div>
-              )}
-            </div>
-          </div>
-
-          {/* Center: Project Selector + Clean Preview / Code Switcher */}
-          <div className="flex items-center gap-2 min-w-0">
-            <button
-              type="button"
-              onClick={() => setProjectMenuOpen(true)}
-              className="flex items-center gap-1.5 rounded-full bg-[#242424] border border-white/[0.1] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-white/[0.12] transition cursor-pointer shadow-xs min-w-0"
-            >
-              <span className="truncate max-w-[120px] sm:max-w-[180px]">{built.name}</span>
-              <ChevronDown className="size-3.5 text-neutral-400 shrink-0" />
-            </button>
-
-            <div className="inline-flex items-center rounded-full bg-[#242424] border border-white/[0.1] p-0.5 text-xs shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  setTab("preview");
-                  goToSlide("preview");
-                }}
-                className={cn(
-                  "flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-semibold transition cursor-pointer whitespace-nowrap",
-                  tab === "preview" && activeSlide === "preview"
-                    ? "bg-white text-neutral-950 shadow-xs"
-                    : "text-neutral-300 hover:text-white",
-                )}
-              >
-                <MonitorPlay className="size-3" />
-                <span className="hidden xs:inline sm:inline">Preview</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setTab("code");
-                  goToSlide("preview");
-                }}
-                className={cn(
-                  "flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-semibold transition cursor-pointer whitespace-nowrap",
-                  tab === "code" && activeSlide === "preview"
-                    ? "bg-white text-neutral-950 shadow-xs"
-                    : "text-neutral-300 hover:text-white",
-                )}
-              >
-                <Code2 className="size-3" />
-                <span>Code ({userProjectFiles.length})</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Right: Play Mini-Game Controller (while building), GitHub Export, Deployment & Publish, Preview Toggle */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {isBuilding && (
-              <ControllerGameButton
-                active={waitGameOpen}
-                onClick={() => {
-                  setWaitGameOpen((v) => !v);
-                  if (activeSlide !== "chat") goToSlide("chat");
-                }}
-              />
+              </>
             )}
-            <button
-              type="button"
-              onClick={() => setGithubSyncModalOpen(true)}
-              className="flex items-center gap-1.5 rounded-full bg-[#242424] border border-white/[0.1] hover:bg-white/[0.12] px-3 py-1.5 text-xs font-semibold text-neutral-200 hover:text-white transition shadow-xs cursor-pointer whitespace-nowrap"
-              title="Export project to GitHub repository"
-            >
-              <Github className="size-3.5" />
-              <span className="hidden md:inline">GitHub</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={openPublishModal}
-              className={cn(
-                "flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition shadow-sm cursor-pointer whitespace-nowrap",
-                isPublished
-                  ? "bg-emerald-600 text-white hover:bg-emerald-500"
-                  : "bg-white text-neutral-950 hover:bg-neutral-200",
-              )}
-              title="Deploy live app & Custom DNS"
-            >
-              {isDeploying ? (
-                <Loader2 className="size-3.5 animate-spin" />
-              ) : isPublished ? (
-                <Globe className="size-3.5 text-emerald-100" />
-              ) : (
-                <Rocket className="size-3.5" />
-              )}
-              <span className="hidden sm:inline">
-                {isDeploying
-                  ? "Deploying…"
-                  : domainVerified && customDomain
-                    ? customDomain
-                    : isPublished
-                      ? "Live"
-                      : "Publish"}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => goToSlide(activeSlide === "chat" ? "preview" : "chat")}
-              className="flex size-8 items-center justify-center rounded-full bg-[#242424] border border-white/[0.1] text-neutral-300 hover:text-white hover:bg-white/[0.12] transition cursor-pointer"
-              title={activeSlide === "chat" ? "Open workspace preview & code" : "Back to chat"}
-            >
-              <ChevronRight className="size-4" />
-            </button>
           </div>
         </header>
 
@@ -4595,12 +5359,14 @@ function BuildPage() {
                               files: idx === turns.length - 1 ? userProjectFiles : [],
                               totalFiles: idx === turns.length - 1 ? activeJobFileStats?.total || userProjectFiles.length : 0,
                               appName: built?.name,
+                              isEditingExisting: idx > 0,
                             }).slice(0, 5);
                             if (checklistItems.length === 0) return null;
+
                             return (
                               <div className="rounded-2xl bg-[#1b1b1c] border border-white/[0.1] px-4 py-3.5 space-y-2.5">
                                 {checklistItems.map((stepItem) => (
-                                  <div key={stepItem.id} className="flex items-center gap-3 min-w-0">
+                                  <div key={stepItem.id} className="flex items-center gap-2.5 min-w-0">
                                     {stepItem.status === "done" ? (
                                       <span
                                         className="flex size-4 shrink-0 items-center justify-center rounded-full border border-emerald-400/80 bg-emerald-500/20 text-emerald-400"
@@ -5055,14 +5821,16 @@ function BuildPage() {
                       value={upgrade}
                       onChange={(e) => setUpgrade(e.target.value)}
                       onKeyDown={(e) => {
+                        const hasInputOrFiles =
+                          Boolean(upgrade.trim()) || attachedImages.length > 0 || Boolean(folderContext);
                         if (e.key === "Enter" && !e.shiftKey && !upgrade.includes("\n")) {
                           e.preventDefault();
-                          if (upgrade.trim()) {
+                          if (hasInputOrFiles) {
                             triggerUpgrade(upgrade, !isBuilding);
                           }
                         } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
                           e.preventDefault();
-                          if (upgrade.trim()) {
+                          if (hasInputOrFiles) {
                             triggerUpgrade(upgrade, !isBuilding);
                           }
                         }
@@ -5081,8 +5849,8 @@ function BuildPage() {
                         <button
                           type="button"
                           onClick={() => setMenuOpen((v) => !v)}
-                          aria-label="Upload images or folder"
-                          title="Upload images, folder, or connect tools"
+                          aria-label="Upload images, code, or folder"
+                          title="Upload images, code/files, folder, or connect tools"
                           className="flex size-8 items-center justify-center rounded-full border border-white/[0.1] bg-[#242424] text-neutral-300 hover:text-white hover:bg-white/[0.12] active:scale-95 transition cursor-pointer"
                         >
                           <Plus className="size-4 stroke-[1.75]" />
@@ -5127,11 +5895,11 @@ function BuildPage() {
                         <button
                           type="button"
                           onClick={() => {
-                            if (upgrade.trim()) {
+                            if (upgrade.trim() || attachedImages.length > 0 || folderContext) {
                               triggerUpgrade(upgrade, !isBuilding);
                             }
                           }}
-                          disabled={!upgrade.trim()}
+                          disabled={!upgrade.trim() && attachedImages.length === 0 && !folderContext}
                           aria-label={isBuilding ? "Add to active build" : "Send follow-up"}
                           title={isBuilding ? "Add feature or instruction to active build" : "Send"}
                           className="flex size-8 items-center justify-center rounded-full bg-white text-neutral-950 hover:bg-neutral-200 disabled:bg-white/15 disabled:text-neutral-500 active:scale-95 transition cursor-pointer"
@@ -5149,7 +5917,8 @@ function BuildPage() {
           {/* ==================== SLIDE 2 ("SITE TWO"): FULL-SCREEN PREVIEW & SOURCE CODE EXPLORER ==================== */}
           <div className="relative flex h-full w-full shrink-0 snap-center flex-col overflow-hidden bg-[#141414]">
             {tab === "code" ? (
-              <div className="flex-1 min-h-0 w-full bg-[#141414] text-neutral-100 overflow-hidden">
+              <div className="flex flex-1 min-h-0 flex-col w-full bg-[#141414] text-neutral-100 overflow-hidden">
+                <div className="flex-1 min-h-0 overflow-hidden">
                 <CodeExplorer
                   files={userProjectFiles}
                   appName={built.name}
@@ -5196,6 +5965,7 @@ function BuildPage() {
                   }}
                   onExportGitHub={() => setGithubSyncModalOpen(true)}
                 />
+                </div>
               </div>
             ) : (
               /* Project Preview Canvas with App (Mobile Frame) vs Web (Full Desktop) Mode Switcher */
@@ -5406,8 +6176,10 @@ function BuildPage() {
                     <Rocket className="size-4" />
                   </div>
                   <div>
-                    <h3 className="text-base font-semibold text-white">Deploy &amp; Publish Workflow</h3>
-                    <p className="text-[11px] text-neutral-400">Build-to-Preview Pipeline, Project Export &amp; Custom Domain</p>
+                    <h3 className="text-base font-semibold text-white">Free Instant Publish</h3>
+                    <p className="text-[11px] text-emerald-400 font-medium">
+                      Free inside MyGen · Zero payment details or credit card required
+                    </p>
                   </div>
                 </div>
                 <button
@@ -5446,15 +6218,15 @@ function BuildPage() {
                                 ? "Deploying to Edge Preview…"
                                 : "Securing TLS & Domain Routing…"
                           : isPublished || deployStage === "live"
-                            ? "Publish Status: Live on Preview Edge"
-                            : "Publish Status: Pending Deployment"}
+                            ? "Publish Status: Live on Free Hosting"
+                            : "Ready to Publish Free (No Card Needed)"}
                       </p>
                       <p className="text-[11px] text-neutral-400 truncate">
                         {domainVerified && customDomain
                           ? `Bound to ${customDomain} & /p/${publishSlug}`
                           : isPublished
                             ? `Active at /p/${publishSlug}`
-                            : "Run the build-to-preview pipeline or export your project bundle."}
+                            : "Tap Publish Free below to get your instant shareable live app link."}
                       </p>
                     </div>
                   </div>
@@ -5580,9 +6352,9 @@ function BuildPage() {
                 <div className="mt-3.5 space-y-3 rounded-2xl border border-white/[0.08] bg-[#242424] p-4">
                   <div className="flex items-center justify-between gap-2">
                     <div>
-                      <label className="text-xs font-semibold text-white block">Build-to-Preview Cycle</label>
+                      <label className="text-xs font-semibold text-white block">Free 1-Click Hosting</label>
                       <p className="text-[11px] text-neutral-400">
-                        Package {built.files.length || 1} file(s) and publish to your preview endpoint
+                        Package {built.files.length || 1} file(s) and publish free inside MyGen — no billing needed
                       </p>
                     </div>
                     <button
@@ -5592,7 +6364,7 @@ function BuildPage() {
                       className="inline-flex items-center gap-1.5 rounded-xl bg-white hover:bg-neutral-200 px-3.5 py-2 text-xs font-semibold text-neutral-950 shadow disabled:opacity-50 cursor-pointer shrink-0 transition"
                     >
                       {isDeploying ? <Loader2 className="size-3.5 animate-spin" /> : <Rocket className="size-3.5" />}
-                      <span>{isDeploying ? "Deploying…" : isPublished ? "Republish App" : "Publish App"}</span>
+                      <span>{isDeploying ? "Publishing…" : isPublished ? "Republish Free" : "Publish Free"}</span>
                     </button>
                   </div>
 
@@ -5940,7 +6712,7 @@ function BuildPage() {
                     onClick={() => setCustomDnsModalOpen(true)}
                     className="flex items-center gap-1.5 rounded-full border border-white/[0.1] bg-[#242424] px-3.5 py-2 text-xs font-semibold text-neutral-200 hover:text-white hover:bg-white/[0.12] transition cursor-pointer"
                   >
-                    <Globe className="size-3.5" /> Custom Domain
+                    <Globe className="size-3.5" /> Custom Domain (Optional)
                   </button>
                   <button
                     type="button"
@@ -5953,7 +6725,7 @@ function BuildPage() {
                     className="flex items-center gap-1.5 rounded-full bg-white hover:bg-neutral-200 px-5 py-2 text-xs font-semibold text-neutral-950 shadow disabled:opacity-50 transition cursor-pointer"
                   >
                     {isDeploying ? <Loader2 className="size-3.5 animate-spin" /> : <ExternalLink className="size-3.5" />}
-                    <span>{isDeploying ? "Deploying…" : isPublished ? "Preview Live App" : "Deploy & Open Preview"}</span>
+                    <span>{isDeploying ? "Publishing…" : isPublished ? "Open Live App" : "Publish Free & Open App"}</span>
                   </button>
                 </div>
               </div>
@@ -6270,15 +7042,27 @@ function BuildPage() {
       prompt={idea}
       onPromptChange={setIdea}
       onSubmitPrompt={() => {
-        if (idea.trim() && !isBuilding && !plan.isPending) {
-          const toBuild = idea.trim();
-          if (isBuilderQuestionPrompt(toBuild)) {
+        if (isBuilding || plan.isPending) return;
+        const trimmed = idea.trim();
+        const hasAttach = attachedImages.length > 0 || Boolean(folderContext);
+        if (trimmed && isNoPromptDecline(trimmed) && !hasAttach) {
+          setIdea("");
+          toast.info("No problem! Describe any app, website, or game whenever you're ready.");
+          return;
+        }
+        if (trimmed || hasAttach) {
+          const toBuild =
+            trimmed ||
+            (attachedImages.length > 0
+              ? "Design and build an interactive application based on the attached image"
+              : "Design and build an application based on the attached project folder");
+          if (trimmed && isBuilderQuestionPrompt(trimmed)) {
             setIdea("");
-            void askWorkspaceQuestion(toBuild, null);
+            void askWorkspaceQuestion(trimmed, null);
             return;
           }
           plan.mutate(toBuild);
-        } else if (!idea.trim()) {
+        } else {
           toast.info("Describe the app or website you want to build.");
         }
       }}
@@ -6319,7 +7103,7 @@ function BuildPage() {
           <div className="flex items-center justify-between text-[11px] text-neutral-200 bg-[#1b1b1b] px-3 py-2 rounded-xl border border-white/[0.1]">
             <span className="flex items-center gap-2 font-medium">
               <FileCode2 className="size-3.5 text-neutral-400" />
-              Imported Code &amp; Designed AI Prompt Loaded
+              Imported Code &amp; Prompt Loaded
             </span>
             <button
               type="button"
@@ -6482,6 +7266,15 @@ function BuildPage() {
               ))}
             </div>
           </div>
+
+          {/* Built Apps Grid — live interface preview if opened in last 10 min, icon + name when older */}
+          <RecentProjectsGrid
+            projects={history}
+            onOpenProject={(projectId) => {
+              const found = history.find((item) => item.id === projectId);
+              if (found) openHistoryProject(found);
+            }}
+          />
 
           <div className="w-full">
             <FeatureNavBar activeTab="build" variant="inline" />

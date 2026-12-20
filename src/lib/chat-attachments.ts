@@ -134,7 +134,46 @@ const TEXT_READABLE_EXTENSIONS = new Set([
   ".vue",
   ".svelte",
   ".astro",
+  ".env",
   ".env.example",
+  ".env.local",
+  ".gitignore",
+  ".dockerignore",
+  ".prettierrc",
+  ".eslintrc",
+  ".npmrc",
+  ".dart",
+  ".ex",
+  ".exs",
+  ".lua",
+  ".r",
+  ".scala",
+  ".groovy",
+  ".gradle",
+  ".cmake",
+  ".dockerfile",
+  ".bat",
+  ".cmd",
+  ".fish",
+  ".tf",
+  ".hcl",
+  ".proto",
+  ".sol",
+  ".zig",
+  ".nim",
+  ".clj",
+  ".cljs",
+  ".elm",
+  ".erl",
+  ".hrl",
+  ".fs",
+  ".fsx",
+  ".vb",
+  ".vbs",
+  ".m",
+  ".mm",
+  ".tex",
+  ".log",
 ]);
 
 const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif", ".heic", ".heif"]);
@@ -372,20 +411,41 @@ function getFileExtension(name: string): string {
   return idx >= 0 ? base.slice(idx).toLowerCase() : "";
 }
 
+const SPECIAL_DEV_FILENAMES = new Set([
+  "dockerfile",
+  "makefile",
+  "procfile",
+  "gemfile",
+  "rakefile",
+  "vagrantfile",
+  "readme",
+  "license",
+  ".gitignore",
+  ".dockerignore",
+  ".env",
+  ".env.local",
+  ".env.example",
+  ".prettierrc",
+  ".eslintrc",
+  ".npmrc",
+]);
+
 function isReadableTextFile(file: File, relPath: string): boolean {
   const lowerName = (relPath.split("/").pop() || file.name).toLowerCase();
-  if (
-    lowerName === "dockerfile" ||
-    lowerName === "makefile" ||
-    lowerName === "readme" ||
-    lowerName === ".gitignore" ||
-    lowerName === ".env.example"
-  ) {
+  if (SPECIAL_DEV_FILENAMES.has(lowerName) || lowerName.startsWith("dockerfile.") || lowerName.startsWith(".env.")) {
     return true;
   }
   const ext = getFileExtension(lowerName);
   if (TEXT_READABLE_EXTENSIONS.has(ext)) return true;
-  if (file.type && (file.type.startsWith("text/") || file.type === "application/json" || file.type === "application/javascript")) {
+  if (
+    file.type &&
+    (file.type.startsWith("text/") ||
+      file.type === "application/json" ||
+      file.type === "application/javascript" ||
+      file.type === "application/typescript" ||
+      file.type === "application/xml" ||
+      file.type === "application/x-python-code")
+  ) {
     return true;
   }
   return false;
@@ -533,7 +593,7 @@ export async function processZipArchive(file: File): Promise<ProcessedFolderResu
     const isMedia = IMAGE_EXTENSIONS.has(ext) || VIDEO_EXTENSIONS.has(ext);
     if (!isMedia && !TEXT_READABLE_EXTENSIONS.has(ext)) {
       const base = (key.split("/").pop() || "").toLowerCase();
-      if (!["dockerfile", "makefile", "readme", ".gitignore", ".env.example"].includes(base)) {
+      if (!SPECIAL_DEV_FILENAMES.has(base) && !base.startsWith("dockerfile.") && !base.startsWith(".env.")) {
         continue;
       }
     }
@@ -850,6 +910,7 @@ export async function processLargeFileAsset(file: File): Promise<ProcessedFileAs
   }
 
   // 3. SVG / OBJ / GLTF / STL / CAD / JSON / CSV / Code / Text
+  const lowerFileName = (file.name.split("/").pop() || file.name).toLowerCase();
   if (
     ext === ".svg" ||
     ext === ".obj" ||
@@ -859,8 +920,14 @@ export async function processLargeFileAsset(file: File): Promise<ProcessedFileAs
     ext === ".ply" ||
     ext === ".stl" ||
     TEXT_READABLE_EXTENSIONS.has(ext) ||
+    SPECIAL_DEV_FILENAMES.has(lowerFileName) ||
+    lowerFileName.startsWith("dockerfile.") ||
+    lowerFileName.startsWith(".env.") ||
     mime.startsWith("text/") ||
-    mime === "application/json"
+    mime === "application/json" ||
+    mime === "application/javascript" ||
+    mime === "application/typescript" ||
+    mime === "application/xml"
   ) {
     const readBlob = file.size <= 1.5 * 1024 * 1024 ? file : file.slice(0, 1.5 * 1024 * 1024);
     const rawText = await readBlob.text();

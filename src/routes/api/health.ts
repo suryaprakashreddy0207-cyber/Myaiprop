@@ -17,9 +17,11 @@ function buildHealthPayload() {
     services: {
       aiConfigured: Boolean(
         process.env.GEMINI_API_KEY?.trim() ||
+          process.env.OPENROUTER_API_KEY?.trim() ||
           process.env.OPENAI_API_KEY?.trim() ||
           process.env.ANTHROPIC_API_KEY?.trim(),
       ),
+      openrouterConfigured: Boolean(process.env.OPENROUTER_API_KEY?.trim()),
       firebaseClientConfigured: Boolean(
         resolvedFirebaseConfig.apiKey && resolvedFirebaseConfig.projectId,
       ),

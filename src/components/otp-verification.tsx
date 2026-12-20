@@ -16,7 +16,6 @@ export interface OtpVerificationProps {
   resendLoading?: boolean;
   countdown: number;
   notice?: string | null;
-  issuedPinPreview?: string | null;
   serverError?: string | null;
   onClearServerError?: () => void;
   onVerify: (code: string) => Promise<void> | void;
@@ -30,7 +29,6 @@ export function OtpVerification({
   resendLoading = false,
   countdown,
   notice,
-  issuedPinPreview,
   serverError,
   onClearServerError,
   onVerify,
@@ -229,30 +227,6 @@ export function OtpVerification({
               `We sent a 6-digit verification code to ${target}. Enter the code from your email below (check spam/promotions if needed).`}
           </p>
         </div>
-        {issuedPinPreview && /^[0-9]{6}$/.test(issuedPinPreview) && (
-          <div className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-indigo-400/30 bg-black/55 px-3 py-2">
-            <div className="flex items-center gap-2 text-[11px] text-white/75">
-              <span>Issued 6-Digit PIN:</span>
-              <span className="font-mono text-sm font-bold tracking-[0.2em] text-indigo-300">
-                {issuedPinPreview}
-              </span>
-            </div>
-            <button
-              type="button"
-              disabled={verifying}
-              onClick={() => {
-                const full = issuedPinPreview.split("");
-                setDigits(full);
-                setValidationError(null);
-                onClearServerError?.();
-                validateAndSubmit(issuedPinPreview);
-              }}
-              className="rounded-md bg-white hover:bg-neutral-200 px-2.5 py-1 text-[11px] font-semibold text-neutral-950 transition disabled:opacity-50 cursor-pointer"
-            >
-              Fill &amp; Verify
-            </button>
-          </div>
-        )}
       </div>
 
       {/* 6-Digit Auto-Focus OTP Inputs */}

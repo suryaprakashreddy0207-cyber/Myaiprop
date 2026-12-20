@@ -244,6 +244,21 @@ export const Route = createFileRoute("/api/otp")({
             }
 
             // Persist hashed OTP across memory, disk, and Admin Firestore (never plaintext OTP)
+            if (!emailResult.sent) {
+              return new Response(
+                JSON.stringify({
+                  success: false,
+                  needsEmailSetup: true,
+                  canUseFirebaseVerification: true,
+                  adminConfigured: isFirebaseAdminConfigured(),
+                  provider: "firebase_auth",
+                  message:
+                    "Direct SMTP is not configured on this server. Sending Firebase verification email to your inbox instead.",
+                }),
+                { status: 200, headers: { "Content-Type": "application/json" } },
+              );
+            }
+
             memoryOtpStore.set(targetKey, record);
             writeDiskOtpRecord(targetKey, record);
             const adminDb = getAdminFirestore();
@@ -256,20 +271,16 @@ export const Route = createFileRoute("/api/otp")({
             }
 
             const otpToken = signOtpToken(targetKey, codeHash, expiresAt, salt);
-            const isEmailSent = emailResult.sent;
 
             return new Response(
               JSON.stringify({
                 success: true,
-                deliveryMode: isEmailSent ? "email" : "app_inbox",
-                provider: isEmailSent ? emailResult.provider : "Verification Mail Dispatch",
+                deliveryMode: "email",
+                provider: emailResult.provider,
                 adminConfigured: isFirebaseAdminConfigured(),
                 expiresAt,
                 otpToken,
-                ...(isEmailSent ? {} : { issuedPin: code }),
-                message: isEmailSent
-                  ? `A 6-digit verification PIN has been sent to ${rawEmail}. Check your email inbox.`
-                  : `6-digit verification PIN for ${rawEmail}: ${code}. Enter this 6-digit PIN below to verify your email and enter the app.`,
+                message: `A 6-digit verification PIN has been sent to ${rawEmail}. Check your email inbox.`,
               }),
               { status: 200, headers: { "Content-Type": "application/json" } },
             );

@@ -2,6 +2,8 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { normalizeEmailKey } from "@/lib/user-session";
 import { withBasePath } from "@/lib/base-path";
+import { sendPasswordResetFirebase } from "@/lib/firebase";
+import { formatFirebaseAuthError } from "@/components/firebase-otp-signin";
 import { OtpVerification } from "@/components/otp-verification";
 import {
   AlertCircle,
@@ -20,7 +22,7 @@ export const Route = createFileRoute("/reset-password")({
   component: ResetPasswordPage,
 });
 
-type ResetStatus = "request" | "otp" | "ready" | "success";
+type ResetStatus = "request" | "otp" | "firebase_sent" | "ready" | "success";
 
 function ResetPasswordPage() {
   const navigate = useNavigate();
@@ -74,6 +76,26 @@ function ResetPasswordPage() {
         body: JSON.stringify({ action: "request", email: clean }),
       });
       const data = await res.json().catch(() => ({}));
+      if (data.needsEmailSetup && data.canUseFirebaseResetEmail) {
+        try {
+          await sendPasswordResetFirebase(clean);
+          setTargetEmail(clean);
+          setOtpNotice(
+            `A password reset email was sent to ${clean} via Firebase Auth. Open your email inbox and click the reset link.`,
+          );
+          setStatus("firebase_sent");
+          toast.success(`Password reset email sent to ${clean}`);
+        } catch (fbErr: any) {
+          const msg = formatFirebaseAuthError(
+            fbErr,
+            "Could not send password reset email via Firebase Auth.",
+          );
+          setErrorMessage(msg);
+          toast.error(msg);
+        }
+        return;
+      }
+
       if (!res.ok || !data.success) {
         const msg =
           data.error ||
@@ -286,6 +308,25 @@ function ResetPasswordPage() {
             onResend={() => requestResetOtp(targetEmail)}
             onBack={() => setStatus("request")}
           />
+        )}
+
+        {status === "firebase_sent" && (
+          <div className="py-2 space-y-4">
+            <div className="flex items-start gap-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-3 text-xs text-emerald-200 leading-relaxed">
+              <CheckCircle2 className="size-4 text-emerald-400 shrink-0 mt-0.5" />
+              <p>
+                {otpNotice ||
+                  `We sent a password reset link to ${targetEmail}. Open your email inbox and click the link to set a new password.`}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => navigate({ to: "/auth" })}
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-500 py-2.5 px-4 text-sm font-semibold text-white transition cursor-pointer"
+            >
+              <span>Back to Sign In</span>
+            </button>
+          </div>
         )}
 
         {status === "ready" && (

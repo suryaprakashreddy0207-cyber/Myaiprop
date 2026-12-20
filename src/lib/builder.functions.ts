@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { z } from "zod";
@@ -8,6 +10,8 @@ import {
   askCode,
   askVisionCode,
   extractJson,
+  searchInternetImages,
+  fetchInternetWebContext,
   type ModelId,
 } from "@/lib/ai-providers.server";
 import {
@@ -384,8 +388,8 @@ CRITICAL RULES:
               10000,
             );
         const parsed = extractJson(raw);
-        const questions: BuilderQuestion[] = (parsed.questions ?? [])
-          .slice(0, 5)
+        const rawQuestions: BuilderQuestion[] = (parsed.questions ?? [])
+          .slice(0, 4)
           .map((q: any) => ({
             question: String(q.question ?? "").slice(0, 200),
             options: (q.options ?? [])
@@ -394,19 +398,51 @@ CRITICAL RULES:
             requiresApiKey: false,
           }))
           .filter((q: BuilderQuestion) => q.question && q.options.length >= 2);
-        if (questions.length) return { questions };
+        if (rawQuestions.length) {
+          const hasDbQuestion = rawQuestions.some((q) => /mygen\s*database|database/i.test(q.question));
+          const questions =
+            !isEditingExisting && !hasDbQuestion
+              ? [
+                  ...rawQuestions,
+                  {
+                    question: "Should I add a MyGen Database for this project?",
+                    options: [
+                      "Add MyGen Database (auto-creates database & API key)",
+                      "Skip database (use local browser storage only)",
+                    ],
+                    requiresApiKey: false,
+                  },
+                ]
+              : rawQuestions;
+          return { questions };
+        }
       } catch {
         // fast intelligent fallback below
       }
     }
 
+    const fallback = buildIntelligentQuestionsFallback(
+      data.idea,
+      data.model,
+      isEditingExisting,
+      targetAppName,
+    );
+    const hasDbQuestion = fallback.some((q) => /mygen\s*database|database/i.test(q.question));
     return {
-      questions: buildIntelligentQuestionsFallback(
-        data.idea,
-        data.model,
-        isEditingExisting,
-        targetAppName,
-      ),
+      questions:
+        !isEditingExisting && !hasDbQuestion
+          ? [
+              ...fallback,
+              {
+                question: "Should I add a MyGen Database for this project?",
+                options: [
+                  "Add MyGen Database (auto-creates database & API key)",
+                  "Skip database (use local browser storage only)",
+                ],
+                requiresApiKey: false,
+              },
+            ]
+          : fallback,
     };
   });
 
@@ -4053,12 +4089,22 @@ export const buildPreview = createServerFn({ method: "POST" })
     return { preview_html: generated.html };
   });
 
-import fs from "node:fs";
-import path from "node:path";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
-
-const execFileAsync = promisify(execFile);
+async function execFileAsync(
+  file: string,
+  args: string[],
+  options: { cwd?: string; env?: NodeJS.ProcessEnv; timeout?: number; maxBuffer?: number },
+): Promise<{ stdout: string; stderr: string }> {
+  const [{ execFile }, { promisify }] = await Promise.all([
+    import("node:child_process"),
+    import("node:util"),
+  ]);
+  const exec = promisify(execFile);
+  const res = await exec(file, args, options);
+  return {
+    stdout: String(res.stdout ?? ""),
+    stderr: String(res.stderr ?? ""),
+  };
+}
 
 const MIN_BUILD_DURATION_MS = 45 * 1000; // Minimum 45s real code-writing + QA verification per project
 const MAX_BUILD_DURATION_MS = 10 * 60 * 1000; // Maximum 10 minutes per complete project
@@ -4227,12 +4273,12 @@ export function buildUserPromptChecklist(params: {
       .map((c) => c.trim())
       .filter((c) => c.length >= 4);
 
-    if (clauses.length > 0 && labels.length === 0) {
+    if (clauses.length > 0 && (isEditingExisting ? labels.length === 0 : labels.length <= 1)) {
       const subject = clauses[0].slice(0, 42);
       pushUnique(
         isEditingExisting
           ? `Update ${existingName || "app"}: ${subject}`
-          : `Design ${subject} layout & core views`,
+          : `Build ${subject} layout & core views`,
       );
       for (const clause of clauses.slice(1)) {
         if (labels.length >= 4) break;
@@ -4265,7 +4311,7 @@ export function buildUserPromptChecklist(params: {
     : "Verify app & prepare finished preview";
 
   const trimmed = labels.slice(0, 4);
-  if (!trimmed.some((l) => /verify|preview/i.test(l))) {
+  if (!trimmed.some((l) => /verify|preview$/i.test(l))) {
     trimmed.push(verifyLabel);
   }
 
@@ -4301,7 +4347,11 @@ export function applyChecklistProgress(
   }
   // Never mark the final verification step done until buildStatus === "completed"
   const maxDoneWhileBuilding = Math.max(0, total - 1);
-  const doneCount = Math.min(maxDoneWhileBuilding, Math.floor(Math.max(0, ratio) * maxDoneWhileBuilding));
+  const preserveStep1 = items[0]?.status === "done" ? 1 : 0;
+  const doneCount = Math.min(
+    maxDoneWhileBuilding,
+    Math.max(preserveStep1, Math.floor(Math.max(0, ratio) * maxDoneWhileBuilding)),
+  );
   return items.map((it, idx) => {
     if (idx < doneCount) return { ...it, status: "done" };
     if (idx === doneCount) return { ...it, status: "active" };
@@ -4338,6 +4388,17 @@ export type BuildJob = {
   existingProjectId?: string;
   modelUsed?: string;
   remainingPaths?: PlannedFileTarget[];
+  planFiles?: PlannedFileTarget[];
+  planMeta?: {
+    name: string;
+    description: string;
+    stack: string;
+    architectureBrief: string;
+    decisions: AutonomousDecision[];
+  };
+  failedPaths?: string[];
+  autoRetryCount?: number;
+  lastError?: string;
   awaitingTimeMessage?: string;
   apiKeysUsed?: Record<string, string>;
   attachedImagesRef?: string[];
@@ -4347,19 +4408,40 @@ export type BuildJob = {
 };
 
 const JOBS_FILE = "/tmp/myaibro_build_jobs.json";
+const WORKSPACE_JOBS_FILE = path.join(process.cwd(), ".data", "build_jobs.json");
 
 function loadJobs(): Map<string, BuildJob> {
   const map = new Map<string, BuildJob>();
-  try {
-    if (fs.existsSync(JOBS_FILE)) {
-      const parsed = JSON.parse(fs.readFileSync(JOBS_FILE, "utf-8"));
+  const mergeFile = (filePath: string) => {
+    try {
+      if (!fs.existsSync(filePath)) return;
+      const parsed = JSON.parse(fs.readFileSync(filePath, "utf-8"));
+      if (!parsed || typeof parsed !== "object") return;
       for (const [k, v] of Object.entries(parsed)) {
-        map.set(k, v as BuildJob);
+        const incoming = v as BuildJob;
+        if (!incoming) continue;
+        const existing = map.get(k);
+        if (!existing) {
+          map.set(k, incoming);
+          continue;
+        }
+        // Prefer completed entries, otherwise newer timestamps / more completed files
+        if (incoming.status === "completed" && existing.status !== "completed") {
+          map.set(k, incoming);
+        } else if (existing.status === "completed" && incoming.status !== "completed") {
+          continue;
+        } else if ((incoming.completedFiles || 0) > (existing.completedFiles || 0)) {
+          map.set(k, incoming);
+        } else if ((incoming.startedAt || incoming.at || 0) > (existing.startedAt || existing.at || 0)) {
+          map.set(k, incoming);
+        }
       }
+    } catch {
+      /* ignore fallback */
     }
-  } catch {
-    /* ignore fallback */
-  }
+  };
+  mergeFile(WORKSPACE_JOBS_FILE);
+  mergeFile(JOBS_FILE);
   return map;
 }
 
@@ -4369,15 +4451,31 @@ function persistJobs(map: Map<string, BuildJob>) {
       .sort((a, b) => (b[1]?.at || 0) - (a[1]?.at || 0))
       .slice(0, 15)
       .map(([k, v], idx) => {
-        if (idx >= 5 && v.preview_html && v.preview_html.length > 4000) {
-          return [k, { ...v, preview_html: "" }] as [string, BuildJob];
+        if (idx >= 5) {
+          return [
+            k,
+            {
+              ...v,
+              preview_html: v.preview_html && v.preview_html.length > 4000 ? "" : v.preview_html,
+            },
+          ] as [string, BuildJob];
         }
         return [k, v] as [string, BuildJob];
       });
-    const obj = Object.fromEntries(sorted);
-    const tmpFile = `${JOBS_FILE}.tmp.${process.pid}.${Date.now()}`;
-    fs.writeFileSync(tmpFile, JSON.stringify(obj), "utf-8");
-    fs.renameSync(tmpFile, JOBS_FILE);
+    const serialized = JSON.stringify(Object.fromEntries(sorted));
+    for (const targetFile of [JOBS_FILE, WORKSPACE_JOBS_FILE]) {
+      try {
+        const dir = path.dirname(targetFile);
+        if (!fs.existsSync(dir)) {
+          fs.mkdirSync(dir, { recursive: true });
+        }
+        const tmpFile = `${targetFile}.tmp.${process.pid}.${Date.now()}`;
+        fs.writeFileSync(tmpFile, serialized, "utf-8");
+        fs.renameSync(tmpFile, targetFile);
+      } catch {
+        /* read-only deployment filesystem fallback */
+      }
+    }
   } catch {
     /* ignore fallback */
   }
@@ -4436,6 +4534,69 @@ function isValidGeneratedFileContent(filePath: string, code: string): boolean {
 async function hasValidInlineScripts(html: string): Promise<boolean> {
   const result = await validateHtmlDocumentScripts(html);
   return result.valid;
+}
+
+async function validateSingleGeneratedFile(
+  filePath: string,
+  content: string,
+): Promise<{ valid: boolean; error?: string }> {
+  const cleaned = cleanGeneratedFileContent(content, filePath);
+  if (!isValidGeneratedFileContent(filePath, cleaned)) {
+    return { valid: false, error: "Incomplete, stubbed, or placeholder output" };
+  }
+  if (/export\s+const\s+moduleInfo\s*=|Primary Workflow Module|executeModuleWorkflow/i.test(cleaned)) {
+    return { valid: false, error: "Generic workflow stub detected instead of real implementation" };
+  }
+
+  if (/\.json$/i.test(filePath)) {
+    try {
+      JSON.parse(cleaned);
+      return { valid: true };
+    } catch (e: any) {
+      return { valid: false, error: `Invalid JSON: ${e?.message || "parse error"}` };
+    }
+  }
+
+  if (/\.html?$/i.test(filePath)) {
+    return validateHtmlDocumentScripts(cleaned);
+  }
+
+  if (/\.css$/i.test(filePath)) {
+    const opens = (cleaned.match(/\{/g) || []).length;
+    const closes = (cleaned.match(/\}/g) || []).length;
+    if (Math.abs(opens - closes) > 2) {
+      return { valid: false, error: `Unbalanced CSS braces (${opens} open, ${closes} close)` };
+    }
+    return { valid: true };
+  }
+
+  if (/\.(jsx?|mjs|tsx?)$/i.test(filePath)) {
+    try {
+      const tsMod = await import("typescript");
+      if (tsMod?.transpileModule) {
+        const res = tsMod.transpileModule(cleaned, {
+          compilerOptions: {
+            allowJs: true,
+            jsx: tsMod.JsxEmit?.Preserve ?? 1,
+            target: tsMod.ScriptTarget?.ESNext ?? 99,
+            module: tsMod.ModuleKind?.ESNext ?? 99,
+          },
+          reportDiagnostics: true,
+        });
+        const firstErr = (res.diagnostics || []).find((d: any) => d.category === 1);
+        if (firstErr) {
+          const msg = tsMod.flattenDiagnosticMessageText
+            ? tsMod.flattenDiagnosticMessageText(firstErr.messageText, " ")
+            : "JavaScript/JSX syntax error";
+          return { valid: false, error: msg };
+        }
+      }
+    } catch {
+      /* ignore compiler availability */
+    }
+  }
+
+  return { valid: true };
 }
 
 async function verifyAndRepairBuiltFiles(params: {
@@ -4550,8 +4711,9 @@ async function verifyAndRepairBuiltFiles(params: {
     }
   }
 
-  // Pass 2: Check cross-file named & default imports across modules to eliminate React error #130
+  // Pass 2: Check unresolved local module paths AND cross-file named imports to eliminate blank components & React error #130
   const missingNamedMap = new Map<string, Set<string>>();
+  const missingModuleSpecs = new Map<string, Set<string>>();
   for (const [fPath, fileObj] of fileMap.entries()) {
     if (!/\.(jsx?|tsx?)$/i.test(fPath) || /^server\//i.test(fPath)) continue;
     const importRegex = /import\s+([\s\S]*?)\s+from\s+["']([^"']+)["']\s*;?/g;
@@ -4561,7 +4723,39 @@ async function verifyAndRepairBuiltFiles(params: {
       const specPath = m[2].trim();
       if (!specPath.startsWith(".") && !specPath.startsWith("@/")) continue;
       const targetPath = normalizeImportPath(fPath, specPath);
-      if (!targetPath) continue;
+      if (!targetPath) {
+        if (!/\.css$/i.test(specPath)) {
+          let candidateRel = specPath;
+          if (candidateRel.startsWith("@/")) candidateRel = "src/" + candidateRel.slice(2);
+          else {
+            const parts = fPath.split("/").slice(0, -1);
+            for (const seg of candidateRel.split("/")) {
+              if (!seg || seg === ".") continue;
+              if (seg === "..") parts.pop();
+              else parts.push(seg);
+            }
+            candidateRel = parts.join("/");
+          }
+          if (!/\.(jsx?|tsx?|json)$/i.test(candidateRel)) {
+            candidateRel = /components|pages|screens|views/i.test(candidateRel)
+              ? `${candidateRel}.jsx`
+              : `${candidateRel}.js`;
+          }
+          if (!missingModuleSpecs.has(candidateRel)) missingModuleSpecs.set(candidateRel, new Set());
+          const namedInClause = clause.match(/\{([^}]+)\}/)?.[1]
+            ?.split(",")
+            .map((s) => s.trim().split(/\s+as\s+/i)[0].trim())
+            .filter(Boolean) || [];
+          const defName = clause.split(/[,{]/)[0].trim();
+          if (defName && defName !== "*" && !defName.startsWith("*")) {
+            missingModuleSpecs.get(candidateRel)!.add(`default:${defName}`);
+          }
+          for (const sym of namedInClause) {
+            missingModuleSpecs.get(candidateRel)!.add(sym);
+          }
+        }
+        continue;
+      }
       const targetContent = fileMap.get(targetPath)?.content || "";
       const namedMatch = clause.match(/\{([^}]+)\}/);
       if (namedMatch) {
@@ -4577,6 +4771,37 @@ async function verifyAndRepairBuiltFiles(params: {
           }
         }
       }
+    }
+  }
+
+  // Synthesize missing referenced local modules so imports never resolve to empty proxies
+  for (const [missingPath, expectedSyms] of missingModuleSpecs.entries()) {
+    if (fileMap.has(missingPath)) continue;
+    try {
+      const callerSnippets = Array.from(fileMap.values())
+        .filter((x) => x.content.includes(missingPath.replace(/^src\//, "").replace(/\.(jsx?|js)$/, "")))
+        .slice(0, 3)
+        .map((x) => `--- ${x.path} ---\n${x.content.slice(0, 1400)}`)
+        .join("\n\n");
+      const generatedMissing = await Promise.race([
+        askCode(
+          model,
+          `Create missing module "${missingPath}" for "${appName}" (${idea}) exporting: ${Array.from(expectedSyms).join(", ") || "default component"}. Output ONLY complete valid JavaScript/JSX code (no TypeScript, no markdown fences).`,
+          `Callers importing "${missingPath}":\n${callerSnippets}\n\nWrite complete ${missingPath}:`,
+          { thinkingLevel: "LOW", timeoutMs: 36000, maxOutputTokens: 16384 },
+        ),
+        new Promise<string>((_, rej) => setTimeout(() => rej(new Error("Missing module gen timeout")), 38000)),
+      ]);
+      const cleanedMissing = cleanGeneratedFileContent(generatedMissing || "", missingPath);
+      if (cleanedMissing && cleanedMissing.length > 40) {
+        fileMap.set(missingPath, {
+          path: missingPath,
+          language: inferLanguageFromPath(missingPath),
+          content: cleanedMissing,
+        });
+      }
+    } catch {
+      /* ignore individual timeout */
     }
   }
 
@@ -4711,6 +4936,7 @@ async function decideArchitectureAutonomously(params: {
   folderContext?: string;
   attachedImages?: string[];
   visionUiBlueprint?: string;
+  internetContext?: string;
   dynamicProfile: {
     targetFilesMin: number;
     targetFilesMax: number;
@@ -4729,6 +4955,7 @@ async function decideArchitectureAutonomously(params: {
     folderContext,
     attachedImages,
     visionUiBlueprint,
+    internetContext,
     dynamicProfile,
     defaultMultiFolderFiles,
     wantsPython,
@@ -4808,8 +5035,9 @@ CRITICAL RULES:
 ${platformDirective}
 ${spec ? `Explicit User Notes:\n${spec}` : "No pre-build Q&A answers were needed — take all remaining product, design, and technical decisions autonomously."}
 ${visionUiBlueprint ? `\nAttached UI Screenshot Specification:\n${visionUiBlueprint}` : ""}
+${internetContext ? `\nLive Internet Grounding (Verified Photo URLs & Facts):\n${internetContext}` : ""}
 ${effectiveGithubContext ? `\nGitHub Repository Code (MUST preserve & integrate real files/logic):\n${effectiveGithubContext.slice(0, 14000)}` : ""}
-${folderContext ? `\nAttached Local Folder Context:\n${folderContext.slice(0, 4000)}` : ""}`;
+${folderContext ? `\nImported Local Code / Folder / Archive Context (MUST preserve & integrate real files/logic):\n${folderContext.slice(0, 14000)}` : ""}`;
 
   const priorityRank = (pPath: string) => {
     if (/globals\.css|styles\/|data\/|mock|constants|graphics\/|models\/|utils\/|services\/|apiClient/i.test(pPath)) return 0;
@@ -5269,7 +5497,9 @@ export const startBackgroundBuild = createServerFn({ method: "POST" })
       targetPlatform: targetPlatform || "web",
       phaseLabel: hasExistingCode
         ? `Analyzing "${resolvedExistingName || "app"}" & deciding edits…`
-        : "Planning architecture & writing source code…",
+        : attachedImages?.length
+          ? "Analyzing attached reference & planning modules…"
+          : `Planning clean modules for ${initialName}…`,
       isEditingExisting: hasExistingCode,
       existingProjectId,
     };
@@ -5314,6 +5544,57 @@ export const startBackgroundBuild = createServerFn({ method: "POST" })
             );
           } catch {
             visionUiBlueprint = "Replicate the attached UI mockup layout, colors, cards, navigation, and typography accurately.";
+          }
+        }
+
+        // Connect to Internet: fetch verified live images & web context when the prompt benefits from real photos or domain info
+        let internetContext = "";
+        const needsInternetGrounding =
+          /\b(image|photo|picture|gallery|store|shop|ecommerce|product|catalog|restaurant|menu|food|recipe|travel|hotel|flight|car|bike|real\s*estate|property|movie|music|album|book|news|blog|fashion|fitness|workout|animal|pet|nature|portfolio|avatar|hero|banner|internet|online|live\s*data|weather)\b/i.test(
+            idea,
+          ) && !/\b(pure\s*offline|no\s*internet)\b/i.test(idea);
+
+        if (needsInternetGrounding) {
+          try {
+            const gJob = activeBuildJobs.get(buildId);
+            if (gJob && gJob.status !== "cancelled") {
+              gJob.phaseLabel = "Fetching verified internet images & web facts…";
+              gJob.progress = [
+                "Searching internet for verified photos & domain context…",
+                ...(gJob.progress || []),
+              ].slice(0, 14);
+              persistJobs(activeBuildJobs);
+            }
+            const cleanSubject = idea
+              .replace(/^(build|create|make|design|develop|add|integrate|with)\s+(a|an|the)?\s*/i, "")
+              .replace(/\b(web\s*app|mobile\s*app|website|dashboard|platform|app|using\s+real\s+images?)\b/gi, "")
+              .trim()
+              .slice(0, 80);
+            const [webImages, webFacts] = await Promise.all([
+              searchInternetImages(cleanSubject || initialName, 6).catch(() => []),
+              fetchInternetWebContext(cleanSubject || initialName).catch(() => ""),
+            ]);
+            const parts: string[] = [];
+            if (webImages.length > 0) {
+              parts.push(
+                `VERIFIED LIVE INTERNET IMAGE URLS (USE THESE REAL HTTPS <img src="..."> URLS DIRECTLY IN YOUR DATA/UI SO EVERY IMAGE LOADS CLEANLY; INCLUDE onError FALLBACK GRADIENT):\n${webImages
+                  .map((img, i) => `  ${i + 1}. "${img.title}" -> ${img.url}`)
+                  .join("\n")}`,
+              );
+            }
+            if (webFacts) {
+              parts.push(`LIVE INTERNET WEB CONTEXT:\n${webFacts}`);
+            }
+            internetContext = parts.join("\n\n");
+            if (internetContext && gJob) {
+              gJob.progress = [
+                `✓ Grounded with ${webImages.length} verified internet image(s)${webFacts ? " & live web info" : ""}`,
+                ...(gJob.progress || []),
+              ].slice(0, 14);
+              persistJobs(activeBuildJobs);
+            }
+          } catch {
+            internetContext = "";
           }
         }
 
@@ -5412,6 +5693,7 @@ export const startBackgroundBuild = createServerFn({ method: "POST" })
               targetPlatform,
               spec,
               visionUiBlueprint,
+              internetContext,
               githubContext: effectiveGithubContext,
               folderContext,
               attachedImages,
@@ -5508,7 +5790,7 @@ CRITICAL RULES:
 3. Return ONLY compact JSON:
 {"filesToEdit":[{"path":"existing/or/new/folder/file.jsx","language":"javascript","purpose":"how to edit or create this file to fulfill the requirements","isNew":false}]}`,
                 ),
-                `Existing App Name: ${appName}\nExisting Files:\n${existingPathsList.join("\n")}\n\nEdit / Feature Requirements to Integrate: ${idea}\nUser Scoping Answers:\n${spec}`,
+                `Existing App Name: ${appName}\nExisting Files:\n${existingPathsList.join("\n")}\n\nEdit / Feature Requirements to Integrate: ${idea}\nUser Scoping Answers:\n${spec}${folderContext ? `\n\nImported Local Files / Folder Code:\n${folderContext.slice(0, 10000)}` : ""}`,
               ),
               new Promise<string>((_, rej) => setTimeout(() => rej(new Error("Edit plan timeout")), 15000)),
             ]);
@@ -5612,31 +5894,75 @@ CRITICAL RULES:
               keyInstructions = `\nAPI KEY CONFIGURATION:\n${keyList}\nWire in these API keys where needed.`;
             }
 
-            const rawCode = await generateUnifiedCode({
-              model: model as ModelId,
-              system: applyModelIntelligenceBoost(
-                model,
-                `You are an elite senior software engineer performing an IN-PLACE EDIT on an existing application ("${appName}").
+            let editErrorHint = "";
+            for (let editAttempt = 0; editAttempt < 2; editAttempt++) {
+              try {
+                const rawCode = await generateUnifiedCode({
+                  model: model as ModelId,
+                  system: applyModelIntelligenceBoost(
+                    model,
+                    `You are an elite senior software engineer performing an IN-PLACE EDIT on an existing application ("${appName}").
 CRITICAL RULES:
 1. You MUST edit and integrate the new form/feature/changes directly into the existing code file without removing or breaking existing features, views, or state.
 2. Output ONLY the complete updated file contents — no markdown code fences, no commentary, no placeholders like "// rest of code".
-3. Keep the existing app branding ("${appName}"), structure, and components intact while seamlessly integrating the requested changes.${keyInstructions}`,
-              ),
-              userPrompt: existingFileObj
-                ? `Existing Application: ${appName}\nAll Project Files:\n${allExistingSummary}\n\nUser Edit / Integration Request: ${idea}${visionUiBlueprint ? `\nAttached UI Screenshot Specification:\n${visionUiBlueprint}` : ""}\nScoping Decisions:\n${spec}\n\nTarget File to Edit In-Place: ${target.path}\nModification Goal: ${target.purpose}\n\nEXISTING FILE CONTENT OF ${target.path}:\n${existingFileObj.content}\n\nReturn the COMPLETE updated content of ${target.path} with the requested changes integrated in-place:`
-                : `Existing Application: ${appName}\nAll Project Files:\n${allExistingSummary}\n\nUser Edit / Integration Request: ${idea}${visionUiBlueprint ? `\nAttached UI Screenshot Specification:\n${visionUiBlueprint}` : ""}\nScoping Decisions:\n${spec}\n\nWrite new file ${target.path} (${target.language}) to integrate with ${appName} — ${target.purpose}:`,
-              imageDataUrls: attachedImages,
-              timeoutMs: 95000,
-              maxOutputTokens: 65536,
-            });
+3. NEVER output TypeScript syntax or type annotations in .js/.jsx files.
+4. Keep the existing app branding ("${appName}"), structure, and components intact while seamlessly integrating the requested changes.${keyInstructions}`,
+                  ),
+                  userPrompt: existingFileObj
+                    ? `Existing Application: ${appName}\nAll Project Files:\n${allExistingSummary}\n\nUser Edit / Integration Request: ${idea}${visionUiBlueprint ? `\nAttached UI Screenshot Specification:\n${visionUiBlueprint}` : ""}${folderContext ? `\nImported Local Files / Folder Code:\n${folderContext.slice(0, 10000)}` : ""}\nScoping Decisions:\n${spec}\n\nTarget File to Edit In-Place: ${target.path}\nModification Goal: ${target.purpose}${editErrorHint ? `\n\nFIX THIS PREVIOUS MISTAKE:\n${editErrorHint}` : ""}\n\nEXISTING FILE CONTENT OF ${target.path}:\n${existingFileObj.content}\n\nReturn the COMPLETE updated content of ${target.path} with the requested changes integrated in-place:`
+                    : `Existing Application: ${appName}\nAll Project Files:\n${allExistingSummary}\n\nUser Edit / Integration Request: ${idea}${visionUiBlueprint ? `\nAttached UI Screenshot Specification:\n${visionUiBlueprint}` : ""}${folderContext ? `\nImported Local Files / Folder Code:\n${folderContext.slice(0, 10000)}` : ""}\nScoping Decisions:\n${spec}\n\nWrite new file ${target.path} (${target.language}) to integrate with ${appName} — ${target.purpose}${editErrorHint ? `\n\nFIX THIS PREVIOUS MISTAKE:\n${editErrorHint}` : ""}:`,
+                  imageDataUrls: attachedImages,
+                  thinkingLevel: "LOW",
+                  timeoutMs: 55000,
+                  maxOutputTokens: 65536,
+                });
 
-            if (rawCode && isValidGeneratedFileContent(target.path, rawCode)) {
-              const cleanedCode = cleanGeneratedFileContent(rawCode, target.path);
-              updatedFilesMap.set(target.path, {
-                path: target.path,
-                language: target.language,
-                content: cleanedCode,
-              });
+                let cleanedCode = cleanGeneratedFileContent(rawCode || "", target.path);
+                let check = await validateSingleGeneratedFile(target.path, cleanedCode);
+
+                if (!check.valid && cleanedCode) {
+                  const fixJob = activeBuildJobs.get(buildId);
+                  if (fixJob && fixJob.status !== "cancelled") {
+                    fixJob.phaseLabel = `Detected mistake in ${target.path} — fixing automatically…`;
+                    fixJob.progress = [
+                      `⚠ Mistake in ${target.path} (${(check.error || "syntax issue").slice(0, 70)}) — fixing automatically…`,
+                      ...(fixJob.progress || []),
+                    ].slice(0, 24);
+                    persistJobs(activeBuildJobs);
+                  }
+                  const repairedRaw = await generateUnifiedCode({
+                    model: model as ModelId,
+                    system: `You are a Principal Debugger fixing an error in "${target.path}" for "${appName}". Output ONLY the complete, fixed, valid runnable code for ${target.path} (no markdown fences, no TypeScript annotations).`,
+                    userPrompt: `Diagnostic Error in ${target.path}:\n${check.error}\n\nBroken ${target.path}:\n${cleanedCode.slice(0, 24000)}\n\nOutput the COMPLETE fixed ${target.path}:`,
+                    thinkingLevel: "LOW",
+                    timeoutMs: 45000,
+                    maxOutputTokens: 32768,
+                  });
+                  const repairedCandidate = cleanGeneratedFileContent(repairedRaw || "", target.path);
+                  const recheck = await validateSingleGeneratedFile(target.path, repairedCandidate);
+                  if (recheck.valid) {
+                    cleanedCode = repairedCandidate;
+                    check = recheck;
+                  }
+                }
+
+                if (check.valid && cleanedCode) {
+                  updatedFilesMap.set(target.path, {
+                    path: target.path,
+                    language: target.language,
+                    content: cleanedCode,
+                  });
+                  break;
+                }
+                editErrorHint = check.error || "Invalid or empty output";
+              } catch (err: any) {
+                editErrorHint = err?.message || "Edit attempt interrupted";
+                if (editAttempt === 0) {
+                  const { clearGeminiTextCooldown } = await import("@/lib/ai-providers.server");
+                  clearGeminiTextCooldown();
+                  await new Promise((r) => setTimeout(r, 800));
+                }
+              }
             }
 
             const jobUpdated = activeBuildJobs.get(buildId);
@@ -5702,6 +6028,7 @@ CRITICAL RULES:
               targetPlatform,
               spec,
               visionUiBlueprint,
+              internetContext,
               githubContext: effectiveGithubContext,
               folderContext,
               attachedImages,
@@ -5765,21 +6092,21 @@ CRITICAL RULES:
         }
 
         // ============================================================================
-        // NEW PROJECT BUILD FLOW — POWERED BY UNIFIED CHATBOT CODING ENGINE
+        // NEW PROJECT BUILD FLOW — DIRECT HIGH-ACCURACY ARCHITECTURE & CODE GENERATION
         // ============================================================================
+        const effectiveAttachedImages = attachedImages ? [...attachedImages] : [];
+        if (effectiveAttachedImages.length > 0) {
+          visionUiBlueprint = `${visionUiBlueprint ? `${visionUiBlueprint}\n\n` : ""}ATTACHED VISUAL REFERENCE (REPLICATE LAYOUT & TOKENS): Match the attached reference's color palette, navigation structure, card hierarchy, and typography cleanly.`;
+        }
+
         const wantsPython = /\b(python|flask|fastapi|django|ml|pytorch|pandas|numpy|script)\b/i.test(idea);
         const wantsBackendApi = /\b(backend|express|rest\s+api|server|database|postgres|mongodb|sql|auth)\b/i.test(idea);
         const wantsTests = /\b(unit\s+test|integration\s+test|jest|vitest|pytest|tdd)\b/i.test(idea);
         const is3DAnimation = detect3DOrAnimationPrompt(idea);
         const isGameOrGraphics = detectGameOrGraphicsPrompt(idea);
         const isWorkflowOrNodeRed = /\b(node-?red|flow\s*editor|visual\s*workflow|node\s*editor|flow\s*builder|dag|wiring|mqtt|inject\s*node|debug\s*node|automation\s*flow)\b/i.test(idea);
-        const wantsExplicitMultiFile = Boolean(
-          fetchedRepoFiles.length > 0 ||
-            (effectiveGithubContext && effectiveGithubContext.trim()) ||
-            wantsPython ||
-            wantsBackendApi ||
-            isWorkflowOrNodeRed,
-        );
+        // Only trigger single-HTML monolith when explicitly requested; otherwise use progressive module-by-module generation
+        const wantsExplicitSingleHtml = /\b(single\s+html\s+file|one\s+html\s+file|standalone\s+html\s+only)\b/i.test(idea);
 
         const autoRegisterPublished = (appTitle: string, appDesc: string, htmlContent: string, currentFiles: BuiltFile[]) => {
           try {
@@ -5810,8 +6137,7 @@ CRITICAL RULES:
           }
         };
 
-        // Fast, coherent single-file build for apps, mobile UIs, websites, 2D/3D games & 3D animations
-        if (!wantsExplicitMultiFile) {
+        if (wantsExplicitSingleHtml) {
           const cleanName = deriveCleanAppName(idea);
           const unifiedDecisions: AutonomousDecision[] = [
             {
@@ -5820,8 +6146,8 @@ CRITICAL RULES:
                 ? "Cinema-grade Three.js ES Module + RoomEnvironment 3D Animation"
                 : isGameOrGraphics
                   ? "Playable HTML5 Game Engine with CanvasTextures & Web Audio"
-                  : `Single-file bespoke ${targetPlatform === "app" ? "Mobile App" : "Web App"} via MyGen Chatbot engine`,
-              rationale: "Eliminates broken multi-file template stubs and delivers verified, complete runnable code.",
+                  : `Single-file bespoke ${targetPlatform === "app" ? "Mobile App" : "Web App"} via MyGen coding engine`,
+              rationale: "Deliver complete verified HTML5 output per explicit single-file request.",
             },
           ];
 
@@ -5829,35 +6155,20 @@ CRITICAL RULES:
           if (jobWriting) {
             jobWriting.name = cleanName;
             jobWriting.description = `Custom ${is3DAnimation ? "3D animation" : isGameOrGraphics ? "interactive game" : targetPlatform === "app" ? "mobile app" : "web application"}: ${idea.slice(0, 120)}`;
-            jobWriting.stack = is3DAnimation
-              ? "Three.js ES Module, WebGL, HTML5, CSS3"
-              : isGameOrGraphics
-                ? "HTML5, Three.js / Canvas2D, Web Audio, JavaScript"
-                : "HTML5, Tailwind CSS, JavaScript";
+            jobWriting.stack = "HTML5, Tailwind CSS, JavaScript";
             jobWriting.totalFiles = 3;
             jobWriting.completedFiles = 0;
             jobWriting.preview_html = "";
             jobWriting.status = "writing";
             jobWriting.startedAt = Date.now();
-            jobWriting.phaseLabel = is3DAnimation
-              ? `Crafting 3D animation & lighting for ${cleanName}…`
-              : isGameOrGraphics
-                ? `Building playable game & physics for ${cleanName}…`
-                : `Writing bespoke code for ${cleanName}…`;
+            jobWriting.phaseLabel = `Writing index.html for ${cleanName}…`;
             jobWriting.modelUsed = model;
             jobWriting.apiKeysUsed = apiKeys;
-            jobWriting.attachedImagesRef = attachedImages;
+            jobWriting.attachedImagesRef = effectiveAttachedImages;
             jobWriting.visionUiBlueprint = visionUiBlueprint;
             jobWriting.scopingSpec = spec;
             jobWriting.decisions = unifiedDecisions;
-            jobWriting.progress = [
-              `Generating complete code via unified MyGen coding engine…`,
-              is3DAnimation
-                ? "✓ Three.js ES module importmap + RoomEnvironment studio lighting + OrbitControls"
-                : isGameOrGraphics
-                  ? "✓ Real-time game loop, procedural textures, Web Audio & HUD"
-                  : "✓ Bespoke UI, domain seed records, full interactive controls",
-            ];
+            jobWriting.progress = [`Generating standalone index.html for ${cleanName}…`];
             persistJobs(activeBuildJobs);
           }
 
@@ -5873,65 +6184,42 @@ CRITICAL RULES:
             targetPlatform,
             spec: `${spec}${keySummary}`.trim(),
             visionUiBlueprint,
+            internetContext,
             githubContext: effectiveGithubContext,
             folderContext,
-            attachedImages,
+            attachedImages: effectiveAttachedImages,
+            onChunk: (partial) => {
+              const live = activeBuildJobs.get(buildId);
+              if (!live || live.status === "cancelled") return;
+              if (partial.length > 300 && partial.length % 1200 < 200) {
+                live.files = [{ path: "index.html", language: "html", content: cleanGeneratedFileContent(partial, "index.html") || partial }];
+                live.completedFiles = 1;
+              }
+            },
           });
 
           if (activeBuildJobs.get(buildId)?.status === "cancelled") return;
-
-          let finalHtml = generated.html;
-
-          // Drain any live instructions queued while AI was writing
-          while (true) {
-            const live = activeBuildJobs.get(buildId);
-            if (!live || live.status === "cancelled") return;
-            const queue = live.pendingInstructions || [];
-            if (queue.length === 0) break;
-            const nextInstr = queue[0];
-            live.pendingInstructions = queue.slice(1);
-            live.processedInstructions = [...(live.processedInstructions || []), nextInstr];
-            live.phaseLabel = `Integrating your live addition: "${nextInstr.slice(0, 48)}"…`;
-            persistJobs(activeBuildJobs);
-            const refined = await generateSelfContainedAppHtml({
-              idea: nextInstr,
-              appName: cleanName,
-              model: model as ModelId,
-              targetPlatform,
-              spec,
-              existingPreviewHtml: finalHtml,
-              isEditingExisting: true,
-            });
-            finalHtml = refined.html;
-          }
-
-          const titleMatch = finalHtml.match(/<title>([^<]{2,64})<\/title>/i);
+          const finalHtml = generated.html;
           const resolvedTitle =
-            titleMatch?.[1]?.trim() && !/^(app|document|react|my-app)$/i.test(titleMatch[1].trim())
-              ? titleMatch[1].trim()
-              : cleanName;
-
-          const packageJson = JSON.stringify(
-            {
-              name: resolvedTitle.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "") || "mygen-app",
-              version: "1.0.0",
-              private: true,
-              scripts: {
-                dev: "npx serve .",
-                preview: "npx serve .",
-              },
-              dependencies: is3DAnimation || isGameOrGraphics ? { three: "^0.160.0" } : {},
-            },
-            null,
-            2,
-          );
-
-          const readmeMd = `# ${resolvedTitle}\n\n${idea}\n\n## Run Locally\nOpen \`index.html\` directly in a modern browser or run:\n\`\`\`bash\nnpx serve .\n\`\`\`\n`;
-
+            finalHtml.match(/<title>([^<]{2,64})<\/title>/i)?.[1]?.trim() || cleanName;
           const finalBuiltList: BuiltFile[] = [
             { path: "index.html", language: "html", content: finalHtml },
-            { path: "package.json", language: "json", content: packageJson },
-            { path: "README.md", language: "markdown", content: readmeMd },
+            {
+              path: "package.json",
+              language: "json",
+              content: JSON.stringify(
+                {
+                  name: resolvedTitle.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "") || "mygen-app",
+                  version: "1.0.0",
+                  private: true,
+                  scripts: { dev: "npx serve .", preview: "npx serve ." },
+                  dependencies: is3DAnimation || isGameOrGraphics ? { three: "^0.160.0" } : {},
+                },
+                null,
+                2,
+              ),
+            },
+            { path: "README.md", language: "markdown", content: `# ${resolvedTitle}\n\n${idea}\n` },
           ];
 
           const finalJob = activeBuildJobs.get(buildId);
@@ -5983,14 +6271,12 @@ CRITICAL RULES:
                 ]
               : [
                 { path: "src/styles/globals.css", language: "css", purpose: "Global typography, custom animations, and Tailwind CSS design system tokens" },
-                { path: "src/utils/formatters.js", language: "javascript", purpose: "Domain formatters, validators, and CSV/JSON export helper functions" },
+                { path: "src/data/seedData.js", language: "javascript", purpose: "Rich, domain-authentic seed entities, categories, and initial records" },
                 { path: "src/context/AppContext.jsx", language: "javascript", purpose: "Global state management provider and localStorage persistence sync" },
-                { path: "src/hooks/useAppController.js", language: "javascript", purpose: "Custom hooks for CRUD workflows, filtering, sorting, and interactive state" },
-                { path: "src/components/layout/Header.jsx", language: "javascript", purpose: "Top navigation header, search, and mode/tab switcher" },
-                { path: "src/components/workspace/MainWorkspace.jsx", language: "javascript", purpose: "Primary interactive workspace fulfilling core user workflows" },
-                { path: "src/components/forms/CreationModal.jsx", language: "javascript", purpose: "Interactive creation/editing form modal with full field validation" },
-                { path: "src/pages/HomePage.jsx", language: "javascript", purpose: "Primary domain screen integrating controls, visualizations, and live actions" },
-                { path: "src/App.jsx", language: "javascript", purpose: "Main application layout, navigation router, and view orchestration" },
+                { path: "src/components/Header.jsx", language: "javascript", purpose: "Top navigation header, search bar, and view/tab switcher" },
+                { path: "src/components/MainWorkspace.jsx", language: "javascript", purpose: "Primary interactive workspace fulfilling core user workflows" },
+                { path: "src/components/ActionModal.jsx", language: "javascript", purpose: "Interactive creation/detail modal with full field validation" },
+                { path: "src/App.jsx", language: "javascript", purpose: "Main application layout, navigation tabs, and full UI orchestration" },
                 { path: "src/main.jsx", language: "javascript", purpose: "Application bootstrap, providers, and root DOM mount" },
                 ...(wantsPython
                   ? [
@@ -6006,9 +6292,14 @@ CRITICAL RULES:
                   ? [{ path: "tests/app.test.js", language: "javascript", purpose: "Automated unit and workflow tests" }]
                   : []),
                 { path: "package.json", language: "json", purpose: "Package metadata, scripts, and complete dependency declarations" },
-                { path: "README.md", language: "markdown", purpose: "Architecture guide, folder structure overview, and setup instructions" },
               ]
         ).slice(0, dynamicProfile.targetFilesMax);
+
+        const planningJob = activeBuildJobs.get(buildId);
+        if (planningJob && planningJob.status !== "cancelled") {
+          planningJob.phaseLabel = `Planning clean modules for ${initialName}…`;
+          persistJobs(activeBuildJobs);
+        }
 
         const autonomousPlan = await decideArchitectureAutonomously({
           idea,
@@ -6018,8 +6309,9 @@ CRITICAL RULES:
           apiKeyList,
           effectiveGithubContext,
           folderContext,
-          attachedImages,
+          attachedImages: effectiveAttachedImages,
           visionUiBlueprint,
+          internetContext,
           dynamicProfile,
           defaultMultiFolderFiles,
           wantsPython,
@@ -6042,8 +6334,6 @@ CRITICAL RULES:
 - Persistence Strategy: ${autonomousPlan.persistenceStrategy}
 - Autonomous Engineering Choices:
   ${autonomousPlan.decisions.map((d) => `* [${d.category}] ${d.decision} (${d.rationale})`).join("\n  ")}`;
-
-        const planText = plan.files.map((f) => `${f.path} (${f.language}) — ${f.purpose}`).join("\n");
 
         const folderSet = new Set<string>();
         for (const f of plan.files) {
@@ -6082,10 +6372,19 @@ CRITICAL RULES:
           jobWriting.phaseLabel = `Writing ${plan.files.length} files for ${plan.name}…`;
           jobWriting.modelUsed = model;
           jobWriting.apiKeysUsed = apiKeys;
-          jobWriting.attachedImagesRef = attachedImages;
+          jobWriting.attachedImagesRef = effectiveAttachedImages;
           jobWriting.visionUiBlueprint = visionUiBlueprint;
           jobWriting.scopingSpec = spec;
           jobWriting.decisions = autonomousPlan.decisions;
+          jobWriting.planFiles = plan.files;
+          jobWriting.remainingPaths = plan.files;
+          jobWriting.planMeta = {
+            name: plan.name,
+            description: plan.description,
+            stack: plan.stack,
+            architectureBrief,
+            decisions: autonomousPlan.decisions,
+          };
           jobWriting.checklist = buildChecklist;
           jobWriting.progress = [
             `Writing ${plan.files.length} modules across ${folderSet.size} folders…`,
@@ -6098,101 +6397,175 @@ CRITICAL RULES:
         for (const rf of fetchedRepoFiles) {
           builtFilesMap.set(rf.path, rf);
         }
-        const CONCURRENCY = 2;
-        let pausedForTime = false;
-        let aiFilesWritten = 0;
-        let lastFileWriteError = "";
 
-        const buildFoundationContractsSummary = () => {
-          const codeFiles = Array.from(builtFilesMap.values()).filter((bf) =>
-            /\.(jsx?|css)$/i.test(bf.path),
-          );
-          if (codeFiles.length === 0) return "";
-          return codeFiles
-            .slice(-10)
-            .map((bf) => {
-              const exportsMatch =
-                bf.content.match(/export\s+(?:default\s+)?(?:function|const|class|async\s+function)\s+[A-Za-z0-9_]+|export\s*\{[^}]+\}/g) ||
-                [];
-              return `--- ${bf.path} ---\nExports: ${exportsMatch.slice(0, 16).join(" | ") || "default"}\n${bf.content.slice(0, 1200)}`;
-            })
-            .join("\n\n");
-        };
+        const result = await executeMultiFileCheckpointPipeline({
+          buildId,
+          model: model as ModelId,
+          idea,
+          plan,
+          architectureBrief,
+          platformDirective,
+          spec,
+          visionUiBlueprint,
+          internetContext,
+          effectiveGithubContext,
+          folderContext,
+          effectiveAttachedImages,
+          apiKeys,
+          apiKeyList,
+          targetPlatform,
+          builtFilesMap,
+          fetchedRepoFiles,
+          fetchedRepoMeta,
+          dynamicProfile,
+          autonomousDecisions: autonomousPlan.decisions,
+          autoRegisterPublished,
+        });
 
-        for (let batchStart = 0; batchStart < plan.files.length; batchStart += CONCURRENCY) {
-          const currentJob = activeBuildJobs.get(buildId);
-          if (currentJob?.status === "cancelled") return;
-          const elapsed = Date.now() - (currentJob?.startedAt || buildStartedAt);
-          const budget = currentJob?.budgetMs || dynamicProfile.budgetMs;
+        if (result === "paused_for_time" || result === "cancelled") {
+          return;
+        }
+      } catch (err: any) {
+        const errorJob = activeBuildJobs.get(buildId);
+        if (errorJob && errorJob.status !== "cancelled") {
+          errorJob.status = "failed";
+          errorJob.lastError = err?.message || "Build encountered an error.";
+          errorJob.error = errorJob.lastError;
+          persistJobs(activeBuildJobs);
+        }
+      }
+    })();
 
-          if (elapsed >= budget) {
-            const remainingTargets = plan.files.slice(batchStart);
-            const minsElapsed = Math.max(1, Math.round(elapsed / 60000));
-            const targetMins = currentJob?.estimatedMinutes || dynamicProfile.estimatedMinutes;
-            if (currentJob && remainingTargets.length > 0) {
-              currentJob.status = "awaiting_time";
-              currentJob.remainingPaths = remainingTargets;
-              currentJob.awaitingTimeMessage = `Built ${builtFilesMap.size} of ${plan.files.length} files in ${minsElapsed} min (target: ${targetMins} min). ${remainingTargets.length} file(s) remain — grant +5 more minutes to finish all modules, or finalize now with current working code?`;
-              currentJob.progress = [
-                `Paused at ${builtFilesMap.size}/${plan.files.length} files (${minsElapsed}m/${targetMins}m target) — awaiting confirmation`,
-                ...currentJob.progress,
-              ].slice(0, 24);
-              persistJobs(activeBuildJobs);
-            }
-            pausedForTime = true;
-            break;
-          }
+    return { job: initialJob };
+  });
 
-          if (batchStart > 0) {
-            await new Promise((r) => setTimeout(r, 350));
-          }
+async function executeMultiFileCheckpointPipeline(params: {
+  buildId: string;
+  model: ModelId;
+  idea: string;
+  plan: { name: string; description: string; stack: string; files: PlannedFileTarget[] };
+  architectureBrief: string;
+  platformDirective: string;
+  spec: string;
+  visionUiBlueprint: string;
+  internetContext?: string;
+  effectiveGithubContext: string;
+  folderContext?: string;
+  effectiveAttachedImages?: string[];
+  apiKeys?: Record<string, string>;
+  apiKeyList: string[];
+  targetPlatform?: "app" | "web";
+  builtFilesMap: Map<string, BuiltFile>;
+  fetchedRepoFiles: BuiltFile[];
+  fetchedRepoMeta: GitHubRepoInfo | null;
+  dynamicProfile: { budgetMs: number; minDurationMs: number; estimatedMinutes: number; estimatedLabel: string };
+  autonomousDecisions: AutonomousDecision[];
+  autoRegisterPublished: (name: string, desc: string, html: string, files: BuiltFile[]) => void;
+}): Promise<"completed" | "paused_for_time" | "cancelled"> {
+  const {
+    buildId,
+    model,
+    idea,
+    plan,
+    architectureBrief,
+    platformDirective,
+    spec,
+    visionUiBlueprint,
+    internetContext,
+    effectiveGithubContext,
+    folderContext,
+    effectiveAttachedImages,
+    apiKeys,
+    targetPlatform,
+    builtFilesMap,
+    fetchedRepoFiles,
+    fetchedRepoMeta,
+    dynamicProfile,
+    autonomousDecisions,
+    autoRegisterPublished,
+  } = params;
 
-          const foundationContracts = buildFoundationContractsSummary();
-          const batch = plan.files.slice(batchStart, batchStart + CONCURRENCY);
-          await Promise.all(
-            batch.map(async (f, batchIdx) => {
-              const fileIndex = batchStart + batchIdx;
-              const jobRunning = activeBuildJobs.get(buildId);
-              if (jobRunning?.status === "cancelled") return;
-              if (jobRunning) {
-                jobRunning.phaseLabel = `Writing ${f.path} (${fileIndex + 1}/${plan.files.length})…`;
-                jobRunning.progress = [
-                  `Writing ${f.path} (${fileIndex + 1}/${plan.files.length})…`,
-                  ...jobRunning.progress,
-                ].slice(0, 24);
-                persistJobs(activeBuildJobs);
-              }
+  const is3DAnimation = detect3DOrAnimationPrompt(idea);
+  const isGameOrGraphics = detectGameOrGraphicsPrompt(idea);
+  const planText = plan.files.map((f) => `${f.path} (${f.language}) — ${f.purpose}`).join("\n");
+  const buildStartedAt = activeBuildJobs.get(buildId)?.startedAt || Date.now();
 
-              let fileContent = "";
-              let keyInstructions = "";
-              if (apiKeys && Object.keys(apiKeys).length > 0) {
-                const keyList = Object.entries(apiKeys)
-                  .map(([name, val]) => `${name}: ${val.trim() ? "Provided (User Key configured)" : "Skipped (Use mock/placeholder)"}`)
-                  .join(", ");
-                keyInstructions = `\nAPI KEY CONFIGURATION:\n${keyList}\nINTEGRATION RULE: Wire in these API keys using process.env / VITE_ environment variables with mock fallbacks.`;
-              }
+  const buildFoundationContractsSummary = () => {
+    const codeFiles = Array.from(builtFilesMap.values()).filter((bf) =>
+      /\.(jsx?|css)$/i.test(bf.path),
+    );
+    if (codeFiles.length === 0) return "";
+    return codeFiles
+      .slice(-18)
+      .map((bf) => {
+        const exportsMatch =
+          bf.content.match(/export\s+(?:default\s+)?(?:async\s+)?(?:function|const|let|var|class)\s+[A-Za-z0-9_]+|export\s*\{[^}]+\}/g) ||
+          [];
+        return `--- ${bf.path} ---\nExports: ${exportsMatch.slice(0, 24).join(" | ") || "default"}\n${bf.content.slice(0, 2400)}`;
+      })
+      .join("\n\n");
+  };
 
-              const latestPromptIdea = activeBuildJobs.get(buildId)?.idea || idea;
-              const isLightweightFile =
-                /\.(css|json|md|txt)$/i.test(f.path) || /main\.jsx$/i.test(f.path);
-              const writeSingleFilePrompt = `Project idea & requirements: ${latestPromptIdea}
+  let keyInstructions = "";
+  if (apiKeys && Object.keys(apiKeys).length > 0) {
+    const keyList = Object.entries(apiKeys)
+      .map(([name, val]) => `${name}: ${val.trim() ? "Provided (User Key configured)" : "Skipped (Use mock/placeholder)"}`)
+      .join(", ");
+    keyInstructions = `\nAPI KEY CONFIGURATION:\n${keyList}\nINTEGRATION RULE: Wire in these API keys using process.env / VITE_ environment variables with mock fallbacks.`;
+  }
+
+  const writeAndVerifySingleTarget = async (
+    f: PlannedFileTarget,
+    fileIndex: number,
+    totalCount: number,
+    retryHint?: string,
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const jobRunning = activeBuildJobs.get(buildId);
+    if (!jobRunning || jobRunning.status === "cancelled") return { ok: false, error: "cancelled" };
+
+    const latestPromptIdea = jobRunning.idea || idea;
+    const isManifestOrEntry = /^(package\.json|requirements\.txt|jsconfig\.json|README\.md|src\/main\.jsx)$/i.test(f.path);
+
+    // Deterministic instant write for package.json / jsconfig.json / src/main.jsx so user spends zero time waiting on boilerplate
+    if (isManifestOrEntry && !effectiveGithubContext && !folderContext) {
+      const manifestContent = generateProductionFileTemplate(
+        f.path,
+        f.purpose,
+        latestPromptIdea,
+        plan.stack,
+        model,
+      );
+      builtFilesMap.set(f.path, { path: f.path, language: f.language, content: manifestContent });
+      return { ok: true };
+    }
+
+    jobRunning.phaseLabel = `Writing ${f.path} (${fileIndex + 1}/${totalCount})…`;
+    jobRunning.progress = [
+      `Writing ${f.path} (${fileIndex + 1}/${totalCount})…`,
+      ...(jobRunning.progress || []),
+    ].slice(0, 24);
+    persistJobs(activeBuildJobs);
+
+    const foundationContracts = buildFoundationContractsSummary();
+    const writeSingleFilePrompt = `Project idea & requirements: ${latestPromptIdea}
 ${platformDirective}
 ${architectureBrief}
-${visionUiBlueprint ? `\nAttached UI Visual Spec:\n${visionUiBlueprint}` : ""}${effectiveGithubContext ? `\n\nFetched GitHub Repository Code:\n${effectiveGithubContext.slice(0, 12000)}` : ""}${spec ? `\nExplicit Notes:\n${spec}` : ""}
+${visionUiBlueprint ? `\nAttached UI Visual Spec (REPLICATE LAYOUT & TOKENS 1:1):\n${visionUiBlueprint}` : ""}${internetContext ? `\n\n${internetContext}` : ""}${effectiveGithubContext ? `\n\nFetched GitHub Repository Code:\n${effectiveGithubContext.slice(0, 12000)}` : ""}${folderContext ? `\n\nImported Local Files / Folder / Archive Code (PRESERVE & INTEGRATE):\n${folderContext.slice(0, 14000)}` : ""}${spec ? `\nExplicit Notes:\n${spec}` : ""}
 Tech Stack: ${plan.stack}
 Full architecture:
-${planText}${foundationContracts ? `\n\nEXISTING MODULE CONTRACTS ALREADY WRITTEN (MUST match these exact import paths & exported symbol names):\n${foundationContracts.slice(0, 6500)}` : ""}
+${planText}${foundationContracts ? `\n\nEXISTING MODULE CONTRACTS ALREADY WRITTEN (MUST match these exact import paths & exported symbol names):\n${foundationContracts.slice(0, 12000)}` : ""}${retryHint ? `\n\nPREVIOUS ATTEMPT ERROR (FIX THIS CAREFULLY):\n${retryHint}` : ""}
 
 Write the COMPLETE, unabridged, runnable contents of: ${f.path} (${f.language}) — ${f.purpose}`;
 
-              const isPureBoilerplate = /(^|\/)(package\.json|requirements\.txt|README\.md|src\/styles\/globals\.css|src\/main\.jsx)$/i.test(f.path);
+    let fileContent = "";
+    let writeErrMsg = "";
 
-              try {
-                const rawCode = await generateUnifiedCode({
-                  model: model as ModelId,
-                  system: applyModelIntelligenceBoost(
-                    model,
-                    `You are an elite senior principal software engineer writing bespoke, domain-authentic, production-ready JavaScript (ES2022/JSX) or Python source code matching the exact app requested by the user ("${plan.name}").
+    try {
+      const rawCode = await generateUnifiedCode({
+        model,
+        system: applyModelIntelligenceBoost(
+          model,
+          `You are an elite senior principal software engineer writing bespoke, domain-authentic, production-ready JavaScript (ES2022/JSX) or Python source code matching the exact app requested by the user ("${plan.name}").
 ${platformDirective}
 CRITICAL RULES:
 - Follow the Autonomous Architecture & Design Decisions strictly (colors, realistic entity fields, workflows, and state).
@@ -6202,210 +6575,549 @@ CRITICAL RULES:
 - Match all imports and exported names cleanly with EXISTING MODULE CONTRACTS ALREADY WRITTEN above.
 - Zero TODO comments, zero "// rest of file", zero incomplete functions.
 ${is3DAnimation ? `\n${THREE_ANIMATION_ARCHITECTURE}` : isGameOrGraphics ? `\n${GAME_MODEL_GRAPHICS_ARCHITECTURE}` : ""}
-${effectiveGithubContext ? "- GitHub repository code is provided below — paste, preserve, and integrate its real modules and logic instead of inventing unrelated stubs." : ""}
+${effectiveGithubContext || folderContext ? "- Imported repository/local code context is provided below — paste, preserve, and integrate its real modules and logic instead of inventing unrelated stubs." : ""}
 Output ONLY the full source code of the requested file — NEVER echo the file path header line, markdown code fences, or commentary.${keyInstructions}`,
-                  ),
-                  userPrompt: writeSingleFilePrompt,
-                  imageDataUrls: attachedImages?.length && (f.path.includes("App") || f.path.includes("components/") || f.path.includes("pages/") || f.path.includes("screens/")) ? attachedImages : undefined,
-                  thinkingLevel: isLightweightFile ? "LOW" : "MEDIUM",
-                  timeoutMs: isLightweightFile ? 48000 : 105000,
-                  maxOutputTokens: 65536,
-                });
+        ),
+        userPrompt: writeSingleFilePrompt,
+        imageDataUrls:
+          effectiveAttachedImages?.length &&
+          (f.path.includes("App") || f.path.includes("components/") || f.path.includes("pages/") || f.path.includes("screens/"))
+            ? effectiveAttachedImages
+            : undefined,
+        thinkingLevel: "LOW",
+        timeoutMs: 55000,
+        maxOutputTokens: 65536,
+      });
 
-                const cleanedCandidate = cleanGeneratedFileContent(rawCode || "", f.path);
-                if (isValidGeneratedFileContent(f.path, cleanedCandidate)) {
-                  fileContent = cleanedCandidate;
-                  aiFilesWritten++;
-                }
-              } catch (err: any) {
-                lastFileWriteError = err?.message || lastFileWriteError;
-              }
+      fileContent = cleanGeneratedFileContent(rawCode || "", f.path);
+    } catch (err: any) {
+      writeErrMsg = err?.message || "Generation failed";
+    }
 
-              if (!fileContent) {
-                if (isPureBoilerplate) {
-                  fileContent = generateProductionFileTemplate(f.path, f.purpose, latestPromptIdea, plan.stack, model);
-                } else {
-                  return;
-                }
-              }
+    if (!fileContent) {
+      return { ok: false, error: writeErrMsg || "Empty output returned" };
+    }
 
-              builtFilesMap.set(f.path, {
-                path: f.path,
-                language: f.language,
-                content: fileContent,
-              });
-
-              const orderedFiles = plan.files
-                .map((pf) => builtFilesMap.get(pf.path))
-                .filter((bf): bf is BuiltFile => Boolean(bf));
-
-              const jobUpdated = activeBuildJobs.get(buildId);
-              if (jobUpdated) {
-                jobUpdated.files = orderedFiles;
-                jobUpdated.completedFiles = orderedFiles.length;
-                if (jobUpdated.checklist) {
-                  jobUpdated.checklist = applyChecklistProgress(
-                    jobUpdated.checklist,
-                    orderedFiles.length / Math.max(1, plan.files.length),
-                    "writing",
-                  );
-                }
-                persistJobs(activeBuildJobs);
-              }
-            }),
-          );
-        }
-
-        if (pausedForTime) {
-          return;
-        }
-
-        if (aiFilesWritten === 0 && fetchedRepoFiles.length === 0) {
-          throw new Error(
-            lastFileWriteError ||
-              "MyGen coding engine could not generate project source files right now. Please try again.",
-          );
-        }
-
-        // Drain any new user instructions added mid-build
-        await drainPendingBuildInstructions({
-          buildId,
-          model: model as ModelId,
-          builtFilesMap,
-          appName: plan.name,
-          appStack: plan.stack,
-          platformDirective,
-        });
-
-        const currentIdea = activeBuildJobs.get(buildId)?.idea || idea;
-        const jobBeforeQa = activeBuildJobs.get(buildId);
-        if (!jobBeforeQa || jobBeforeQa.status === "cancelled") {
-          return;
-        }
-        jobBeforeQa.phaseLabel = "Verifying cross-file exports & compiling preview…";
-        if (jobBeforeQa.checklist) {
-          jobBeforeQa.checklist = applyChecklistProgress(jobBeforeQa.checklist, 0.9, "writing");
-        }
-        jobBeforeQa.progress = [
-          "Verifying module syntax, imports, and cross-file exports…",
-          ...(jobBeforeQa.progress || []),
+    // Immediate inline validation & instant self-fix BEFORE moving to the next module
+    let check = await validateSingleGeneratedFile(f.path, fileContent);
+    if (!check.valid) {
+      const fixJob = activeBuildJobs.get(buildId);
+      if (fixJob && fixJob.status !== "cancelled") {
+        fixJob.phaseLabel = `Detected mistake in ${f.path} — fixing right now…`;
+        fixJob.progress = [
+          `⚠ Mistake in ${f.path} (${(check.error || "syntax issue").slice(0, 70)}) — fixing automatically…`,
+          ...(fixJob.progress || []),
         ].slice(0, 24);
         persistJobs(activeBuildJobs);
+      }
 
-        const builtFiles = await verifyAndRepairBuiltFiles({
-          files: Array.from(builtFilesMap.values()),
-          appName: plan.name,
-          idea: currentIdea,
-          model: model as ModelId,
+      try {
+        const repairedRaw = await generateUnifiedCode({
+          model,
+          system: `You are a Principal Debugger fixing an error in "${f.path}" for "${plan.name}". Output ONLY the complete, fixed, valid runnable code for ${f.path} (no markdown fences, no commentary, no TypeScript annotations).`,
+          userPrompt: `Diagnostic Error in ${f.path}:\n${check.error}\n\nExisting Sibling Contracts:\n${foundationContracts.slice(0, 4500)}\n\nBroken ${f.path}:\n${fileContent.slice(0, 24000)}\n\nOutput the COMPLETE fixed ${f.path}:`,
+          thinkingLevel: "LOW",
+          timeoutMs: 45000,
+          maxOutputTokens: 32768,
         });
-
-        const isReactMultiFile =
-          builtFiles.some((f) => /\.(jsx|tsx)$/i.test(f.path)) &&
-          builtFiles.some((f) => /App\.(jsx|tsx)$/i.test(f.path));
-
-        let verifiedPreviewHtml = "";
-        if (isReactMultiFile || fetchedRepoFiles.length > 0) {
-          verifiedPreviewHtml = buildExecutablePreviewHtml({
-            name: plan.name,
-            description: plan.description,
-            files: builtFiles,
-            branch: fetchedRepoMeta?.defaultBranch || "main",
-            language: fetchedRepoMeta?.language || plan.stack,
-            readmeSnippet: fetchedRepoMeta?.readmeSnippet,
-          });
-        }
-
-        if (!verifiedPreviewHtml || !(await hasValidInlineScripts(verifiedPreviewHtml))) {
-          const generatedHtml = await generateSelfContainedAppHtml({
-            idea: `${currentIdea}\n\nCodebase files:\n${builtFiles.slice(0, 5).map((f) => `--- ${f.path} ---\n${f.content.slice(0, 1400)}`).join("\n\n")}`,
-            appName: plan.name,
-            model: model as ModelId,
-            targetPlatform,
-            spec,
-            visionUiBlueprint,
-            githubContext: effectiveGithubContext,
-            folderContext,
-            attachedImages,
-          });
-          verifiedPreviewHtml = generatedHtml.html;
-        }
-
-        // Only honor an explicit user-requested duration if specified in the prompt
-        const explicitBuildDuration = extractRequestedWorkDuration(currentIdea);
-        if (explicitBuildDuration.clampedMs && explicitBuildDuration.clampedMs > 0) {
-          const targetWaitMs = Math.min(MAX_BUILD_DURATION_MS, explicitBuildDuration.clampedMs);
-          while (Date.now() - buildStartedAt < targetWaitMs) {
-            const liveJob = activeBuildJobs.get(buildId);
-            if (!liveJob || liveJob.status === "cancelled") return;
-            await drainPendingBuildInstructions({
-              buildId,
-              model: model as ModelId,
-              builtFilesMap,
-              appName: plan.name,
-              appStack: plan.stack,
-              platformDirective,
-            });
-            await new Promise((r) => setTimeout(r, 2000));
+        const repairedCandidate = cleanGeneratedFileContent(repairedRaw || "", f.path);
+        const recheck = await validateSingleGeneratedFile(f.path, repairedCandidate);
+        if (recheck.valid) {
+          fileContent = repairedCandidate;
+          check = recheck;
+          const afterFixJob = activeBuildJobs.get(buildId);
+          if (afterFixJob) {
+            afterFixJob.progress = [
+              `✓ Fixed ${f.path} automatically`,
+              ...(afterFixJob.progress || []),
+            ].slice(0, 24);
+            persistJobs(activeBuildJobs);
           }
         }
+      } catch {
+        /* keep check result for retry pass */
+      }
+    }
 
-        // Drain once more in case user added an instruction during verification
-        const extraAddedAtEnd = await drainPendingBuildInstructions({
-          buildId,
-          model: model as ModelId,
-          builtFilesMap,
-          appName: plan.name,
-          appStack: plan.stack,
-          platformDirective,
-        });
-        let finalBuiltList = builtFiles;
-        if (extraAddedAtEnd) {
-          finalBuiltList = await verifyAndRepairBuiltFiles({
-            files: Array.from(builtFilesMap.values()),
-            appName: plan.name,
-            idea: activeBuildJobs.get(buildId)?.idea || currentIdea,
-            model: model as ModelId,
-          });
-          if (isReactMultiFile || fetchedRepoFiles.length > 0) {
-            verifiedPreviewHtml = buildExecutablePreviewHtml({
-              name: plan.name,
-              description: plan.description,
-              files: finalBuiltList,
-              branch: fetchedRepoMeta?.defaultBranch || "main",
-              language: fetchedRepoMeta?.language || plan.stack,
-              readmeSnippet: fetchedRepoMeta?.readmeSnippet,
+    if (!check.valid) {
+      return { ok: false, error: check.error || "Validation failed" };
+    }
+
+    builtFilesMap.set(f.path, {
+      path: f.path,
+      language: f.language,
+      content: fileContent,
+    });
+
+    const orderedFiles = plan.files
+      .map((pf) => builtFilesMap.get(pf.path))
+      .filter((bf): bf is BuiltFile => Boolean(bf));
+
+    const remainingNow = plan.files.filter((pf) => !builtFilesMap.has(pf.path));
+    const jobUpdated = activeBuildJobs.get(buildId);
+    if (jobUpdated && jobUpdated.status !== "cancelled") {
+      jobUpdated.files = orderedFiles;
+      jobUpdated.completedFiles = orderedFiles.length;
+      jobUpdated.remainingPaths = remainingNow;
+      if (jobUpdated.checklist) {
+        jobUpdated.checklist = applyChecklistProgress(
+          jobUpdated.checklist,
+          orderedFiles.length / Math.max(1, plan.files.length),
+          "writing",
+        );
+      }
+      persistJobs(activeBuildJobs);
+    }
+
+    return { ok: true };
+  };
+
+  for (let outerAttempt = 0; outerAttempt < 3; outerAttempt++) {
+    const liveAtStart = activeBuildJobs.get(buildId);
+    if (!liveAtStart || liveAtStart.status === "cancelled") return "cancelled";
+
+    try {
+      const pendingTargets = plan.files.filter((pf) => !builtFilesMap.has(pf.path));
+      const getTier = (pPath: string) => {
+        if (/globals\.css|styles\/|data\/|mock|constants|graphics\/|models\/|utils\/|services\/|apiClient/i.test(pPath)) return 0;
+        if (/engine\/|audio\/|context\/|hooks\/|store\//i.test(pPath)) return 1;
+        if (/components\//i.test(pPath)) return 2;
+        if (/pages\/|screens\/|views\/|features\//i.test(pPath)) return 3;
+        if (/App\.jsx|main\.jsx/i.test(pPath)) return 4;
+        return 5;
+      };
+      const tierGroups = new Map<number, PlannedFileTarget[]>();
+      for (const t of pendingTargets) {
+        const tier = getTier(t.path);
+        if (!tierGroups.has(tier)) tierGroups.set(tier, []);
+        tierGroups.get(tier)!.push(t);
+      }
+      const failedTargets: { target: PlannedFileTarget; error: string }[] = [];
+
+      // Execute strictly tier-by-tier so components always read complete data/context/utils contracts
+      for (const tier of Array.from(tierGroups.keys()).sort((a, b) => a - b)) {
+        const tierFiles = tierGroups.get(tier) || [];
+        const tierConcurrency = tier <= 1 ? 1 : 2;
+        for (let batchStart = 0; batchStart < tierFiles.length; batchStart += tierConcurrency) {
+          const currentJob = activeBuildJobs.get(buildId);
+          if (!currentJob || currentJob.status === "cancelled") return "cancelled";
+          const elapsed = Date.now() - (currentJob.startedAt || buildStartedAt);
+          const budget = currentJob.budgetMs || dynamicProfile.budgetMs;
+
+          if (elapsed >= budget) {
+            const remainingTargets = plan.files.filter((pf) => !builtFilesMap.has(pf.path));
+            const minsElapsed = Math.max(1, Math.round(elapsed / 60000));
+            const targetMins = currentJob.estimatedMinutes || dynamicProfile.estimatedMinutes;
+            if (remainingTargets.length > 0) {
+              currentJob.status = "awaiting_time";
+              currentJob.remainingPaths = remainingTargets;
+              currentJob.awaitingTimeMessage = `Built ${builtFilesMap.size} of ${plan.files.length} files in ${minsElapsed} min (target: ${targetMins} min). ${remainingTargets.length} file(s) remain — grant +5 more minutes to finish all modules, or finalize now with current working code?`;
+              currentJob.progress = [
+                `Paused at ${builtFilesMap.size}/${plan.files.length} files (${minsElapsed}m/${targetMins}m target) — awaiting confirmation`,
+                ...(currentJob.progress || []),
+              ].slice(0, 24);
+              persistJobs(activeBuildJobs);
+              return "paused_for_time";
+            }
+          }
+
+          if (batchStart > 0) {
+            await new Promise((r) => setTimeout(r, 150));
+          }
+
+          const batch = tierFiles.slice(batchStart, batchStart + tierConcurrency);
+          const batchResults = await Promise.all(
+            batch.map(async (f, batchIdx) => {
+              const globalIdx = plan.files.findIndex((pf) => pf.path === f.path);
+              const res = await writeAndVerifySingleTarget(
+                f,
+                globalIdx >= 0 ? globalIdx : batchStart + batchIdx,
+                plan.files.length,
+              );
+              return { target: f, res };
+            }),
+          );
+
+          for (const item of batchResults) {
+            if (!item.res.ok && item.res.error !== "cancelled") {
+              failedTargets.push({ target: item.target, error: item.res.error || "Unknown error" });
+            }
+          }
+        }
+      }
+
+      // Automatic re-tasking pass for any modules that stopped or failed mid-build
+      if (failedTargets.length > 0) {
+        const retryJob = activeBuildJobs.get(buildId);
+        if (retryJob && retryJob.status !== "cancelled") {
+          retryJob.phaseLabel = `Re-tasking ${failedTargets.length} module(s) from checkpoint…`;
+          retryJob.failedPaths = failedTargets.map((ft) => ft.target.path);
+          retryJob.progress = [
+            `↻ Automatically continuing ${failedTargets.length} unfinished module(s) from where it stopped…`,
+            ...(retryJob.progress || []),
+          ].slice(0, 24);
+          persistJobs(activeBuildJobs);
+        }
+
+        const { clearGeminiTextCooldown } = await import("@/lib/ai-providers.server");
+        clearGeminiTextCooldown();
+        await new Promise((r) => setTimeout(r, 900));
+
+        for (const ft of failedTargets) {
+          if (activeBuildJobs.get(buildId)?.status === "cancelled") return "cancelled";
+          const globalIdx = plan.files.findIndex((pf) => pf.path === ft.target.path);
+          const secondTry = await writeAndVerifySingleTarget(
+            ft.target,
+            globalIdx >= 0 ? globalIdx : 0,
+            plan.files.length,
+            ft.error,
+          );
+          if (!secondTry.ok && /^(package\.json|requirements\.txt|README\.md|src\/styles\/globals\.css|src\/main\.jsx)$/i.test(ft.target.path)) {
+            builtFilesMap.set(ft.target.path, {
+              path: ft.target.path,
+              language: ft.target.language,
+              content: generateProductionFileTemplate(ft.target.path, ft.target.purpose, idea, plan.stack, model),
             });
           }
         }
+      }
 
-        const finalJob = activeBuildJobs.get(buildId);
-        if (!finalJob || finalJob.status === "cancelled") {
-          return;
-        }
-        finalJob.files = finalBuiltList;
-        finalJob.completedFiles = finalBuiltList.length;
-        finalJob.totalFiles = finalBuiltList.length;
-        finalJob.preview_html = verifiedPreviewHtml;
-        finalJob.decisions = autonomousPlan.decisions;
-        finalJob.checklist = applyChecklistProgress(finalJob.checklist || [], 1, "completed");
-        finalJob.status = "completed";
-        finalJob.phaseLabel = "Build Complete · Ready to Preview & Deploy";
-        finalJob.remainingPaths = [];
-        finalJob.awaitingTimeMessage = undefined;
-        finalJob.progress = ["Build complete! App is ready to preview and deploy."];
+      if (builtFilesMap.size === 0 && fetchedRepoFiles.length === 0) {
+        throw new Error("MyGen coding engine could not generate project source files right now.");
+      }
+
+      // Drain any new user instructions added mid-build
+      await drainPendingBuildInstructions({
+        buildId,
+        model,
+        builtFilesMap,
+        appName: plan.name,
+        appStack: plan.stack,
+        platformDirective,
+      });
+
+      const currentIdea = activeBuildJobs.get(buildId)?.idea || idea;
+      const jobBeforeQa = activeBuildJobs.get(buildId);
+      if (!jobBeforeQa || jobBeforeQa.status === "cancelled") return "cancelled";
+
+      jobBeforeQa.phaseLabel = "Verifying cross-file exports & fixing any mistakes…";
+      if (jobBeforeQa.checklist) {
+        jobBeforeQa.checklist = applyChecklistProgress(jobBeforeQa.checklist, 0.92, "writing");
+      }
+      jobBeforeQa.progress = [
+        "Verifying syntax, imports, and cross-file exports across all modules…",
+        ...(jobBeforeQa.progress || []),
+      ].slice(0, 24);
+      persistJobs(activeBuildJobs);
+
+      const builtFiles = await verifyAndRepairBuiltFiles({
+        files: Array.from(builtFilesMap.values()),
+        appName: plan.name,
+        idea: currentIdea,
+        model,
+      });
+
+      const isReactMultiFile =
+        builtFiles.some((f) => /\.(jsx|tsx)$/i.test(f.path)) &&
+        builtFiles.some((f) => /App\.(jsx|tsx)$/i.test(f.path));
+
+      let verifiedPreviewHtml = "";
+      if (isReactMultiFile || fetchedRepoFiles.length > 0) {
+        verifiedPreviewHtml = buildExecutablePreviewHtml({
+          name: plan.name,
+          description: plan.description,
+          files: builtFiles,
+          branch: fetchedRepoMeta?.defaultBranch || "main",
+          language: fetchedRepoMeta?.language || plan.stack,
+          readmeSnippet: fetchedRepoMeta?.readmeSnippet,
+        });
+      }
+
+      if (!verifiedPreviewHtml || !(await hasValidInlineScripts(verifiedPreviewHtml))) {
+        const generatedHtml = await generateSelfContainedAppHtml({
+          idea: `${currentIdea}\n\nCodebase files:\n${builtFiles.slice(0, 5).map((f) => `--- ${f.path} ---\n${f.content.slice(0, 1400)}`).join("\n\n")}`,
+          appName: plan.name,
+          model,
+          targetPlatform,
+          spec,
+          visionUiBlueprint,
+          internetContext,
+          githubContext: effectiveGithubContext,
+          folderContext,
+          attachedImages: effectiveAttachedImages,
+        });
+        verifiedPreviewHtml = generatedHtml.html;
+      }
+
+      const finalJob = activeBuildJobs.get(buildId);
+      if (!finalJob || finalJob.status === "cancelled") return "cancelled";
+
+      finalJob.files = builtFiles;
+      finalJob.completedFiles = builtFiles.length;
+      finalJob.totalFiles = builtFiles.length;
+      finalJob.preview_html = verifiedPreviewHtml;
+      finalJob.decisions = autonomousDecisions;
+      finalJob.checklist = applyChecklistProgress(finalJob.checklist || [], 1, "completed");
+      finalJob.status = "completed";
+      finalJob.phaseLabel = "Build Complete · Ready to Preview & Deploy";
+      finalJob.remainingPaths = [];
+      finalJob.failedPaths = [];
+      finalJob.lastError = undefined;
+      finalJob.awaitingTimeMessage = undefined;
+      finalJob.progress = ["Build complete! App is ready to preview and deploy."];
+      persistJobs(activeBuildJobs);
+      autoRegisterPublished(plan.name, plan.description, verifiedPreviewHtml, builtFiles);
+      return "completed";
+    } catch (err: any) {
+      const errJob = activeBuildJobs.get(buildId);
+      if (!errJob || errJob.status === "cancelled") return "cancelled";
+
+      const remainingNow = plan.files.filter((pf) => !builtFilesMap.has(pf.path));
+      errJob.files = plan.files.map((pf) => builtFilesMap.get(pf.path)).filter((x): x is BuiltFile => Boolean(x));
+      errJob.completedFiles = errJob.files.length;
+      errJob.remainingPaths = remainingNow;
+      errJob.lastError = err?.message || "Temporary build error";
+
+      if (outerAttempt < 2) {
+        errJob.autoRetryCount = (errJob.autoRetryCount || 0) + 1;
+        errJob.phaseLabel = `Error encountered — automatically resuming from ${errJob.files.length}/${plan.files.length} files…`;
+        errJob.progress = [
+          `↻ Auto-resuming from checkpoint (${errJob.files.length}/${plan.files.length} files preserved)…`,
+          ...(errJob.progress || []),
+        ].slice(0, 24);
         persistJobs(activeBuildJobs);
-        autoRegisterPublished(plan.name, plan.description, verifiedPreviewHtml, finalBuiltList);
+        const { clearGeminiTextCooldown } = await import("@/lib/ai-providers.server");
+        clearGeminiTextCooldown();
+        await new Promise((r) => setTimeout(r, 1200));
+        continue;
+      }
+
+      errJob.status = "failed";
+      errJob.error = errJob.lastError;
+      persistJobs(activeBuildJobs);
+      throw err;
+    }
+  }
+  return "completed";
+}
+
+/** Automatically resume an interrupted/failed build job from its exact checkpoint without discarding already-written files */
+export const resumeBuildJob = createServerFn({ method: "POST" })
+  .validator((d: unknown) =>
+    z
+      .object({
+        buildId: z.string().min(1),
+        idea: z.string().optional(),
+        model: modelSchema.optional(),
+        targetPlatform: z.enum(["app", "web"]).optional(),
+        existingFiles: z
+          .array(
+            z.object({
+              path: z.string(),
+              language: z.string(),
+              content: z.string(),
+            }),
+          )
+          .optional(),
+        existingName: z.string().optional(),
+        existingDescription: z.string().optional(),
+        existingStack: z.string().optional(),
+      })
+      .parse(d),
+  )
+  .handler(async ({ data }) => {
+    let job = activeBuildJobs.get(data.buildId);
+    if (!job) {
+      const reloaded = loadJobs();
+      job = reloaded.get(data.buildId);
+      if (job) activeBuildJobs.set(data.buildId, job);
+    }
+
+    // Never restart or overwrite a job that already completed
+    if (job?.status === "completed") {
+      return { success: true, job };
+    }
+    // If the job is still actively writing right now, return it without spawning a duplicate pipeline
+    if (
+      job &&
+      (job.status === "writing" || job.status === "planning") &&
+      job.startedAt &&
+      Date.now() - job.startedAt < 10 * 60 * 1000
+    ) {
+      return { success: true, job };
+    }
+    // Never invent a fresh generic file plan when the server checkpoint is gone and the client already has code
+    if (!job && (data.existingFiles?.length || 0) > 0) {
+      return { success: false, job: undefined };
+    }
+
+    const ideaText = (job?.idea || data.idea || "Custom Application").trim();
+    const model = (job?.modelUsed || data.model || "myai") as ModelId;
+    const targetPlatform = job?.targetPlatform || data.targetPlatform || "web";
+
+    const normPath = (p: string) => String(p || "").replace(/^\.?\//, "").replace(/\\/g, "/").toLowerCase();
+
+    // Merge server-saved files + client-preserved files so nothing completed is ever lost
+    const builtFilesMap = new Map<string, BuiltFile>();
+    for (const f of data.existingFiles || []) {
+      if (f.path && f.content) builtFilesMap.set(f.path, { ...f });
+    }
+    for (const f of job?.files || []) {
+      if (f.path && f.content) builtFilesMap.set(f.path, { ...f });
+    }
+    const builtPathsNorm = new Set(Array.from(builtFilesMap.keys()).map(normPath));
+
+    const planFiles: PlannedFileTarget[] =
+      (job?.planFiles && job.planFiles.length > 0 && job.planFiles) ||
+      (job?.remainingPaths && job.remainingPaths.length > 0 && [
+        ...Array.from(builtFilesMap.values()).map((f) => ({ path: f.path, language: f.language, purpose: "Completed module" })),
+        ...job.remainingPaths,
+      ]) ||
+      [];
+
+    const remainingTargets = planFiles.filter((pf) => !builtPathsNorm.has(normPath(pf.path)));
+
+    // Nothing left to generate — mark completed cleanly instead of restarting from scratch
+    if (builtFilesMap.size > 0 && remainingTargets.length === 0) {
+      const doneJob: BuildJob = {
+        ...(job || {
+          id: data.buildId,
+          idea: ideaText,
+          progress: [],
+          at: Date.now(),
+        }),
+        id: data.buildId,
+        idea: ideaText,
+        status: "completed",
+        name: job?.planMeta?.name || job?.name || data.existingName || deriveCleanAppName(ideaText),
+        description: job?.planMeta?.description || job?.description || data.existingDescription || `Interactive application for ${ideaText}`,
+        stack: job?.planMeta?.stack || job?.stack || data.existingStack || "React, JavaScript, Tailwind CSS",
+        files: Array.from(builtFilesMap.values()),
+        completedFiles: builtFilesMap.size,
+        totalFiles: Math.max(builtFilesMap.size, planFiles.length),
+        preview_html: job?.preview_html || "",
+        remainingPaths: [],
+        phaseLabel: "Build complete",
+      };
+      activeBuildJobs.set(data.buildId, doneJob);
+      persistJobs(activeBuildJobs);
+      return { success: true, job: doneJob };
+    }
+
+    if (planFiles.length === 0) {
+      return { success: false, job: undefined };
+    }
+
+    const planName = job?.planMeta?.name || job?.name || data.existingName || deriveCleanAppName(ideaText);
+    const planDesc = job?.planMeta?.description || job?.description || data.existingDescription || `Interactive application for ${ideaText}`;
+    const planStack = job?.planMeta?.stack || job?.stack || data.existingStack || "React, JavaScript, Tailwind CSS";
+    const architectureBrief = job?.planMeta?.architectureBrief || `App Name: ${planName}\nDescription: ${planDesc}`;
+    const decisions = job?.planMeta?.decisions || job?.decisions || [];
+
+    const resumedJob: BuildJob = {
+      ...(job || {
+        id: data.buildId,
+        idea: ideaText,
+        progress: [],
+        at: Date.now(),
+      }),
+      id: data.buildId,
+      idea: ideaText,
+      status: "writing",
+      name: planName,
+      description: planDesc,
+      stack: planStack,
+      files: Array.from(builtFilesMap.values()),
+      completedFiles: builtFilesMap.size,
+      totalFiles: planFiles.length,
+      preview_html: job?.preview_html || "",
+      startedAt: Date.now(),
+      budgetMs: job?.budgetMs || 4 * 60 * 1000,
+      targetPlatform,
+      modelUsed: model,
+      planFiles,
+      remainingPaths: remainingTargets,
+      isEditingExisting: job?.isEditingExisting,
+      existingProjectId: job?.existingProjectId,
+      phaseLabel: `Resuming from checkpoint (${builtFilesMap.size}/${planFiles.length} files saved)…`,
+      progress: [
+        `↻ Resuming automatically where it stopped (${builtFilesMap.size} file(s) preserved)…`,
+        ...(job?.progress || []),
+      ].slice(0, 24),
+    };
+
+    activeBuildJobs.set(data.buildId, resumedJob);
+    persistJobs(activeBuildJobs);
+
+    const platformDirective =
+      targetPlatform === "app"
+        ? "PLATFORM TARGET: Mobile App UI — responsive mobile shell with crisp thumb-friendly controls."
+        : "PLATFORM TARGET: Web Application — responsive multi-column workspace.";
+
+    const autoRegisterPublished = (appTitle: string, appDesc: string, htmlContent: string, currentFiles: BuiltFile[]) => {
+      try {
+        const cleanSlug = appTitle.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "") || "my-app";
+        const pubAll = loadPublishedApps();
+        const rec: PublishedAppRecord = {
+          id: resumedJob.existingProjectId || data.buildId,
+          slug: cleanSlug,
+          name: appTitle,
+          description: appDesc,
+          preview_html: htmlContent,
+          files: currentFiles,
+          published_at: new Date().toISOString(),
+        };
+        pubAll[cleanSlug] = rec;
+        pubAll[appTitle] = rec;
+        pubAll[data.buildId] = rec;
+        savePublishedApps(pubAll);
+        void syncPublishedAppToFirestore(rec);
+      } catch {
+        /* ignore */
+      }
+    };
+
+    void (async () => {
+      try {
+        const { clearGeminiTextCooldown } = await import("@/lib/ai-providers.server");
+        clearGeminiTextCooldown();
+        await executeMultiFileCheckpointPipeline({
+          buildId: data.buildId,
+          model,
+          idea: ideaText,
+          plan: { name: planName, description: planDesc, stack: planStack, files: planFiles },
+          architectureBrief,
+          platformDirective,
+          spec: resumedJob.scopingSpec || "",
+          visionUiBlueprint: resumedJob.visionUiBlueprint || "",
+          effectiveGithubContext: "",
+          effectiveAttachedImages: resumedJob.attachedImagesRef,
+          apiKeys: resumedJob.apiKeysUsed,
+          apiKeyList: Object.keys(resumedJob.apiKeysUsed || {}),
+          targetPlatform,
+          builtFilesMap,
+          fetchedRepoFiles: [],
+          fetchedRepoMeta: null,
+          dynamicProfile: {
+            budgetMs: resumedJob.budgetMs || 4 * 60 * 1000,
+            minDurationMs: 0,
+            estimatedMinutes: resumedJob.estimatedMinutes || 2,
+            estimatedLabel: resumedJob.estimatedLabel || "~2 min",
+          },
+          autonomousDecisions: decisions,
+          autoRegisterPublished,
+        });
       } catch (err: any) {
-        const errorJob = activeBuildJobs.get(buildId);
-        if (errorJob) {
-          errorJob.status = "failed";
-          errorJob.error = err?.message || "Build failed.";
+        const failed = activeBuildJobs.get(data.buildId);
+        if (failed && failed.status !== "cancelled") {
+          failed.status = "failed";
+          failed.error = err?.message || "Resume failed.";
           persistJobs(activeBuildJobs);
         }
       }
     })();
 
-    return { job: initialJob };
+    return { success: true, job: resumedJob };
   });
 
 /** Extend build time (+5 min) or finish immediately with built files when job enters awaiting_time */
@@ -6486,15 +7198,32 @@ export const respondToBuildTimeLimit = createServerFn({ method: "POST" })
                   model,
                   system: applyModelIntelligenceBoost(
                     model,
-                    "You are an elite senior software engineer writing complete production code. Output ONLY the full file contents with no markdown fences or placeholders.",
+                    "You are an elite senior software engineer writing complete production code. Output ONLY the full file contents with no markdown fences or placeholders. NEVER output TypeScript syntax.",
                   ),
                   userPrompt: `Project: ${job!.idea}\nStack: ${job!.stack}\nWrite complete file: ${f.path} (${f.language}) — ${f.purpose}`,
-                  thinkingLevel: /\.(css|json|md|txt)$/i.test(f.path) ? "LOW" : "MEDIUM",
-                  timeoutMs: 95000,
+                  thinkingLevel: "LOW",
+                  timeoutMs: 55000,
                   maxOutputTokens: 65536,
                 });
-                if (rawCode && isValidGeneratedFileContent(f.path, rawCode)) {
-                  content = cleanGeneratedFileContent(rawCode, f.path);
+                if (rawCode) {
+                  const candidate = cleanGeneratedFileContent(rawCode, f.path);
+                  const check = await validateSingleGeneratedFile(f.path, candidate);
+                  if (check.valid) {
+                    content = candidate;
+                  } else {
+                    const repaired = await generateUnifiedCode({
+                      model,
+                      system: `Fix the error in ${f.path}. Output ONLY valid runnable code without markdown fences.`,
+                      userPrompt: `Error: ${check.error}\n\nBroken ${f.path}:\n${candidate.slice(0, 24000)}`,
+                      thinkingLevel: "LOW",
+                      timeoutMs: 45000,
+                      maxOutputTokens: 32768,
+                    });
+                    const fixedCandidate = cleanGeneratedFileContent(repaired || "", f.path);
+                    if ((await validateSingleGeneratedFile(f.path, fixedCandidate)).valid) {
+                      content = fixedCandidate;
+                    }
+                  }
                 }
               } catch {
                 // template fallback below
@@ -6785,6 +7514,16 @@ export const getPublishedApp = createServerFn({ method: "POST" })
       if (rec.preview_html && rec.preview_html.trim().length > 30) {
         return rec;
       }
+      if (rec.files && rec.files.length > 0) {
+        const bundled = buildExecutablePreviewHtml({
+          name: rec.name,
+          description: rec.description,
+          files: rec.files,
+        });
+        if (bundled && bundled.trim().length > 30) {
+          return { ...rec, preview_html: bundled };
+        }
+      }
       const htmlFile = rec.files?.find((f) => f.path.toLowerCase().endsWith("index.html"));
       const synthesized =
         htmlFile && /<(html|body|div|main|section)/i.test(htmlFile.content) && !htmlFile.content.includes('type="module" src="/src/')
@@ -6804,7 +7543,7 @@ export const getPublishedApp = createServerFn({ method: "POST" })
         <h1 class="text-2xl font-bold text-white">${rec.name}</h1>
         <p class="text-sm text-slate-400 mt-1">${rec.description || "Live Published Application"}</p>
       </div>
-      <span class="px-3 py-1 text-xs font-semibold rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">● Live</span>
+      <span class="px-3 py-1 text-xs font-semibold rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">Live</span>
     </header>
     <div class="bg-slate-900 border border-slate-800 p-6 rounded-2xl space-y-3">
       <h2 class="text-base font-bold text-white">Application Files (${rec.files?.length || 1})</h2>

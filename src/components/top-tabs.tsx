@@ -13,6 +13,7 @@ import {
   Mic,
 } from "lucide-react";
 import {
+  MAX_PLAN_CREDITS,
   getUserCredits,
   hasProSubscription,
 } from "@/lib/subscription";
@@ -36,7 +37,7 @@ const ICON_MAP: Record<string, any> = {
 };
 
 export function TopTabs() {
-  const [credits, setCredits] = useState<number>(5);
+  const [credits, setCredits] = useState<number>(MAX_PLAN_CREDITS);
   const [isPro, setIsPro] = useState<boolean>(false);
   const [customTabs, setCustomTabs] = useState<CustomTabItem[]>(() => {
     return loadCustomAIConfig().tabs.filter((t) => t.enabled && t.id !== "plugins" && t.id !== "paper" && t.id !== "voice" && t.id !== "cowork" && t.path !== "/cowork");
@@ -102,6 +103,15 @@ export function TopTabs() {
         </div>
       </div>
 
+      <div
+        className="flex shrink-0 items-center gap-1.5 pr-1 text-xs text-neutral-400 tabular-nums whitespace-nowrap"
+        title="Plan credits: max 100, uses 1 credit per active minute"
+      >
+        <span className={credits <= 15 ? "font-semibold text-amber-400" : "font-semibold text-neutral-200"}>
+          {credits}
+        </span>
+        <span className="text-neutral-500">/ 100 credits</span>
+      </div>
     </nav>
   );
 }

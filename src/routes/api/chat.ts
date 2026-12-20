@@ -37,7 +37,7 @@ import {
 } from "@/lib/live-search";
 import { generateDomainPreviewHtml } from "@/lib/builder-templates.server";
 import { publishHtmlToRegistry } from "@/lib/published-registry.server";
-import { classifyCodingIntent, wantsExplicitStaticLiveUrl } from "@/lib/code-workflow";
+import { classifyCodingIntent, isNoPromptDecline, wantsExplicitStaticLiveUrl } from "@/lib/code-workflow";
 import { extractUrlsFromPrompt, fetchUrlsContext } from "@/lib/url-reader.server";
 
 type Attachment = {
@@ -388,7 +388,7 @@ async function buildSanitizedMultiturnContents(
     return [{ role: "user", parts }];
   }
 
-  // 1. Normalize (compact huge code blocks in older turns so follow-up context stays fast & focused)
+  // 1. Normalize (strip embedded uploaded asset blobs & compact huge code blocks on older turns so follow-ups never blow context or fail)
   const normalized: { role: "user" | "model"; text: string }[] = [];
   for (let i = 0; i < rawMessages.length; i++) {
     const m = rawMessages[i];
@@ -396,11 +396,19 @@ async function buildSanitizedMultiturnContents(
     const isOlderHistory = i < rawMessages.length - 3;
     const role: "user" | "model" = m.role === "assistant" ? "model" : "user";
     let textVal = isLast ? finalUserPrompt : (m.content || "");
-    if (isOlderHistory && textVal.length > 900) {
+    if (!isLast && textVal) {
       textVal = textVal.replace(
-        /```([a-zA-Z0-9_+-]*)\s*\n[\s\S]{600,}?```/g,
-        "```$1\n/* [Earlier code snapshot compacted — refer to latest active code] */\n```",
+        /<script\s+id=["']myaipro-uploaded-assets["'][^>]*>[\s\S]*?<\/script>\s*/gi,
+        "",
       );
+      if (isOlderHistory && textVal.length > 900) {
+        textVal = textVal.replace(
+          /```([a-zA-Z0-9_+-]*)\s*\n[\s\S]{600,}?```/g,
+          "```$1\n/* [Earlier code snapshot compacted — refer to latest active code] */\n```",
+        );
+      } else if (textVal.length > 36000) {
+        textVal = `${textVal.slice(0, 22000)}\n/* [Trimmed middle of previous response] */\n${textVal.slice(-10000)}`;
+      }
     }
     const cleanText = textVal.trim() || (role === "user" ? "Please proceed." : "I understand.");
     normalized.push({ role, text: cleanText });
@@ -1309,6 +1317,42 @@ export const Route = createFileRoute("/api/chat")({
             (a.mime?.startsWith("image/") || a.dataUrl?.startsWith("data:image/") || a.dataUrl?.startsWith("http")),
         );
 
+        // Handle empty or explicit "no prompt" / "none" / "nothing" inputs cleanly without erroring
+        if (
+          !hasCurrentAttachments &&
+          !hasFolderAttachments &&
+          !body.isImageEdit &&
+          !body.imageMode &&
+          isNoPromptDecline(userText)
+        ) {
+          const msgId = `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+          const createdAt = new Date().toISOString();
+          const calmReply = userText
+            ? "Got it — no additional prompt right now. Let me know whenever you'd like to continue, ask a question, or upload something to work on!"
+            : "No prompt entered yet — type a message, paste code, or upload a file whenever you're ready!";
+          return new Response(
+            JSON.stringify({
+              id: msgId,
+              role: "assistant",
+              content: calmReply,
+              image_url: null,
+              imageUrl: null,
+              images: [],
+              created_at: createdAt,
+              message: {
+                id: msgId,
+                role: "assistant",
+                content: calmReply,
+                image_url: null,
+                imageUrl: null,
+                images: [],
+                created_at: createdAt,
+              },
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+
         // Detect coding, AI image edit/generation, Google web image search, or live website URL creation intent
         const priorHistory = body.messages.slice(0, -1);
         const rawWantsUrl = wantsWebsiteUrlCreation(userText);
@@ -1666,7 +1710,10 @@ export const Route = createFileRoute("/api/chat")({
                   if (body.aiSettings?.customApiKey && body.aiSettings.provider && body.aiSettings.provider !== "default") {
                     const customCodeMsgs = (body.messages || []).slice(-10).map((m, idx, arr) => ({
                       role: m.role,
-                      content: idx === arr.length - 1 ? codingPrompt : m.content,
+                      content:
+                        idx === arr.length - 1
+                          ? codingPrompt
+                          : (m.content || "").trim() || (m.role === "assistant" ? "Understood." : "Continue."),
                     }));
                     assistantText = (await callCustomAIProvider({
                       provider: body.aiSettings.provider,
@@ -1948,6 +1995,15 @@ export const Route = createFileRoute("/api/chat")({
                     );
                   const wantsTvInstall = /\b(tv|smart tv|android tv|fire tv|apple tv|sideload|adb|install.*device|install.*mobile|install.*phone)\b/i.test(userText);
                   const wantsVideoText = /\b(add.*text.*video|video.*text|subtitles.*video|edit.*video)\b/i.test(userText);
+                  const hasDeviceDiagnosticResults = userText.includes("[DEVICE_DIAGNOSTIC_RESULTS]");
+
+                  if (hasDeviceDiagnosticResults) {
+                    liveContext += `\n[DEVICE, WI-FI & SMART TV DIAGNOSTIC INTERPRETATION]:
+The user explicitly approved browser-side Wi-Fi, DNS, local router gateway, and Smart TV probes. The measured results are included inside [DEVICE_DIAGNOSTIC_RESULTS] in the prompt.
+1. Pinpoint the exact root cause indicated by the checks (e.g., offline radio, DNS failure vs ISP/WAN drop, high RTT, AP/Client Isolation or separate 2.4GHz/5GHz/Guest SSID blocking Smart TV over Wi-Fi, or browser HTTPS mixed-content restriction on local LAN HTTP ports).
+2. State clearly which checks passed vs failed/blocked with the measured timings.
+3. Give crisp, step-by-step fix instructions tailored to the user's Wi-Fi router / Smart TV issue without saying you lack device access.\n`;
+                  }
 
                   if (wantsProfileOrResearch) {
                     liveContext += `\n[PROFILE SEARCH, BROWSE & RESEARCH SUMMARY INSTRUCTION]:
@@ -1996,7 +2052,10 @@ The user is asking to search, browse, open, or research personal/individual prof
                   if (body.aiSettings?.customApiKey && body.aiSettings.provider && body.aiSettings.provider !== "default") {
                     const customMsgs = (body.messages || []).map((m, idx, arr) => ({
                       role: m.role,
-                      content: idx === arr.length - 1 ? promptWithLiveContext : m.content,
+                      content:
+                        idx === arr.length - 1
+                          ? promptWithLiveContext
+                          : (m.content || "").trim() || (m.role === "assistant" ? "Understood." : "Continue."),
                     }));
                     assistantText = (await callCustomAIProvider({
                       provider: body.aiSettings.provider,

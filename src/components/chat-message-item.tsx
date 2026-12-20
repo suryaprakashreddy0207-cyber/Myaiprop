@@ -36,9 +36,14 @@ import { ChatWhatsAppCard, extractWhatsAppCardData } from "@/components/chat-wha
 import { ChatPresentationCard } from "@/components/chat-presentation-card";
 import { ChatSpreadsheetCard } from "@/components/chat-spreadsheet-card";
 import { MayaTaskActionCard } from "@/components/maya-task-action-card";
+import {
+  DeviceDiagnosticCard,
+  type DeviceDiagnosticState,
+} from "@/components/device-diagnostic-card";
 import { extractPresentationDeck, extractSpreadsheetData } from "@/lib/chat-content-parser";
 import type { CoworkAction } from "@/lib/cowork.functions";
 import type { ClarificationPromptState } from "@/lib/code-workflow";
+import type { DeviceDiagnosticReport } from "@/lib/device-diagnostics";
 import type { AutonomousProjectTask } from "@/lib/autonomous-task-store";
 
 export type ChatMessageRecord = {
@@ -53,6 +58,7 @@ export type ChatMessageRecord = {
   publishedUrl?: string;
   publishedSiteName?: string;
   clarification?: ClarificationPromptState;
+  deviceDiagnostic?: DeviceDiagnosticState;
   isError?: boolean;
   retryPrompt?: string;
   created_at: string;
@@ -119,6 +125,8 @@ interface ChatMessageItemProps {
   ) => void;
   onUpdateClarificationNote: (msgId: string, note: string) => void;
   onSubmitClarification: (msgId: string, clar: ClarificationPromptState, status: "submitted" | "skipped") => void;
+  onCompleteDeviceDiagnostic?: (msgId: string, report: DeviceDiagnosticReport, tvIpUsed?: string) => void;
+  onDeclineDeviceDiagnostic?: (msgId: string) => void;
 }
 
 export const ChatMessageItem = memo(function ChatMessageItem({
@@ -143,6 +151,8 @@ export const ChatMessageItem = memo(function ChatMessageItem({
   onToggleClarificationOption,
   onUpdateClarificationNote,
   onSubmitClarification,
+  onCompleteDeviceDiagnostic,
+  onDeclineDeviceDiagnostic,
 }: ChatMessageItemProps) {
   const [copied, setCopied] = useState(false);
   const [feedback, setFeedback] = useState<"up" | "down" | null>(null);
@@ -575,6 +585,17 @@ export const ChatMessageItem = memo(function ChatMessageItem({
             </div>
           )}
         </div>
+      )}
+
+      {/* Prompt-Triggered Device, Wi-Fi & Smart TV Diagnostic Card */}
+      {m.deviceDiagnostic && onCompleteDeviceDiagnostic && onDeclineDeviceDiagnostic && (
+        <DeviceDiagnosticCard
+          messageId={m.id}
+          state={m.deviceDiagnostic}
+          sending={sending}
+          onDiagnosticsComplete={onCompleteDeviceDiagnostic}
+          onDiagnosticsDecline={onDeclineDeviceDiagnostic}
+        />
       )}
 
       {/* Published Live Website URL Card */}

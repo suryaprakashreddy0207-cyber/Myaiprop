@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { getAdminFirestore } from "@/lib/firebase-admin.server";
 
 export const PUBLISHED_APPS_FILE = "/tmp/myaibro_published_apps.json";
@@ -149,6 +150,30 @@ function cacheRecordToDisk(record: PublishedAppEntry): void {
   }
 }
 
+function decodeRegistryEntry(raw: Record<string, any> | null | undefined): PublishedAppEntry | null {
+  if (!raw || typeof raw !== "object") return null;
+  let previewHtml = typeof raw.preview_html === "string" ? raw.preview_html : "";
+  if (!previewHtml && typeof raw.preview_html_gz === "string" && raw.preview_html_gz.trim()) {
+    try {
+      previewHtml = gunzipSync(Buffer.from(raw.preview_html_gz, "base64")).toString("utf8");
+    } catch {
+      previewHtml = "";
+    }
+  }
+  if (!raw.name && !raw.slug && !previewHtml) return null;
+  const slug = String(raw.slug || normalizeSlug(String(raw.name || "app")));
+  return {
+    id: String(raw.id || slug || "app"),
+    slug,
+    name: String(raw.name || slug || "Published App"),
+    description: String(raw.description || ""),
+    preview_html: previewHtml,
+    files: Array.isArray(raw.files) ? raw.files : [],
+    customDomain: raw.customDomain ? String(raw.customDomain) : undefined,
+    published_at: String(raw.published_at || new Date().toISOString()),
+  };
+}
+
 function fitRecordWithinFirestoreLimit(record: PublishedAppEntry) {
   const baseFiles = (record.files || []).slice(0, 40);
   const fullPayload = {
@@ -166,7 +191,7 @@ function fitRecordWithinFirestoreLimit(record: PublishedAppEntry) {
     return fullPayload;
   }
 
-  // Strip bulky files array while preserving preview_html
+  // Strip bulky files array while preserving full preview_html
   const trimmedFiles = baseFiles.map((f) => ({
     path: f.path,
     language: f.language,
@@ -175,6 +200,34 @@ function fitRecordWithinFirestoreLimit(record: PublishedAppEntry) {
   const mediumPayload = { ...fullPayload, files: trimmedFiles };
   if (Buffer.byteLength(JSON.stringify(mediumPayload), "utf8") <= 850_000) {
     return mediumPayload;
+  }
+
+  // Compress large preview_html using gzip instead of truncating the HTML bundle
+  try {
+    const compressedGz = gzipSync(Buffer.from(fullPayload.preview_html, "utf8")).toString("base64");
+    const compressedWithTrimmedFiles = {
+      ...fullPayload,
+      preview_html: "",
+      preview_html_gz: compressedGz,
+      preview_compressed: true,
+      files: trimmedFiles,
+    };
+    if (Buffer.byteLength(JSON.stringify(compressedWithTrimmedFiles), "utf8") <= 850_000) {
+      return compressedWithTrimmedFiles;
+    }
+
+    const compressedNoFiles = {
+      ...fullPayload,
+      preview_html: "",
+      preview_html_gz: compressedGz,
+      preview_compressed: true,
+      files: [] as RegistryBuiltFile[],
+    };
+    if (Buffer.byteLength(JSON.stringify(compressedNoFiles), "utf8") <= 850_000) {
+      return compressedNoFiles;
+    }
+  } catch {
+    // Fall through cleanly if compression unexpectedly fails
   }
 
   return {
@@ -239,17 +292,7 @@ function parseFirestoreDoc(docJson: any): PublishedAppEntry | null {
   for (const [k, fv] of Object.entries(fields)) {
     out[k] = fromFirestoreValue(fv);
   }
-  if (!out.name && !out.slug && !out.preview_html) return null;
-  return {
-    id: String(out.id || out.slug || "app"),
-    slug: String(out.slug || normalizeSlug(String(out.name || "app"))),
-    name: String(out.name || out.slug || "Published App"),
-    description: String(out.description || ""),
-    preview_html: String(out.preview_html || ""),
-    files: Array.isArray(out.files) ? out.files : [],
-    customDomain: out.customDomain ? String(out.customDomain) : undefined,
-    published_at: String(out.published_at || new Date().toISOString()),
-  };
+  return decodeRegistryEntry(out);
 }
 
 function getFirestoreRestBase(): { baseUrl: string; apiKeyQuery: string } | null {
@@ -453,10 +496,10 @@ export async function findPublishedAppAnywhere(appId: string): Promise<Published
       for (const docId of candidateIds) {
         const snap = await adminDb.collection("published_apps").doc(docId).get().catch(() => null);
         if (snap && snap.exists) {
-          const data = snap.data() as PublishedAppEntry;
-          if (data?.name || data?.preview_html) {
-            cacheRecordToDisk(data);
-            return data;
+          const decoded = decodeRegistryEntry(snap.data() as Record<string, any>);
+          if (decoded) {
+            cacheRecordToDisk(decoded);
+            return decoded;
           }
         }
       }
@@ -469,9 +512,11 @@ export async function findPublishedAppAnywhere(appId: string): Promise<Published
           .get()
           .catch(() => null);
         if (byCustomDomain && !byCustomDomain.empty) {
-          const data = byCustomDomain.docs[0].data() as PublishedAppEntry;
-          cacheRecordToDisk(data);
-          return data;
+          const decoded = decodeRegistryEntry(byCustomDomain.docs[0].data() as Record<string, any>);
+          if (decoded) {
+            cacheRecordToDisk(decoded);
+            return decoded;
+          }
         }
       }
 
@@ -482,9 +527,11 @@ export async function findPublishedAppAnywhere(appId: string): Promise<Published
         .get()
         .catch(() => null);
       if (byId && !byId.empty) {
-        const data = byId.docs[0].data() as PublishedAppEntry;
-        cacheRecordToDisk(data);
-        return data;
+        const decoded = decodeRegistryEntry(byId.docs[0].data() as Record<string, any>);
+        if (decoded) {
+          cacheRecordToDisk(decoded);
+          return decoded;
+        }
       }
     }
   } catch {

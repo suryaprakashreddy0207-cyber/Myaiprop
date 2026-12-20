@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   X,
   Pencil,
@@ -24,6 +24,7 @@ import {
   Rocket,
 } from "lucide-react";
 import { toast } from "sonner";
+import { MAX_PLAN_CREDITS, addUserCredits, getUserCredits } from "@/lib/subscription";
 import { cn } from "@/lib/utils";
 import type { BuiltFile } from "@/lib/builder.functions";
 
@@ -121,10 +122,17 @@ export function ProjectControlCenter({
   const [tempName, setTempName] = useState(projectName);
   const [tempDesc, setTempDesc] = useState(projectDescription);
 
-  // Credits & Cloud state
-  const [creditsTotal] = useState(500);
-  const [creditsLeft, setCreditsLeft] = useState(485);
+  // Credits & Cloud state (max 100 plan, 1 credit per active minute)
+  const [creditsTotal] = useState(MAX_PLAN_CREDITS);
+  const [creditsLeft, setCreditsLeft] = useState<number>(() => getUserCredits());
   const [aiGatewayEnabled, setAiGatewayEnabled] = useState(true);
+
+  useEffect(() => {
+    const syncCredits = () => setCreditsLeft(getUserCredits());
+    syncCredits();
+    window.addEventListener("myaipro_credits_updated", syncCredits);
+    return () => window.removeEventListener("myaipro_credits_updated", syncCredits);
+  }, []);
 
   // Database state
   const [dbTables, setDbTables] = useState([
@@ -359,17 +367,18 @@ export function ProjectControlCenter({
                 <div className="rounded-3xl bg-[#1b1b1b] border border-white/[0.08] p-5 space-y-3">
                   <div className="flex items-center justify-between">
                     <span className="text-[15px] font-semibold text-white tabular-nums">
-                      {creditsLeft} credits left
+                      {creditsLeft} / {creditsTotal} credits left
                     </span>
                     <button
                       type="button"
                       onClick={() => {
-                        setCreditsLeft((c) => c + 100);
-                        toast.success("Added +100 AI Cloud Credits to your workspace!");
+                        addUserCredits(MAX_PLAN_CREDITS);
+                        setCreditsLeft(getUserCredits());
+                        toast.success(`Plan credits refilled to ${MAX_PLAN_CREDITS} max.`);
                       }}
                       className="rounded-full border border-white/[0.12] bg-[#242424] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#2d2d2d] transition cursor-pointer"
                     >
-                      Add credits
+                      Refill to 100
                     </button>
                   </div>
 
@@ -382,7 +391,7 @@ export function ProjectControlCenter({
                   </div>
 
                   <div className="flex items-center justify-between text-xs text-neutral-400">
-                    <span>Cloud AI & Full-Stack Build Engine</span>
+                    <span>1 credit per active minute used</span>
                     <span className="tabular-nums">{files.length} active project files</span>
                   </div>
                 </div>

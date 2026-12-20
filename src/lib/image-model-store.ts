@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 
 export type BuiltInImageModelId =
   | "auto"
+  | "gemini-nano-banana-3"
   | "qwen-2.1"
   | "myai-imagine-v2"
   | "myai-edit-v2";
@@ -54,11 +55,20 @@ export const BUILT_IN_IMAGE_MODELS: ImageModelCatalogEntry[] = [
   {
     id: "auto",
     name: "MyGen Auto Hybrid",
-    family: "open-source",
+    family: "proprietary",
     kind: "generate-and-edit",
     badge: "Default",
     description:
-      "Routes automatically across Qwen 2.1, neural vision, and MyGen Imagine v2.",
+      "Routes automatically across MyGen Studio HD, Qwen 2.1, and MyGen Imagine v2.",
+  },
+  {
+    id: "gemini-nano-banana-3",
+    name: "MyGen Studio HD",
+    family: "proprietary",
+    kind: "generate-and-edit",
+    badge: "Studio HD",
+    description:
+      "Flagship high-definition image creation, crisp UI artwork & precision visual editing (1K–4K).",
   },
   {
     id: "qwen-2.1",

@@ -2,6 +2,12 @@ const USER_ADDRESS_STORAGE_KEY = "myaipro_user_saved_address";
 const VOICE_MINUTES_USED_KEY = "myaipro_voice_minutes_used";
 const PRESENTATIONS_COUNT_KEY = "myaipro_presentations_count";
 const DEEP_RESEARCH_KEY_PREFIX = "myaipro_research_count_";
+const PLAN_CREDITS_KEY = "myaipro_plan_credits_v2";
+const PLAN_CREDITS_TICK_KEY = "myaipro_credit_last_tick_v2";
+const PLAN_CREDITS_ACCUM_KEY = "myaipro_credit_accum_ms_v2";
+
+export const MAX_PLAN_CREDITS = 100;
+export const CREDIT_INTERVAL_MS = 60_000; // 1 credit per minute of active usage
 
 export function getActiveSubscription(): null {
   return null;
@@ -17,25 +23,103 @@ export function isFreeUser(): boolean {
 
 export function getCurrentQuotas() {
   return {
-    voiceMinutes: 999999,
-    presentations: 999999,
-    deepResearchDaily: 999999,
-    noCodeCredits: 999999,
-    multiplier: 100,
-    multiplierLabel: "Unlimited Free",
+    voiceMinutes: MAX_PLAN_CREDITS,
+    presentations: MAX_PLAN_CREDITS,
+    deepResearchDaily: MAX_PLAN_CREDITS,
+    noCodeCredits: MAX_PLAN_CREDITS,
+    multiplier: 1,
+    multiplierLabel: "100 Max · 1 credit/min",
   };
 }
 
+function clampCredits(value: number): number {
+  if (!Number.isFinite(value)) return MAX_PLAN_CREDITS;
+  return Math.max(0, Math.min(MAX_PLAN_CREDITS, Math.floor(value)));
+}
+
 export function getUserCredits(): number {
-  return 9999;
+  if (typeof window === "undefined") return MAX_PLAN_CREDITS;
+  try {
+    const raw = localStorage.getItem(PLAN_CREDITS_KEY);
+    if (raw === null || raw === "") {
+      localStorage.setItem(PLAN_CREDITS_KEY, String(MAX_PLAN_CREDITS));
+      return MAX_PLAN_CREDITS;
+    }
+    const parsed = clampCredits(Number(raw));
+    if (String(parsed) !== raw) {
+      localStorage.setItem(PLAN_CREDITS_KEY, String(parsed));
+    }
+    return parsed;
+  } catch {
+    return MAX_PLAN_CREDITS;
+  }
+}
+
+export function setUserCredits(nextValue: number): number {
+  const clamped = clampCredits(nextValue);
+  if (typeof window === "undefined") return clamped;
+  try {
+    localStorage.setItem(PLAN_CREDITS_KEY, String(clamped));
+    window.dispatchEvent(new CustomEvent("myaipro_credits_updated", { detail: { credits: clamped, max: MAX_PLAN_CREDITS } }));
+  } catch {
+    /* ignore */
+  }
+  return clamped;
+}
+
+export function resetUsageTickTimestamp(): void {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(PLAN_CREDITS_TICK_KEY, String(Date.now()));
+  } catch {
+    /* ignore */
+  }
+}
+
+/**
+ * Tracks active foreground app usage and deducts 1 credit per full minute used.
+ * Safe across multiple tabs and page refreshes: ignores idle gaps > 2 minutes.
+ */
+export function deductUsageMinuteCredit(nowMs = Date.now()): number {
+  if (typeof window === "undefined") return MAX_PLAN_CREDITS;
+  try {
+    const currentCredits = getUserCredits();
+    const lastTickRaw = Number(localStorage.getItem(PLAN_CREDITS_TICK_KEY) || "0");
+    if (!lastTickRaw || !Number.isFinite(lastTickRaw)) {
+      localStorage.setItem(PLAN_CREDITS_TICK_KEY, String(nowMs));
+      return currentCredits;
+    }
+    const delta = nowMs - lastTickRaw;
+    // Ignore negative clock skew or long background/sleep gaps so we only charge active minutes
+    if (delta <= 0 || delta > 120_000) {
+      localStorage.setItem(PLAN_CREDITS_TICK_KEY, String(nowMs));
+      return currentCredits;
+    }
+    const accumPrev = Number(localStorage.getItem(PLAN_CREDITS_ACCUM_KEY) || "0");
+    const totalAccum = (Number.isFinite(accumPrev) ? accumPrev : 0) + delta;
+    localStorage.setItem(PLAN_CREDITS_TICK_KEY, String(nowMs));
+
+    if (totalAccum >= CREDIT_INTERVAL_MS) {
+      const minutesToCharge = Math.floor(totalAccum / CREDIT_INTERVAL_MS);
+      const remainder = totalAccum % CREDIT_INTERVAL_MS;
+      localStorage.setItem(PLAN_CREDITS_ACCUM_KEY, String(remainder));
+      return setUserCredits(currentCredits - minutesToCharge);
+    }
+    localStorage.setItem(PLAN_CREDITS_ACCUM_KEY, String(totalAccum));
+    return currentCredits;
+  } catch {
+    return getUserCredits();
+  }
 }
 
 export function deductUserCredit(): boolean {
-  return true;
+  // Usage is billed automatically at 1 credit per active minute (never double-charged per click).
+  return getUserCredits() > 0;
 }
 
-export function addUserCredits(_count: number) {
-  // All features are unconditionally free and unlimited.
+export function addUserCredits(count: number) {
+  const current = getUserCredits();
+  setUserCredits(current + Math.max(0, Math.floor(count || 0)));
 }
 
 export function getVoiceMinutesRemaining(): { used: number; total: number; remaining: number } {

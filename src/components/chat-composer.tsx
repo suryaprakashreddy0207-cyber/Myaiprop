@@ -18,12 +18,14 @@ import {
   Mic,
   Plus,
   ArrowRight,
+  Sparkles,
   StopCircle,
   Wrench,
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatFileSize, type FolderMeta, type VideoKeyframe } from "@/lib/chat-attachments";
+import type { ImageModelCatalogEntry } from "@/lib/image-model-store";
 
 export type AttachedMedia = {
   id: string;
@@ -72,6 +74,10 @@ interface ChatComposerProps {
   onToggleMic: (currentTrimmedText: string) => void;
   onToggleAgentMode: () => void;
   onOpenDeviceInstall?: (url: string) => void;
+  imageModelOptions?: ImageModelCatalogEntry[];
+  activeImageModelId?: string;
+  onSelectImageModel?: (modelId: string) => void;
+  draftKey?: string;
 }
 
 export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(
@@ -89,6 +95,10 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(
       onRemoveAttachment,
       onToggleMic,
       onToggleAgentMode,
+      imageModelOptions,
+      activeImageModelId,
+      onSelectImageModel,
+      draftKey,
     },
     ref,
   ) {
@@ -101,6 +111,34 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(
     const imageUploadInputRef = useRef<HTMLInputElement>(null);
     const videoUploadInputRef = useRef<HTMLInputElement>(null);
     const folderInputRef = useRef<HTMLInputElement>(null);
+    const hydratedDraftKeyRef = useRef<string | undefined>(undefined);
+
+    useEffect(() => {
+      if (typeof window === "undefined" || !draftKey) return;
+      if (hydratedDraftKeyRef.current !== draftKey) {
+        hydratedDraftKeyRef.current = draftKey;
+        try {
+          const saved = localStorage.getItem(draftKey);
+          setInput(saved ?? "");
+        } catch {
+          // ignore storage errors
+        }
+      }
+    }, [draftKey]);
+
+    useEffect(() => {
+      if (typeof window === "undefined" || !draftKey) return;
+      if (hydratedDraftKeyRef.current !== draftKey) return;
+      try {
+        if (input) {
+          localStorage.setItem(draftKey, input);
+        } else {
+          localStorage.removeItem(draftKey);
+        }
+      } catch {
+        // ignore storage errors
+      }
+    }, [draftKey, input]);
 
     const detectedInputUrls = useMemo(() => extractUrlsFromText(input), [input]);
 
@@ -109,11 +147,20 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(
       () => ({
         getValue: () => input,
         setValue: (next) => setInput(next),
-        clear: () => setInput(""),
+        clear: () => {
+          setInput("");
+          if (typeof window !== "undefined" && draftKey) {
+            try {
+              localStorage.removeItem(draftKey);
+            } catch {
+              // ignore storage errors
+            }
+          }
+        },
         focus: () => textareaRef.current?.focus(),
         getTextareaElement: () => textareaRef.current,
       }),
-      [input],
+      [input, draftKey],
     );
 
     useEffect(() => {
@@ -257,7 +304,6 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(
               <input
                 type="file"
                 multiple
-                accept="image/*,video/*,.mp4,.webm,.mov,.mkv,.avi,.3gp,.pdf,.csv,.tsv,.txt,.zip,.glb,.gltf,.obj,.stl,.fbx,.dae,.ply,.svg,.json,.md,.docx,.pptx,.xlsx,.html,.js,.jsx,.ts,.tsx,.py"
                 className="hidden"
                 onChange={onAttach}
               />
@@ -270,7 +316,6 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(
           ref={fileInputRef}
           type="file"
           multiple
-          accept="image/*,video/*,.mp4,.webm,.mov,.mkv,.avi,.3gp,.pdf,.csv,.tsv,.txt,.zip,.glb,.gltf,.obj,.stl,.fbx,.dae,.ply,.svg,.json,.md,.docx,.pptx,.xlsx,.html,.js,.jsx,.ts,.tsx,.py"
           className="hidden"
           onChange={onAttach}
         />
@@ -348,10 +393,10 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(
                 fileInputRef.current?.click();
               }}
               className="flex items-center gap-1.5 rounded-xl border border-white/[0.08] bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-neutral-200 hover:bg-white/[0.12] hover:text-white transition cursor-pointer whitespace-nowrap"
-              title="Upload large PDFs (up to 2 GB), 3D/car design files (.obj, .glb, .stl, .svg), docs, or .zip"
+              title="Upload any source code, configs, PDFs, 3D models, docs, or .zip archives"
             >
               <FileText className="size-3.5 text-neutral-300" />
-              <span>Files / .zip</span>
+              <span>Code / Files / .zip</span>
             </button>
 
             <button
@@ -380,6 +425,34 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(
             >
               <X className="size-4" />
             </button>
+
+            {imageModelOptions && imageModelOptions.length > 0 && onSelectImageModel && (
+              <div className="w-full pt-1.5 mt-0.5 border-t border-white/[0.08] flex flex-wrap items-center gap-1.5">
+                <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-neutral-400 mr-1">
+                  <Sparkles className="size-3 text-amber-300" />
+                  Image Engine:
+                </span>
+                {imageModelOptions.map((m) => {
+                  const selected = (activeImageModelId || "auto") === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => onSelectImageModel(m.id)}
+                      title={m.description}
+                      className={cn(
+                        "rounded-lg px-2.5 py-1 text-[11px] font-medium transition cursor-pointer border whitespace-nowrap",
+                        selected
+                          ? "bg-white text-neutral-950 border-white font-semibold"
+                          : "border-white/[0.08] bg-white/[0.04] text-neutral-300 hover:bg-white/[0.1] hover:text-white",
+                      )}
+                    >
+                      {m.name}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
 
