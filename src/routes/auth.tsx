@@ -105,6 +105,67 @@ function syncUserToFirestoreBackground(user: {
     });
 }
 
+const LOGIN_WELCOME_COOLDOWN_MS = 5 * 60 * 1000;
+
+function triggerLoginWelcomeEmailBackground(params: {
+  email: string;
+  displayName: string;
+  isNewUser?: boolean;
+}) {
+  if (typeof window === "undefined") return;
+  const cleanEmail = params.email.trim().toLowerCase();
+  if (
+    !cleanEmail ||
+    !cleanEmail.includes("@") ||
+    cleanEmail.endsWith("@users.myaipro.app") ||
+    cleanEmail.endsWith("@privaterelay.appleid.com")
+  ) {
+    return;
+  }
+
+  const dedupeKey = `myaipro_login_welcome_sent_v1:${cleanEmail}`;
+  try {
+    const lastSentRaw = Number(localStorage.getItem(dedupeKey) || "0");
+    if (lastSentRaw && Date.now() - lastSentRaw < LOGIN_WELCOME_COOLDOWN_MS) {
+      return;
+    }
+    localStorage.setItem(dedupeKey, String(Date.now()));
+  } catch {
+    // ignore storage errors
+  }
+
+  void (async () => {
+    try {
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+      const fbUser = auth.currentUser;
+      if (fbUser) {
+        const token = await fbUser.getIdToken().catch(() => null);
+        if (token) {
+          headers.Authorization = `Bearer ${token}`;
+        }
+      }
+      const res = await fetch(withBasePath("/api/auth/login-welcome"), {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          email: cleanEmail,
+          displayName: params.displayName,
+          isNewUser: Boolean(params.isNewUser),
+          origin: window.location.origin,
+        }),
+      });
+      const json = (await res.json().catch(() => null)) as { emailSent?: boolean } | null;
+      if (json?.emailSent) {
+        toast.info("We sent you a welcome email with MyGen Pro Plan details.");
+      }
+    } catch {
+      // Non-fatal background email dispatch; never block user login
+    }
+  })();
+}
+
 function MyAIKnotMark({ className = "size-16" }: { className?: string }) {
   return (
     <img
@@ -146,6 +207,12 @@ function AuthPage() {
         displayName: session.displayName,
         photoURL: session.photoURL,
         otpVerified: payload.otpVerified,
+      });
+
+      triggerLoginWelcomeEmailBackground({
+        email: session.email,
+        displayName: session.displayName,
+        isNewUser: session.isNewUser,
       });
 
       toast.success(

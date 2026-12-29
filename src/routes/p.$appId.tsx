@@ -22,11 +22,14 @@ import {
   Loader2,
   Download,
   Info,
+  QrCode,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { withBasePath } from "@/lib/base-path";
+import { AppInstallModal, AppQrModal } from "@/components/app-qr-modal";
 import { getPublishedApp } from "@/lib/builder.functions";
+import { buildExecutablePreviewHtml } from "@/lib/preview-bundler";
 import { getActiveUserStorageKey, getActiveUserSession } from "@/lib/user-session";
 import { db, ensureAuthReady } from "@/lib/firebase";
 import { doc, getDoc, collection, addDoc, onSnapshot, query, orderBy, limit } from "firebase/firestore";
@@ -63,6 +66,7 @@ export function PublicLiveAppPage() {
     preview_html: string;
     published_at?: string;
     customDomain?: string;
+    logoUrl?: string;
   } | null>(null);
 
   // Real-time Collaborative Comments / Messages state
@@ -75,6 +79,8 @@ export function PublicLiveAppPage() {
   });
   const [sendingMessage, setSendingMessage] = useState(false);
   const [dismissPreviewNotice, setDismissPreviewNotice] = useState(false);
+  const [qrModalOpen, setQrModalOpen] = useState(false);
+  const [installModalOpen, setInstallModalOpen] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   const isPrivatePreviewHost =
@@ -135,37 +141,37 @@ export function PublicLiveAppPage() {
         .replace(/>/g, "&gt;")
         .replace(/"/g, "&quot;");
 
-    const buildFallbackFromFiles = (name: string, desc?: string, files?: Array<{ path: string; content: string }>) => {
-      const htmlFile = files?.find((f) => f.path.toLowerCase().endsWith("index.html"));
-      if (htmlFile && /<(html|body|div|main|section)/i.test(htmlFile.content) && !htmlFile.content.includes('type="module" src="/src/')) {
-        return htmlFile.content;
+    const buildFallbackFromFiles = (
+      name: string,
+      desc?: string,
+      files?: Array<{ path: string; language?: string; content: string }>,
+      logoUrl?: string,
+    ) => {
+      return buildExecutablePreviewHtml({
+        name: name || decodedName,
+        description: desc || "Live Web Application deployed with MyGen",
+        files: (files || []).map((f) => ({
+          path: f.path,
+          language: f.language,
+          content: f.content,
+        })),
+        logoUrl,
+      });
+    };
+
+    const decompressGzipBase64 = async (b64: string): Promise<string> => {
+      if (!b64 || typeof DecompressionStream === "undefined") return "";
+      try {
+        const bin = atob(b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i += 1) {
+          bytes[i] = bin.charCodeAt(i);
+        }
+        const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+        return await new Response(stream).text();
+      } catch {
+        return "";
       }
-      const safeName = escHtml(name);
-      const safeDesc = escHtml(desc || "Live Web Application deployed with MyGen");
-      return `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>${safeName}</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-</head>
-<body class="bg-slate-950 text-slate-100 min-h-screen p-6 font-sans antialiased">
-  <div class="max-w-4xl mx-auto space-y-6 pt-6">
-    <header class="flex items-center justify-between border-b border-slate-800 pb-5">
-      <div>
-        <h1 class="text-2xl font-bold text-white">${safeName}</h1>
-        <p class="text-sm text-slate-400 mt-1">${safeDesc}</p>
-      </div>
-      <span class="px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">● Live</span>
-    </header>
-    <div class="rounded-2xl border border-slate-800 bg-slate-900/70 p-6 space-y-3">
-      <h2 class="text-base font-bold text-white">Published Application Modules (${files?.length || 1})</h2>
-      <div class="grid gap-2">${(files || []).slice(0, 12).map((f) => `<div class="px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs font-mono text-cyan-300">${escHtml(f.path)}</div>`).join("")}</div>
-    </div>
-  </div>
-</body>
-</html>`;
     };
 
     // 1. Try to load from published apps in localStorage
@@ -220,7 +226,7 @@ export function PublicLiveAppPage() {
           if (match && (match.preview_html || match.files?.length)) {
             setAppData({
               ...match,
-              preview_html: match.preview_html || buildFallbackFromFiles(match.name || decodedName, match.description, match.files),
+              preview_html: match.preview_html || buildFallbackFromFiles(match.name || decodedName, match.description, match.files, match.logoUrl),
             });
             resolvedLocal = true;
             break;
@@ -241,7 +247,7 @@ export function PublicLiveAppPage() {
           ) {
             setAppData({
               ...parsed,
-              preview_html: parsed.preview_html || buildFallbackFromFiles(parsed.name || decodedName, parsed.description, parsed.files),
+              preview_html: parsed.preview_html || buildFallbackFromFiles(parsed.name || decodedName, parsed.description, parsed.files, parsed.logoUrl),
             });
             resolvedLocal = true;
           }
@@ -260,7 +266,7 @@ export function PublicLiveAppPage() {
           const html =
             res.app.preview_html && res.app.preview_html.trim()
               ? res.app.preview_html
-              : buildFallbackFromFiles(res.app.name || decodedName, res.app.description, res.app.files);
+              : buildFallbackFromFiles(res.app.name || decodedName, res.app.description, res.app.files, res.app.logoUrl);
           setAppData({ ...res.app, preview_html: html });
           resolvedRemote = true;
           return;
@@ -275,17 +281,25 @@ export function PublicLiveAppPage() {
         try {
           const snap = await Promise.race([
             getDoc(doc(db, "published_apps", targetId)),
-            new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000)),
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
           ]);
           if (snap && snap.exists()) {
             const d = snap.data() as any;
-            if (d?.preview_html && !cancelled) {
+            let resolvedHtml = typeof d?.preview_html === "string" ? d.preview_html : "";
+            if (!resolvedHtml.trim() && typeof d?.preview_html_gz === "string" && d.preview_html_gz.trim()) {
+              resolvedHtml = await decompressGzipBase64(d.preview_html_gz);
+            }
+            if (!resolvedHtml.trim() && Array.isArray(d?.files) && d.files.length > 0) {
+              resolvedHtml = buildFallbackFromFiles(d.name || decodedName, d.description, d.files, d.logoUrl);
+            }
+            if (resolvedHtml.trim() && !cancelled) {
               setAppData({
                 name: d.name || decodedName,
                 description: d.description || "",
-                preview_html: d.preview_html,
+                preview_html: resolvedHtml,
                 published_at: d.published_at,
                 customDomain: d.customDomain || undefined,
+                logoUrl: typeof d.logoUrl === "string" ? d.logoUrl : undefined,
               });
               resolvedRemote = true;
               return;
@@ -294,6 +308,25 @@ export function PublicLiveAppPage() {
         } catch {
           // continue
         }
+      }
+
+      // Final check: fetch directly from /api/public/app/:appId before falling back
+      try {
+        const publicRes = await fetch(withBasePath(`/api/public/app/${encodeURIComponent(cleanSlug || appId)}`));
+        if (publicRes.ok && !cancelled) {
+          const fetchedHtml = await publicRes.text();
+          if (fetchedHtml && fetchedHtml.trim() && !fetchedHtml.includes("Published App Not Found")) {
+            setAppData({
+              name: decodedName,
+              description: "",
+              preview_html: fetchedHtml,
+            });
+            resolvedRemote = true;
+            return;
+          }
+        }
+      } catch {
+        // fallback below
       }
 
       if (!cancelled && !resolvedLocal && !resolvedRemote) {
@@ -458,7 +491,16 @@ export function PublicLiveAppPage() {
           </Link>
           <div className="h-4 w-px bg-slate-800" />
           <div className="flex items-center gap-2">
-            <span className="flex size-2 rounded-full bg-emerald-500 animate-ping" />
+            {appData?.logoUrl ? (
+              <img
+                src={appData.logoUrl}
+                alt={`${appData.name || decodedName} logo`}
+                referrerPolicy="no-referrer"
+                className="size-6 rounded-lg object-cover border border-white/15 shrink-0"
+              />
+            ) : (
+              <span className="flex size-2 rounded-full bg-emerald-500 animate-ping" />
+            )}
             <h1 className="font-serif font-bold text-sm text-white truncate max-w-[200px] sm:max-w-xs">
               {appData?.name || decodedName}
             </h1>
@@ -526,26 +568,46 @@ export function PublicLiveAppPage() {
             )}
           </button>
 
+          <button
+            type="button"
+            onClick={() => setInstallModalOpen(true)}
+            className="flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-600/20 hover:bg-emerald-600/30 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:text-white transition cursor-pointer"
+            title="Install this app on your device"
+          >
+            <Smartphone className="size-3.5" />
+            <span>Install App</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setQrModalOpen(true)}
+            className="flex items-center gap-1.5 rounded-full border border-sky-500/40 bg-sky-600/20 hover:bg-sky-600/30 px-3 py-1.5 text-xs font-semibold text-sky-200 hover:text-white transition cursor-pointer"
+            title="Generate QR code to open app on the internet"
+          >
+            <QrCode className="size-3.5" />
+            <span className="hidden sm:inline">QR Code</span>
+          </button>
+
           <a
             href={withBasePath(`/api/public/app/${encodeURIComponent(cleanSlug || appId)}`)}
             target="_blank"
             rel="noopener noreferrer"
-            className="hidden sm:flex items-center gap-1.5 rounded-full border border-emerald-500/35 bg-emerald-600/20 hover:bg-emerald-600/30 px-3 py-1.5 text-xs font-semibold text-emerald-200 transition cursor-pointer"
+            className="hidden sm:flex items-center gap-1.5 rounded-full border border-slate-700 bg-slate-800/90 hover:bg-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-200 transition cursor-pointer"
             title="Open standalone live HTML page"
           >
             <ExternalLink className="size-3.5" />
-            <span>Open Standalone</span>
+            <span className="hidden lg:inline">Open Standalone</span>
           </a>
 
           <button
             type="button"
             onClick={handleDownloadHtml}
             disabled={!appData?.preview_html}
-            className="flex items-center gap-1.5 rounded-full border border-slate-700 bg-slate-800/90 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-700 transition cursor-pointer disabled:opacity-40"
+            className="hidden md:flex items-center gap-1.5 rounded-full border border-slate-700 bg-slate-800/90 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-700 transition cursor-pointer disabled:opacity-40"
             title="Download portable standalone HTML"
           >
             <Download className="size-3.5 text-cyan-400" />
-            <span className="hidden sm:inline">Download HTML</span>
+            <span>Download HTML</span>
           </button>
 
           <button
@@ -693,6 +755,25 @@ export function PublicLiveAppPage() {
           </form>
         </aside>
       )}
+
+      <AppQrModal
+        isOpen={qrModalOpen}
+        onClose={() => setQrModalOpen(false)}
+        appName={appData?.name || decodedName}
+        slug={cleanSlug || appId}
+        customDomain={appData?.customDomain}
+        logoUrl={appData?.logoUrl}
+      />
+
+      <AppInstallModal
+        isOpen={installModalOpen}
+        onClose={() => setInstallModalOpen(false)}
+        appName={appData?.name || decodedName}
+        slug={cleanSlug || appId}
+        customDomain={appData?.customDomain}
+        logoUrl={appData?.logoUrl}
+        onDownloadStandaloneHtml={appData?.preview_html ? handleDownloadHtml : undefined}
+      />
     </div>
   );
 }

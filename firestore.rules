@@ -103,6 +103,50 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(dbId) && existing().userId == request.auth.uid;
     }
 
+    function isValidVoiceMemory(data) {
+      return data.keys().hasAll(['userId', 'summary', 'facts', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'summary', 'facts', 'updatedAt'])
+        && data.userId is string && data.userId == request.auth.uid && data.userId.size() <= 128
+        && data.summary is string && data.summary.size() <= 4000
+        && data.facts is list && data.facts.size() <= 20
+        && (data.facts.size() == 0 || (data.facts[0] is string && data.facts[0].size() <= 240))
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidVoiceMessage(data) {
+      return data.keys().hasAll(['id', 'userId', 'role', 'text', 'createdAt'])
+        && data.keys().hasOnly(['id', 'userId', 'role', 'text', 'createdAt'])
+        && isValidId(data.id)
+        && data.userId is string && data.userId == request.auth.uid && data.userId.size() <= 128
+        && data.role in ['user', 'assistant']
+        && data.text is string && data.text.size() > 0 && data.text.size() <= 4000
+        && data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    match /voice_memories/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) && isValidId(userId) && isValidVoiceMemory(incoming());
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidVoiceMemory(incoming())
+        && incoming().userId == existing().userId
+        && incoming().diff(existing()).affectedKeys().hasOnly(['summary', 'facts', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(userId);
+    }
+
+    match /voice_memories/{userId}/messages/{messageId} {
+      allow get: if isOwner(userId) && isValidId(userId) && isValidId(messageId);
+      allow list: if isOwner(userId) && isValidId(userId) && resource.data.userId == request.auth.uid;
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidId(messageId)
+        && isValidVoiceMessage(incoming())
+        && incoming().id == messageId;
+      allow update: if false;
+      allow delete: if isOwner(userId) && isValidId(userId) && isValidId(messageId) && existing().userId == request.auth.uid;
+    }
+
     match /otp_verifications/{emailKey} {
       allow read, write: if false;
     }

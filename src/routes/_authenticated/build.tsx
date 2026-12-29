@@ -5,20 +5,17 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { withBasePath } from "@/lib/base-path";
 import {
-  Sparkles, Mic, MicOff, Plus, Send, Loader2, FolderOpen, Palette, Database,
-  Plug, Check, ArrowLeft, Rocket, History, X, Share2, ChevronDown, ChevronRight,
+  Sparkles, Mic, MicOff, Plus, PlusCircle, Send, Loader2, FolderOpen, Palette, Database,
+  Plug, Check, ArrowLeft, ArrowUp, Rocket, History, X, Share2, ChevronDown, ChevronRight,
   ChevronLeft, Globe, Copy, ExternalLink, Key, Eye, EyeOff, Folder, Image as ImageIcon,
-  Github, Link2, Pencil, Square,
-  Code2, MonitorPlay, Search, Trash2, SlidersHorizontal, LayoutGrid, Telescope,
+  Github, Link2, Pencil, Square, Bot, HelpCircle, Inbox, RotateCw, Home, MessageCircle,
+  Workflow, Wrench, Star, MoreHorizontal,
+  Code2, MonitorPlay, Search, Trash2, SlidersHorizontal, LayoutGrid,
   Presentation, MessageSquare, Blocks, CreditCard, BookOpen, Bell, Maximize2,
   Mail, ShoppingBag, HardDrive, FileText, Flame, PhoneCall, FileCode2, Download, MoreVertical,
-  Smartphone, Monitor, AlertTriangle, Cpu, ShieldCheck, Package, RefreshCw,
+  Smartphone, Monitor, AlertTriangle, Cpu, ShieldCheck, Package, RefreshCw, QrCode, Menu, Film, AudioLines, Settings,
 } from "lucide-react";
 import JSZip from "jszip";
-import amberWavesBg from "@/assets/images/amber_waves_bg_1791883311977.jpg";
-import amberGlassOrb from "@/assets/images/amber_glass_orb_1791883331076.jpg";
-import { TopTabs } from "@/components/top-tabs";
-import { RecentProjectsGrid } from "@/components/recent-projects-grid";
 import { getUserCredits, getActiveSubscription } from "@/lib/subscription";
 import {
   planQuestions,
@@ -30,6 +27,7 @@ import {
   addInstructionToBuildJob,
   respondToBuildTimeLimit,
   deleteBuildJob,
+  listBuildJobs,
   publishBuiltApp,
   builderAssistantChat,
   importFromGitHub,
@@ -48,22 +46,32 @@ import {
 } from "@/lib/chat-attachments";
 import { isNoPromptDecline } from "@/lib/code-workflow";
 import { buildExecutablePreviewHtml } from "@/lib/preview-bundler";
-import { supabase } from "@/integrations/supabase/client";
+import {
+  clearBackgroundWork,
+  markBackgroundWork,
+  useBackgroundWork,
+} from "@/lib/background-work-store";
+import { supabase, isSupabaseConfigured } from "@/integrations/supabase/client";
 import { CodeExplorer, type TerminalLogEntry } from "@/components/code-explorer";
 import { LiveCodeTyper } from "@/components/live-code-typer";
-import { ProjectControlCenter } from "@/components/project-control-center";
+import { ProjectControlCenter, type AppDesignConfig } from "@/components/project-control-center";
 import { Preview } from "@/components/preview-view";
 import { GitHubSyncModal } from "@/components/github-sync-modal";
-import { MyAIDesignHero, type DesignPlatformMode } from "@/components/myai-design-hero";
+import { AppInstallModal, AppQrCodeCard, AppQrModal } from "@/components/app-qr-modal";
+import { type DesignPlatformMode } from "@/components/myai-design-hero";
+import { useVoiceCursor } from "@/components/voice-cursor-operator";
 import {
   ControllerGameButton,
   InlineWaitRunnerGame,
 } from "@/components/inline-wait-runner-game";
 import { getActiveUserSession, getActiveUserStorageKey, clearActiveUserSession } from "@/lib/user-session";
 import { auth, db } from "@/lib/firebase";
+import { GoogleAuthProvider, signInWithPopup } from "firebase/auth";
 import { doc, setDoc } from "firebase/firestore";
+import { MyGenDatabaseStudio } from "@/components/mygen-database-studio";
 import {
   GmailLogo,
+  GoogleLogo,
   GoogleMapsLogo,
   StripeLogo,
   GitHubLogo,
@@ -100,14 +108,30 @@ import {
   SuperpayLogo,
 } from "@/components/icons/app-logos";
 import { openGooglePicker } from "@/lib/google-picker";
-import { FeatureNavBar } from "@/components/feature-nav-bar";
 import { ToolConnectionModal } from "@/components/tool-connection-modal";
-import { ConnectorsModal, type ConnectorItem } from "@/components/connectors-modal";
+import {
+  AVAILABLE_CONNECTORS,
+  ConnectorsModal,
+  type ConnectorItem,
+} from "@/components/connectors-modal";
 import { CustomDnsModal } from "@/components/custom-dns-modal";
 import { cn } from "@/lib/utils";
 
-function preparePreviewSrcDoc(rawHtml: string): string {
+function preparePreviewSrcDoc(
+  rawHtml: string,
+  appCtx?: { projectId?: string; projectName?: string; dbId?: string; apiBase?: string },
+): string {
   if (!rawHtml || !rawHtml.trim()) return "";
+  const safeCtxJson = JSON.stringify({
+    projectId: String(appCtx?.projectId || "default_app"),
+    projectName: String(appCtx?.projectName || "MyGen App"),
+    dbId: String(appCtx?.dbId || ""),
+    apiBase: String(appCtx?.apiBase || (typeof window !== "undefined" ? window.location.origin : "")),
+  })
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/&/g, "\\u0026");
+
   const errorTrapScript = `
 <script>
 (function() {
@@ -116,27 +140,203 @@ function preparePreviewSrcDoc(rawHtml: string): string {
     window.confirm = function() { return true; };
     window.prompt = function(_m, d) { return d || ''; };
   } catch(err) {}
+
+  function isHarmlessError(raw) {
+    var s = String(raw || '').trim();
+    if (!s) return true;
+    return /^script error\\.?$/i.test(s) ||
+      /resizeobserver/i.test(s) ||
+      /favicon\\.ico/i.test(s) ||
+      /load failed/i.test(s) ||
+      /the play\\(\\) request was interrupted/i.test(s) ||
+      /failed to fetch.*fonts\\./i.test(s);
+  }
+
   window.addEventListener('error', function(e) {
     try {
-      window.parent.postMessage({
-        type: 'MYAI_CODE_ERROR',
-        message: e.message || 'Script error',
-        filename: e.filename || '',
-        lineno: e.lineno || 0,
-        stack: e.error && e.error.stack ? e.error.stack : ''
-      }, '*');
+      var msg = e && e.message ? String(e.message) : '';
+      if (!isHarmlessError(msg)) {
+        window.parent.postMessage({
+          type: 'MYAI_CODE_ERROR',
+          message: msg,
+          filename: e.filename || '',
+          lineno: e.lineno || 0,
+          stack: e.error && e.error.stack ? e.error.stack : ''
+        }, '*');
+      }
     } catch(err) {}
   });
   window.addEventListener('unhandledrejection', function(e) {
     try {
-      var msg = e.reason ? (e.reason.message || String(e.reason)) : 'Unhandled Promise Rejection';
-      window.parent.postMessage({
-        type: 'MYAI_CODE_ERROR',
-        message: msg,
-        stack: e.reason && e.reason.stack ? e.reason.stack : ''
-      }, '*');
+      var msg = e.reason ? (e.reason.message || String(e.reason)) : '';
+      if (!isHarmlessError(msg)) {
+        window.parent.postMessage({
+          type: 'MYAI_CODE_ERROR',
+          message: msg,
+          stack: e.reason && e.reason.stack ? e.reason.stack : ''
+        }, '*');
+      }
     } catch(err) {}
   });
+
+  // MyGen Built-in Auth, Database & Analytics SDK Bridge
+  var ctx = ${safeCtxJson};
+  var apiBase = ctx.apiBase || '';
+  var currentUserKey = 'mygen_user_' + ctx.projectId;
+  var pendingLogins = {};
+
+  function getStoredUser() {
+    try { return JSON.parse(localStorage.getItem(currentUserKey) || 'null'); } catch (_e) { return null; }
+  }
+  function setStoredUser(u) {
+    try {
+      if (u) localStorage.setItem(currentUserKey, JSON.stringify(u));
+      else localStorage.removeItem(currentUserKey);
+    } catch (_e) {}
+  }
+
+  function postAnalytics(payload) {
+    try {
+      if (!apiBase) return Promise.resolve({ ok: false });
+      return fetch(apiBase + '/api/mygen-db/analytics', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(Object.assign({
+          projectId: ctx.projectId,
+          projectName: ctx.projectName,
+          dbId: ctx.dbId || undefined
+        }, payload || {}))
+      }).then(function(r) { return r.json().catch(function() { return { ok: r.ok }; }); })
+        .catch(function() { return { ok: false }; });
+    } catch (_e) {
+      return Promise.resolve({ ok: false });
+    }
+  }
+
+  function dbRequest(method, collection, body, id) {
+    var qs = '?projectId=' + encodeURIComponent(ctx.projectId) +
+      '&projectName=' + encodeURIComponent(ctx.projectName) +
+      '&collection=' + encodeURIComponent(collection || 'items') +
+      (ctx.dbId ? '&dbId=' + encodeURIComponent(ctx.dbId) : '') +
+      (id ? '&id=' + encodeURIComponent(id) : '');
+    return fetch(apiBase + '/api/mygen-db/records' + qs, {
+      method: method,
+      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      body: body ? JSON.stringify(body) : undefined
+    }).then(function(r) { return r.json(); });
+  }
+
+  function showStandaloneLoginModal() {
+    return new Promise(function(resolve, reject) {
+      var overlay = document.createElement('div');
+      overlay.style.cssText = 'position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,0.72);padding:16px;font-family:system-ui,-apple-system,sans-serif;';
+      overlay.innerHTML =
+        '<div style="width:100%;max-width:360px;background:#11131a;border:1px solid rgba(255,255,255,0.14);border-radius:20px;padding:24px;color:#fff;box-shadow:0 24px 60px rgba(0,0,0,0.55)">' +
+          '<h3 style="margin:0 0 6px;font-size:16px;font-weight:700">Sign in to ' + String(ctx.projectName).replace(/</g,'&lt;') + '</h3>' +
+          '<p style="margin:0 0 16px;font-size:12px;color:#9ca3af">Continue with your Google account email to save your session.</p>' +
+          '<input id="__mg_name" placeholder="Full name" style="width:100%;box-sizing:border-box;margin-bottom:10px;padding:10px 12px;border-radius:10px;border:1px solid rgba(255,255,255,0.14);background:#090b10;color:#fff;font-size:13px;outline:none" />' +
+          '<input id="__mg_email" type="email" placeholder="you@gmail.com" style="width:100%;box-sizing:border-box;margin-bottom:14px;padding:10px 12px;border-radius:10px;border:1px solid rgba(255,255,255,0.14);background:#090b10;color:#fff;font-size:13px;outline:none" />' +
+          '<div style="display:flex;gap:8px;justify-content:flex-end">' +
+            '<button id="__mg_cancel" style="padding:9px 14px;border-radius:10px;border:1px solid rgba(255,255,255,0.12);background:transparent;color:#d1d5db;font-size:12px;cursor:pointer">Cancel</button>' +
+            '<button id="__mg_go" style="padding:9px 16px;border-radius:10px;border:none;background:#fff;color:#0a0a0a;font-size:12px;font-weight:700;cursor:pointer">Continue</button>' +
+          '</div>' +
+        '</div>';
+      document.body.appendChild(overlay);
+      overlay.querySelector('#__mg_cancel').onclick = function() {
+        document.body.removeChild(overlay);
+        reject(new Error('Sign-in cancelled'));
+      };
+      overlay.querySelector('#__mg_go').onclick = function() {
+        var email = String(overlay.querySelector('#__mg_email').value || '').trim();
+        var name = String(overlay.querySelector('#__mg_name').value || '').trim() || (email.split('@')[0] || 'Guest');
+        if (!email || email.indexOf('@') === -1) return;
+        var user = { uid: 'u_' + Date.now().toString(36), name: name, email: email, photoURL: '', provider: 'mygen-google' };
+        setStoredUser(user);
+        postAnalytics({ type: 'login', email: email, name: name, provider: 'mygen-google' });
+        document.body.removeChild(overlay);
+        resolve(user);
+      };
+    });
+  }
+
+  window.addEventListener('message', function(ev) {
+    if (!ev || !ev.data || ev.data.type !== 'MYGEN_LOGIN_RESPONSE') return;
+    var reqId = ev.data.requestId;
+    var cb = pendingLogins[reqId];
+    if (!cb) return;
+    delete pendingLogins[reqId];
+    if (ev.data.ok && ev.data.user) {
+      setStoredUser(ev.data.user);
+      cb.resolve(ev.data.user);
+    } else {
+      cb.reject(new Error(ev.data.error || 'Google sign-in cancelled'));
+    }
+  });
+
+  window.MyGen = {
+    projectId: ctx.projectId,
+    projectName: ctx.projectName,
+    getUser: getStoredUser,
+    logout: function() {
+      setStoredUser(null);
+      return Promise.resolve();
+    },
+    loginWithGoogle: function() {
+      if (window.parent && window.parent !== window) {
+        return new Promise(function(resolve, reject) {
+          var reqId = 'mg_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
+          var timer = setTimeout(function() {
+            if (pendingLogins[reqId]) {
+              delete pendingLogins[reqId];
+              reject(new Error('Google sign-in timed out'));
+            }
+          }, 90000);
+          pendingLogins[reqId] = {
+            resolve: function(u) { clearTimeout(timer); resolve(u); },
+            reject: function(err) { clearTimeout(timer); reject(err); }
+          };
+          window.parent.postMessage({
+            type: 'MYGEN_LOGIN_REQUEST',
+            requestId: reqId,
+            projectId: ctx.projectId,
+            projectName: ctx.projectName,
+            dbId: ctx.dbId || undefined
+          }, '*');
+        });
+      }
+      return showStandaloneLoginModal();
+    },
+    trackVisit: function() {
+      return postAnalytics({ type: 'visit' });
+    },
+    logMessage: function(text, userName) {
+      return postAnalytics({ type: 'message', text: String(text || ''), userName: userName || (getStoredUser() && getStoredUser().name) || 'Visitor' });
+    },
+    logOrder: function(order) {
+      var o = order || {};
+      return postAnalytics({
+        type: 'order',
+        amount: Number(o.amount || 0),
+        item: String(o.item || 'Order'),
+        currency: String(o.currency || 'USD'),
+        userName: o.userName || (getStoredUser() && getStoredUser().name) || 'Customer'
+      });
+    },
+    db: {
+      list: function(collection) { return dbRequest('GET', collection); },
+      create: function(collection, data) { return dbRequest('POST', collection, { collection: collection, data: data }); },
+      update: function(collection, id, data) { return dbRequest('PATCH', collection, { collection: collection, id: id, data: data }, id); },
+      remove: function(collection, id) { return dbRequest('DELETE', collection, { collection: collection, id: id }, id); }
+    }
+  };
+
+  try {
+    var visitKey = 'mygen_visited_' + ctx.projectId;
+    if (!sessionStorage.getItem(visitKey)) {
+      sessionStorage.setItem(visitKey, '1');
+      postAnalytics({ type: 'visit' });
+    }
+  } catch (_e) {}
 })();
 </script>`;
 
@@ -343,6 +543,8 @@ type ChatTurn = {
   status: "building" | "completed" | "failed";
   modelUsed?: string;
   isChatReply?: boolean;
+  generatedImages?: string[];
+  isLogoImage?: boolean;
   decisions?: AutonomousDecisionItem[];
   checklist?: BuildChecklistItem[];
 };
@@ -354,6 +556,7 @@ type Built = {
   files: BuiltFile[];
   targetPlatform?: DesignPlatformMode;
   decisions?: AutonomousDecisionItem[];
+  logoUrl?: string;
 };
 type HistoryItem = Built & {
   id: string;
@@ -374,8 +577,49 @@ type HistoryItem = Built & {
     apiKeyPrefix: string;
     collections?: string[];
     provisionedAt?: number;
+    authMode?: "mygen-google" | "custom" | "none";
   };
 };
+
+function hasSavedAppCode(item: Pick<HistoryItem, "files" | "preview_html"> | null | undefined): boolean {
+  if (!item) return false;
+  return Boolean(
+    (Array.isArray(item.files) && item.files.length > 0) ||
+      (typeof item.preview_html === "string" && item.preview_html.trim().length > 30),
+  );
+}
+
+function normalizeHistoryItem(item: HistoryItem): HistoryItem {
+  const hasCode = hasSavedAppCode(item);
+  const normalizedStatus: HistoryItem["status"] = hasCode
+    ? item.status === "planning" || item.status === "writing" || !item.status
+      ? "completed"
+      : item.status
+    : item.status === "planning" || item.status === "writing"
+      ? "failed"
+      : item.status || "completed";
+
+  const normalizedTurns = Array.isArray(item.turns)
+    ? item.turns.map((t) =>
+        t.status === "building"
+          ? {
+              ...t,
+              status: "completed" as const,
+              checklist: Array.isArray(t.checklist)
+                ? t.checklist.map((c) => ({ ...c, status: "done" as const }))
+                : t.checklist,
+            }
+          : t,
+      )
+    : item.turns;
+
+  return {
+    ...item,
+    status: normalizedStatus,
+    activeJobId: normalizedStatus === "completed" ? undefined : item.activeJobId,
+    turns: normalizedTurns,
+  };
+}
 
 const APP_STARTER_TEMPLATES: { title: string; subtitle: string; prompt: string }[] = [
   {
@@ -649,6 +893,7 @@ function BuildPage() {
   const addInstructionFn = useServerFn(addInstructionToBuildJob);
   const respondTimeLimitFn = useServerFn(respondToBuildTimeLimit);
   const deleteBuildJobFn = useServerFn(deleteBuildJob);
+  const listBuildJobsFn = useServerFn(listBuildJobs);
   const publishAppFn = useServerFn(publishBuiltApp);
   const suggestFn = useServerFn(suggestUpgrades);
   const builderChatFn = useServerFn(builderAssistantChat);
@@ -861,13 +1106,72 @@ function BuildPage() {
   useEffect(() => {
     function handleWindowMessage(e: MessageEvent) {
       if (e.data?.type === "MYAI_CODE_ERROR") {
-        const msg = String(e.data.message || "");
-        if (msg && !msg.includes("ResizeObserver") && !msg.includes("favicon.ico") && !msg.includes("Load failed")) {
+        const msg = String(e.data.message || "").trim();
+        if (
+          msg &&
+          !/^script error\.?$/i.test(msg) &&
+          !msg.includes("ResizeObserver") &&
+          !msg.includes("favicon.ico") &&
+          !msg.includes("Load failed") &&
+          !/the play\(\) request was interrupted/i.test(msg)
+        ) {
           setDetectedCodeError({
             message: msg,
             stack: e.data.stack,
           });
         }
+        return;
+      }
+
+      if (e.data?.type === "MYGEN_LOGIN_REQUEST") {
+        const requestId = String(e.data.requestId || "");
+        const sourceWin = e.source as WindowProxy | null;
+        const projId = String(e.data.projectId || "default_app");
+        const projName = String(e.data.projectName || "MyGen App");
+        const dbId = e.data.dbId ? String(e.data.dbId) : undefined;
+        void (async () => {
+          try {
+            const provider = new GoogleAuthProvider();
+            provider.setCustomParameters({ prompt: "select_account" });
+            const cred = await signInWithPopup(auth, provider);
+            const u = cred.user;
+            const userPayload = {
+              uid: u.uid,
+              name: u.displayName || u.email?.split("@")[0] || "Google User",
+              email: u.email || "",
+              photoURL: u.photoURL || "",
+              provider: "mygen-google",
+            };
+            await fetch("/api/mygen-db/analytics", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({
+                projectId: projId,
+                projectName: projName,
+                dbId,
+                type: "login",
+                email: userPayload.email,
+                name: userPayload.name,
+                provider: "mygen-google",
+              }),
+            }).catch(() => {});
+            sourceWin?.postMessage(
+              { type: "MYGEN_LOGIN_RESPONSE", requestId, ok: true, user: userPayload },
+              "*",
+            );
+            toast.success(`Signed in as ${userPayload.name} via MyGen Login`);
+          } catch (err: any) {
+            sourceWin?.postMessage(
+              {
+                type: "MYGEN_LOGIN_RESPONSE",
+                requestId,
+                ok: false,
+                error: err?.message || "Google sign-in cancelled",
+              },
+              "*",
+            );
+          }
+        })();
       }
     }
     window.addEventListener("message", handleWindowMessage);
@@ -900,6 +1204,7 @@ function BuildPage() {
   }, [name]);
   const [idea, setIdea] = useState("");
   const ideaDraftHydratedRef = useRef(false);
+  const [appSwitcherOpen, setAppSwitcherOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [openGroup, setOpenGroup] = useState<string | null>(null);
   const [connected, setConnected] = useState<string[]>([]);
@@ -914,69 +1219,93 @@ function BuildPage() {
   const [pendingEditIdea, setPendingEditIdea] = useState<string | null>(null);
   const [isScopingEdit, setIsScopingEdit] = useState(false);
   const [connectorsModalOpen, setConnectorsModalOpen] = useState(false);
+  const [databaseStudioOpen, setDatabaseStudioOpen] = useState(false);
+  const [customOAuthClientId, setCustomOAuthClientId] = useState("");
   const [addedConnectors, setAddedConnectors] = useState<string[]>([]);
+  const [homeHistoryOpen, setHomeHistoryOpen] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [loadingHistoryId, setLoadingHistoryId] = useState<string | null>(null);
+
+  function renderConnectorLogoBadge(iconType?: string) {
+    switch (iconType) {
+      case "google":
+        return <GoogleLogo className="size-3.5" />;
+      case "apple":
+        return <AppleLogo className="size-3.5" />;
+      case "apple-pay":
+        return <ApplePayLogo className="size-3.5" />;
+      case "apple-car":
+        return <AppleCarLogo className="size-3.5" />;
+      case "paypal":
+        return <PayPalLogo className="size-3.5" />;
+      case "razorpay":
+        return <RazorpayLogo className="size-3.5" />;
+      case "rupay":
+        return <RuPayLogo className="size-3.5" />;
+      case "payu":
+        return <PayULogo className="size-3.5" />;
+      case "superpay":
+        return <SuperpayLogo className="size-3.5" />;
+      case "whatsapp":
+        return <WhatsAppLogo className="size-3.5" />;
+      case "openai":
+        return <ChatGPTLogo className="size-3.5" />;
+      case "gemini":
+        return <GeminiLogo className="size-3.5" />;
+      case "elevenlabs":
+        return <ElevenLabsLogo className="size-3.5" />;
+      case "claude":
+        return <ClaudeLogo className="size-3.5" />;
+      case "perplexity":
+        return <PerplexityLogo className="size-3.5" />;
+      case "spotify":
+        return <SpotifyLogo className="size-3.5" />;
+      case "zoom":
+        return <ZoomLogo className="size-3.5" />;
+      case "runway":
+        return <RunwayLogo className="size-3.5" />;
+      case "airtable":
+        return <AirtableLogo className="size-3.5" />;
+      case "linear":
+        return <LinearLogo className="size-3.5" />;
+      case "mixpanel":
+        return <MixpanelLogo className="size-3.5" />;
+      default:
+        return <Plug className="size-3 text-blue-300" />;
+    }
+  }
 
   function handleAddConnector(connector: ConnectorItem) {
     setConnectorsModalOpen(false);
 
-    if (connector.id === "github") {
-      if (built) {
-        setGithubSyncModalOpen(true);
-      } else {
-        toast.info("Create or open an app first to export to GitHub.");
-      }
-      return;
-    }
-
-    if (connector.id === "google-login") {
-      setAddedConnectors((prev) => (prev.includes(connector.id) ? prev : [...prev, connector.id]));
-      toast.success("Google Login configured!");
-      if (built) {
-        triggerUpgrade("Integrate Google Sign-In with official Google login button and user state into the app.", false);
-      } else {
-        setIdea((prev) => (prev ? `${prev} with Google Login` : "Web app with Google Login"));
-      }
+    if (connector.id === "github" && built) {
+      setGithubSyncModalOpen(true);
       return;
     }
 
     setAddedConnectors((prev) => (prev.includes(connector.id) ? prev : [...prev, connector.id]));
-    toast.success(`Selected ${connector.name}`);
-    const promptIdea = `Integrate ${connector.name} into the application`;
+    const pluginPrompt =
+      connector.id === "google-login"
+        ? "Integrate Google Sign-In with an official Google login button and user state."
+        : `Integrate ${connector.name} into the app.`;
 
-    // Map connector questions into BuilderQuestion schema
-    const mappedQuestions: BuilderQuestion[] = connector.questions.map((q) => ({
-      question: q.question,
-      options: q.options || ["Configure now with API key / settings", "Skip for preview with mock fallback"],
-      requiresApiKey: Boolean(q.isSecret),
-      apiKeyName: connector.name,
-      apiKeyPlaceholder: q.placeholder,
-      apiKeyHelp: q.help,
-    }));
+    if (built || isBuilding) {
+      setUpgrade((prev) => {
+        const trimmed = prev.trim();
+        if (!trimmed) return pluginPrompt;
+        if (trimmed.toLowerCase().includes(connector.name.toLowerCase())) return prev;
+        return `${trimmed} ${pluginPrompt}`;
+      });
+    } else {
+      setIdea((prev) => {
+        const trimmed = prev.trim();
+        if (!trimmed) return pluginPrompt;
+        if (trimmed.toLowerCase().includes(connector.name.toLowerCase())) return prev;
+        return `${trimmed} ${pluginPrompt}`;
+      });
+    }
 
-    setBuildMode("build");
-    setPendingEditIdea(promptIdea);
-    setQuestions(mappedQuestions);
-    setAnswers(new Array(mappedQuestions.length).fill(""));
-    setApiKeyInputs({});
-    setShowKeySecret({});
-    setStep(0);
-
-    // Record turn in chat stream
-    const turnId = `turn-${Date.now()}`;
-    const newTurn: ChatTurn = {
-      id: turnId,
-      prompt: `Connect ${connector.name}`,
-      at: Date.now(),
-      thoughtSeconds: 2,
-      aiSummary: `I'll integrate ${connector.name} into ${built?.name || "your app"}. Please answer the setup question(s) and enter any API credentials below so I can connect it:`,
-      activityLabel: `Configuring ${connector.name} integration`,
-      status: "completed",
-    };
-    setTurns((prev) => [...prev, newTurn]);
-
-    setTimeout(() => {
-      chatBottomRef.current?.scrollIntoView({ behavior: "smooth" });
-    }, 120);
+    toast.success(`Added ${connector.name} to your prompt — press Send when ready.`);
   }
 
   // Background building & mobile continuity state
@@ -1108,14 +1437,33 @@ function BuildPage() {
   const [scopingImages, setScopingImages] = useState<string[]>([]);
   const [hasLocalEdits, setHasLocalEdits] = useState(false);
   const [showFullScreenPreview, setShowFullScreenPreview] = useState(false);
-  const [connectorSearchQuery, setConnectorSearchQuery] = useState("");
-  const [connectorFilterCategory, setConnectorFilterCategory] = useState("All");
 
   const folderInputRef = useRef<HTMLInputElement>(null);
   const imagesInputRef = useRef<HTMLInputElement>(null);
   const codeFilesInputRef = useRef<HTMLInputElement>(null);
 
   const [built, setBuilt] = useState<Built | null>(null);
+  const bgWork = useBackgroundWork();
+  const lastBgWorkIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const working = isBuilding || isGeneratingPlan;
+    const workId = activeJobId || currentProjectId || "active-build";
+    if (working) {
+      if (lastBgWorkIdRef.current && lastBgWorkIdRef.current !== workId) {
+        clearBackgroundWork(lastBgWorkIdRef.current);
+      }
+      lastBgWorkIdRef.current = workId;
+      markBackgroundWork({
+        id: workId,
+        kind: "build",
+        label: activeJobPhase || built?.name || (isGeneratingPlan ? "Planning app" : "Building app"),
+      });
+    } else if (lastBgWorkIdRef.current) {
+      clearBackgroundWork(lastBgWorkIdRef.current);
+      lastBgWorkIdRef.current = null;
+    }
+  }, [activeJobId, activeJobPhase, built?.name, currentProjectId, isBuilding, isGeneratingPlan]);
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [expandedPrompts, setExpandedPrompts] = useState<Record<string, boolean>>({});
   const [expandedThoughts, setExpandedThoughts] = useState<Record<string, boolean>>({});
@@ -1131,6 +1479,15 @@ function BuildPage() {
   const [activeSlide, setActiveSlide] = useState<"chat" | "preview">("chat");
   const slideContainerRef = useRef<HTMLDivElement>(null);
   const chatBottomRef = useRef<HTMLDivElement>(null);
+
+  // Studio IDE Shell states
+  const { active: voiceCursorActive, toggle: toggleVoiceCursor } = useVoiceCursor();
+  const [railExpanded, setRailExpanded] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [buildDropdownOpen, setBuildDropdownOpen] = useState(false);
+  const [activeCodePath, setActiveCodePath] = useState<string>("");
+  const [previewRefreshKey, setPreviewRefreshKey] = useState(0);
+  const [mobileSplitTab, setMobileSplitTab] = useState<"chat" | "stage">("chat");
 
   const [model, setModel] = useState<ModelId>(() => {
     if (typeof window !== "undefined") {
@@ -1151,6 +1508,14 @@ function BuildPage() {
   const [previewViewport, setPreviewViewport] = useState<"mobile" | "desktop">(() =>
     targetPlatform === "app" ? "mobile" : "desktop",
   );
+  const [designConfig, setDesignConfig] = useState<AppDesignConfig>(() => ({
+    viewport: targetPlatform === "app" ? "mobile" : "desktop",
+    preset: targetPlatform === "app" ? "mobile-std" : "fluid",
+    width: targetPlatform === "app" ? 390 : 0,
+    height: targetPlatform === "app" ? 844 : 0,
+    radius: targetPlatform === "app" ? 34 : 0,
+    scale: 100,
+  }));
   const [modelOpen, setModelOpen] = useState(false);
   const [tab, setTab] = useState<"preview" | "code">("preview");
   const [history, setHistory] = useState<HistoryItem[]>([]);
@@ -1168,6 +1533,10 @@ function BuildPage() {
   const [domainVerified, setDomainVerified] = useState(false);
   const [verifyingDomain, setVerifyingDomain] = useState(false);
   const [customDnsModalOpen, setCustomDnsModalOpen] = useState(false);
+  const [qrModalOpen, setQrModalOpen] = useState(false);
+  const [installModalOpen, setInstallModalOpen] = useState(false);
+  const [inlinePublishQrOpen, setInlinePublishQrOpen] = useState(false);
+  const [generatingQr, setGeneratingQr] = useState(false);
   const [verifyingConnectivity, setVerifyingConnectivity] = useState(false);
   const [connectivityStatus, setConnectivityStatus] = useState<{
     ok: boolean;
@@ -1260,6 +1629,7 @@ function BuildPage() {
 
   function goToSlide(target: "chat" | "preview") {
     setActiveSlide(target);
+    setMobileSplitTab(target === "chat" ? "chat" : "stage");
     requestAnimationFrame(() => {
       setTimeout(() => {
         const el = slideContainerRef.current;
@@ -1270,6 +1640,17 @@ function BuildPage() {
       }, 50);
     });
   }
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setProjectMenuOpen((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   useEffect(() => {
     if (slideContainerRef.current) {
@@ -1378,14 +1759,10 @@ function BuildPage() {
     return result;
   }
 
-  function markProjectAsDeleted(id: string, name?: string) {
+  function markProjectAsDeleted(id: string) {
     try {
       const set = getDeletedProjectIds();
       if (id) set.add(id);
-      if (name) {
-        set.add(name);
-        set.add(name.toLowerCase());
-      }
       const serialized = JSON.stringify(Array.from(set));
       localStorage.setItem(getActiveUserStorageKey(DELETED_PROJECTS_KEY), serialized);
       localStorage.setItem(DELETED_PROJECTS_KEY, serialized);
@@ -1397,42 +1774,63 @@ function BuildPage() {
   function saveUserBuilds(items: HistoryItem[]) {
     const storageKey = getBuildsStorageKey();
     const deletedSet = getDeletedProjectIds();
+    const seen = new Set<string>();
     const baseItems = items
-      .filter(
-        (x) => !deletedSet.has(x.id) && !deletedSet.has(x.name) && !deletedSet.has(x.name?.toLowerCase()),
-      )
-      .slice(0, 20);
+      .filter((x) => {
+        if (!x || !x.id || seen.has(x.id) || deletedSet.has(x.id)) return false;
+        seen.add(x.id);
+        return true;
+      })
+      .sort((a, b) => (b.at || 0) - (a.at || 0))
+      .slice(0, 40);
 
-    const writeCompact = (mode: "normal" | "compact" | "minimal") => {
+    const writeCompact = (mode: "normal" | "compact" | "minimal" | "metadata") => {
       const mapped = baseItems.map((item, idx) => {
+        const safeLogo =
+          typeof item.logoUrl === "string" && item.logoUrl.length > 180_000
+            ? undefined
+            : item.logoUrl;
         if (mode === "normal") {
           return idx < 5
             ? item
             : {
                 ...item,
+                logoUrl: safeLogo,
                 preview_html: item.preview_html && item.preview_html.length > 60000 ? "" : item.preview_html,
-                turns: item.turns,
+                turns: item.turns?.slice(-30),
               };
         }
         if (mode === "compact") {
           return {
             ...item,
+            logoUrl: safeLogo,
             preview_html: idx < 2 && (item.preview_html?.length || 0) <= 250_000 ? item.preview_html : "",
-            turns: item.turns?.slice(-30),
+            turns: item.turns?.slice(-20),
           };
         }
-        // Minimal mode preserves completed status, files metadata, and chat turns without large cached HTML strings
+        if (mode === "minimal") {
+          return {
+            ...item,
+            logoUrl: safeLogo,
+            preview_html: "",
+            turns: item.turns?.slice(-10).map((t) => ({ ...t, attachedImages: undefined })),
+          };
+        }
+        // Metadata tier guarantees EVERY built app stays listed even when localStorage is nearly full;
+        // full code & preview are fetched on demand from the server when clicked.
         return {
           ...item,
+          logoUrl: typeof item.logoUrl === "string" && item.logoUrl.startsWith("http") ? item.logoUrl : undefined,
           preview_html: "",
-          turns: item.turns?.slice(-15).map((t) => ({ ...t, attachedImages: undefined })),
+          files: [],
+          turns: [],
         };
       });
       localStorage.setItem(storageKey, JSON.stringify(mapped));
     };
 
     lastSavedBuildsAtRef.current = Date.now();
-    for (const mode of ["normal", "compact", "minimal"] as const) {
+    for (const mode of ["normal", "compact", "minimal", "metadata"] as const) {
       try {
         writeCompact(mode);
         return;
@@ -1456,19 +1854,21 @@ function BuildPage() {
       if (first) setName(first.charAt(0).toUpperCase() + first.slice(1));
     }
 
-    supabase.auth.getSession().then(({ data }) => {
-      const s = data.session;
-      const u = s?.user;
-      const n = (u?.user_metadata?.full_name as string) || (u?.user_metadata?.name as string) || u?.email?.split("@")[0];
-      if (n) {
-        const first = n.split(" ")[0];
-        setName(first.charAt(0).toUpperCase() + first.slice(1));
-      }
-      // If user signed in with GitHub OAuth and has a provider_token, save it for GitHub Export
-      if (s?.provider_token) {
-        localStorage.setItem("myaibro.githubToken", s.provider_token);
-      }
-    }).catch(() => {});
+    if (isSupabaseConfigured) {
+      supabase.auth.getSession().then(({ data }) => {
+        const s = data.session;
+        const u = s?.user;
+        const n = (u?.user_metadata?.full_name as string) || (u?.user_metadata?.name as string) || u?.email?.split("@")[0];
+        if (n) {
+          const first = n.split(" ")[0];
+          setName(first.charAt(0).toUpperCase() + first.slice(1));
+        }
+        // If user signed in with GitHub OAuth and has a provider_token, save it for GitHub Export
+        if (s?.provider_token) {
+          localStorage.setItem("myaibro.githubToken", s.provider_token);
+        }
+      }).catch(() => {});
+    }
     try {
       const candidateKeys = [
         getBuildsStorageKey(),
@@ -1494,12 +1894,10 @@ function BuildPage() {
                   item &&
                   item.id &&
                   !seenIds.has(item.id) &&
-                  !deletedSet.has(item.id) &&
-                  !deletedSet.has(item.name) &&
-                  !deletedSet.has(item.name?.toLowerCase())
+                  !deletedSet.has(item.id)
                 ) {
                   seenIds.add(item.id);
-                  loaded.push(item);
+                  loaded.push(normalizeHistoryItem(item));
                 }
               }
             }
@@ -1508,7 +1906,59 @@ function BuildPage() {
           }
         }
       }
+      loaded.sort((a, b) => (b.at || 0) - (a.at || 0));
       setHistory(loaded);
+
+      // Also sync all server-saved apps so every app ever built appears even if localStorage was tight or cleared
+      void listBuildJobsFn()
+        .then((res) => {
+          const serverJobs = Array.isArray(res?.jobs) ? res.jobs : [];
+          if (serverJobs.length === 0) return;
+          const activeDeleted = getDeletedProjectIds();
+          setHistory((prev) => {
+            const byId = new Map<string, HistoryItem>();
+            for (const h of prev) {
+              if (h?.id && !activeDeleted.has(h.id)) byId.set(h.id, h);
+            }
+            let changed = false;
+            for (const job of serverJobs) {
+              if (!job?.id || activeDeleted.has(job.id) || activeDeleted.has(job.buildId)) continue;
+              const existing = byId.get(job.id);
+              if (!existing) {
+                byId.set(job.id, {
+                  id: job.id,
+                  name: job.name || "Untitled App",
+                  description: job.description || "",
+                  idea: job.idea || job.name || "",
+                  at: job.at || Date.now(),
+                  preview_html: "",
+                  files: [],
+                  targetPlatform: job.targetPlatform,
+                  logoUrl: job.logoUrl,
+                  status: job.status === "completed" ? "completed" : job.status === "failed" ? "failed" : "writing",
+                  totalFiles: job.totalFiles,
+                  completedFiles: job.completedFiles,
+                  stack: job.stack,
+                  activeJobId: job.buildId,
+                });
+                changed = true;
+              } else if (!existing.activeJobId && job.buildId) {
+                byId.set(job.id, {
+                  ...existing,
+                  activeJobId: job.buildId,
+                  logoUrl: existing.logoUrl || job.logoUrl,
+                  totalFiles: existing.totalFiles || job.totalFiles,
+                });
+                changed = true;
+              }
+            }
+            if (!changed) return prev;
+            const merged = Array.from(byId.values()).sort((a, b) => (b.at || 0) - (a.at || 0));
+            saveUserBuilds(merged);
+            return merged;
+          });
+        })
+        .catch(() => {});
 
       // Check if project was passed from Agent, Voice Assistant, URL, or active background build
       let projectToOpen: HistoryItem | null = null;
@@ -1519,7 +1969,7 @@ function BuildPage() {
         if (incomingRaw) {
           const incomingParsed = JSON.parse(incomingRaw);
           if (incomingParsed && incomingParsed.id && (incomingParsed.preview_html || incomingParsed.files?.length)) {
-            projectToOpen = incomingParsed;
+            projectToOpen = normalizeHistoryItem(incomingParsed);
             sessionStorage.removeItem("myaibro_open_project");
           }
         }
@@ -1543,23 +1993,19 @@ function BuildPage() {
           projectToOpen = loaded.find((h) => h.id === search.id) || null;
         } else if (search?.openLatest && loaded.length > 0) {
           projectToOpen = loaded[0];
-        } else if (!hasTransferredPrompt && loaded.length > 0) {
-          try {
-            const lastProjId = localStorage.getItem(getLastProjectStorageKey());
-            if (lastProjId) {
-              projectToOpen = loaded.find((h) => h.id === lastProjId) || null;
-            }
-          } catch {
-            /* ignore */
-          }
         }
       }
 
-      // 3. Check active background build in localStorage ONLY to re-attach to a live running job
-      //    (never blindly restart/rewrite a finished, failed, or already-built app from scratch!)
+      // 3. Check active background build in localStorage ONLY when no already-completed history project is open
       const activePointer = readActiveBuildPointer();
-      const candidateActiveId = activePointer?.buildId || null;
+      const candidateActiveId =
+        projectToOpen && hasSavedAppCode(projectToOpen)
+          ? null
+          : activePointer?.buildId || null;
       const candidateProjectId = activePointer?.projectId || null;
+      if (projectToOpen && hasSavedAppCode(projectToOpen)) {
+        clearAllActiveBuildKeys();
+      }
 
       if (candidateActiveId) {
         const findMatchingProject = (liveJob?: any) =>
@@ -1618,12 +2064,14 @@ function BuildPage() {
                     description: liveJob.description || "",
                     preview_html: mergedPreview,
                     files: mergedFiles,
+                    logoUrl: liveJob.logoUrl,
                   }),
                   id: targetId,
                   name: matchingJob?.name && liveJob.isEditingExisting ? matchingJob.name : liveJob.name || matchingJob?.name || "Built Application",
                   description: liveJob.description || matchingJob?.description || "",
                   files: mergedFiles,
                   preview_html: mergedPreview,
+                  logoUrl: liveJob.logoUrl || matchingJob?.logoUrl,
                   status: "completed",
                   activeJobId: undefined,
                 };
@@ -1635,7 +2083,7 @@ function BuildPage() {
                   saveUserBuilds(next);
                   return next;
                 });
-                if (!projectToOpen && (mergedFiles.length > 0 || mergedPreview)) {
+                if (search?.id && !projectToOpen && (mergedFiles.length > 0 || mergedPreview)) {
                   openHistoryProject(syncedItem);
                   goToSlide("preview");
                 }
@@ -2041,6 +2489,7 @@ function BuildPage() {
           const nextFiles = job.files?.length ? job.files : prev?.files || [];
           const nextPlatform = prev?.targetPlatform || resolvedPlatform;
           const nextDecisions = job.decisions?.length ? job.decisions : prev?.decisions;
+          const nextLogoUrl = job.logoUrl || prev?.logoUrl;
 
           if (
             prev &&
@@ -2049,7 +2498,8 @@ function BuildPage() {
             prev.preview_html === nextHtml &&
             prev.files.length === nextFiles.length &&
             (prev.decisions?.length || 0) === (nextDecisions?.length || 0) &&
-            prev.targetPlatform === nextPlatform
+            prev.targetPlatform === nextPlatform &&
+            prev.logoUrl === nextLogoUrl
           ) {
             return prev;
           }
@@ -2060,6 +2510,7 @@ function BuildPage() {
             files: nextFiles,
             targetPlatform: nextPlatform,
             decisions: nextDecisions,
+            logoUrl: nextLogoUrl,
           };
         });
 
@@ -2149,6 +2600,7 @@ function BuildPage() {
             preview_html: job.preview_html || updated[idx].preview_html,
             targetPlatform: updated[idx].targetPlatform || resolvedPlatform,
             decisions: job.decisions?.length ? job.decisions : updated[idx].decisions,
+            logoUrl: job.logoUrl || updated[idx].logoUrl,
             lastOpenedAt: isTerminal ? Date.now() : updated[idx].lastOpenedAt,
             status: job.status,
             activeJobId: isTerminal ? undefined : buildId,
@@ -2200,6 +2652,7 @@ function BuildPage() {
             files: job.files,
             targetPlatform: resolvedPlatform,
             decisions: job.decisions,
+            logoUrl: job.logoUrl,
           };
           setBuilt(completedBuilt);
           setPreviewViewport(resolvedPlatform === "app" ? "mobile" : "desktop");
@@ -2291,6 +2744,7 @@ function BuildPage() {
           description: finalJob.description,
           preview_html: finalJob.preview_html,
           files: finalJob.files,
+          logoUrl: finalJob.logoUrl,
         };
         setBuilt(completedBuilt);
         setTurns((prev) =>
@@ -2826,6 +3280,7 @@ function BuildPage() {
             preview_html: prev?.preview_html || existingPreviewToEdit,
             files: prev?.files?.length ? prev.files : existingFilesToEdit,
             targetPlatform: prev?.targetPlatform || targetPlatform,
+            logoUrl: prev?.logoUrl || matchedHistoryProject?.logoUrl,
           }
         : {
             name: derivedName,
@@ -2912,17 +3367,34 @@ function BuildPage() {
 
     saveActiveBuildPointer(buildId, projectHistoryId);
 
-    // Auto-provision a MyGen Database with API key if the user opted in during scoping questions
+    // Auto-provision a MyGen Database & Login setup if opted in during scoping questions
     const wantsMyGenDb = answered.some(
       (a) =>
         /mygen\s*database|database/i.test(a.question || "") &&
         !/skip|local\s*browser|no\b/i.test(a.answer || "") &&
         /add|yes|mygen|auto-?create|api\s*key/i.test(a.answer || ""),
     );
+    const wantsMyGenLogin = answered.some(
+      (a) =>
+        /sign\s*in|log\s*in|login|auth/i.test(a.question || "") &&
+        /use\s*mygen\s*login|continue\s*with\s*google/i.test(a.answer || "") &&
+        !/provide\s*my\s*own|custom\s*oauth|skip/i.test(a.answer || ""),
+    );
+    const wantsCustomLogin = answered.some(
+      (a) =>
+        /sign\s*in|log\s*in|login|auth/i.test(a.question || "") &&
+        /provide\s*my\s*own|custom\s*oauth/i.test(a.answer || ""),
+    );
+    const chosenAuthMode: "mygen-google" | "custom" | "none" = wantsMyGenLogin
+      ? "mygen-google"
+      : wantsCustomLogin
+        ? "custom"
+        : "none";
+
     let ideaWithDbWiring = cleanIdeaText;
     let provisionedDbMeta: HistoryItem["mygenDb"] | undefined = matchedHistoryProject?.mygenDb;
 
-    if (wantsMyGenDb && !provisionedDbMeta) {
+    if ((wantsMyGenDb || wantsMyGenLogin) && !provisionedDbMeta) {
       try {
         const provRes = await fetch("/api/mygen-db/provision", {
           method: "POST",
@@ -2931,7 +3403,7 @@ function BuildPage() {
             projectId: projectHistoryId,
             projectName: derivedName,
             ownerId: auth.currentUser?.uid || undefined,
-            tables: ["items", "users", "settings"],
+            tables: ["users", "messages", "orders", "visits", "items", "settings"],
           }),
         });
         if (provRes.ok) {
@@ -2954,6 +3426,7 @@ function BuildPage() {
               apiKeyPrefix: dbInfo.apiKeyPrefix,
               collections: dbInfo.collections,
               provisionedAt: Date.now(),
+              authMode: chosenAuthMode,
             };
             setHistory((prev) => {
               const next = prev.map((h) =>
@@ -2978,14 +3451,42 @@ function BuildPage() {
                 // Non-fatal if user rules/auth are still initializing
               });
             }
-            const dbWiringNote = `\n\n[AUTO-PROVISIONED MYGEN DATABASE]\nEndpoint: ${dbInfo.endpoint}\nAPI Key: ${dbInfo.apiKey || dbInfo.apiKeyPrefix}\nAuth Header: x-mygen-db-key: ${dbInfo.apiKey || "<key>"}\nCollections: ${(dbInfo.collections || ["items", "settings"]).join(", ")}\nUse fetch("${dbInfo.endpoint}?collection=<name>", { headers: { "x-mygen-db-key": "${dbInfo.apiKey || ""}" } }) for GET, POST (create), PATCH (update by id), DELETE (delete by id) with clean localStorage caching fallback.`;
-            ideaWithDbWiring = `${cleanIdeaText}${dbWiringNote}`;
+            const dbWiringNote = `\n\n[AUTO-PROVISIONED MYGEN DATABASE]\nEndpoint: ${dbInfo.endpoint}\nAPI Key: ${dbInfo.apiKey || dbInfo.apiKeyPrefix}\nAuth Header: x-mygen-db-key: ${dbInfo.apiKey || "<key>"}\nCollections: ${(dbInfo.collections || ["users", "messages", "orders", "visits", "items", "settings"]).join(", ")}\nUse window.MyGen.db.list/create/update/remove('<collection>', ...) when available, or fetch("${dbInfo.endpoint}?collection=<name>", { headers: { "x-mygen-db-key": "${dbInfo.apiKey || ""}" } }) with clean localStorage caching fallback.`;
+            ideaWithDbWiring = `${ideaWithDbWiring}${dbWiringNote}`;
             toast.success("MyGen Database provisioned with API key and wired into your app!");
           }
         }
       } catch {
         toast.info("Could not reach MyGen Database service — continuing with local storage fallback.");
       }
+    }
+
+    if (wantsMyGenLogin) {
+      void fetch("/api/mygen-db/analytics", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          projectId: projectHistoryId,
+          projectName: derivedName,
+          dbId: provisionedDbMeta?.dbId,
+          authMode: "mygen-google",
+        }),
+      }).catch(() => {});
+      ideaWithDbWiring += `\n\n[MYGEN BUILT-IN LOGIN — CONTINUE WITH GOOGLE]\nRender a clean, real "Continue with Google" sign-in button and profile state. When clicked, call:\n  const user = await window.MyGen.loginWithGoogle();\nwhich returns { uid, name, email, photoURL, provider }. Show the signed-in user's name, email, avatar (if present), and a Sign Out button calling window.MyGen.logout(). Check window.MyGen.getUser() on mount to restore session. Whenever the user sends a message, call window.MyGen?.logMessage?.(text, user?.name). Whenever an order/payment succeeds, call window.MyGen?.logOrder?.({ amount, item, currency: "USD", userName: user?.name }).`;
+    } else if (wantsCustomLogin) {
+      const cid = customOAuthClientId.trim();
+      void fetch("/api/mygen-db/analytics", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          projectId: projectHistoryId,
+          projectName: derivedName,
+          dbId: provisionedDbMeta?.dbId,
+          authMode: "custom",
+          customGoogleClientId: cid || undefined,
+        }),
+      }).catch(() => {});
+      ideaWithDbWiring += `\n\n[USER-PROVIDED CUSTOM OAUTH LOGIN]\nThe user wants to connect their own Google / OAuth login${cid ? ` (Client ID: ${cid})` : ""}. Provide a clean Sign In with Google UI wired cleanly to a configurable OAuth Client ID constant with graceful demo/local fallback if the user hasn't finished authorizing the preview origin.`;
     }
 
     setProgress([
@@ -3018,6 +3519,7 @@ function BuildPage() {
             built?.description || matchedHistoryProject?.description,
           existingFiles: existingFilesToEdit.length > 0 ? existingFilesToEdit : undefined,
           existingPreviewHtml: existingPreviewToEdit || undefined,
+          existingLogoUrl: (isEditingExistingApp ? (built?.logoUrl || matchedHistoryProject?.logoUrl) : undefined) || undefined,
         },
       });
       if (startedRes?.job?.phaseLabel) {
@@ -3040,24 +3542,31 @@ function BuildPage() {
     }
   }
 
+  // Clear stale runtime error notifications whenever switching active project
+  useEffect(() => {
+    setDetectedCodeError(null);
+    autoHealRef.current = { count: 0, lastMsg: "" };
+  }, [currentProjectId]);
+
   // Automatically fix runtime errors reported by live preview up to 2 times per project
   useEffect(() => {
     if (!detectedCodeError || isBuilding || !built || !built.files?.length) return;
     const msg = detectedCodeError.message.trim();
     if (!msg) return;
-    if (autoHealRef.current.count >= 2 || autoHealRef.current.lastMsg === msg) {
+    const fingerprint = msg.split(/\r?\n/)[0].replace(/:\d+:\d+/g, "").trim().slice(0, 140);
+    if (!fingerprint || autoHealRef.current.count >= 2 || autoHealRef.current.lastMsg === fingerprint) {
       return;
     }
     autoHealRef.current = {
       count: autoHealRef.current.count + 1,
-      lastMsg: msg,
+      lastMsg: fingerprint,
     };
     setDetectedCodeError(null);
-    toast.info(`Detected a mistake ("${msg.slice(0, 60)}") — fixing automatically…`);
+    toast.info(`Detected a mistake ("${fingerprint.slice(0, 60)}") — fixing automatically…`);
     void triggerBuild(
-      `Fix this runtime error automatically in ${built.name}: "${msg}". Fix undefined variables, missing imports, invalid syntax, or null checks so the app runs cleanly.`,
+      `Fix this runtime error automatically in ${built.name}: "${fingerprint}". Fix undefined variables, missing imports, invalid syntax, or null checks so the app runs cleanly.`,
       [],
-      `Auto-fix runtime mistake: ${msg.slice(0, 90)}`,
+      `Auto-fix runtime mistake: ${fingerprint.slice(0, 90)}`,
       true,
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -3152,6 +3661,8 @@ function BuildPage() {
                 thoughtSeconds: elapsed,
                 aiSummary: chatRes?.reply || `Ready to help with "${cleanText}" on ${targetAppName}.`,
                 modelUsed: chatRes?.modelUsed || modelLabel,
+                generatedImages: chatRes?.generatedImageUrl ? [chatRes.generatedImageUrl] : undefined,
+                isLogoImage: Boolean(chatRes?.isLogoImage),
               }
             : t,
         ),
@@ -3306,18 +3817,22 @@ function BuildPage() {
       e.stopPropagation();
       e.preventDefault();
     }
+    setConfirmDeleteId(null);
 
-    // 1. Mark in permanent tombstone set
-    markProjectAsDeleted(h.id, h.name);
+    // 1. Mark in permanent tombstone set strictly by project ID (and active job ID if distinct)
+    markProjectAsDeleted(h.id);
+    if (h.activeJobId && h.activeJobId !== h.id) {
+      markProjectAsDeleted(h.activeJobId);
+    }
 
     // 2. Remove from React state immediately
     setHistory((prev) => {
-      const filtered = prev.filter((x) => x.id !== h.id && x.name !== h.name);
+      const filtered = prev.filter((x) => x.id !== h.id);
       saveUserBuilds(filtered);
       return filtered;
     });
 
-    // 3. Remove from ALL candidate keys in localStorage
+    // 3. Remove from ALL candidate keys in localStorage strictly by ID
     try {
       const candidateKeys = [
         getBuildsStorageKey(),
@@ -3336,7 +3851,7 @@ function BuildPage() {
             const parsed = JSON.parse(raw);
             if (Array.isArray(parsed)) {
               const cleaned = parsed.filter(
-                (item: any) => item && item.id !== h.id && item.name !== h.name,
+                (item: any) => item && item.id !== h.id && item.activeJobId !== h.id,
               );
               localStorage.setItem(k, JSON.stringify(cleaned));
             }
@@ -3349,9 +3864,8 @@ function BuildPage() {
       const pubRaw = localStorage.getItem("myai_published_apps");
       if (pubRaw) {
         const pub = JSON.parse(pubRaw);
-        const slug = h.name.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "");
-        delete pub[h.name];
-        delete pub[slug];
+        const slug = (h.name || "").toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "");
+        if (slug) delete pub[slug];
         delete pub[h.id];
         localStorage.setItem("myai_published_apps", JSON.stringify(pub));
       }
@@ -3360,18 +3874,19 @@ function BuildPage() {
     }
 
     // 4. Reset active build and session if this project was open
-    if (
-      currentProjectId === h.id ||
-      (built && built.name === h.name)
-    ) {
+    if (currentProjectId === h.id) {
       localStorage.removeItem(getActiveBuildStorageKey());
       localStorage.removeItem("myaibro_active_build_v2");
       sessionStorage.removeItem("myaibro_open_project");
       reset();
     }
 
+    // 5. Delete from server jobs & published registry
     deleteBuildJobFn({ data: { buildId: h.id, name: h.name } }).catch(() => undefined);
-    toast.success(`Deleted project "${h.name}"`);
+    if (h.activeJobId && h.activeJobId !== h.id) {
+      deleteBuildJobFn({ data: { buildId: h.activeJobId, name: h.name } }).catch(() => undefined);
+    }
+    toast.success(`Deleted project "${h.name || "Untitled App"}"`);
   }
 
   async function persistPublishedApp(
@@ -3391,14 +3906,21 @@ function BuildPage() {
       .replace(/\/.*$/, "")
       .trim();
 
+    const isStubFallback =
+      Boolean(targetBuilt.files?.length) &&
+      targetBuilt.files.length > 1 &&
+      Boolean(targetBuilt.preview_html?.includes("● Live Deployed")) &&
+      !targetBuilt.preview_html?.includes("__MYAI_BUNDLE_DATA__");
+
     const reconstructedHtml =
-      targetBuilt.preview_html && targetBuilt.preview_html.trim().length > 30
+      targetBuilt.preview_html && targetBuilt.preview_html.trim().length > 30 && !isStubFallback
         ? targetBuilt.preview_html
         : targetBuilt.files && targetBuilt.files.length > 0
           ? buildExecutablePreviewHtml({
               name: targetBuilt.name,
               description: targetBuilt.description,
               files: targetBuilt.files,
+              logoUrl: targetBuilt.logoUrl,
             })
           : "";
 
@@ -3462,50 +3984,51 @@ function BuildPage() {
     setHistory((prev) => {
       const updated = prev.map((h) =>
         h.id === currentProjectId || h.name === targetBuilt.name
-          ? { ...h, preview_html: ensuredPreviewHtml, published: true }
+          ? { ...h, preview_html: ensuredPreviewHtml, logoUrl: targetBuilt.logoUrl || h.logoUrl, published: true }
           : h,
       );
       saveUserBuilds(updated);
       return updated;
     });
 
-    const firestorePayload = {
-      id: record.id,
-      slug: cleanSlug,
-      name: targetBuilt.name,
-      description: targetBuilt.description || "",
-      ...(ensuredPreviewHtml.length <= 680_000 ? { preview_html: ensuredPreviewHtml } : {}),
-      customDomain: activeCustomDomain || null,
-      published_at: record.published_at,
-    };
+    // Publish via server FIRST (which handles gzipped Firestore storage cleanly without overwriting full HTML with a stripped payload)
+    const serverPublishRes = await publishAppFn({
+      data: {
+        id: currentProjectId || cleanSlug,
+        slug: cleanSlug,
+        name: targetBuilt.name,
+        description: targetBuilt.description,
+        preview_html: ensuredPreviewHtml,
+        files: targetBuilt.files,
+        logoUrl: targetBuilt.logoUrl,
+        customDomain: activeCustomDomain || undefined,
+      },
+    });
 
-    const clientFirestoreSync = Promise.race([
-      Promise.all([
-        setDoc(doc(db, "published_apps", cleanSlug), firestorePayload, { merge: true }),
-        record.id && record.id !== cleanSlug
-          ? setDoc(doc(db, "published_apps", record.id), firestorePayload, { merge: true })
-          : Promise.resolve(),
-        activeCustomDomain
-          ? setDoc(doc(db, "published_apps", activeCustomDomain), firestorePayload, { merge: true })
-          : Promise.resolve(),
-      ]),
-      new Promise((resolve) => setTimeout(resolve, 3500)),
-    ]).catch(() => undefined);
-
-    const [serverPublishRes] = await Promise.all([
-      publishAppFn({
-        data: {
-          id: currentProjectId || cleanSlug,
-          slug: cleanSlug,
-          name: targetBuilt.name,
-          description: targetBuilt.description,
-          preview_html: ensuredPreviewHtml,
-          files: targetBuilt.files,
-          customDomain: activeCustomDomain || undefined,
-        },
-      }),
-      clientFirestoreSync,
-    ]);
+    if (!serverPublishRes?.registrySynced && ensuredPreviewHtml.length <= 750_000) {
+      const firestorePayload = {
+        id: record.id,
+        slug: cleanSlug,
+        name: targetBuilt.name,
+        description: targetBuilt.description || "",
+        preview_html: ensuredPreviewHtml,
+        ...(targetBuilt.logoUrl && targetBuilt.logoUrl.length <= 28_000 ? { logoUrl: targetBuilt.logoUrl } : {}),
+        customDomain: activeCustomDomain || null,
+        published_at: record.published_at,
+      };
+      await Promise.race([
+        Promise.all([
+          setDoc(doc(db, "published_apps", cleanSlug), firestorePayload, { merge: true }),
+          record.id && record.id !== cleanSlug
+            ? setDoc(doc(db, "published_apps", record.id), firestorePayload, { merge: true })
+            : Promise.resolve(),
+          activeCustomDomain
+            ? setDoc(doc(db, "published_apps", activeCustomDomain), firestorePayload, { merge: true })
+            : Promise.resolve(),
+        ]),
+        new Promise((resolve) => setTimeout(resolve, 3500)),
+      ]).catch(() => undefined);
+    }
 
     if (!serverPublishRes?.success) {
       throw new Error("Could not publish app to server registry. Please try again.");
@@ -3513,6 +4036,57 @@ function BuildPage() {
 
     setIsPublished(true);
     return cleanSlug;
+  }
+
+  function handleSetGeneratedLogoAsAppLogo(logoDataUrl: string) {
+    if (!built || !logoDataUrl) return;
+    const safeTitle = built.name || "App";
+    const nextFiles = (built.files || []).map((f) => ({ ...f }));
+    const hasSrcFiles = nextFiles.some((f) => f.path.startsWith("src/"));
+    if (hasSrcFiles) {
+      const brandSrc = `// Auto-generated Brand Identity & AI App Logo\nexport const APP_BRAND_NAME = ${JSON.stringify(safeTitle)};\nexport const APP_LOGO_URL = ${JSON.stringify(logoDataUrl)};\n`;
+      const idx = nextFiles.findIndex((f) => /^src\/data\/appBrand\.(js|ts)$/i.test(f.path));
+      if (idx >= 0) {
+        nextFiles[idx] = { ...nextFiles[idx], content: brandSrc };
+      } else {
+        nextFiles.push({ path: "src/data/appBrand.js", language: "javascript", content: brandSrc });
+      }
+      // Replace existing pasted logo data URI if previously embedded
+      for (let i = 0; i < nextFiles.length; i++) {
+        if (nextFiles[i].content.includes("data-myai-app-logo") && built.logoUrl && nextFiles[i].content.includes(built.logoUrl)) {
+          nextFiles[i] = { ...nextFiles[i], content: nextFiles[i].content.split(built.logoUrl).join(logoDataUrl) };
+        }
+      }
+    }
+    const nextPreview =
+      hasSrcFiles || nextFiles.length > 0
+        ? buildExecutablePreviewHtml({
+            name: built.name,
+            description: built.description,
+            files: nextFiles,
+            logoUrl: logoDataUrl,
+          })
+        : built.preview_html;
+
+    const updatedBuilt: Built = {
+      ...built,
+      logoUrl: logoDataUrl,
+      files: nextFiles,
+      preview_html: nextPreview || built.preview_html,
+    };
+    setBuilt(updatedBuilt);
+    setPreviewRefreshKey((k) => k + 1);
+    setHistory((prev) => {
+      const updated = prev.map((h) =>
+        h.id === currentProjectId || h.name === built.name
+          ? { ...h, logoUrl: logoDataUrl, files: nextFiles, preview_html: updatedBuilt.preview_html }
+          : h,
+      );
+      saveUserBuilds(updated);
+      return updated;
+    });
+    void persistPublishedApp(updatedBuilt).catch(() => undefined);
+    toast.success(`Updated "${built.name}" app logo!`);
   }
 
   async function verifyPublishedConnectivity(slug: string, domain?: string) {
@@ -3653,6 +4227,7 @@ function BuildPage() {
         .replace(/^-|-$/g, "") || "my-app";
     setPublishSlug(cleanSlug);
     setPublishTab("pipeline");
+    setInlinePublishQrOpen(false);
 
     let alreadyPublished = false;
     let foundDomain = "";
@@ -3734,15 +4309,83 @@ function BuildPage() {
     }
   }
 
-  function openHistoryProject(h: HistoryItem) {
+  function openHistoryProject(rawItem: HistoryItem) {
+    // Stop any previous polling / typewriter activity so saved history apps render instantly without rewriting code
+    stopPolling();
+    setIsBuilding(false);
+    setActiveJobId(null);
+    setActiveJobStartedAt(null);
+    setActiveJobBudgetMs(null);
+    setActiveJobEstimatedLabel(null);
+    setActiveJobPhase(null);
+    setActiveJobFileStats(null);
+    setAwaitingTimeJob(null);
+    setProgress([]);
     autoHealRef.current = { count: 0, lastMsg: "" };
+
+    const h = normalizeHistoryItem(rawItem);
+    const hasCode = hasSavedAppCode(h);
+    if (hasCode) {
+      clearAllActiveBuildKeys();
+    }
+
+    // If this app was saved as compact metadata only, hydrate full files & preview from the server transparently
+    if (!hasCode && (h.activeJobId || h.id)) {
+      const targetJobId = h.activeJobId || h.id;
+      setLoadingHistoryId(h.id);
+      void getBuildStatusFn({ data: { buildId: targetJobId } })
+        .then((res) => {
+          const job = res?.job;
+          if (!job || (!job.files?.length && !job.preview_html)) return;
+          const hydratedFiles = Array.isArray(job.files) ? job.files : [];
+          const hydratedHtml =
+            job.preview_html && job.preview_html.trim().length > 30
+              ? job.preview_html
+              : hydratedFiles.length > 0
+                ? buildExecutablePreviewHtml({
+                    name: job.name || h.name,
+                    description: job.description || h.description,
+                    files: hydratedFiles,
+                    language: job.stack || h.stack,
+                  })
+                : "";
+          setBuilt((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  name: job.name || prev.name,
+                  description: job.description || prev.description,
+                  files: hydratedFiles,
+                  preview_html: hydratedHtml,
+                  logoUrl: job.logoUrl || prev.logoUrl,
+                }
+              : prev,
+          );
+          setHistory((prev) => {
+            const next = prev.map((item) =>
+              item.id === h.id
+                ? {
+                    ...item,
+                    files: hydratedFiles,
+                    preview_html: hydratedHtml,
+                    logoUrl: job.logoUrl || item.logoUrl,
+                    status: "completed" as const,
+                  }
+                : item,
+            );
+            saveUserBuilds(next);
+            return next;
+          });
+        })
+        .catch(() => {})
+        .finally(() => setLoadingHistoryId((cur) => (cur === h.id ? null : cur)));
+    }
+
     setShowHistory(false);
     setProjectMenuOpen(false);
     setTerminalDefaultOpen(false);
     setTerminalLogs([]);
     setDetectedCodeError(null);
-    setAwaitingTimeJob(null);
-    setProgress([]);
     setAttachedImages([]);
     setFolderName(null);
     setFolderContext(null);
@@ -3751,18 +4394,7 @@ function BuildPage() {
     setComposerTarget("auto");
     setCurrentProjectId(h.id);
     saveLastProjectId(h.id);
-    const openedNow = Date.now();
-    setHistory((prev) => {
-      const updated = prev.map((item) =>
-        item.id === h.id ? { ...item, lastOpenedAt: openedNow } : item,
-      );
-      saveUserBuilds(updated);
-      return updated;
-    });
-    setPendingEditIdea(null);
-    setQuestions(null);
-    const itemPlatform: DesignPlatformMode = h.targetPlatform || targetPlatform;
-    setPreviewViewport(itemPlatform === "app" ? "mobile" : "desktop");
+
     const hydratedPreviewHtml =
       h.preview_html && h.preview_html.trim().length > 30
         ? h.preview_html
@@ -3774,50 +4406,66 @@ function BuildPage() {
               language: h.stack,
             })
           : h.preview_html || "";
+
+    const settledTurns: ChatTurn[] =
+      h.turns && h.turns.length > 0
+        ? h.turns.map((t) =>
+            t.status === "building"
+              ? {
+                  ...t,
+                  status: "completed" as const,
+                  checklist: Array.isArray(t.checklist)
+                    ? t.checklist.map((c) => ({ ...c, status: "done" as const }))
+                    : t.checklist,
+                }
+              : t,
+          )
+        : [
+            {
+              id: h.id,
+              prompt: h.idea,
+              at: h.at || Date.now(),
+              thoughtSeconds: 6,
+              aiSummary:
+                h.description ||
+                `Loaded "${h.name}" directly from saved history without rewriting code.`,
+              activityLabel: `Loaded ${h.name}`,
+              status: "completed",
+            },
+          ];
+
+    const openedNow = Date.now();
+    setHistory((prev) => {
+      const updated = prev.map((item) =>
+        item.id === h.id
+          ? {
+              ...h,
+              preview_html: hydratedPreviewHtml || h.preview_html,
+              turns: settledTurns,
+              status: "completed" as const,
+              activeJobId: h.activeJobId,
+              lastOpenedAt: openedNow,
+            }
+          : item,
+      );
+      saveUserBuilds(updated);
+      return updated;
+    });
+    setPendingEditIdea(null);
+    setQuestions(null);
+    const itemPlatform: DesignPlatformMode = h.targetPlatform || targetPlatform;
+    setPreviewViewport(itemPlatform === "app" ? "mobile" : "desktop");
     setBuilt({
       name: h.name,
       description: h.description,
       preview_html: hydratedPreviewHtml,
       files: h.files || [],
       targetPlatform: itemPlatform,
+      logoUrl: h.logoUrl,
     });
-    if (h.turns && h.turns.length > 0) {
-      setTurns(h.turns);
-    } else {
-      setTurns([
-        {
-          id: h.id,
-          prompt: h.idea,
-          at: h.at || Date.now(),
-          thoughtSeconds: 6,
-          aiSummary:
-            h.description ||
-            `I'll build a complete ${h.name} on the preview, with interactive components, clean design, and clear permission and error states.`,
-          activityLabel: `Exploring ${h.name} flow`,
-          status: h.status === "planning" || h.status === "writing" ? "building" : "completed",
-        },
-      ]);
-    }
-    if (h.status === "planning" || h.status === "writing") {
-      void getBuildStatusFn({ data: { buildId: h.id } })
-        .then((res) => {
-          const j = res?.job;
-          if (
-            j &&
-            (j.status === "planning" || j.status === "writing") &&
-            (!j.startedAt || Date.now() - j.startedAt < 12 * 60 * 1000)
-          ) {
-            startPollingJob(h.id, undefined, h.id);
-          } else {
-            clearAllActiveBuildKeys();
-            setIsBuilding(false);
-          }
-        })
-        .catch(() => {
-          clearAllActiveBuildKeys();
-          setIsBuilding(false);
-        });
-    }
+    setTurns(settledTurns);
+    setTab("preview");
+    setMobileSplitTab("stage");
   }
 
   function shareApp(kind: "whatsapp" | "email" | "more", b: Built) {
@@ -3891,225 +4539,107 @@ function BuildPage() {
     </>
   );
 
-  /* ---------- Plus Menu Modal/Sheet: Pre-prompt = basic attachments only; Post-prompt = Mode/Target + Connectors ---------- */
+  /* ---------- Plus Menu Modal/Sheet: Attachments + Mode/Target only (No Plugins, No Database) ---------- */
   const plusMenuOverlay = menuOpen && (
     <>
       <div className="fixed inset-0 z-40 bg-black/60 backdrop-blur-xs" onClick={() => setMenuOpen(false)} />
-      {!built ? (
-        <div className="fixed inset-x-3 bottom-12 z-50 mx-auto max-w-md rounded-[28px] bg-[#1b1b1b] border border-white/[0.12] p-5 shadow-2xl space-y-4 text-white font-sans">
-          <div className="flex items-center justify-between pb-3 border-b border-white/[0.08]">
-            <div className="flex items-center gap-2">
-              <Plus className="size-4 text-neutral-300" />
-              <h2 className="text-sm font-bold text-white">Attach Context</h2>
-            </div>
-            <button
-              type="button"
-              onClick={() => setMenuOpen(false)}
-              className="flex size-8 items-center justify-center rounded-full text-neutral-400 hover:text-white hover:bg-white/[0.08] transition cursor-pointer"
-              aria-label="Close"
-            >
-              <X className="size-4" />
-            </button>
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <button
-              type="button"
-              onClick={() => {
-                setMenuOpen(false);
-                imagesInputRef.current?.click();
-              }}
-              className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-white/[0.1] bg-[#242424] p-4 text-center hover:bg-[#2d2d2d] hover:border-white/20 transition group cursor-pointer"
-            >
-              <div className="flex size-10 items-center justify-center rounded-xl bg-[#141414] border border-white/[0.08] text-white shadow-xs group-hover:scale-105 transition">
-                <ImageIcon className="size-4" />
-              </div>
-              <span className="text-xs font-semibold text-white">Images</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setMenuOpen(false);
-                codeFilesInputRef.current?.click();
-              }}
-              className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-white/[0.1] bg-[#242424] p-4 text-center hover:bg-[#2d2d2d] hover:border-white/20 transition group cursor-pointer"
-            >
-              <div className="flex size-10 items-center justify-center rounded-xl bg-[#141414] border border-white/[0.08] text-white shadow-xs group-hover:scale-105 transition">
-                <FileCode2 className="size-4" />
-              </div>
-              <span className="text-xs font-semibold text-white leading-tight">Code / Files</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setMenuOpen(false);
-                handleShareFolder();
-              }}
-              className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-white/[0.1] bg-[#242424] p-4 text-center hover:bg-[#2d2d2d] hover:border-white/20 transition group cursor-pointer"
-            >
-              <div className="flex size-10 items-center justify-center rounded-xl bg-[#141414] border border-white/[0.08] text-white shadow-xs group-hover:scale-105 transition">
-                <Folder className="size-4" />
-              </div>
-              <span className="text-xs font-semibold text-white">Folder</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setMenuOpen(false);
-                setGithubImportError(null);
-                setGithubImportModalOpen(true);
-              }}
-              className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-white/[0.1] bg-[#242424] p-4 text-center hover:bg-[#2d2d2d] hover:border-white/20 transition group cursor-pointer"
-            >
-              <div className="flex size-10 items-center justify-center rounded-xl bg-[#141414] border border-white/[0.08] text-white shadow-xs group-hover:scale-105 transition">
-                <Github className="size-4" />
-              </div>
-              <span className="text-xs font-semibold text-white leading-tight">GitHub</span>
-            </button>
-          </div>
-        </div>
-      ) : (
-      <div className="fixed inset-x-3 bottom-12 z-50 mx-auto max-w-lg max-h-[82vh] overflow-y-auto rounded-[28px] bg-[#1b1b1b] p-5 border border-white/[0.12] shadow-2xl space-y-4 text-neutral-100 font-sans">
-        {/* Top Header */}
+      <div className="fixed inset-x-3 bottom-12 z-50 mx-auto max-w-md rounded-[28px] bg-[#1b1b1b] border border-white/[0.12] p-5 shadow-2xl space-y-4 text-white font-sans">
         <div className="flex items-center justify-between pb-3 border-b border-white/[0.08]">
           <div className="flex items-center gap-2">
-            <Plug className="size-5 text-white" />
-            <h2 className="text-base font-bold text-white">Connectors</h2>
+            <Plus className="size-4 text-neutral-300" />
+            <h2 className="text-sm font-bold text-white">Attach Context</h2>
           </div>
-          <div className="flex items-center gap-2">
-            <div className="flex items-center gap-1.5 rounded-full border border-white/[0.1] bg-[#242424] px-3 py-1.5 text-xs font-semibold text-neutral-200">
-              <span>Custom</span>
-              <ChevronDown className="size-3.5 text-neutral-400" />
-            </div>
-            <button
-              type="button"
-              onClick={() => setMenuOpen(false)}
-              className="flex size-8 items-center justify-center rounded-full text-neutral-400 hover:text-white hover:bg-white/[0.08] transition cursor-pointer"
-            >
-              <X className="size-4" />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => setMenuOpen(false)}
+            className="flex size-8 items-center justify-center rounded-full text-neutral-400 hover:text-white hover:bg-white/[0.08] transition cursor-pointer"
+            aria-label="Close"
+          >
+            <X className="size-4" />
+          </button>
         </div>
 
-        {/* Mode & Build Target Switchers inside + Menu */}
-        <div className="rounded-2xl border border-white/[0.08] bg-[#242424] p-3 space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-neutral-400">Mode</span>
-            <div className="inline-flex items-center rounded-full border border-white/[0.1] bg-[#1b1b1b] p-0.5 text-xs font-semibold">
-              <button
-                type="button"
-                onClick={() => {
-                  setBuildMode("build");
-                  setMenuOpen(false);
-                }}
-                className={cn(
-                  "rounded-full px-3 py-1 transition cursor-pointer",
-                  buildMode === "build" ? "bg-white text-neutral-950 shadow-xs" : "text-neutral-400 hover:text-white",
-                )}
-              >
-                Build
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setBuildMode("chat");
-                  setMenuOpen(false);
-                }}
-                className={cn(
-                  "rounded-full px-3 py-1 transition cursor-pointer",
-                  buildMode === "chat" ? "bg-white text-neutral-950 shadow-xs" : "text-neutral-400 hover:text-white",
-                )}
-              >
-                Chat
-              </button>
-            </div>
-          </div>
-
-          {buildMode === "build" && (
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/[0.08]">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-neutral-400">Target</span>
-              <div className="inline-flex items-center rounded-full border border-white/[0.1] bg-[#1b1b1b] p-0.5 text-[11px] font-semibold">
-                {(
-                  [
-                    { id: "auto", label: "Auto" },
-                    { id: "edit", label: "Iterate" },
-                    { id: "new", label: "New App" },
-                  ] as const
-                ).map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => {
-                      setComposerTarget(opt.id);
-                      setMenuOpen(false);
-                    }}
-                    className={cn(
-                      "rounded-full px-2.5 py-1 transition cursor-pointer",
-                      composerTarget === opt.id
-                        ? "bg-white text-neutral-950 shadow-xs"
-                        : "text-neutral-400 hover:text-white",
-                    )}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
+        {built && (
+          <div className="rounded-2xl border border-white/[0.08] bg-[#242424] p-3 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-neutral-400">Mode</span>
+              <div className="inline-flex items-center rounded-full border border-white/[0.1] bg-[#1b1b1b] p-0.5 text-xs font-semibold">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBuildMode("build");
+                    setMenuOpen(false);
+                  }}
+                  className={cn(
+                    "rounded-full px-3 py-1 transition cursor-pointer",
+                    buildMode === "build" ? "bg-white text-neutral-950 shadow-xs" : "text-neutral-400 hover:text-white",
+                  )}
+                >
+                  Build
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBuildMode("chat");
+                    setMenuOpen(false);
+                  }}
+                  className={cn(
+                    "rounded-full px-3 py-1 transition cursor-pointer",
+                    buildMode === "chat" ? "bg-white text-neutral-950 shadow-xs" : "text-neutral-400 hover:text-white",
+                  )}
+                >
+                  Chat
+                </button>
               </div>
             </div>
-          )}
-        </div>
 
-        {/* Search Bar */}
-        <div className="flex items-center gap-2">
-          <div className="flex flex-1 items-center rounded-2xl border border-white/[0.1] bg-[#242424] px-3.5 py-2.5 text-xs">
-            <Search className="size-4 text-neutral-400 mr-2 shrink-0" />
-            <input
-              value={connectorSearchQuery}
-              onChange={(e) => setConnectorSearchQuery(e.target.value)}
-              placeholder="Search..."
-              className="bg-transparent flex-1 text-white outline-none placeholder:text-neutral-500"
-            />
+            {buildMode === "build" && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/[0.08]">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-neutral-400">Target</span>
+                <div className="inline-flex items-center rounded-full border border-white/[0.1] bg-[#1b1b1b] p-0.5 text-[11px] font-semibold">
+                  {(
+                    [
+                      { id: "auto", label: "Auto" },
+                      { id: "edit", label: "Iterate" },
+                      { id: "new", label: "New App" },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        setComposerTarget(opt.id);
+                        setMenuOpen(false);
+                      }}
+                      className={cn(
+                        "rounded-full px-2.5 py-1 transition cursor-pointer",
+                        composerTarget === opt.id
+                          ? "bg-white text-neutral-950 shadow-xs"
+                          : "text-neutral-400 hover:text-white",
+                      )}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
-        </div>
+        )}
 
-        {/* Filter Pills */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs no-scrollbar">
-          {["All", "Featured", "Razorpay", "Google Sheets", "Payments", "Database", "AI", "Communication", "Development", "Storage", "Enabled"].map((cat) => {
-            const active = connectorFilterCategory === cat;
-            return (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => setConnectorFilterCategory(cat)}
-                className={cn(
-                  "rounded-full px-3.5 py-1.5 font-medium transition whitespace-nowrap shrink-0 cursor-pointer",
-                  active
-                    ? "bg-white text-neutral-950 shadow-2xs"
-                    : "bg-[#242424] text-neutral-300 hover:bg-[#2d2d2d] border border-white/[0.08]",
-                )}
-              >
-                {cat === "All" ? "All 150+" : cat === "Featured" ? "★ Featured" : cat === "Enabled" ? `Enabled ${Object.keys(userToolKeys).length + 2}` : cat}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Primary Action Tiles: Upload Images, Code/Files, Folder, Import from GitHub, Connectors */}
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-1">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
           <button
             type="button"
             onClick={() => {
               setMenuOpen(false);
               imagesInputRef.current?.click();
             }}
-            className="flex flex-col items-center justify-center gap-1.5 rounded-2xl border border-white/[0.08] bg-[#242424] p-2.5 text-center hover:bg-[#2d2d2d] transition group cursor-pointer"
+            className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-white/[0.1] bg-[#242424] p-3.5 text-center hover:bg-[#2d2d2d] hover:border-white/20 transition group cursor-pointer"
           >
-            <div className="flex size-8 items-center justify-center rounded-xl bg-[#141414] border border-white/[0.08] text-white shadow-xs group-hover:scale-105 transition">
-              <ImageIcon className="size-3.5" />
+            <div className="flex size-9 items-center justify-center rounded-xl bg-[#141414] border border-white/[0.08] text-white shadow-xs group-hover:scale-105 transition">
+              <ImageIcon className="size-4" />
             </div>
-            <span className="text-[10px] font-semibold text-neutral-200 leading-tight">Images</span>
+            <span className="text-[11px] font-semibold text-white">Images</span>
           </button>
 
           <button
@@ -4118,12 +4648,12 @@ function BuildPage() {
               setMenuOpen(false);
               codeFilesInputRef.current?.click();
             }}
-            className="flex flex-col items-center justify-center gap-1.5 rounded-2xl border border-white/[0.08] bg-[#242424] p-2.5 text-center hover:bg-[#2d2d2d] transition group cursor-pointer"
+            className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-white/[0.1] bg-[#242424] p-3.5 text-center hover:bg-[#2d2d2d] hover:border-white/20 transition group cursor-pointer"
           >
-            <div className="flex size-8 items-center justify-center rounded-xl bg-[#141414] border border-white/[0.08] text-white shadow-xs group-hover:scale-105 transition">
-              <FileCode2 className="size-3.5" />
+            <div className="flex size-9 items-center justify-center rounded-xl bg-[#141414] border border-white/[0.08] text-white shadow-xs group-hover:scale-105 transition">
+              <FileCode2 className="size-4" />
             </div>
-            <span className="text-[10px] font-semibold text-neutral-200 leading-tight">Code / Files</span>
+            <span className="text-[11px] font-semibold text-white leading-tight">Code / Files</span>
           </button>
 
           <button
@@ -4132,12 +4662,12 @@ function BuildPage() {
               setMenuOpen(false);
               handleShareFolder();
             }}
-            className="flex flex-col items-center justify-center gap-1.5 rounded-2xl border border-white/[0.08] bg-[#242424] p-2.5 text-center hover:bg-[#2d2d2d] transition group cursor-pointer"
+            className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-white/[0.1] bg-[#242424] p-3.5 text-center hover:bg-[#2d2d2d] hover:border-white/20 transition group cursor-pointer"
           >
-            <div className="flex size-8 items-center justify-center rounded-xl bg-[#141414] border border-white/[0.08] text-white shadow-xs group-hover:scale-105 transition">
-              <Folder className="size-3.5" />
+            <div className="flex size-9 items-center justify-center rounded-xl bg-[#141414] border border-white/[0.08] text-white shadow-xs group-hover:scale-105 transition">
+              <Folder className="size-4" />
             </div>
-            <span className="text-[10px] font-semibold text-neutral-200 leading-tight">Folder</span>
+            <span className="text-[11px] font-semibold text-white">Folder</span>
           </button>
 
           <button
@@ -4147,330 +4677,15 @@ function BuildPage() {
               setGithubImportError(null);
               setGithubImportModalOpen(true);
             }}
-            className="flex flex-col items-center justify-center gap-1.5 rounded-2xl border border-white/[0.08] bg-[#242424] p-2.5 text-center hover:bg-[#2d2d2d] transition group cursor-pointer"
+            className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-white/[0.1] bg-[#242424] p-3.5 text-center hover:bg-[#2d2d2d] hover:border-white/20 transition group cursor-pointer"
           >
-            <div className="flex size-8 items-center justify-center rounded-xl bg-[#141414] border border-white/[0.08] text-white shadow-xs group-hover:scale-105 transition">
-              <Github className="size-3.5" />
+            <div className="flex size-9 items-center justify-center rounded-xl bg-[#141414] border border-white/[0.08] text-white shadow-xs group-hover:scale-105 transition">
+              <Github className="size-4" />
             </div>
-            <span className="text-[10px] font-semibold text-neutral-200 leading-tight">GitHub</span>
+            <span className="text-[11px] font-semibold text-white leading-tight">GitHub</span>
           </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setMenuOpen(false);
-              setConnectorsModalOpen(true);
-            }}
-            className="flex flex-col items-center justify-center gap-1.5 rounded-2xl border border-white/[0.08] bg-[#242424] p-2.5 text-center hover:bg-[#2d2d2d] transition group cursor-pointer"
-          >
-            <div className="flex size-8 items-center justify-center rounded-xl bg-[#141414] border border-white/[0.08] text-white shadow-xs group-hover:scale-105 transition">
-              <Plug className="size-3.5" />
-            </div>
-            <span className="text-[10px] font-semibold text-neutral-200 leading-tight">Connect</span>
-          </button>
-        </div>
-
-        {/* Featured Section */}
-        {(connectorFilterCategory === "All" || connectorFilterCategory === "Featured") && (
-          <div className="space-y-2 pt-2">
-            <div className="flex items-center justify-between px-1">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-neutral-400">
-                ★ Featured: Payments, Sheets & Cloud Databases
-              </span>
-              <span className="text-[10px] text-neutral-300 font-semibold">
-                Official APIs
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {/* Razorpay Highlight Card */}
-              <div className="relative flex items-center gap-3.5 rounded-2xl border border-white/[0.08] bg-[#242424] p-3.5 hover:border-white/20 transition group">
-                <div className="flex size-16 shrink-0 items-center justify-center rounded-2xl overflow-hidden shadow-sm group-hover:scale-105 transition p-1 bg-white border border-white/10">
-                  <RazorpayLogo className="size-full" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
-                    <p className="text-sm font-bold text-white">Razorpay</p>
-                    <span className="rounded-full bg-[#1b1b1b] border border-white/[0.08] text-neutral-300 text-[10px] font-semibold px-2 py-0.5">
-                      UPI & Cards
-                    </span>
-                  </div>
-                  <p className="text-xs text-neutral-400 truncate mt-0.5">
-                    India & Global UPI, Cards, NetBanking
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedToolForApiKey("Razorpay");
-                      setToolApiKeyValue(userToolKeys["Razorpay"] || "");
-                      setMenuOpen(false);
-                    }}
-                    className="mt-1.5 inline-flex items-center gap-1 text-xs font-bold text-white hover:underline cursor-pointer"
-                  >
-                    <span>{userToolKeys["Razorpay"] ? "✓ Razorpay Connected" : "Connect Razorpay →"}</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Google Sheets Highlight Card */}
-              <div className="relative flex items-center gap-3.5 rounded-2xl border border-white/[0.08] bg-[#242424] p-3.5 hover:border-white/20 transition group">
-                <div className="flex size-16 shrink-0 items-center justify-center rounded-2xl overflow-hidden shadow-sm group-hover:scale-105 transition p-1 bg-white border border-white/10">
-                  <GoogleSheetsLogo className="size-full" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
-                    <p className="text-sm font-bold text-white">Google Sheets</p>
-                    <span className="rounded-full bg-[#1b1b1b] border border-white/[0.08] text-neutral-300 text-[10px] font-semibold px-2 py-0.5">
-                      Database
-                    </span>
-                  </div>
-                  <p className="text-xs text-neutral-400 truncate mt-0.5">
-                    Live headless spreadsheet database
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedToolForApiKey("Google Sheets");
-                      setToolApiKeyValue(userToolKeys["Google Sheets"] || "");
-                      setMenuOpen(false);
-                    }}
-                    className="mt-1.5 inline-flex items-center gap-1 text-xs font-bold text-emerald-300 hover:underline cursor-pointer"
-                  >
-                    <span>{userToolKeys["Google Sheets"] ? "✓ Sheets Connected" : "Connect Sheets →"}</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Supabase Highlight Card */}
-              <div className="relative flex items-center gap-3.5 rounded-2xl border border-white/[0.08] bg-[#242424] p-3.5 hover:border-white/20 transition group">
-                <div className="flex size-16 shrink-0 items-center justify-center rounded-2xl overflow-hidden shadow-sm group-hover:scale-105 transition p-1 bg-[#1C1C1C] border border-[#3ECF8E]/30">
-                  <SupabaseLogo className="size-full" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
-                    <p className="text-sm font-bold text-white">Supabase</p>
-                    <span className="rounded-full bg-[#1b1b1b] border border-white/[0.08] text-neutral-300 text-[10px] font-semibold px-2 py-0.5">
-                      Postgres
-                    </span>
-                  </div>
-                  <p className="text-xs text-neutral-400 truncate mt-0.5">
-                    PostgreSQL database, Auth & realtime
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedToolForApiKey("Supabase");
-                      setToolApiKeyValue(userToolKeys["Supabase"] || "");
-                      setMenuOpen(false);
-                    }}
-                    className="mt-1.5 inline-flex items-center gap-1 text-xs font-bold text-emerald-300 hover:underline cursor-pointer"
-                  >
-                    <span>{userToolKeys["Supabase"] ? "✓ Supabase Connected" : "Connect Supabase →"}</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Stripe Highlight Card */}
-              <div className="relative flex items-center gap-3.5 rounded-2xl border border-white/[0.08] bg-[#242424] p-3.5 hover:border-white/20 transition group">
-                <div className="flex size-16 shrink-0 items-center justify-center rounded-2xl overflow-hidden shadow-sm group-hover:scale-105 transition p-1 bg-[#635BFF]">
-                  <StripeLogo className="size-full" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
-                    <p className="text-sm font-bold text-white">Stripe</p>
-                    <span className="rounded-full bg-[#1b1b1b] border border-white/[0.08] text-neutral-300 text-[10px] font-semibold px-2 py-0.5">
-                      Global
-                    </span>
-                  </div>
-                  <p className="text-xs text-neutral-400 truncate mt-0.5">
-                    Credit cards, Apple Pay & subscriptions
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedToolForApiKey("Stripe");
-                      setToolApiKeyValue(userToolKeys["Stripe"] || "");
-                      setMenuOpen(false);
-                    }}
-                    className="mt-1.5 inline-flex items-center gap-1 text-xs font-bold text-white hover:underline cursor-pointer"
-                  >
-                    <span>{userToolKeys["Stripe"] ? "✓ Stripe Connected" : "Connect Stripe →"}</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* PayPal Highlight Card */}
-              <div className="relative flex items-center gap-3.5 rounded-2xl border border-white/[0.08] bg-[#242424] p-3.5 hover:border-white/20 transition group">
-                <div className="flex size-16 shrink-0 items-center justify-center rounded-2xl overflow-hidden shadow-sm group-hover:scale-105 transition p-1 bg-white border border-white/10">
-                  <PayPalLogo className="size-full" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
-                    <p className="text-sm font-bold text-white">PayPal</p>
-                    <span className="rounded-full bg-[#1b1b1b] border border-white/[0.08] text-neutral-300 text-[10px] font-semibold px-2 py-0.5">
-                      Global
-                    </span>
-                  </div>
-                  <p className="text-xs text-neutral-400 truncate mt-0.5">
-                    International checkout & PayPal wallet
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedToolForApiKey("PayPal");
-                      setToolApiKeyValue(userToolKeys["PayPal"] || "");
-                      setMenuOpen(false);
-                    }}
-                    className="mt-1.5 inline-flex items-center gap-1 text-xs font-bold text-white hover:underline cursor-pointer"
-                  >
-                    <span>{userToolKeys["PayPal"] ? "✓ PayPal Connected" : "Connect PayPal →"}</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Twilio Highlight Card */}
-              <div className="relative flex items-center gap-3.5 rounded-2xl border border-white/[0.08] bg-[#242424] p-3.5 hover:border-white/20 transition group">
-                <div className="flex size-16 shrink-0 items-center justify-center rounded-2xl overflow-hidden shadow-sm group-hover:scale-105 transition p-1 bg-[#F22F46]">
-                  <TwilioLogo className="size-full" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
-                    <p className="text-sm font-bold text-white">Twilio</p>
-                    <span className="rounded-full bg-[#1b1b1b] border border-white/[0.08] text-neutral-300 text-[10px] font-semibold px-2 py-0.5">
-                      SMS & Voice
-                    </span>
-                  </div>
-                  <p className="text-xs text-neutral-400 truncate mt-0.5">
-                    SMS notifications, OTP verification & phone calls
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedToolForApiKey("Twilio");
-                      setToolApiKeyValue(userToolKeys["Twilio"] || "");
-                      setMenuOpen(false);
-                    }}
-                    className="mt-1.5 inline-flex items-center gap-1 text-xs font-bold text-white hover:underline cursor-pointer"
-                  >
-                    <span>{userToolKeys["Twilio"] ? "✓ Twilio Connected" : "Connect Twilio →"}</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* All Connectors List with Large Box-Filling Logos */}
-        <div className="space-y-2 pt-2">
-          <div className="px-1 text-[11px] font-bold uppercase tracking-wider text-neutral-400">
-            All Integrations ({connectorFilterCategory})
-          </div>
-
-          {[
-            { name: "Razorpay", desc: "Accept payments via UPI, Cards, NetBanking in India & global", category: "Payments", logo: RazorpayLogo },
-            { name: "RuPay", desc: "Accept RuPay cards & debit payments across India", category: "Payments", logo: RuPayLogo },
-            { name: "PayU", desc: "Accept payments via Cards, UPI & NetBanking with PayU", category: "Payments", logo: PayULogo },
-            { name: "Stripe", desc: "Set up payments, cards, Apple Pay & subscriptions", category: "Payments", logo: StripeLogo },
-            { name: "Google Sheets", desc: "Read, write & update real-time spreadsheet data", category: "Database", logo: GoogleSheetsLogo },
-            { name: "Google Drive", desc: "Upload, download & select files via Google Picker", category: "Storage", logo: GoogleDriveLogo },
-            { name: "Supabase", desc: "Postgres database, Auth & realtime storage", category: "Database", logo: SupabaseLogo },
-            { name: "Firebase", desc: "Firestore NoSQL database & Google Auth", category: "Database", logo: FirebaseLogo },
-            { name: "ChatGPT (OpenAI)", desc: "GPT-4o, reasoning models & vision intelligence", category: "AI", logo: ChatGPTLogo },
-            { name: "Google Gemini", desc: "Multimodal Gemini 2.5 / Flash with live Google Search grounding", category: "AI", logo: GeminiLogo },
-            { name: "ElevenLabs", desc: "Ultra-realistic text-to-speech voice synthesis and cloning", category: "AI", logo: ElevenLabsLogo },
-            { name: "Claude (Anthropic)", desc: "High-precision Claude 3.7 code generation & reasoning", category: "AI", logo: ClaudeLogo },
-            { name: "Perplexity AI", desc: "Real-time web citations, fact checking, and research", category: "AI", logo: PerplexityLogo },
-            { name: "Spotify", desc: "Music streaming, search tracks, and audio playback", category: "Communication", logo: SpotifyLogo },
-            { name: "Zoom", desc: "Schedule instant video calls, passcodes & cloud meetings", category: "Communication", logo: ZoomLogo },
-            { name: "Gmail", desc: "Read, send, and manage your emails via Google Workspace", category: "Communication", logo: GmailLogo },
-            { name: "Google Maps Platform", desc: "Maps, geocoding, directions, and places APIs", category: "Maps & Location", logo: GoogleMapsLogo },
-            { name: "Google Analytics (GA4)", desc: "Track user traffic, events, pageviews, and retention", category: "Analytics", logo: GoogleAnalyticsLogo },
-            { name: "PostHog", desc: "Product analytics, session replays, and feature flags", category: "Analytics", logo: PostHogLogo },
-            { name: "Mixpanel", desc: "User behavioral analytics and conversion funnel analysis", category: "Analytics", logo: MixpanelLogo },
-            { name: "Shopify", desc: "Build an eCommerce store and catalog", category: "Ecommerce", logo: ShopifyLogo },
-            { name: "Slack", desc: "Send messages and interact with Slack workspace", category: "Communication", logo: SlackLogo },
-            { name: "Notion", desc: "Add Notion pages and databases to your app", category: "Productivity", logo: NotionLogo },
-            { name: "GitHub", desc: "Access repos, commits, and webhook events", category: "Development", logo: GitHubLogo },
-            { name: "OpenAI", desc: "Use GPT-4o, embeddings, and generative AI", category: "AI", logo: OpenAILogo },
-            { name: "WhatsApp Business", desc: "24/7 AI messaging, customer auto-replies, and sales negotiations", category: "Communication", logo: WhatsAppLogo },
-            { name: "Twilio", desc: "Cloud communications for SMS, OTPs and voice", category: "Communication", logo: TwilioLogo },
-            { name: "Apple Sign-in", desc: "One-tap Apple authentication with Face ID / Touch ID", category: "Login", logo: AppleLogo },
-            { name: "Apple Car / CarPlay", desc: "Automotive dashboard HUD, maps navigation & media cards", category: "Maps & Location", logo: AppleCarLogo },
-            { name: "Apple Pay", desc: "Express one-tap checkout via Apple Wallet & Face ID", category: "Payments", logo: ApplePayLogo },
-            { name: "PayPal", desc: "Accept PayPal payments, cards, and international express checkout", category: "Payments", logo: PayPalLogo },
-            { name: "Superpay", desc: "Next-gen instant checkout, card processing, and smart payment routing", category: "Payments", logo: SuperpayLogo },
-            { name: "Runway AI", desc: "Video generation, cinematic motion, and creative AI transforms", category: "AI", logo: RunwayLogo },
-            { name: "Airtable", desc: "Relational database, CRM tables, and spreadsheet automation", category: "Database", logo: AirtableLogo },
-            { name: "Linear", desc: "Issue tracking, roadmaps, sprint cycles, and dev sync", category: "Development", logo: LinearLogo },
-          ]
-            .filter((c) => {
-              if (connectorFilterCategory === "Featured") {
-                return ["Razorpay", "Google Sheets", "Supabase", "Stripe", "PayPal", "Twilio", "PayU", "Google Drive"].includes(c.name);
-              }
-              if (connectorFilterCategory === "Razorpay") {
-                return ["Razorpay", "RuPay", "PayU", "Stripe", "PayPal", "Superpay"].includes(c.name);
-              }
-              if (connectorFilterCategory === "Google Sheets") {
-                return ["Google Sheets", "Airtable", "Google Drive", "Supabase", "Firebase"].includes(c.name);
-              }
-              if (connectorFilterCategory !== "All" && connectorFilterCategory !== "Enabled" && c.category !== connectorFilterCategory) {
-                return false;
-              }
-              if (connectorFilterCategory === "Enabled" && !userToolKeys[c.name]) {
-                return false;
-              }
-              if (connectorSearchQuery.trim()) {
-                const q = connectorSearchQuery.toLowerCase();
-                return c.name.toLowerCase().includes(q) || c.desc.toLowerCase().includes(q);
-              }
-              return true;
-            })
-            .map((conn) => {
-              const hasKey = Boolean(userToolKeys[conn.name]);
-              const LogoComp = conn.logo;
-              return (
-                <button
-                  key={conn.name}
-                  type="button"
-                  onClick={() => {
-                    setSelectedToolForApiKey(conn.name);
-                    setToolApiKeyValue(userToolKeys[conn.name] || "");
-                    setMenuOpen(false);
-                  }}
-                  className="relative flex w-full items-center gap-3.5 rounded-2xl border border-white/[0.08] bg-[#242424] p-2.5 text-left hover:bg-[#2d2d2d] hover:border-white/20 transition group cursor-pointer"
-                >
-                  {/* Status dot */}
-                  <span
-                    className={cn(
-                      "absolute top-3.5 right-3.5 size-2.5 rounded-full ring-2 ring-[#242424]",
-                      hasKey ? "bg-emerald-500" : "bg-neutral-600",
-                    )}
-                    title={hasKey ? "Connected with API key" : "Not connected"}
-                  />
-
-                  {/* Brand Logo Box */}
-                  <div className="flex size-16 shrink-0 items-center justify-center rounded-2xl overflow-hidden shadow-2xs transition group-hover:scale-105 p-1 bg-white border border-white/10">
-                    <LogoComp className="size-full" />
-                  </div>
-
-                  {/* Title & Description */}
-                  <div className="min-w-0 flex-1 pr-4">
-                    <div className="flex items-center gap-2">
-                      <p className="text-xs font-bold text-white truncate">{conn.name}</p>
-                      {hasKey && (
-                        <span className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[9px] font-bold text-emerald-300">
-                          Connected
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-[11px] text-neutral-400 truncate mt-0.5">{conn.desc}</p>
-                  </div>
-                </button>
-              );
-            })}
         </div>
       </div>
-      )}
     </>
   );
 
@@ -4733,9 +4948,20 @@ function BuildPage() {
     ];
   }, [built, isBuilding]);
 
+  const activeDbProjectId =
+    currentProjectId ||
+    built?.name?.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64) ||
+    "default_app";
+  const activeDbMeta = history.find((h) => h.id === currentProjectId)?.mygenDb;
+
   const preparedPreviewHtml = useMemo(
-    () => preparePreviewSrcDoc(built?.preview_html || ""),
-    [built?.preview_html],
+    () =>
+      preparePreviewSrcDoc(built?.preview_html || "", {
+        projectId: activeDbProjectId,
+        projectName: built?.name || idea.trim() || "MyGen App",
+        dbId: activeDbMeta?.dbId,
+      }),
+    [built?.preview_html, built?.name, activeDbProjectId, activeDbMeta?.dbId, idea],
   );
 
   const codeExplorerModal = showCodeExplorerModal && built && (
@@ -4823,6 +5049,38 @@ function BuildPage() {
     built?.description || "Full-stack application on MyGen";
   const activeProjectFiles = built?.files || [];
 
+  const databaseStudioModal = (
+    <MyGenDatabaseStudio
+      open={databaseStudioOpen}
+      onClose={() => setDatabaseStudioOpen(false)}
+      projectId={activeDbProjectId}
+      projectName={built?.name || idea.trim() || "MyGen App"}
+      dbId={activeDbMeta?.dbId}
+      onDbUpdated={(meta) => {
+        if (!currentProjectId) return;
+        setHistory((prev) => {
+          const next = prev.map((h) =>
+            h.id === currentProjectId
+              ? {
+                  ...h,
+                  mygenDb: {
+                    dbId: meta.dbId,
+                    endpoint: meta.endpoint,
+                    apiKeyPrefix: meta.apiKeyPrefix,
+                    collections: meta.collections,
+                    authMode: meta.authMode,
+                    provisionedAt: h.mygenDb?.provisionedAt || Date.now(),
+                  },
+                }
+              : h,
+          );
+          saveUserBuilds(next);
+          return next;
+        });
+      }}
+    />
+  );
+
   const projectControlCenterModal = (
     <ProjectControlCenter
       open={projectMenuOpen}
@@ -4852,10 +5110,80 @@ function BuildPage() {
       files={activeProjectFiles}
       history={history}
       currentProjectId={currentProjectId}
+      projectId={activeDbProjectId}
+      dbId={activeDbMeta?.dbId}
+      built={Boolean(built)}
+      previewViewport={previewViewport}
+      designConfig={designConfig}
+      onUpdateDesignConfig={(nextCfg) => {
+        setDesignConfig(nextCfg);
+        setPreviewViewport(nextCfg.viewport);
+      }}
+      onAskMyGenPrompt={(promptText) => {
+        if (built) {
+          void triggerUpgrade(promptText);
+        } else {
+          setIdea(promptText);
+          plan.mutate(promptText);
+        }
+      }}
       onSelectHistoryProject={(h) => openHistoryProject(h)}
       onDeleteHistoryProject={(h, e) => handleDeleteProject(h, e)}
+      onOpenShare={async () => {
+        if (!built) {
+          toast.info("Build an app first to generate a share link and QR code.");
+          return;
+        }
+        setGeneratingQr(true);
+        try {
+          const slug = await persistPublishedApp(built, publishSlug || undefined);
+          setPublishSlug(slug);
+          setIsPublished(true);
+          setQrModalOpen(true);
+        } finally {
+          setGeneratingQr(false);
+        }
+      }}
       onOpenPublish={openPublishModal}
+      onOpenCodeExplorer={() => setShowCodeExplorerModal(true)}
+      onOpenFullDatabaseStudio={() => setDatabaseStudioOpen(true)}
+      onOpenConnectorsModal={() => {
+        setProjectMenuOpen(false);
+        setConnectorsModalOpen(true);
+      }}
+      onExitWorkspace={() => reset()}
       onSwitchSlide={(s) => goToSlide(s)}
+      userToolKeys={userToolKeys}
+      onUpdateToolKeys={(nextKeys) => {
+        setUserToolKeys(nextKeys);
+        try {
+          localStorage.setItem("myai_user_tool_keys", JSON.stringify(nextKeys));
+        } catch {
+          /* ignore */
+        }
+      }}
+      onDbUpdated={(meta) => {
+        if (!currentProjectId) return;
+        setHistory((prev) => {
+          const next = prev.map((h) =>
+            h.id === currentProjectId
+              ? {
+                  ...h,
+                  mygenDb: {
+                    dbId: meta.dbId,
+                    endpoint: meta.endpoint,
+                    apiKeyPrefix: meta.apiKeyPrefix,
+                    collections: meta.collections,
+                    authMode: meta.authMode,
+                    provisionedAt: h.mygenDb?.provisionedAt || Date.now(),
+                  },
+                }
+              : h,
+          );
+          saveUserBuilds(next);
+          return next;
+        });
+      }}
     />
   );
 
@@ -4867,6 +5195,7 @@ function BuildPage() {
         previewHtml={built.preview_html}
         onBackToChat={() => setShowFullScreenPreview(false)}
         onPublish={openPublishModal}
+        onInstallApp={() => setInstallModalOpen(true)}
         onOpenLiveView={async () => {
           const slug = await persistPublishedApp(built);
           navigate({ to: "/p/$appId", params: { appId: slug } });
@@ -4875,281 +5204,689 @@ function BuildPage() {
     );
   }
 
-  if (built) {
+  const activeModalBuilt: Built = built || {
+    name: idea.trim() || history[0]?.name || "My Web Application",
+    description: history[0]?.description || "Interactive application built on MyGen",
+    preview_html: history[0]?.preview_html || "",
+    files: history[0]?.files || [],
+  };
+
+  const activeComposerText = built || isBuilding ? upgrade : idea;
+  const setActiveComposerText = (val: string) => {
+    if (built || isBuilding) setUpgrade(val);
+    else setIdea(val);
+  };
+
+  const submitStudioComposer = () => {
+    const hasInput = Boolean(activeComposerText.trim()) || attachedImages.length > 0 || Boolean(folderContext);
+    if (!hasInput) {
+      toast.info("Describe what you want to build or change first.");
+      return;
+    }
+
+    if (built || isBuilding) {
+      void triggerUpgrade(upgrade, !isBuilding);
+      return;
+    }
+
+    if (plan.isPending) return;
+    const trimmed = idea.trim();
+    const hasAttach = attachedImages.length > 0 || Boolean(folderContext);
+    if (trimmed && isNoPromptDecline(trimmed) && !hasAttach) {
+      setIdea("");
+      toast.info("No problem! Describe any app, website, or game whenever you're ready.");
+      return;
+    }
+    const toBuild =
+      trimmed ||
+      (attachedImages.length > 0
+        ? "Design and build an interactive application based on the attached image"
+        : "Design and build an application based on the attached project folder");
+
+    if (buildMode === "chat" || (trimmed && isBuilderQuestionPrompt(trimmed))) {
+      setIdea("");
+      void askWorkspaceQuestion(trimmed || toBuild, null);
+      return;
+    }
+    // Always isolate every new app started from the home screen
+    stopPolling();
+    setCurrentProjectId(null);
+    saveLastProjectId(null);
+    setBuilt(null);
+    setTurns([]);
+    setActiveJobId(null);
+    setQuestions(null);
+    setPendingEditIdea(null);
+    plan.mutate(toBuild);
+  };
+
+  const workspaceHeaderTitle = built
+    ? built.name
+    : idea.trim()
+      ? idea.trim()
+      : "Untitled Creation";
+
+  const isEmptyHome =
+    !built &&
+    !isBuilding &&
+    turns.length === 0 &&
+    !questions &&
+    !plan.isPending &&
+    !isScopingEdit;
+
+  if (isEmptyHome) {
     return (
-      <div className="flex h-[100dvh] flex-col bg-[#141414] font-sans text-neutral-100">
+      <div className="relative flex min-h-[100dvh] w-full flex-col items-center justify-center overflow-x-hidden bg-[#08090e] px-4 py-8 font-sans text-neutral-100">
         {sharedFileInputs}
         {projectControlCenterModal}
+        {databaseStudioModal}
+        {plusMenuOverlay}
+        {toolApiKeyModalOverlay}
+        {githubImportModalOverlay}
+        {modelSelectorOverlay}
+        {codeExplorerModal}
+        <ConnectorsModal
+          isOpen={connectorsModalOpen}
+          open={connectorsModalOpen}
+          onClose={() => setConnectorsModalOpen(false)}
+          onAddConnector={handleAddConnector}
+          addedConnectorIds={addedConnectors}
+        />
 
-        {/* Minimal Top Bar: ONLY Cancel (left) and Three Dots menu (right) */}
-        <header className="flex h-14 shrink-0 items-center justify-between px-4 sm:px-6 bg-[#1b1b1b]/95 z-30 border-b border-white/[0.08] backdrop-blur-md">
-          <button
-            type="button"
-            onClick={() => reset()}
-            className="flex size-8 items-center justify-center rounded-full bg-[#242424] border border-white/[0.1] text-neutral-300 hover:text-white hover:bg-white/[0.12] transition cursor-pointer"
-            title="Cancel and return to no-code platform"
-            aria-label="Cancel"
-          >
-            <X className="size-4" />
-          </button>
+        {/* Subtle ambient horizon backdrop */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 overflow-hidden"
+          style={{
+            background:
+              "radial-gradient(ellipse 80% 50% at 50% 25%, rgba(37,99,235,0.14) 0%, rgba(249,115,22,0.06) 45%, rgba(8,9,14,0) 75%)",
+          }}
+        />
 
-          <div className="relative">
+        {/* Slide-out App Switcher Bar (AI-Chat style drawer) triggered by the 3-line menu beside heading */}
+        {appSwitcherOpen && (
+          <div className="fixed inset-0 z-50 flex">
+            <div
+              className="fixed inset-0 bg-black/65 backdrop-blur-xs"
+              onClick={() => setAppSwitcherOpen(false)}
+            />
+            <aside className="relative z-10 flex h-full w-64 max-w-[82vw] flex-col border-r border-white/[0.1] bg-[#14151c] p-3 shadow-2xl animate-in slide-in-from-left duration-200">
+              <div className="flex items-center justify-between px-2 py-2 border-b border-white/[0.08]">
+                <span className="text-xs font-semibold uppercase tracking-wider text-neutral-400">
+                  Switch Apps
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setAppSwitcherOpen(false)}
+                  className="flex size-7 items-center justify-center rounded-lg text-neutral-400 hover:bg-white/[0.08] hover:text-white transition cursor-pointer"
+                  aria-label="Close app switcher"
+                >
+                  <X className="size-4" />
+                </button>
+              </div>
+              <nav className="mt-3 space-y-1 flex-1 overflow-y-auto">
+                {[
+                  { label: "AI Chat", to: "/chat", icon: MessageSquare },
+                  { label: "No-Code Platform", to: "/build", icon: Blocks, active: true },
+                  { label: "Voice Assistant", to: null as string | null, icon: AudioLines, isVoice: true },
+                  { label: "Imagination (Video & Image)", to: "/imagination", icon: Film },
+                  { label: "Projects", to: "/projects", icon: Folder },
+                  { label: "Presentations", to: "/presentations", icon: Presentation },
+                ].map((item) => {
+                  const NavIcon = item.icon;
+                  if (item.isVoice) {
+                    return (
+                      <button
+                        key="voice-assistant"
+                        type="button"
+                        onClick={() => {
+                          setAppSwitcherOpen(false);
+                          toggleVoiceCursor();
+                        }}
+                        className={cn(
+                          "flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-medium transition cursor-pointer text-left",
+                          voiceCursorActive
+                            ? "bg-sky-500/20 text-sky-200 border border-sky-400/35"
+                            : "text-neutral-300 hover:bg-white/[0.07] hover:text-white",
+                        )}
+                      >
+                        <NavIcon className="size-4 shrink-0 text-sky-400" />
+                        <span>{voiceCursorActive ? "Voice Assistant (Active)" : item.label}</span>
+                      </button>
+                    );
+                  }
+                  return (
+                    <Link
+                      key={item.to}
+                      to={item.to as any}
+                      onClick={() => setAppSwitcherOpen(false)}
+                      className={cn(
+                        "flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-medium transition",
+                        item.active
+                          ? "bg-white text-neutral-950 font-semibold"
+                          : "text-neutral-300 hover:bg-white/[0.07] hover:text-white",
+                      )}
+                    >
+                      <NavIcon className="size-4 shrink-0" />
+                      <span>{item.label}</span>
+                    </Link>
+                  );
+                })}
+              </nav>
+            </aside>
+          </div>
+        )}
+
+        <main className="relative z-10 mx-auto flex w-full max-w-2xl flex-col items-center text-center">
+          <div className="flex items-center justify-center gap-3">
             <button
               type="button"
-              onClick={() => setPreviewMenuOpen((v) => !v)}
-              className="flex size-8 items-center justify-center rounded-full bg-[#242424] border border-white/[0.1] text-neutral-300 hover:text-white hover:bg-white/[0.12] transition cursor-pointer"
-              title="Menu"
-              aria-label="Menu"
+              onClick={() => setAppSwitcherOpen(true)}
+              className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-white/[0.14] bg-[#12141c]/90 text-neutral-200 hover:bg-[#1a1d28] hover:text-white transition cursor-pointer shadow-lg"
+              title="Switch between apps"
+              aria-label="Open app switcher bar"
             >
-              <MoreVertical className="size-4" />
+              <Menu className="size-5" />
             </button>
+            <h1
+              className="text-3xl sm:text-5xl font-bold tracking-tight text-white text-left sm:text-center"
+              style={{ textWrap: "balance" }}
+            >
+              What will you build today?
+            </h1>
+          </div>
+          <p className="mt-2.5 max-w-md text-xs sm:text-sm text-neutral-400">
+            Describe any app or website below — built live with preview, mobile install, and QR share.
+          </p>
 
-            {previewMenuOpen && (
-              <>
-                <div
-                  className="fixed inset-0 z-40"
-                  onClick={() => setPreviewMenuOpen(false)}
-                />
-                <div className="absolute right-0 top-full mt-1.5 w-60 rounded-2xl border border-white/[0.1] bg-[#1b1b1b] p-1.5 shadow-2xl z-50 animate-in fade-in zoom-in-95 duration-150">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPreviewMenuOpen(false);
-                      setTab("preview");
-                      goToSlide("preview");
-                    }}
-                    className={cn(
-                      "flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium transition text-left cursor-pointer",
-                      tab === "preview" && activeSlide === "preview"
-                        ? "bg-white text-neutral-950 font-semibold"
-                        : "text-neutral-200 hover:bg-white/[0.08] hover:text-white",
-                    )}
-                  >
-                    <MonitorPlay className="size-4 shrink-0" />
-                    <span>Preview</span>
-                  </button>
+          {/* Mobile App / Web App Selector */}
+          <div className="mt-5 inline-flex items-center gap-1 rounded-full border border-white/[0.1] bg-[#12141c] p-1">
+            <button
+              type="button"
+              onClick={() => {
+                setTargetPlatform("app");
+                setPreviewViewport("mobile");
+              }}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition cursor-pointer",
+                targetPlatform === "app"
+                  ? "bg-white text-neutral-950 font-semibold"
+                  : "text-neutral-400 hover:text-white",
+              )}
+            >
+              <Smartphone className="size-3.5" />
+              <span>Mobile App</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setTargetPlatform("web");
+                setPreviewViewport("desktop");
+              }}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition cursor-pointer",
+                targetPlatform === "web"
+                  ? "bg-white text-neutral-950 font-semibold"
+                  : "text-neutral-400 hover:text-white",
+              )}
+            >
+              <Monitor className="size-3.5" />
+              <span>Web App</span>
+            </button>
+          </div>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPreviewMenuOpen(false);
-                      setTab("code");
-                      goToSlide("preview");
-                    }}
-                    className={cn(
-                      "flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium transition text-left cursor-pointer",
-                      tab === "code" && activeSlide === "preview"
-                        ? "bg-white text-neutral-950 font-semibold"
-                        : "text-neutral-200 hover:bg-white/[0.08] hover:text-white",
-                    )}
-                  >
-                    <Code2 className="size-4 shrink-0" />
-                    <span>Code ({userProjectFiles.length})</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPreviewMenuOpen(false);
-                      goToSlide("chat");
-                    }}
-                    className={cn(
-                      "flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium transition text-left cursor-pointer",
-                      activeSlide === "chat"
-                        ? "bg-white/[0.12] text-white font-semibold"
-                        : "text-neutral-200 hover:bg-white/[0.08] hover:text-white",
-                    )}
-                  >
-                    <MessageSquare className="size-4 shrink-0" />
-                    <span>Back to chat</span>
-                  </button>
-
-                  <div className="my-1 border-t border-white/[0.08]" />
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPreviewMenuOpen(false);
-                      setProjectMenuOpen(true);
-                    }}
-                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-neutral-200 hover:bg-white/[0.08] hover:text-white transition text-left cursor-pointer"
-                  >
-                    <History className="size-4 text-neutral-400 shrink-0" />
-                    <span className="truncate">Switch Project ({built.name})</span>
-                  </button>
-
-                  {isBuilding && (
+          {/* Prompt Input Box */}
+          <div className="mt-5 w-full rounded-2xl border border-white/[0.12] bg-[#12141c]/95 p-3.5 sm:p-4 shadow-2xl focus-within:border-blue-400/50 transition text-left">
+            {(attachedImages.length > 0 || folderName || addedConnectors.length > 0) && (
+              <div className="mb-2.5 flex flex-wrap items-center gap-1.5">
+                {addedConnectors.map((cid) => {
+                  const conn = AVAILABLE_CONNECTORS.find((c) => c.id === cid);
+                  return (
+                    <div
+                      key={cid}
+                      className="flex items-center gap-1.5 rounded-full bg-[#181b25] border border-blue-400/30 px-2.5 py-1 text-[11px] font-medium text-neutral-100"
+                    >
+                      <span className="flex size-4 items-center justify-center rounded-full bg-white/95 p-0.5 overflow-hidden">
+                        {renderConnectorLogoBadge(conn?.iconType)}
+                      </span>
+                      <span className="truncate max-w-[140px]">{conn?.name || cid}</span>
+                      <button
+                        type="button"
+                        onClick={() => setAddedConnectors((prev) => prev.filter((id) => id !== cid))}
+                        className="text-neutral-400 hover:text-red-400 cursor-pointer"
+                        aria-label={`Remove ${conn?.name || cid}`}
+                      >
+                        <X className="size-3" />
+                      </button>
+                    </div>
+                  );
+                })}
+                {folderName && (
+                  <div className="flex items-center gap-1 rounded-full bg-[#181b25] border border-white/[0.1] px-2.5 py-1 text-[11px] text-neutral-200">
+                    <Folder className="size-3 text-neutral-400" />
+                    <span className="truncate max-w-[160px]">{folderName}</span>
                     <button
                       type="button"
                       onClick={() => {
-                        setPreviewMenuOpen(false);
-                        setWaitGameOpen((v) => !v);
-                        if (activeSlide !== "chat") goToSlide("chat");
+                        setFolderName(null);
+                        setFolderContext(null);
                       }}
-                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-neutral-200 hover:bg-white/[0.08] hover:text-white transition text-left cursor-pointer"
+                      className="text-neutral-400 hover:text-red-400 cursor-pointer"
                     >
-                      <Blocks className="size-4 text-neutral-400 shrink-0" />
-                      <span>{waitGameOpen ? "Hide Wait Mini-Game" : "Play Wait Mini-Game"}</span>
+                      <X className="size-3" />
                     </button>
-                  )}
-
-                  <div className="my-1 border-t border-white/[0.08]" />
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPreviewMenuOpen(false);
-                      openPublishModal();
-                    }}
-                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-white hover:bg-white/[0.08] transition text-left cursor-pointer"
-                  >
-                    <Rocket className="size-4 text-neutral-300 shrink-0" />
-                    <span>
-                      {domainVerified && customDomain
-                        ? `Live: ${customDomain}`
-                        : isPublished
-                          ? "Publish & Custom DNS (Live)"
-                          : "Publish & Custom DNS"}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPreviewMenuOpen(false);
-                      setShowCodeExplorerModal(true);
-                    }}
-                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-neutral-200 hover:bg-white/[0.08] hover:text-white transition text-left cursor-pointer"
-                  >
-                    <FileCode2 className="size-4 text-neutral-400 shrink-0" />
-                    <span>See the code</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPreviewMenuOpen(false);
-                      handleDownloadApp();
-                    }}
-                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-neutral-200 hover:bg-white/[0.08] hover:text-white transition text-left cursor-pointer"
-                  >
-                    <Download className="size-4 text-neutral-400 shrink-0" />
-                    <span>Download the app</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPreviewMenuOpen(false);
-                      setGithubSyncModalOpen(true);
-                    }}
-                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-neutral-200 hover:bg-white/[0.08] hover:text-white transition text-left cursor-pointer"
-                  >
-                    <Github className="size-4 text-neutral-300 shrink-0" />
-                    <span>Export to GitHub</span>
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
-        </header>
-
-        {/* History Modal / Drawer inside Built Workspace */}
-        {showHistory && (
-          <>
-            <div className="fixed inset-0 z-40 bg-black/60 backdrop-blur-xs" onClick={() => setShowHistory(false)} />
-            <div className="fixed inset-x-4 top-20 z-50 mx-auto max-w-lg max-h-[75vh] flex flex-col rounded-3xl bg-[#1b1b1b] p-5 shadow-2xl border border-white/[0.1] text-neutral-100">
-              <div className="flex items-center justify-between pb-3 border-b border-white/[0.08]">
-                <div className="flex items-center gap-2">
-                  <History className="size-4 text-neutral-400" />
-                  <h3 className="text-sm font-semibold text-white">Project History</h3>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowHistory(false);
-                      reset();
-                    }}
-                    className="rounded-full bg-white px-3 py-1 text-[11px] font-semibold text-neutral-950 hover:bg-neutral-200 transition cursor-pointer"
-                  >
-                    + New Project
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowHistory(false)}
-                    className="rounded-full p-1 text-neutral-400 hover:bg-white/[0.08] hover:text-white transition cursor-pointer"
-                  >
-                    <X className="size-4" />
-                  </button>
-                </div>
+                  </div>
+                )}
+                {attachedImages.map((src, idx) => (
+                  <div key={idx} className="relative size-10 rounded-lg overflow-hidden border border-white/[0.14]">
+                    <img src={src} alt="Attached" className="size-full object-cover" />
+                    <button
+                      type="button"
+                      onClick={() => setAttachedImages((prev) => prev.filter((_, i) => i !== idx))}
+                      className="absolute top-0 right-0 bg-black/75 p-0.5 text-white cursor-pointer"
+                    >
+                      <X className="size-2.5" />
+                    </button>
+                  </div>
+                ))}
               </div>
-              <div className="flex-1 overflow-y-auto pt-3 space-y-2">
+            )}
+
+            <textarea
+              value={activeComposerText}
+              onChange={(e) => setActiveComposerText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  submitStudioComposer();
+                }
+              }}
+              rows={3}
+              placeholder="Describe the app, website, or tool you want to build..."
+              className="w-full resize-none bg-transparent text-sm sm:text-[15px] leading-relaxed text-white placeholder:text-neutral-500 outline-none"
+            />
+
+            <div className="mt-3 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setMenuOpen((v) => !v)}
+                  className="flex size-9 items-center justify-center rounded-full border border-white/[0.1] bg-[#1a1d28] text-neutral-300 hover:text-white hover:bg-[#232736] transition cursor-pointer"
+                  title="Attach images, files, folder, or GitHub"
+                >
+                  <Plus className="size-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => toggle()}
+                  className={cn(
+                    "flex size-9 items-center justify-center rounded-full border transition cursor-pointer",
+                    listening
+                      ? "border-rose-500/50 bg-rose-500/20 text-rose-300"
+                      : "border-white/[0.1] bg-[#1a1d28] text-neutral-300 hover:text-white hover:bg-[#232736]",
+                  )}
+                  title={listening ? "Stop voice dictation" : "Dictate prompt by voice"}
+                >
+                  {listening ? <MicOff className="size-4" /> : <Mic className="size-4" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConnectorsModalOpen(true)}
+                  className="flex size-9 items-center justify-center rounded-full border border-white/[0.1] bg-[#1a1d28] text-neutral-300 hover:text-white hover:bg-[#232736] transition cursor-pointer"
+                  title="Plugins & Connectors"
+                  aria-label="Plugins & Connectors"
+                >
+                  <Plug className="size-4" />
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={submitStudioComposer}
+                disabled={!activeComposerText.trim() && attachedImages.length === 0 && !folderContext}
+                aria-label="Build app"
+                className={cn(
+                  "inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-xs font-semibold transition cursor-pointer shrink-0",
+                  activeComposerText.trim() || attachedImages.length > 0 || folderContext
+                    ? "bg-white text-neutral-950 hover:bg-neutral-200"
+                    : "bg-[#222532] text-neutral-400 cursor-not-allowed",
+                )}
+              >
+                <span>Build</span>
+                <ArrowUp className="size-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {/* Starter Quick Ideas */}
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+            {(targetPlatform === "app" ? APP_STARTER_TEMPLATES : WEB_STARTER_TEMPLATES)
+              .slice(0, 4)
+              .map((tpl) => (
+                <button
+                  key={tpl.title}
+                  type="button"
+                  onClick={() => {
+                    setIdea(tpl.prompt);
+                    plan.mutate(tpl.prompt);
+                  }}
+                  className="rounded-xl border border-white/[0.08] bg-[#12141c] hover:bg-[#181b26] hover:border-white/[0.2] px-3 py-2 text-xs font-medium text-neutral-200 transition cursor-pointer"
+                >
+                  {tpl.title}
+                </button>
+              ))}
+          </div>
+
+          {/* Expandable App History Below Prompt Input */}
+          <div className="mt-6 w-full max-w-2xl">
+            <button
+              type="button"
+              onClick={() => setHomeHistoryOpen((v) => !v)}
+              className="mx-auto inline-flex items-center gap-2 rounded-full border border-white/[0.1] bg-[#12141c]/90 px-4 py-2 text-xs font-medium text-neutral-300 hover:border-white/[0.22] hover:text-white transition cursor-pointer"
+            >
+              <History className="size-3.5 text-blue-400" />
+              <span>Your built apps ({history.length})</span>
+              {(isBuilding ||
+                isGeneratingPlan ||
+                history.some(
+                  (h) =>
+                    h.status === "planning" ||
+                    h.status === "writing" ||
+                    Boolean(bgWork[h.id]),
+                )) && (
+                <span
+                  className="relative flex size-2.5 shrink-0 items-center justify-center"
+                  title="AI is working on an app"
+                >
+                  <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-80 animate-ping" />
+                  <span className="relative inline-flex size-2 rounded-full bg-emerald-400 animate-pulse" />
+                </span>
+              )}
+              {homeHistoryOpen ? (
+                <ChevronDown className="size-3.5 text-neutral-400" />
+              ) : (
+                <ChevronRight className="size-3.5 text-neutral-400" />
+              )}
+            </button>
+
+            {homeHistoryOpen && (
+              <div className="mt-3 rounded-2xl border border-white/[0.1] bg-[#10121a]/95 p-3 text-left shadow-2xl">
                 {history.length === 0 ? (
-                  <p className="py-6 text-center text-xs text-neutral-400">No projects in history yet.</p>
+                  <p className="py-4 text-center text-xs text-neutral-400">
+                    No built apps yet. Enter an idea above to create your first app.
+                  </p>
                 ) : (
-                  history.map((h) => {
-                    const isItemBuilding = h.status === "planning" || h.status === "writing";
-                    const isCurrent = Boolean(built && (h.id === currentProjectId || h.name === built.name));
-                    return (
-                      <div
-                        key={h.id}
-                        className={cn(
-                          "flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 transition",
-                          isCurrent
-                            ? "border-white/[0.24] bg-[#242424] text-white"
-                            : "border-white/[0.08] bg-[#141414] text-neutral-300 hover:border-white/[0.16] hover:text-white",
-                        )}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => openHistoryProject(h)}
-                          className="flex-1 text-left min-w-0 cursor-pointer"
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-80 overflow-y-auto pr-1">
+                    {history.map((item) => {
+                      const isConfirming = confirmDeleteId === item.id;
+                      const isLoadingItem = loadingHistoryId === item.id;
+                      const isItemWorking =
+                        item.status === "planning" ||
+                        item.status === "writing" ||
+                        Boolean(bgWork[item.id]) ||
+                        (isBuilding && activeJobId === item.id);
+                      return (
+                        <div
+                          key={item.id}
+                          className={cn(
+                            "group flex items-center gap-2 rounded-xl border p-2.5 hover:border-blue-400/40 hover:bg-[#1b1f2d] transition",
+                            isItemWorking
+                              ? "border-emerald-400/40 bg-[#142022]"
+                              : "border-white/[0.08] bg-[#161924]",
+                          )}
                         >
-                          <div className="flex items-center gap-2">
-                            <p className="text-sm font-semibold text-white truncate">{h.name}</p>
-                            {isCurrent && (
-                              <span className="text-[11px] font-medium text-emerald-400 shrink-0">
-                                · Active
-                              </span>
+                          <button
+                            type="button"
+                            onClick={() => openHistoryProject(item)}
+                            className="flex min-w-0 flex-1 items-center gap-3 text-left cursor-pointer"
+                          >
+                            {item.logoUrl ? (
+                              <img
+                                src={item.logoUrl}
+                                alt={item.name}
+                                className="size-10 shrink-0 rounded-xl object-cover border border-white/10"
+                              />
+                            ) : (
+                              <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-blue-500/15 border border-blue-400/25 text-blue-300">
+                                {isLoadingItem || isItemWorking ? (
+                                  <Loader2 className="size-4 animate-spin text-emerald-300" />
+                                ) : (
+                                  <Blocks className="size-4" />
+                                )}
+                              </div>
                             )}
-                            <span className="text-xs text-neutral-400 shrink-0">
-                              · {isItemBuilding ? "Building…" : `${h.files?.length || 0} modules`}
-                            </span>
-                          </div>
-                          <p className="truncate text-xs text-neutral-400 mt-0.5">{h.idea}</p>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={(e) => handleDeleteProject(h, e)}
-                          className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-red-500/30 bg-red-950/20 text-red-400 hover:bg-red-900/40 hover:text-red-300 transition cursor-pointer"
-                          title="Delete project"
-                          aria-label={`Delete project ${h.name}`}
-                        >
-                          <Trash2 className="size-4" />
-                        </button>
-                      </div>
-                    );
-                  })
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                {isItemWorking && (
+                                  <span
+                                    className="relative flex size-2 shrink-0 items-center justify-center"
+                                    title="Working in background"
+                                  >
+                                    <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-80 animate-ping" />
+                                    <span className="relative inline-flex size-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                                  </span>
+                                )}
+                                <span className="truncate text-xs font-semibold text-white">
+                                  {item.name || "Untitled App"}
+                                </span>
+                              </div>
+                              <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-neutral-400">
+                                {isItemWorking ? (
+                                  <span className="font-medium text-emerald-300 animate-pulse">
+                                    Working…
+                                  </span>
+                                ) : (
+                                  <>
+                                    <span>{item.targetPlatform === "web" ? "Web App" : "Mobile App"}</span>
+                                    <span>·</span>
+                                    <span>
+                                      {item.at
+                                        ? new Date(item.at).toLocaleDateString(undefined, {
+                                            month: "short",
+                                            day: "numeric",
+                                          })
+                                        : "Saved"}
+                                    </span>
+                                  </>
+                                )}
+                              </div>
+                            </div>
+                          </button>
+
+                          {isConfirming ? (
+                            <div className="flex shrink-0 items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={(e) => void handleDeleteProject(item, e)}
+                                className="rounded-lg bg-red-500 px-2 py-1 text-[10px] font-semibold text-white hover:bg-red-400 transition cursor-pointer"
+                              >
+                                Delete
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setConfirmDeleteId(null);
+                                }}
+                                className="rounded-lg border border-white/[0.12] px-2 py-1 text-[10px] font-medium text-neutral-300 hover:bg-white/[0.08] transition cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setConfirmDeleteId(item.id);
+                              }}
+                              title={`Delete ${item.name || "project"}`}
+                              aria-label={`Delete ${item.name || "project"}`}
+                              className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.06] bg-white/[0.03] text-neutral-400 hover:border-red-500/40 hover:bg-red-500/15 hover:text-red-300 transition cursor-pointer"
+                            >
+                              <Trash2 className="size-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
+            )}
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex h-[100dvh] w-full flex-col overflow-hidden bg-[#090a0f] font-sans text-neutral-100">
+      {sharedFileInputs}
+      {projectControlCenterModal}
+      {databaseStudioModal}
+      {plusMenuOverlay}
+      {toolApiKeyModalOverlay}
+      {githubImportModalOverlay}
+      {modelSelectorOverlay}
+      {codeExplorerModal}
+
+      {/* Clean Split Workspace: ONLY Chat + Preview (Zero top studio bar, zero left rail, zero history/new chat) */}
+      <div className="flex flex-1 min-h-0 flex-col overflow-hidden">
+        {/* Mobile Pane Switcher + single Settings/Cancel only when viewing Preview */}
+        <div className="flex lg:hidden items-center justify-between border-b border-white/[0.08] bg-[#0b0c11] px-3 py-2 text-xs">
+          <div className="flex items-center gap-1 rounded-xl bg-[#14161f] p-0.5 border border-white/[0.08]">
+            <button
+              type="button"
+              onClick={() => setMobileSplitTab("chat")}
+              className={cn(
+                "rounded-lg px-3.5 py-1.5 font-semibold transition cursor-pointer",
+                mobileSplitTab === "chat" ? "bg-[#242838] text-white" : "text-neutral-400",
+              )}
+            >
+              Chat
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobileSplitTab("stage")}
+              className={cn(
+                "rounded-lg px-3.5 py-1.5 font-semibold transition cursor-pointer",
+                mobileSplitTab === "stage" ? "bg-blue-600 text-white" : "text-neutral-400",
+              )}
+            >
+              {tab === "code" ? "Code" : "Preview"}
+            </button>
+          </div>
+          {mobileSplitTab === "stage" && (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setProjectMenuOpen(true)}
+                className="flex size-8 items-center justify-center rounded-full border border-white/[0.12] bg-[#14161f] text-neutral-200 hover:bg-[#1e2230] hover:text-white transition cursor-pointer"
+                title="App settings"
+                aria-label="App settings"
+              >
+                <Settings className="size-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => reset()}
+                className="flex size-8 items-center justify-center rounded-full border border-white/[0.12] bg-[#14161f] text-neutral-200 hover:bg-[#1e2230] hover:text-white transition cursor-pointer"
+                title="Close project & return home"
+                aria-label="Close project & return home"
+              >
+                <X className="size-4" />
+              </button>
             </div>
-          </>
-        )}
+          )}
+        </div>
 
-        {/* Horizontal 2-Slide Snap Container: Slide 1 = Chat, Slide 2 = Live App Review & Publish */}
-        <div
-          ref={slideContainerRef}
-          onScroll={handleSlideScroll}
-          className="flex flex-1 min-h-0 w-full overflow-x-auto snap-x snap-mandatory scroll-smooth no-scrollbar"
-        >
-          {/* ==================== SLIDE 1: BUILDER CHAT ==================== */}
-          <div className="relative flex h-full w-full shrink-0 snap-center flex-col justify-between overflow-hidden bg-[#141414] text-neutral-100">
+        <div className="flex flex-1 min-h-0 flex-row overflow-hidden">
+          {/* ==================== LEFT CHAT PANE ==================== */}
+          <section
+            className={cn(
+              "w-full lg:w-[375px] xl:w-[410px] shrink-0 flex-col justify-between border-r border-white/[0.08] bg-[#0b0c11] overflow-hidden",
+              mobileSplitTab === "chat" ? "flex" : "hidden lg:flex",
+            )}
+          >
+            {/* Chat Header Title with Generated App Logo + Single Settings & Cancel Logo beside Project Name */}
+            <div className="flex shrink-0 items-center justify-between gap-2 px-4 pt-3.5 pb-2 border-b border-white/[0.06]">
+              <div className="flex items-center gap-2 min-w-0">
+                {built?.logoUrl && (
+                  <img
+                    src={built.logoUrl}
+                    alt={`${built.name} logo`}
+                    className="size-6 rounded-md object-cover border border-white/[0.15] shrink-0"
+                  />
+                )}
+                <h1 className="text-sm font-semibold text-white truncate">
+                  {workspaceHeaderTitle}
+                </h1>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setProjectMenuOpen(true)}
+                  className="flex size-8 shrink-0 items-center justify-center rounded-full border border-white/[0.1] bg-[#14161f] text-neutral-200 hover:bg-[#1e2230] hover:text-white transition cursor-pointer"
+                  title="App settings"
+                  aria-label="App settings"
+                >
+                  <Settings className="size-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => reset()}
+                  className="flex size-8 shrink-0 items-center justify-center rounded-full border border-white/[0.1] bg-[#14161f] text-neutral-200 hover:bg-[#1e2230] hover:text-white transition cursor-pointer"
+                  title="Close project & return home"
+                  aria-label="Close project & return home"
+                >
+                  <X className="size-4" />
+                </button>
+              </div>
+            </div>
 
-            {/* Messages Stream */}
-            <div className="relative z-10 flex-1 overflow-y-auto px-4 pt-3 pb-4">
-              <div className="mx-auto max-w-xl space-y-6">
-                {/* Conversation Turns */}
+            {/* Scrollable Chat Messages / Scoping */}
+            <div className="flex-1 min-h-0 overflow-y-auto px-4 py-2 space-y-4">
+
+                {/* Architecting Plan Indicator */}
+                {plan.isPending && (
+                  <div className="rounded-2xl border border-white/[0.1] bg-[#13151e] p-4 space-y-3 text-white">
+                    <div className="flex items-center gap-2.5">
+                      <Loader2 className="size-4 animate-spin text-blue-400 shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-white">
+                          Architecting your {targetPlatform === "app" ? "mobile app" : "web app"}…
+                        </p>
+                        <p className="text-[11px] text-neutral-400">
+                          Preparing scoping questions &amp; structure
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => plan.reset()}
+                        className="flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#1b1e29] px-3 py-1.5 text-xs font-medium text-neutral-200 hover:text-white cursor-pointer"
+                      >
+                        <Square className="size-3 fill-current" /> Stop
+                      </button>
+                      <ControllerGameButton
+                        active={waitGameOpen}
+                        onClick={() => setWaitGameOpen((v) => !v)}
+                      />
+                    </div>
+                    {waitGameOpen && (
+                      <InlineWaitRunnerGame
+                        open={waitGameOpen}
+                        onClose={() => setWaitGameOpen(false)}
+                        isWorking={isBuilding || plan.isPending}
+                        statusText="Architecting your app…"
+                      />
+                    )}
+                  </div>
+                )}
+
+                {/* Conversation Turns (Shown in Built or Building Flow) */}
                 {turns.map((t, idx) => {
                   const isLongPrompt = t.prompt.length > 135;
                   const isPromptExpanded = Boolean(expandedPrompts[t.id]);
@@ -5159,35 +5896,29 @@ function BuildPage() {
                       : t.prompt;
 
                   return (
-                    <div key={t.id} className="space-y-4">
-                      {/* USER PROMPT */}
+                    <div key={t.id} className="space-y-3">
+                      {/* User Message */}
                       <div className="flex flex-col items-end">
-                        <div className="w-full max-w-[85%] rounded-[24px] bg-[#242424] border border-white/[0.1] px-5 py-4 shadow-lg">
-                          <p className="text-[16px] leading-[1.5] text-white whitespace-pre-wrap break-words font-medium">
+                        <div className="w-full max-w-[92%] rounded-2xl bg-[#181b25] border border-white/[0.09] px-3.5 py-2.5 shadow-sm">
+                          <p className="text-[13.5px] leading-relaxed text-white whitespace-pre-wrap break-words">
                             {displayedPrompt}
                           </p>
                           {isLongPrompt && (
                             <button
                               type="button"
                               onClick={() =>
-                                setExpandedPrompts((prev) => ({
-                                  ...prev,
-                                  [t.id]: !prev[t.id],
-                                }))
+                                setExpandedPrompts((prev) => ({ ...prev, [t.id]: !prev[t.id] }))
                               }
-                              className="mt-2 text-[14px] text-neutral-300 hover:text-white transition font-medium cursor-pointer"
+                              className="mt-1.5 text-xs text-blue-400 hover:text-blue-300 cursor-pointer"
                             >
                               {isPromptExpanded ? "Show less" : "Show more"}
                             </button>
                           )}
-
-                          {/* Show attached images or folder inside user prompt card if present */}
                           {(t.attachedImages?.length || t.folderName) && (
-                            <div className="mt-3 flex flex-wrap items-center gap-2 pt-2 border-t border-white/[0.08]">
+                            <div className="mt-2 flex flex-wrap items-center gap-1.5 pt-2 border-t border-white/[0.08]">
                               {t.folderName && (
-                                <span className="inline-flex items-center gap-1.5 text-xs text-neutral-200 bg-[#1b1b1b] border border-white/[0.1] px-2.5 py-1 rounded-lg font-medium">
-                                  <Folder className="size-3.5 text-neutral-400" />
-                                  {t.folderName}
+                                <span className="inline-flex items-center gap-1 text-[11px] text-neutral-300 bg-[#11131a] px-2 py-0.5 rounded-md">
+                                  <Folder className="size-3" /> {t.folderName}
                                 </span>
                               )}
                               {t.attachedImages?.map((src, imgIdx) => (
@@ -5196,62 +5927,48 @@ function BuildPage() {
                                   src={src}
                                   alt="Attached reference"
                                   referrerPolicy="no-referrer"
-                                  className="size-12 rounded-xl object-cover border border-white/[0.12]"
+                                  className="size-10 rounded-lg object-cover border border-white/[0.12]"
                                 />
                               ))}
                             </div>
                           )}
                         </div>
-
-                        {/* Meta icons + Timestamp row underneath user prompt card */}
-                        <div className="mt-2 flex items-center gap-3.5 px-2 text-neutral-500">
+                        <div className="mt-1 flex items-center gap-2.5 px-1 text-neutral-500">
                           <button
                             type="button"
                             onClick={() => {
                               navigator.clipboard.writeText(t.prompt);
                               toast.success("Prompt copied");
                             }}
-                            className="hover:text-white transition cursor-pointer"
+                            className="hover:text-white cursor-pointer"
                             title="Copy prompt"
                           >
-                            <Copy className="size-3.5" />
+                            <Copy className="size-3" />
                           </button>
                           <button
                             type="button"
-                            onClick={() => {
-                              navigator.clipboard.writeText(window.location.href);
-                              toast.success("Link copied");
-                            }}
-                            className="hover:text-white transition cursor-pointer"
-                            title="Copy link"
-                          >
-                            <Link2 className="size-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setUpgrade(t.prompt)}
-                            className="hover:text-white transition cursor-pointer"
+                            onClick={() => setActiveComposerText(t.prompt)}
+                            className="hover:text-white cursor-pointer"
                             title="Edit prompt"
                           >
-                            <Pencil className="size-3.5" />
+                            <Pencil className="size-3" />
                           </button>
-                          <span className="text-[13px] text-neutral-500 font-mono">
+                          <span className="text-[11px] font-mono text-neutral-500">
                             {formatTurnTimestamp(t.at)}
                           </span>
                         </div>
                       </div>
 
-                      {/* Mid-build queued additions shown cleanly inline */}
                       {t.queuedNotes && t.queuedNotes.length > 0 && (
-                        <div className="space-y-2">
+                        <div className="space-y-1.5">
                           {t.queuedNotes.map((note, nIdx) => (
                             <div key={nIdx} className="flex flex-col items-end">
-                              <div className="max-w-[80%] rounded-[20px] bg-[#202022] border border-white/[0.08] px-4 py-2.5">
-                                <p className="text-[14px] text-neutral-100 whitespace-pre-wrap break-words">
+                              <div className="max-w-[88%] rounded-xl bg-[#161923] border border-white/[0.08] px-3 py-2">
+                                <p className="text-xs text-neutral-100 whitespace-pre-wrap break-words">
                                   {note}
                                 </p>
                               </div>
-                              <span className="mt-1 px-2 text-[11px] text-emerald-400/90">
+                              <span className="mt-0.5 px-1 text-[10px] text-emerald-400">
                                 Added to active build
                               </span>
                             </div>
@@ -5259,30 +5976,26 @@ function BuildPage() {
                         </div>
                       )}
 
-                      {/* AI RESPONSE */}
-                      <div className="space-y-3 px-1">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-2 text-[13px] text-neutral-400">
-                            <span className="font-medium text-neutral-300">
+                      {/* AI Turn */}
+                      <div className="space-y-2.5 px-0.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-400">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-medium text-neutral-200">
                               {t.status === "building"
                                 ? "Building app"
                                 : t.status === "failed"
                                   ? "Build paused"
                                   : "Completed"}
                             </span>
-                            <span aria-hidden="true">•</span>
+                            <span aria-hidden="true">·</span>
                             {t.status === "building" && activeJobStartedAt ? (
-                              <BuildElapsedTimer
-                                startedAt={activeJobStartedAt}
-                                fileStats={activeJobFileStats}
-                              />
+                              <BuildElapsedTimer startedAt={activeJobStartedAt} fileStats={activeJobFileStats} />
                             ) : (
-                              <span className="font-mono tabular-nums text-neutral-400">
-                                Thought for {t.thoughtSeconds || 6}s
+                              <span className="font-mono tabular-nums text-neutral-500">
+                                {t.thoughtSeconds || 6}s
                               </span>
                             )}
                           </div>
-
                           {t.status === "building" && (
                             <ControllerGameButton
                               active={waitGameOpen}
@@ -5291,19 +6004,15 @@ function BuildPage() {
                           )}
                         </div>
 
-                        {/* Collapsible Status Action Line */}
                         <button
                           type="button"
                           onClick={() =>
-                            setExpandedThoughts((prev) => ({
-                              ...prev,
-                              [t.id]: !prev[t.id],
-                            }))
+                            setExpandedThoughts((prev) => ({ ...prev, [t.id]: !prev[t.id] }))
                           }
-                          className="flex w-full items-center justify-between gap-2 py-0.5 text-left text-[13.5px] text-neutral-300 hover:text-white transition cursor-pointer"
+                          className="flex w-full items-center justify-between gap-2 text-left text-xs text-neutral-300 hover:text-white cursor-pointer"
                         >
-                          <span className="flex items-center gap-2.5 min-w-0">
-                            <Sparkles className="size-4 shrink-0 text-sky-400" />
+                          <span className="flex items-center gap-2 min-w-0">
+                            <Sparkles className="size-3.5 shrink-0 text-blue-400" />
                             <span className="truncate font-medium">
                               {t.status === "building"
                                 ? activeJobPhase || t.activityLabel || "Writing code..."
@@ -5312,7 +6021,7 @@ function BuildPage() {
                           </span>
                           <ChevronDown
                             className={cn(
-                              "size-4 shrink-0 text-neutral-400 transition-transform",
+                              "size-3.5 shrink-0 text-neutral-500 transition-transform",
                               expandedThoughts[t.id] ? "rotate-180" : "",
                             )}
                           />
@@ -5323,22 +6032,17 @@ function BuildPage() {
                             open={waitGameOpen}
                             onClose={() => setWaitGameOpen(false)}
                             isWorking={isBuilding}
-                            statusText={
-                              activeJobPhase
-                                ? `Building your app… (${activeJobPhase})`
-                                : "Building your app…"
-                            }
-                            actionButtonLabel={!isBuilding && built?.preview_html ? "Open App" : undefined}
+                            statusText={activeJobPhase ? `Building (${activeJobPhase})` : "Building your app…"}
+                            actionButtonLabel={!isBuilding && built?.preview_html ? "Open Preview" : undefined}
                             onActionButtonClick={() => {
                               setTab("preview");
-                              goToSlide("preview");
+                              setMobileSplitTab("stage");
                             }}
-                            className="mt-2"
                           />
                         )}
 
                         {expandedThoughts[t.id] && progress.length > 0 && (
-                          <div className="rounded-2xl bg-[#18181a] border border-white/[0.08] p-3.5 text-xs text-neutral-300 space-y-1 font-mono">
+                          <div className="rounded-xl bg-[#11131b] border border-white/[0.08] p-2.5 text-[11px] text-neutral-300 space-y-1 font-mono">
                             {progress.map((line, i) => (
                               <div key={i} className="flex items-center gap-1.5">
                                 <span className="text-neutral-500">›</span>
@@ -5348,7 +6052,6 @@ function BuildPage() {
                           </div>
                         )}
 
-                        {/* Strict 4-5 Item Prompt Checklist Box with Circular Tick Marks */}
                         {!t.isChatReply &&
                           (() => {
                             const checklistItems = deriveBuildChecklist({
@@ -5357,44 +6060,34 @@ function BuildPage() {
                               serverChecklist: t.checklist,
                               progress: idx === turns.length - 1 ? progress : [],
                               files: idx === turns.length - 1 ? userProjectFiles : [],
-                              totalFiles: idx === turns.length - 1 ? activeJobFileStats?.total || userProjectFiles.length : 0,
+                              totalFiles:
+                                idx === turns.length - 1
+                                  ? activeJobFileStats?.total || userProjectFiles.length
+                                  : 0,
                               appName: built?.name,
                               isEditingExisting: idx > 0,
                             }).slice(0, 5);
                             if (checklistItems.length === 0) return null;
-
                             return (
-                              <div className="rounded-2xl bg-[#1b1b1c] border border-white/[0.1] px-4 py-3.5 space-y-2.5">
+                              <div className="rounded-xl bg-[#13151e] border border-white/[0.08] p-3 space-y-2">
                                 {checklistItems.map((stepItem) => (
-                                  <div key={stepItem.id} className="flex items-center gap-2.5 min-w-0">
+                                  <div key={stepItem.id} className="flex items-center gap-2 min-w-0">
                                     {stepItem.status === "done" ? (
-                                      <span
-                                        className="flex size-4 shrink-0 items-center justify-center rounded-full border border-emerald-400/80 bg-emerald-500/20 text-emerald-400"
-                                        aria-label="Completed"
-                                      >
-                                        <Check className="size-2.5 stroke-[3]" />
+                                      <span className="flex size-3.5 shrink-0 items-center justify-center rounded-full border border-emerald-400/80 bg-emerald-500/20 text-emerald-400">
+                                        <Check className="size-2 stroke-[3]" />
                                       </span>
                                     ) : stepItem.status === "active" ? (
-                                      <span
-                                        className="size-4 shrink-0 rounded-full border-2 border-white/25 border-t-emerald-400 animate-spin"
-                                        aria-label="In progress"
-                                      />
+                                      <span className="size-3.5 shrink-0 rounded-full border-2 border-white/25 border-t-blue-400 animate-spin" />
                                     ) : stepItem.status === "failed" ? (
-                                      <span
-                                        className="flex size-4 shrink-0 items-center justify-center rounded-full border border-red-400/75 bg-red-500/20 text-red-400"
-                                        aria-label="Failed"
-                                      >
-                                        <X className="size-2.5 stroke-[3]" />
+                                      <span className="flex size-3.5 shrink-0 items-center justify-center rounded-full border border-red-400/75 bg-red-500/20 text-red-400">
+                                        <X className="size-2 stroke-[3]" />
                                       </span>
                                     ) : (
-                                      <span
-                                        className="size-4 shrink-0 rounded-full border border-white/25"
-                                        aria-label="Pending"
-                                      />
+                                      <span className="size-3.5 shrink-0 rounded-full border border-white/25" />
                                     )}
                                     <span
                                       className={cn(
-                                        "text-[13.5px] leading-snug truncate",
+                                        "text-xs truncate",
                                         stepItem.status === "active"
                                           ? "font-medium text-white"
                                           : stepItem.status === "done"
@@ -5412,23 +6105,59 @@ function BuildPage() {
                             );
                           })()}
 
-                        {/* Live Manual Code-Typing Viewport while actively building */}
-                        {!t.isChatReply && t.status === "building" && idx === turns.length - 1 && (
+                        {/* LiveCodeTyper runs STRICTLY during an active live build — NEVER when opening saved history! */}
+                        {isBuilding && !t.isChatReply && t.status === "building" && idx === turns.length - 1 && (
                           <LiveCodeTyper
                             files={userProjectFiles}
                             isBuilding={isBuilding}
                             phaseLabel={activeJobPhase || undefined}
                             onExpandCode={() => {
                               setTab("code");
-                              goToSlide("preview");
+                              setMobileSplitTab("stage");
                             }}
                           />
                         )}
 
-                        {/* AI Action / Output Text (shown cleanly after completion or for chat replies) */}
                         {(t.isChatReply || t.status !== "building") && t.aiSummary && (
-                          <div className="text-[15px] leading-[1.6] text-neutral-200 font-normal whitespace-pre-wrap pt-0.5">
+                          <div className="text-[13px] leading-relaxed text-neutral-300 whitespace-pre-wrap">
                             {t.aiSummary}
+                          </div>
+                        )}
+
+                        {t.generatedImages && t.generatedImages.length > 0 && (
+                          <div className="space-y-2 pt-1">
+                            {t.generatedImages.map((imgUrl, gIdx) => (
+                              <div
+                                key={gIdx}
+                                className="rounded-2xl border border-white/[0.1] bg-[#11131b] p-2.5 space-y-2.5"
+                              >
+                                <img
+                                  src={imgUrl}
+                                  alt={t.isLogoImage ? "Generated app logo" : "Generated image"}
+                                  referrerPolicy="no-referrer"
+                                  className="w-full max-h-60 object-contain rounded-xl bg-black/40"
+                                />
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSetGeneratedLogoAsAppLogo(imgUrl)}
+                                    disabled={!built}
+                                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-2.5 py-1.5 text-[11px] font-semibold text-white transition cursor-pointer disabled:opacity-50"
+                                  >
+                                    <Sparkles className="size-3" />
+                                    <span>Set as App Logo</span>
+                                  </button>
+                                  <a
+                                    href={imgUrl}
+                                    download={`${(built?.name || "generated").toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${gIdx + 1}.${imgUrl.startsWith("data:image/svg") ? "svg" : "png"}`}
+                                    className="inline-flex items-center gap-1 rounded-lg border border-white/[0.1] bg-[#1a1d28] hover:bg-[#232736] px-2.5 py-1.5 text-[11px] font-medium text-neutral-200 transition"
+                                  >
+                                    <Download className="size-3" />
+                                    <span>Download</span>
+                                  </a>
+                                </div>
+                              </div>
+                            ))}
                           </div>
                         )}
 
@@ -5438,47 +6167,45 @@ function BuildPage() {
                               type="button"
                               onClick={() => {
                                 setBuildMode("build");
-                                triggerBuild(t.prompt, [], t.prompt, true);
+                                void triggerBuild(t.prompt, [], t.prompt, true);
                               }}
                               disabled={isBuilding}
-                              className="inline-flex items-center gap-1.5 rounded-xl bg-white hover:bg-neutral-200 px-3.5 py-2 text-xs font-semibold text-neutral-950 shadow-sm transition cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 px-3 py-1.5 text-xs font-semibold text-white transition cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
                             >
                               <Sparkles className="size-3.5" />
-                              <span>Apply Changes to App</span>
+                              <span>{t.generatedImages?.length ? "Embed Artwork in App" : "Apply Changes"}</span>
                             </button>
-                            {t.modelUsed && (
-                              <span className="text-[11px] font-medium text-neutral-400">
-                                {t.modelUsed}
-                              </span>
-                            )}
                           </div>
                         )}
 
-                        {/* Clean Completed Actions (Preview unlocks only after completion!) */}
                         {!t.isChatReply && t.status === "completed" && (
-                          <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                          <div className="flex flex-wrap items-center gap-1.5 pt-1">
                             <button
                               type="button"
                               onClick={() => {
                                 setTab("preview");
-                                goToSlide("preview");
+                                setMobileSplitTab("stage");
                               }}
-                              className="inline-flex items-center gap-1.5 rounded-xl bg-white hover:bg-neutral-200 px-3.5 py-2 text-xs font-semibold text-neutral-950 transition cursor-pointer whitespace-nowrap shrink-0"
+                              className="inline-flex items-center gap-1 rounded-lg bg-white hover:bg-neutral-200 px-2.5 py-1.5 text-[11px] font-semibold text-neutral-950 transition cursor-pointer whitespace-nowrap shrink-0"
                             >
-                              <MonitorPlay className="size-3.5" />
-                              <span>Open App Preview</span>
+                              <MonitorPlay className="size-3" /> Preview
                             </button>
-
                             <button
                               type="button"
                               onClick={() => {
                                 setTab("code");
-                                goToSlide("preview");
+                                setMobileSplitTab("stage");
                               }}
-                              className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.1] bg-[#242424] hover:bg-white/[0.12] px-3.5 py-2 text-xs font-semibold text-neutral-200 hover:text-white transition cursor-pointer whitespace-nowrap shrink-0"
+                              className="inline-flex items-center gap-1 rounded-lg border border-white/[0.1] bg-[#161923] hover:bg-[#1e2230] px-2.5 py-1.5 text-[11px] font-semibold text-neutral-200 transition cursor-pointer whitespace-nowrap shrink-0"
                             >
-                              <Code2 className="size-3.5 text-neutral-400" />
-                              <span>View Code ({userProjectFiles.length} files)</span>
+                              <Code2 className="size-3 text-blue-400" /> Code ({userProjectFiles.length})
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setInstallModalOpen(true)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-500/15 hover:bg-emerald-500/25 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-300 transition cursor-pointer whitespace-nowrap shrink-0"
+                            >
+                              <Smartphone className="size-3" /> Install
                             </button>
                           </div>
                         )}
@@ -5489,308 +6216,295 @@ function BuildPage() {
 
                 {/* 5–10 Minute Build Budget Checkpoint Prompt */}
                 {awaitingTimeJob && (
-                  <div className="rounded-3xl bg-[#1b1b1b] border border-white/[0.12] p-5 shadow-2xl space-y-3 text-white">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="space-y-1">
-                        <span className="text-[11px] font-medium text-neutral-400">
-                          Build Time Checkpoint · {awaitingTimeJob.completedFiles}/{awaitingTimeJob.totalFiles} Files Ready
-                        </span>
-                        <h4 className="text-sm font-semibold text-white">
-                          Would you like extra time to write the remaining modules?
-                        </h4>
-                        <p className="text-xs text-neutral-400 leading-relaxed">
-                          {awaitingTimeJob.message}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/[0.08]">
+                  <div className="rounded-2xl bg-[#13151e] border border-white/[0.12] p-4 space-y-2.5 text-white">
+                    <span className="text-[11px] font-medium text-neutral-400 block">
+                      Checkpoint · {awaitingTimeJob.completedFiles}/{awaitingTimeJob.totalFiles} Files Ready
+                    </span>
+                    <p className="text-xs font-semibold text-white">
+                      Grant +5 minutes to complete remaining modules?
+                    </p>
+                    <p className="text-[11px] text-neutral-400">{awaitingTimeJob.message}</p>
+                    <div className="flex flex-wrap gap-2 pt-1">
                       <button
                         type="button"
                         disabled={respondingTimeLimit}
-                        onClick={() => handleRespondTimeLimit("extend")}
-                        className="rounded-2xl bg-white hover:bg-neutral-200 px-4 py-2 text-xs font-semibold text-neutral-950 transition disabled:opacity-50 cursor-pointer"
+                        onClick={() => void handleRespondTimeLimit("extend")}
+                        className="rounded-xl bg-blue-600 hover:bg-blue-500 px-3 py-1.5 text-xs font-semibold text-white cursor-pointer disabled:opacity-50"
                       >
-                        {respondingTimeLimit ? "Updating…" : "Continue Building (+5 min)"}
+                        {respondingTimeLimit ? "Updating…" : "Continue (+5 min)"}
                       </button>
                       <button
                         type="button"
                         disabled={respondingTimeLimit}
-                        onClick={() => handleRespondTimeLimit("finish")}
-                        className="rounded-2xl border border-white/[0.1] bg-[#242424] hover:bg-white/[0.12] px-4 py-2 text-xs font-semibold text-neutral-200 hover:text-white transition disabled:opacity-50 cursor-pointer"
+                        onClick={() => void handleRespondTimeLimit("finish")}
+                        className="rounded-xl border border-white/[0.1] bg-[#1a1d28] px-3 py-1.5 text-xs font-medium text-neutral-200 cursor-pointer disabled:opacity-50"
                       >
-                        Finish With Current Code
+                        Finish Now
                       </button>
                     </div>
                   </div>
                 )}
 
-                {/* In-Place Edit Scoping Loading Indicator */}
                 {isScopingEdit && (
-                  <div className="rounded-3xl bg-[#1b1b1b] border border-white/[0.1] p-5 shadow-lg space-y-2 text-white">
-                    <div className="flex items-center gap-2 text-xs font-semibold text-neutral-200">
-                      <Loader2 className="size-4 animate-spin text-neutral-300" />
-                      <span className="text-white">Preparing integration questions for "{built.name}"…</span>
-                    </div>
-                    {pendingEditIdea && (
-                      <p className="text-xs text-neutral-400">
-                        Scoping how to edit and integrate: "{pendingEditIdea}"
-                      </p>
-                    )}
+                  <div className="rounded-2xl bg-[#13151e] border border-white/[0.1] p-3.5 flex items-center gap-2 text-xs text-neutral-200">
+                    <Loader2 className="size-4 animate-spin text-blue-400 shrink-0" />
+                    <span>Preparing setup questions for {built?.name || "app"}…</span>
                   </div>
                 )}
 
-                {/* In-Place Edit Scoping Form */}
+                {/* Interactive Scoping Questions Inline in Left Pane */}
                 {questions && questions.length > 0 && (() => {
                   const safeStep = Math.min(Math.max(0, step), questions.length - 1);
                   const currentQ = questions[safeStep];
                   if (!currentQ) return null;
+                  const last = safeStep === questions.length - 1;
                   const needsKeyInput = Boolean(currentQ.requiresApiKey);
                   return (
-                  <div className="rounded-3xl bg-[#1b1b1b] border border-white/[0.1] p-5 shadow-2xl space-y-4 text-white">
-                    <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
-                      <div>
-                        <span className="text-[11px] font-medium text-neutral-400">
-                          {needsKeyInput ? "Integration Setup" : "Customize Update"} · Question {safeStep + 1} of {questions.length}
+                    <div className="rounded-2xl bg-[#13151e] border border-blue-500/30 p-4 space-y-3 text-white shadow-lg">
+                      <div className="flex items-center justify-between border-b border-white/[0.08] pb-2">
+                        <span className="text-[11px] font-semibold text-blue-300 tabular-nums">
+                          Question {safeStep + 1} of {questions.length}
                         </span>
-                        <h4 className="text-sm font-semibold text-white mt-0.5">
-                          Integrating into {built.name}
-                        </h4>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const targetIdea = pendingEditIdea || upgrade || idea;
-                          setQuestions(null);
-                          if (targetIdea) {
-                            triggerBuild(targetIdea, [], targetIdea, true);
-                          }
-                        }}
-                        className="rounded-full bg-white hover:bg-neutral-200 px-3.5 py-1 text-[11px] font-semibold text-neutral-950 transition cursor-pointer shadow-sm"
-                      >
-                        Apply Directly Now
-                      </button>
-                    </div>
-
-                    <p className="text-[16px] font-semibold text-white leading-snug">
-                      {currentQ.question}
-                    </p>
-
-                    {needsKeyInput && (
-                    <div className="rounded-2xl border border-white/[0.08] bg-[#242424] p-4 space-y-2.5">
-                      <div className="flex items-center justify-between">
-                        <label className="text-xs font-semibold text-white flex items-center gap-1.5">
-                          <Key className="size-3.5 text-neutral-400" />
-                          <span>{currentQ.apiKeyName || "Service Configuration"}</span>
-                        </label>
-                        <span className="text-[10px] text-neutral-400 font-mono">Secret Key</span>
-                      </div>
-
-                      {currentQ.apiKeyHelp && (
-                        <p className="text-[11px] text-neutral-400">
-                          {currentQ.apiKeyHelp}
-                        </p>
-                      )}
-
-                      <div className="flex items-center gap-2">
-                        <input
-                          type={!showKeySecret[safeStep] ? "password" : "text"}
-                          value={apiKeyInputs[safeStep] || answers[safeStep] || ""}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setApiKeyInputs((prev) => ({ ...prev, [safeStep]: val }));
-                            setAnswers((prev) => prev.map((v, i) => (i === safeStep ? val : v)));
-                          }}
-                          placeholder={currentQ.apiKeyPlaceholder || "Paste credential or skip..."}
-                          className="flex-1 rounded-xl border border-white/[0.1] bg-[#141414] px-3.5 py-2.5 text-xs text-white placeholder:text-neutral-500 outline-none focus:border-white/[0.28] font-mono"
-                        />
                         <button
                           type="button"
-                          onClick={() => setShowKeySecret((prev) => ({ ...prev, [safeStep]: !prev[safeStep] }))}
-                          className="p-2 text-neutral-400 hover:text-white cursor-pointer"
+                          onClick={() => {
+                            const targetIdea =
+                              pendingEditIdea ||
+                              activeScopingIdea ||
+                              upgrade ||
+                              idea ||
+                              "Custom Application";
+                            setQuestions(null);
+                            void triggerBuild(targetIdea, [], targetIdea, built ? true : false);
+                          }}
+                          className="rounded-lg bg-white px-2.5 py-1 text-[11px] font-semibold text-neutral-950 hover:bg-neutral-200 cursor-pointer"
                         >
-                          {showKeySecret[safeStep] ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                          Skip &amp; Build Now
                         </button>
                       </div>
-                    </div>
-                    )}
 
-                    {/* Preset Options */}
-                    {(currentQ.options ?? []).length > 0 && (
-                      <div className="space-y-1.5">
-                        <span className="text-[11px] font-medium text-neutral-400 block">
-                          Select an option:
-                        </span>
-                        <div className="space-y-1.5">
-                          {(currentQ.options ?? []).map((opt) => {
-                            const selected = answers[safeStep] === opt;
-                            return (
-                              <button
-                                key={opt}
-                                type="button"
-                                onClick={() => {
-                                  setAnswers((prev) => prev.map((v, i) => (i === safeStep ? opt : v)));
-                                }}
-                                className={cn(
-                                  "flex w-full items-center justify-between gap-3 rounded-2xl px-4 py-2.5 text-left text-xs font-medium ring-1 transition cursor-pointer",
-                                  selected
-                                    ? "bg-white text-neutral-950 ring-white"
-                                    : "bg-[#242424] text-neutral-200 ring-white/[0.08] hover:bg-white/[0.1] hover:text-white",
-                                )}
-                              >
-                                <span className="font-medium">{opt}</span>
-                                {selected && <Check className="size-4 shrink-0 text-neutral-950" />}
-                              </button>
-                            );
-                          })}
+                      <p className="text-sm font-semibold text-white leading-snug">
+                        {currentQ.question}
+                      </p>
+
+                      {needsKeyInput && (
+                        <div className="rounded-xl border border-amber-500/30 bg-[#0b0c11] p-3 space-y-2">
+                          <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-300">
+                            <Key className="size-3.5" />
+                            <span>{currentQ.apiKeyName || "Service API Key"}</span>
+                          </div>
+                          {currentQ.apiKeyHelp && (
+                            <p className="text-[11px] text-neutral-400">{currentQ.apiKeyHelp}</p>
+                          )}
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type={showKeySecret[safeStep] ? "text" : "password"}
+                              value={apiKeyInputs[safeStep] || ""}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setApiKeyInputs((prev) => ({ ...prev, [safeStep]: val }));
+                                setAnswers((prev) => prev.map((v, i) => (i === safeStep ? val : v)));
+                              }}
+                              placeholder={currentQ.apiKeyPlaceholder || "Paste API key or skip..."}
+                              className="flex-1 min-w-0 rounded-lg border border-white/[0.1] bg-[#13151e] px-2.5 py-1.5 text-xs font-mono text-white outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setShowKeySecret((prev) => ({ ...prev, [safeStep]: !prev[safeStep] }))
+                              }
+                              className="p-1.5 text-neutral-400 hover:text-white cursor-pointer"
+                            >
+                              {showKeySecret[safeStep] ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+                            </button>
+                          </div>
                         </div>
-                      </div>
-                    )}
+                      )}
 
-                    {/* Navigation */}
-                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/[0.08]">
-                      <div className="flex items-center gap-2">
-                        {safeStep > 0 && (
+                      <div className="space-y-1.5">
+                        {(currentQ.options ?? []).map((opt) => {
+                          const selected = answers[safeStep] === opt;
+                          return (
+                            <button
+                              key={opt}
+                              type="button"
+                              onClick={() =>
+                                setAnswers((prev) => prev.map((v, i) => (i === safeStep ? opt : v)))
+                              }
+                              className={cn(
+                                "flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs border transition cursor-pointer",
+                                selected
+                                  ? "bg-blue-600 border-blue-500 text-white font-semibold"
+                                  : "bg-[#1a1d28] border-white/[0.08] text-neutral-200 hover:border-white/[0.2]",
+                              )}
+                            >
+                              <span>{opt}</span>
+                              {selected && <Check className="size-3.5 shrink-0" />}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/sign\s*in|log\s*in|login|auth/i.test(currentQ.question) &&
+                        /provide\s*my\s*own|custom\s*oauth/i.test(answers[safeStep] || "") && (
+                          <div className="rounded-xl border border-blue-500/30 bg-[#0b0c11] p-3 space-y-1.5">
+                            <label className="text-[11px] font-semibold text-blue-300 block">
+                              Optional: Google OAuth Client ID (public)
+                            </label>
+                            <input
+                              type="text"
+                              value={customOAuthClientId}
+                              onChange={(e) => setCustomOAuthClientId(e.target.value)}
+                              placeholder="123456789-xxxx.apps.googleusercontent.com"
+                              className="w-full rounded-lg border border-white/[0.1] bg-[#13151e] px-2.5 py-1.5 text-xs font-mono text-white outline-none placeholder:text-neutral-500"
+                            />
+                            <p className="text-[10px] text-neutral-400">
+                              You can also configure or switch to MyGen Login anytime inside Settings → Users.
+                            </p>
+                          </div>
+                        )}
+
+                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/[0.08]">
+                        <div className="flex items-center gap-1.5">
+                          {safeStep > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setStep((s) => Math.max(0, s - 1))}
+                              className="rounded-lg border border-white/[0.1] bg-[#1a1d28] px-2.5 py-1.5 text-xs text-neutral-300 hover:text-white cursor-pointer"
+                            >
+                              Previous
+                            </button>
+                          )}
                           <button
                             type="button"
-                            onClick={() => setStep((s) => Math.max(0, s - 1))}
-                            className="rounded-full px-3.5 py-2 text-xs font-medium text-neutral-300 hover:text-white cursor-pointer"
+                            onClick={() => {
+                              setQuestions(null);
+                              setPendingEditIdea(null);
+                            }}
+                            className="rounded-lg px-2 py-1.5 text-xs text-neutral-400 hover:text-white cursor-pointer"
                           >
-                            Previous
+                            Cancel
+                          </button>
+                        </div>
+
+                        {!last ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (!answers[safeStep] && currentQ.options?.[0]) {
+                                setAnswers((prev) =>
+                                  prev.map((v, i) => (i === safeStep ? currentQ.options[0] : v)),
+                                );
+                              }
+                              setStep((s) => Math.min(questions.length - 1, s + 1));
+                            }}
+                            className="flex items-center gap-1 rounded-xl bg-blue-600 hover:bg-blue-500 px-3.5 py-1.5 text-xs font-semibold text-white cursor-pointer"
+                          >
+                            Next <ChevronRight className="size-3.5" />
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={isBuilding}
+                            onClick={() => {
+                              const targetIdea =
+                                pendingEditIdea ||
+                                activeScopingIdea ||
+                                upgrade ||
+                                idea ||
+                                "Custom Application";
+                              const answeredList = questions.map((qItem, i) => ({
+                                question: qItem.question,
+                                answer:
+                                  (qItem.requiresApiKey ? apiKeyInputs[i] : "") ||
+                                  answers[i] ||
+                                  qItem.options?.[0] ||
+                                  "Recommended default",
+                              }));
+                              const nextToolKeys = { ...userToolKeys };
+                              questions.forEach((qItem, i) => {
+                                if (!qItem.requiresApiKey) return;
+                                const val = (apiKeyInputs[i] || "").trim();
+                                if (val && qItem.apiKeyName) {
+                                  nextToolKeys[qItem.apiKeyName] = val;
+                                }
+                              });
+                              setUserToolKeys(nextToolKeys);
+                              try {
+                                localStorage.setItem("myai_user_tool_keys", JSON.stringify(nextToolKeys));
+                              } catch {
+                                /* ignore */
+                              }
+                              setQuestions(null);
+                              void triggerBuild(
+                                targetIdea,
+                                answeredList,
+                                targetIdea,
+                                built ? true : scopingIsNewProject ? false : undefined,
+                              );
+                            }}
+                            className="flex items-center gap-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 px-4 py-1.5 text-xs font-semibold text-white cursor-pointer disabled:opacity-50"
+                          >
+                            <Rocket className="size-3.5" /> Submit &amp; Build
                           </button>
                         )}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setQuestions(null);
-                            setPendingEditIdea(null);
-                          }}
-                          className="rounded-full px-3 py-2 text-xs text-neutral-400 hover:text-white cursor-pointer"
-                        >
-                          Cancel
-                        </button>
                       </div>
-
-                      {safeStep < questions.length - 1 ? (
-                        <button
-                          type="button"
-                          disabled={isBuilding}
-                          onClick={() => {
-                            setStep((s) => Math.min(questions.length - 1, s + 1));
-                          }}
-                          className="flex items-center gap-1.5 rounded-full bg-white hover:bg-neutral-200 px-5 py-2 text-xs font-semibold text-neutral-950 transition cursor-pointer"
-                        >
-                          <span>Next</span>
-                          <ChevronRight className="size-3.5" />
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={isBuilding}
-                          onClick={() => {
-                            const targetIdea = pendingEditIdea || upgrade || idea || "Integrate requested service";
-                            const answeredList = questions.map((qItem, i) => ({
-                              question: qItem.question,
-                              answer: (qItem.requiresApiKey ? apiKeyInputs[i] : "") || answers[i] || qItem.options?.[0] || "",
-                            }));
-
-                            const nextToolKeys = { ...userToolKeys };
-                            questions.forEach((qItem, i) => {
-                              if (!qItem.requiresApiKey) return;
-                              const val = (apiKeyInputs[i] || "").trim();
-                              if (val && qItem.apiKeyName) {
-                                nextToolKeys[qItem.apiKeyName] = val;
-                              }
-                            });
-                            setUserToolKeys(nextToolKeys);
-                            try {
-                              localStorage.setItem("myai_user_tool_keys", JSON.stringify(nextToolKeys));
-                            } catch {
-                              /* ignore */
-                            }
-
-                            setQuestions(null);
-                            toast.success("Applying your preferences and writing code…");
-                            triggerBuild(targetIdea, answeredList, targetIdea, true);
-                          }}
-                          className="flex items-center gap-1.5 rounded-full bg-white hover:bg-neutral-200 px-6 py-2 text-xs font-semibold text-neutral-950 transition cursor-pointer"
-                        >
-                          <span>Submit</span>
-                          <Check className="size-3.5" />
-                        </button>
-                      )}
                     </div>
-                  </div>
                   );
                 })()}
 
                 <div ref={chatBottomRef} />
               </div>
-            </div>
 
-            {/* Bottom Section: App Suggestions Pills + Composer */}
-            <div className="shrink-0 px-3 pb-4 pt-2 bg-[#141414] border-t border-white/[0.08]">
-              <div className="mx-auto max-w-xl space-y-2.5">
-                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5 px-0.5">
-                  <div className="inline-flex shrink-0 items-center rounded-full border border-white/[0.12] bg-[#1b1b1b] p-0.5 text-[11px] font-semibold">
-                    <button
-                      type="button"
-                      onClick={() => setBuildMode("build")}
-                      className={cn(
-                        "rounded-full px-2.5 py-1 transition cursor-pointer",
-                        buildMode === "build" ? "bg-white text-neutral-950" : "text-neutral-400 hover:text-white",
-                      )}
-                    >
-                      Build / Edit
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setBuildMode("chat")}
-                      className={cn(
-                        "rounded-full px-2.5 py-1 transition cursor-pointer",
-                        buildMode === "chat" ? "bg-white text-neutral-950" : "text-neutral-400 hover:text-white",
-                      )}
-                    >
-                      Ask Question
-                    </button>
-                  </div>
-                  {suggestionPills.map((s) => (
-                    <button
-                      key={s}
-                      type="button"
-                      onClick={() => triggerUpgrade(s, false, "edit")}
-                      className="shrink-0 rounded-full bg-[#242424] border border-white/[0.1] px-4 py-2 text-[14px] font-medium text-neutral-200 hover:text-white hover:bg-white/[0.12] hover:border-white/[0.2] active:scale-[0.98] transition whitespace-nowrap cursor-pointer"
-                    >
-                      {s}
-                    </button>
-                  ))}
-                </div>
-
-                {/* Attached Images / Folder Preview Strip inside Composer */}
-                {(attachedImages.length > 0 || folderName) && (
-                  <div className="flex flex-wrap items-center gap-2 px-2">
+              {/* Left Pane Bottom Composer ("Ask MyGen..." Matching Screenshots) */}
+              <div className="shrink-0 p-3 bg-[#0b0c11]">
+                {(attachedImages.length > 0 || folderName || addedConnectors.length > 0) && (
+                  <div className="mb-2 flex flex-wrap items-center gap-1.5">
+                    {addedConnectors.map((cid) => {
+                      const conn = AVAILABLE_CONNECTORS.find((c) => c.id === cid);
+                      return (
+                        <div
+                          key={cid}
+                          className="flex items-center gap-1.5 rounded-full bg-[#151822] border border-blue-400/30 px-2.5 py-1 text-[11px] font-medium text-neutral-100"
+                        >
+                          <span className="flex size-4 items-center justify-center rounded-full bg-white/95 p-0.5 overflow-hidden">
+                            {renderConnectorLogoBadge(conn?.iconType)}
+                          </span>
+                          <span className="truncate max-w-[140px]">{conn?.name || cid}</span>
+                          <button
+                            type="button"
+                            onClick={() => setAddedConnectors((prev) => prev.filter((id) => id !== cid))}
+                            className="text-neutral-400 hover:text-red-400 cursor-pointer"
+                            aria-label={`Remove ${conn?.name || cid}`}
+                          >
+                            <X className="size-3" />
+                          </button>
+                        </div>
+                      );
+                    })}
                     {folderName && (
-                      <div className="flex items-center gap-1.5 rounded-full bg-[#242424] border border-white/[0.1] px-3 py-1 text-xs text-neutral-200 shadow-sm">
-                        <Folder className="size-3.5 text-neutral-400" />
-                        <span className="font-medium text-white">{folderName}</span>
+                      <div className="flex items-center gap-1 rounded-full bg-[#151822] border border-white/[0.1] px-2.5 py-1 text-[11px] text-neutral-200">
+                        <Folder className="size-3 text-neutral-400" />
+                        <span className="truncate max-w-[140px]">{folderName}</span>
                         <button
                           type="button"
                           onClick={() => {
                             setFolderName(null);
                             setFolderContext(null);
                           }}
-                          className="ml-1 text-neutral-400 hover:text-red-400 cursor-pointer"
+                          className="text-neutral-400 hover:text-red-400 cursor-pointer"
                         >
                           <X className="size-3" />
                         </button>
                       </div>
                     )}
                     {attachedImages.map((src, idx) => (
-                      <div key={idx} className="relative size-12 rounded-xl overflow-hidden border border-white/[0.12] bg-[#242424] shadow-sm">
-                        <img src={src} alt="Upload preview" referrerPolicy="no-referrer" className="size-full object-cover" />
+                      <div key={idx} className="relative size-9 rounded-lg overflow-hidden border border-white/[0.14]">
+                        <img src={src} alt="Attached" className="size-full object-cover" />
                         <button
                           type="button"
                           onClick={() => setAttachedImages((prev) => prev.filter((_, i) => i !== idx))}
-                          className="absolute top-0.5 right-0.5 rounded-full bg-black/70 text-white p-0.5 cursor-pointer"
+                          className="absolute top-0 right-0 bg-black/75 p-0.5 text-white cursor-pointer"
                         >
                           <X className="size-2.5" />
                         </button>
@@ -5799,1565 +6513,925 @@ function BuildPage() {
                   </div>
                 )}
 
-                {/* Always-Enabled Composer Box (supports mid-build feature additions) */}
-                <div className="rounded-[24px] border border-white/[0.1] bg-[#1b1b1b] p-2.5 shadow-xl">
-                  <div className="relative z-10">
-                    {upgrade.includes("// ==========================================") && (
-                      <div className="flex items-center justify-between text-[11px] text-neutral-200 bg-[#242424] px-2.5 py-1 mb-1.5 rounded-xl border border-white/[0.1]">
-                        <span className="flex items-center gap-1.5 font-medium">
-                          <FileCode2 className="size-3.5 text-neutral-400" />
-                          Imported Code &amp; Designed AI Prompt in Queue
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setUpgrade("")}
-                          className="text-neutral-400 hover:text-white underline cursor-pointer text-[10px]"
-                        >
-                          Clear
-                        </button>
-                      </div>
-                    )}
-                    <textarea
-                      value={upgrade}
-                      onChange={(e) => setUpgrade(e.target.value)}
-                      onKeyDown={(e) => {
-                        const hasInputOrFiles =
-                          Boolean(upgrade.trim()) || attachedImages.length > 0 || Boolean(folderContext);
-                        if (e.key === "Enter" && !e.shiftKey && !upgrade.includes("\n")) {
-                          e.preventDefault();
-                          if (hasInputOrFiles) {
-                            triggerUpgrade(upgrade, !isBuilding);
-                          }
-                        } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-                          e.preventDefault();
-                          if (hasInputOrFiles) {
-                            triggerUpgrade(upgrade, !isBuilding);
-                          }
-                        }
-                      }}
-                      rows={upgrade.includes("\n") ? 8 : 1}
-                      placeholder="Make changes, add new features, ask for anything"
-                      className={cn(
-                        "w-full resize-none bg-transparent px-2 py-0.5 text-[14px] text-white placeholder:text-neutral-500 focus:placeholder:text-neutral-400 outline-none leading-relaxed transition-all",
-                        upgrade.includes("\n") ? "min-h-[160px] max-h-[300px] font-mono text-xs overflow-y-auto bg-[#141414] p-2 rounded-xl border border-white/[0.08]" : ""
-                      )}
-                    />
+                <div className="rounded-2xl border border-white/[0.1] bg-[#12141c] p-3 focus-within:border-white/[0.22] transition shadow-lg">
+                  <textarea
+                    value={activeComposerText}
+                    onChange={(e) => setActiveComposerText(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.shiftKey) {
+                        e.preventDefault();
+                        submitStudioComposer();
+                      }
+                    }}
+                    rows={activeComposerText.includes("\n") ? 4 : 2}
+                    placeholder="Ask MyGen..."
+                    className="w-full resize-none bg-transparent text-[13.5px] leading-relaxed text-white placeholder:text-neutral-500 outline-none"
+                  />
 
-                    <div className="mt-1.5 flex items-center justify-between">
-                      {/* Left: Plus (+), Connectors, and Model Button */}
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setMenuOpen((v) => !v)}
-                          aria-label="Upload images, code, or folder"
-                          title="Upload images, code/files, folder, or connect tools"
-                          className="flex size-8 items-center justify-center rounded-full border border-white/[0.1] bg-[#242424] text-neutral-300 hover:text-white hover:bg-white/[0.12] active:scale-95 transition cursor-pointer"
-                        >
-                          <Plus className="size-4 stroke-[1.75]" />
-                        </button>
+                  <div className="mt-2 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setMenuOpen((v) => !v)}
+                        className="flex size-8 items-center justify-center rounded-full border border-white/[0.08] bg-[#1a1d28] text-neutral-300 hover:text-white hover:bg-[#232736] transition cursor-pointer"
+                        title="Attach images, code/files, folder, or GitHub"
+                      >
+                        <Plus className="size-4" />
+                      </button>
 
-                        <button
-                          type="button"
-                          onClick={() => setConnectorsModalOpen(true)}
-                          aria-label="Connectors"
-                          title="Connectors — connect apps, payments & AI"
-                          className="flex size-8 items-center justify-center rounded-full border border-white/[0.1] bg-[#242424] text-neutral-300 hover:text-white hover:bg-white/[0.12] active:scale-95 transition cursor-pointer"
-                        >
-                          <Plug className="size-4 stroke-[1.75]" />
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => setModelOpen(true)}
-                          aria-label="Model"
-                          title={`Active model: ${MODELS.find((m) => m.id === model)?.label || "MyGen 1.1"}`}
-                          className="flex h-8 items-center gap-1.5 rounded-full border border-white/[0.1] bg-[#242424] px-3 text-xs font-semibold text-white hover:bg-white/[0.12] active:scale-95 transition cursor-pointer whitespace-nowrap shrink-0"
-                        >
-                          <Cpu className="size-3.5 text-neutral-400" />
-                          <span>Model</span>
-                          <ChevronDown className="size-3 text-neutral-400" />
-                        </button>
-                      </div>
-
-                      {/* Right: Always allow Send (even mid-build) + Stop while building */}
-                      <div className="flex items-center gap-1.5">
-                        {isBuilding && (
-                          <button
-                            type="button"
-                            onClick={handleStopActiveBuild}
-                            aria-label="Stop writing code"
-                            title="Stop AI code generation"
-                            className="relative flex size-8 items-center justify-center rounded-full border border-white/[0.14] bg-[#242424] text-white hover:bg-white/[0.12] active:scale-95 transition cursor-pointer"
-                          >
-                            <Square className="size-3 fill-white text-white rounded-[2px]" />
-                          </button>
+                      <button
+                        type="button"
+                        onClick={() => toggle()}
+                        className={cn(
+                          "flex size-8 items-center justify-center rounded-full border transition cursor-pointer",
+                          listening
+                            ? "border-rose-500/50 bg-rose-500/20 text-rose-300"
+                            : "border-white/[0.08] bg-[#1a1d28] text-neutral-400 hover:text-white hover:bg-[#232736]",
                         )}
+                        title={listening ? "Stop voice dictation" : "Dictate prompt by voice"}
+                      >
+                        {listening ? <MicOff className="size-3.5" /> : <Mic className="size-3.5" />}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setConnectorsModalOpen(true)}
+                        className="flex size-8 items-center justify-center rounded-full border border-white/[0.08] bg-[#1a1d28] text-neutral-400 hover:text-white hover:bg-[#232736] transition cursor-pointer"
+                        title="Plugins & Connectors"
+                        aria-label="Plugins & Connectors"
+                      >
+                        <Plug className="size-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="relative flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setBuildDropdownOpen((v) => !v)}
+                        className="flex h-8 items-center gap-1 rounded-full border border-white/[0.08] bg-[#1a1d28] hover:bg-[#232736] px-3 text-xs font-medium text-neutral-200 transition cursor-pointer whitespace-nowrap"
+                      >
+                        <span>{buildMode === "chat" ? "Ask" : "Build"}</span>
+                        <ChevronDown className="size-3 text-neutral-400" />
+                      </button>
+
+                      {buildDropdownOpen && (
+                        <>
+                          <div className="fixed inset-0 z-40" onClick={() => setBuildDropdownOpen(false)} />
+                          <div className="absolute right-0 bottom-full mb-2 w-48 rounded-2xl border border-white/[0.12] bg-[#13151e] p-1.5 shadow-2xl z-50 space-y-0.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setBuildMode("build");
+                                setBuildDropdownOpen(false);
+                              }}
+                              className={cn(
+                                "flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs text-left cursor-pointer",
+                                buildMode === "build" ? "bg-blue-600 text-white font-semibold" : "text-neutral-200 hover:bg-white/[0.08]",
+                              )}
+                            >
+                              <span>Build Mode</span>
+                              {buildMode === "build" && <Check className="size-3.5" />}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setBuildMode("chat");
+                                setBuildDropdownOpen(false);
+                              }}
+                              className={cn(
+                                "flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs text-left cursor-pointer",
+                                buildMode === "chat" ? "bg-blue-600 text-white font-semibold" : "text-neutral-200 hover:bg-white/[0.08]",
+                              )}
+                            >
+                              <span>Ask Question</span>
+                              {buildMode === "chat" && <Check className="size-3.5" />}
+                            </button>
+                            <div className="my-1 border-t border-white/[0.08]" />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setBuildDropdownOpen(false);
+                                setModelOpen(true);
+                              }}
+                              className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs text-neutral-300 hover:bg-white/[0.08] cursor-pointer text-left"
+                            >
+                              <span>Model: {model === "terra" ? "2.0 Terra" : "1.1"}</span>
+                              <Cpu className="size-3.5 text-blue-400" />
+                            </button>
+                          </div>
+                        </>
+                      )}
+
+                      {isBuilding && (
                         <button
                           type="button"
-                          onClick={() => {
-                            if (upgrade.trim() || attachedImages.length > 0 || folderContext) {
-                              triggerUpgrade(upgrade, !isBuilding);
-                            }
-                          }}
-                          disabled={!upgrade.trim() && attachedImages.length === 0 && !folderContext}
-                          aria-label={isBuilding ? "Add to active build" : "Send follow-up"}
-                          title={isBuilding ? "Add feature or instruction to active build" : "Send"}
-                          className="flex size-8 items-center justify-center rounded-full bg-white text-neutral-950 hover:bg-neutral-200 disabled:bg-white/15 disabled:text-neutral-500 active:scale-95 transition cursor-pointer"
+                          onClick={() => void handleStopActiveBuild()}
+                          className="flex size-8 items-center justify-center rounded-full border border-white/[0.12] bg-[#1a1d28] text-white hover:bg-[#232736] cursor-pointer"
+                          title="Stop active build"
                         >
-                          <Send className="size-3.5" />
+                          <Square className="size-3 fill-white" />
                         </button>
-                      </div>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={submitStudioComposer}
+                        disabled={!activeComposerText.trim() && attachedImages.length === 0 && !folderContext}
+                        aria-label="Send"
+                        className={cn(
+                          "flex size-8 items-center justify-center rounded-full transition cursor-pointer shrink-0",
+                          activeComposerText.trim() || attachedImages.length > 0 || folderContext
+                            ? "bg-white text-neutral-950 hover:bg-neutral-200"
+                            : "bg-[#222532] text-neutral-400",
+                        )}
+                      >
+                        <ArrowUp className="size-4" />
+                      </button>
                     </div>
                   </div>
                 </div>
               </div>
-            </div>
-          </div>
+            </section>
 
-          {/* ==================== SLIDE 2 ("SITE TWO"): FULL-SCREEN PREVIEW & SOURCE CODE EXPLORER ==================== */}
-          <div className="relative flex h-full w-full shrink-0 snap-center flex-col overflow-hidden bg-[#141414]">
-            {tab === "code" ? (
-              <div className="flex flex-1 min-h-0 flex-col w-full bg-[#141414] text-neutral-100 overflow-hidden">
-                <div className="flex-1 min-h-0 overflow-hidden">
-                <CodeExplorer
-                  files={userProjectFiles}
-                  appName={built.name}
-                  initialTerminalOpen={terminalDefaultOpen}
-                  initialTerminalLogs={terminalLogs}
-                  onRunTerminalCommand={async (cmd) =>
-                    runTerminalFn({
-                      data: {
-                        sandboxId: currentProjectId || built.name || "workspace",
-                        command: cmd,
-                        files: userProjectFiles,
-                      },
-                    })
-                  }
-                  onRunTests={async () =>
-                    runTestsFn({
-                      data: {
-                        sandboxId: currentProjectId || built.name || "workspace",
-                        files: userProjectFiles,
-                      },
-                    })
-                  }
-                  onUpdateFiles={(newFiles) => {
-                    const hasHtmlEdit = newFiles.some((f) => /index\.html$/i.test(f.path));
-                    setBuilt((prev) => {
-                      if (!prev) return prev;
-                      const nextPreview =
-                        hasHtmlEdit || !prev.preview_html
-                          ? buildExecutablePreviewHtml({
-                              name: prev.name,
-                              description: prev.description,
-                              files: newFiles,
-                            })
-                          : prev.preview_html;
-                      return { ...prev, files: newFiles, preview_html: nextPreview };
-                    });
-                    setHistory((prev) => {
-                      const updated = prev.map((h) =>
-                        h.id === currentProjectId ? { ...h, files: newFiles } : h,
-                      );
-                      saveUserBuilds(updated);
-                      return updated;
-                    });
-                  }}
-                  onExportGitHub={() => setGithubSyncModalOpen(true)}
-                />
-                </div>
-              </div>
-            ) : (
-              /* Project Preview Canvas with App (Mobile Frame) vs Web (Full Desktop) Mode Switcher */
-              <div className="relative flex flex-1 flex-col w-full h-full bg-[#141414] overflow-hidden">
-                <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] bg-[#1b1b1b] px-3 py-1.5 text-xs">
-                  <div className="flex items-center gap-1.5">
+            {/* ==================== RIGHT STAGE PANE (PREVIEW OR </> CODE) ==================== */}
+            <section
+              className={cn(
+                "flex-1 min-w-0 flex-col overflow-hidden bg-[#08090d]",
+                mobileSplitTab === "stage" ? "flex" : "hidden lg:flex",
+              )}
+            >
+              {/* Stage Toolbar (Matches Screenshots 1 & 2) */}
+              <div className="flex h-13 shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] bg-[#0b0c11] px-3 sm:px-4">
+                <div className="flex items-center gap-2 shrink-0">
+                  {/* Preview | </> Code Switcher */}
+                  <div className="inline-flex items-center rounded-full border border-white/[0.09] bg-[#12141c] p-0.5">
                     <button
                       type="button"
-                      onClick={() => setPreviewViewport("mobile")}
+                      onClick={() => setTab("preview")}
                       className={cn(
-                        "inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer whitespace-nowrap",
-                        previewViewport === "mobile"
-                          ? "bg-white text-neutral-950 shadow-xs"
-                          : "text-neutral-300 hover:bg-white/[0.08] hover:text-white",
+                        "rounded-full px-3 py-1 text-xs font-medium transition cursor-pointer whitespace-nowrap",
+                        tab === "preview"
+                          ? "bg-[#1f2230] text-white font-semibold border border-white/[0.12] shadow-sm"
+                          : "text-neutral-400 hover:text-white",
                       )}
+                    >
+                      Preview
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTab("code")}
+                      className={cn(
+                        "inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition cursor-pointer whitespace-nowrap",
+                        tab === "code"
+                          ? "border border-blue-500 bg-blue-500/20 text-blue-100 font-semibold shadow-[0_0_16px_rgba(59,130,246,0.35)]"
+                          : "text-neutral-400 hover:text-white",
+                      )}
+                    >
+                      <Code2 className="size-3.5" />
+                      <span>Code</span>
+                    </button>
+                  </div>
+
+                  {/* Device Viewport Toggle */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = previewViewport === "desktop" ? "mobile" : "desktop";
+                      setPreviewViewport(next);
+                      setDesignConfig((prev) =>
+                        next === "mobile"
+                          ? { ...prev, viewport: "mobile", preset: "mobile-std", width: 390, height: 844, radius: 34 }
+                          : { ...prev, viewport: "desktop", preset: "fluid", width: 0, height: 0, radius: 0 },
+                      );
+                    }}
+                    className="flex size-8 items-center justify-center rounded-lg text-neutral-400 hover:bg-white/[0.06] hover:text-white transition cursor-pointer"
+                    title={previewViewport === "mobile" ? "Switch to Desktop Viewport" : "Switch to Mobile App Frame"}
+                  >
+                    {previewViewport === "mobile" ? <Smartphone className="size-4" /> : <Monitor className="size-4" />}
+                  </button>
+
+                  {/* Refresh Stage */}
+                  <button
+                    type="button"
+                    onClick={() => setPreviewRefreshKey((k) => k + 1)}
+                    className="flex size-8 items-center justify-center rounded-lg text-neutral-400 hover:bg-white/[0.06] hover:text-white transition cursor-pointer"
+                    title="Refresh Preview"
+                  >
+                    <RotateCw className="size-3.5" />
+                  </button>
+                </div>
+
+                {/* Centered Pill Address / Active File Bar */}
+                <div className="hidden sm:flex flex-1 max-w-md items-center gap-2 rounded-full border border-white/[0.08] bg-[#12141c] px-3.5 py-1.5 text-xs text-neutral-300 min-w-0">
+                  {built?.logoUrl ? (
+                    <img
+                      src={built.logoUrl}
+                      alt={`${built.name} logo`}
+                      onClick={() => setPreviewRefreshKey((k) => k + 1)}
+                      className="size-4 rounded object-cover shrink-0 cursor-pointer"
+                    />
+                  ) : (
+                    <RotateCw
+                      onClick={() => setPreviewRefreshKey((k) => k + 1)}
+                      className="size-3.5 text-neutral-500 hover:text-white shrink-0 cursor-pointer"
+                    />
+                  )}
+                  <span className="flex-1 text-center truncate font-medium text-neutral-200">
+                    {tab === "code"
+                      ? activeCodePath || (userProjectFiles.length > 0 ? userProjectFiles[0].path : "No file selected")
+                      : built?.name || "Homepage"}
+                  </span>
+                </div>
+
+                {/* Right CTAs: Install App, Share, Publish ↗ */}
+                <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                  {built && (
+                    <button
+                      type="button"
+                      onClick={() => setInstallModalOpen(true)}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/15 hover:bg-emerald-500/25 px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-emerald-300 transition cursor-pointer whitespace-nowrap shrink-0"
+                      title="Install app on mobile or desktop"
                     >
                       <Smartphone className="size-3.5" />
-                      <span>App (Mobile)</span>
+                      <span>Install</span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setPreviewViewport("desktop")}
-                      className={cn(
-                        "inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer whitespace-nowrap",
-                        previewViewport === "desktop"
-                          ? "bg-white text-neutral-950 shadow-xs"
-                          : "text-neutral-300 hover:bg-white/[0.08] hover:text-white",
-                      )}
-                    >
-                      <Monitor className="size-3.5" />
-                      <span>Web (Desktop)</span>
-                    </button>
-                  </div>
-
-                  <div className="flex items-center gap-2 text-[11px] text-neutral-400">
-                    <span className="hidden sm:inline font-mono">
-                      {previewViewport === "mobile" ? "390 × 844 Mobile App Frame" : "100% Web Viewport"}
-                    </span>
-                    {isPublished && publishSlug && (
-                      <a
-                        href={`/p/${publishSlug}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 rounded-lg border border-white/[0.1] bg-[#242424] px-2 py-0.5 text-[11px] font-medium text-neutral-200 hover:bg-white/[0.12] hover:text-white transition"
-                      >
-                        <ExternalLink className="size-3" />
-                        <span>Live</span>
-                      </a>
-                    )}
-                  </div>
-                </div>
-
-                <div className="relative flex-1 min-h-0 w-full overflow-hidden">
-                  {/* Prominent Fix Error with AI Banner if any runtime error is detected in preview code */}
-                  {detectedCodeError && (
-                    <div className="absolute top-4 inset-x-4 z-40 mx-auto max-w-xl rounded-2xl border border-red-500/50 bg-[#1b1b1b]/95 p-4 text-white shadow-2xl backdrop-blur-xl animate-in fade-in slide-in-from-top-3">
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex items-start gap-3">
-                          <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-red-500/15 border border-red-500/35 text-red-400">
-                            <AlertTriangle className="size-5" />
-                          </div>
-                          <div className="min-w-0">
-                            <h4 className="text-xs font-bold text-red-400">
-                              Code Runtime Error Detected
-                            </h4>
-                            <p className="mt-0.5 text-xs font-mono font-medium text-red-200 line-clamp-2">
-                              {detectedCodeError.message}
-                            </p>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setDetectedCodeError(null)}
-                          className="rounded-lg p-1 text-neutral-400 hover:text-white transition cursor-pointer"
-                          title="Dismiss error"
-                        >
-                          <X className="size-4" />
-                        </button>
-                      </div>
-
-                      <div className="mt-3 flex items-center justify-end gap-2 pt-2 border-t border-white/[0.08]">
-                        <button
-                          type="button"
-                          onClick={() => setDetectedCodeError(null)}
-                          className="rounded-xl border border-white/[0.1] bg-[#242424] px-3 py-1.5 text-xs text-neutral-300 hover:text-white transition cursor-pointer"
-                        >
-                          Dismiss
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const errMsg = detectedCodeError.message;
-                            setDetectedCodeError(null);
-                            triggerUpgrade(
-                              `Fix this runtime error in ${built.name}: "${errMsg}". Fix undefined variables, missing imports, or unhandled null checks so the code executes cleanly.`
-                            );
-                          }}
-                          className="flex items-center gap-1.5 rounded-xl bg-white hover:bg-neutral-200 px-4 py-1.5 text-xs font-semibold text-neutral-950 transition active:scale-95 cursor-pointer"
-                        >
-                          <Sparkles className="size-3.5" />
-                          <span>Fix Error with AI</span>
-                        </button>
-                      </div>
-                    </div>
                   )}
 
-                  {built.preview_html ? (
-                    <>
-                      {isBuilding && (
-                        <div className="absolute top-3 inset-x-4 z-30 mx-auto max-w-md rounded-xl border border-white/[0.12] bg-[#1b1b1c]/95 px-3.5 py-2 text-xs text-zinc-200 shadow-lg flex items-center justify-between gap-2 backdrop-blur-md">
-                          <span className="truncate">
-                            Updating code… Preview will refresh when complete.
-                          </span>
+                  <button
+                    type="button"
+                    disabled={generatingQr}
+                    onClick={async () => {
+                      if (!built) {
+                        toast.info("Build an app first to generate a share link and QR code.");
+                        return;
+                      }
+                      setGeneratingQr(true);
+                      try {
+                        const slug = await persistPublishedApp(built, publishSlug || undefined);
+                        setPublishSlug(slug);
+                        setIsPublished(true);
+                        setQrModalOpen(true);
+                      } finally {
+                        setGeneratingQr(false);
+                      }
+                    }}
+                    className="rounded-xl border border-white/[0.1] bg-[#151822] hover:bg-[#1e2230] px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-neutral-200 hover:text-white transition cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50"
+                  >
+                    Share
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => openPublishModal()}
+                    className="inline-flex items-center gap-1 rounded-xl bg-[#2563eb] hover:bg-[#1d4ed8] px-3 sm:px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm transition cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <span>Publish</span>
+                    <ArrowUp className="size-3.5 rotate-45" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Stage Canvas Body */}
+              <div className="relative flex-1 min-h-0 overflow-hidden bg-[#08090d]">
+                {tab === "code" ? (
+                  <CodeExplorer
+                    compactIdeMode
+                    onActiveFileChange={setActiveCodePath}
+                    files={userProjectFiles}
+                    appName={built?.name || "Horizon AI"}
+                    initialTerminalOpen={terminalDefaultOpen}
+                    initialTerminalLogs={terminalLogs}
+                    onRunTerminalCommand={async (cmd) =>
+                      runTerminalFn({
+                        data: {
+                          sandboxId: currentProjectId || built?.name || "workspace",
+                          command: cmd,
+                          files: userProjectFiles,
+                        },
+                      })
+                    }
+                    onRunTests={async () =>
+                      runTestsFn({
+                        data: {
+                          sandboxId: currentProjectId || built?.name || "workspace",
+                          files: userProjectFiles,
+                        },
+                      })
+                    }
+                    onUpdateFiles={(newFiles) => {
+                      const hasHtmlEdit = newFiles.some((f) => /index\.html$/i.test(f.path));
+                      if (!built) {
+                        const starterPreview = buildExecutablePreviewHtml({
+                          name: idea.trim() || "Horizon AI",
+                          description: "Interactive application edited in MyGen IDE",
+                          files: newFiles,
+                        });
+                        setBuilt({
+                          name: idea.trim() || "Horizon AI",
+                          description: "Interactive application edited in MyGen IDE",
+                          preview_html: starterPreview,
+                          files: newFiles,
+                          targetPlatform,
+                        });
+                        return;
+                      }
+                      setBuilt((prev) => {
+                        if (!prev) return prev;
+                        const nextPreview =
+                          hasHtmlEdit || !prev.preview_html
+                            ? buildExecutablePreviewHtml({
+                                name: prev.name,
+                                description: prev.description,
+                                files: newFiles,
+                              })
+                            : prev.preview_html;
+                        return { ...prev, files: newFiles, preview_html: nextPreview };
+                      });
+                      setHistory((prev) => {
+                        const updated = prev.map((h) =>
+                          h.id === currentProjectId ? { ...h, files: newFiles } : h,
+                        );
+                        saveUserBuilds(updated);
+                        return updated;
+                      });
+                    }}
+                    onExportGitHub={() => {
+                      if (!built) {
+                        toast.info("Build or select an app first to export to GitHub.");
+                        return;
+                      }
+                      setGithubSyncModalOpen(true);
+                    }}
+                  />
+                ) : !built ? (
+                  /* Screenshot 1 Empty Preview Canvas: Glowing Purple Orb */
+                  <div className="flex size-full flex-col items-center justify-center p-6 text-center select-none">
+                    <div className="mb-5 size-14 rounded-full bg-gradient-to-br from-indigo-300 via-violet-500 to-purple-800 shadow-[0_0_52px_rgba(124,58,237,0.45)] ring-1 ring-white/20" />
+                    <h2 className="text-base font-semibold text-white tracking-tight">
+                      Your creation appears here
+                    </h2>
+                    <p className="mt-2 max-w-sm text-xs leading-relaxed text-neutral-400">
+                      {plan.isPending
+                        ? "Architecting modules, data models, and layouts from your prompt…"
+                        : "Describe what you want to build in the chat on the left, and MyGen AI will design and compile it live."}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="relative flex size-full flex-col overflow-hidden">
+                    {detectedCodeError && (
+                      <div className="absolute top-4 inset-x-4 z-40 mx-auto max-w-xl rounded-2xl border border-red-500/50 bg-[#13151e]/95 p-4 text-white shadow-2xl backdrop-blur-xl">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="flex items-start gap-3">
+                            <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-red-500/15 border border-red-500/35 text-red-400">
+                              <AlertTriangle className="size-5" />
+                            </div>
+                            <div className="min-w-0">
+                              <h4 className="text-xs font-bold text-red-400">Code Runtime Error Detected</h4>
+                              <p className="mt-0.5 text-xs font-mono text-red-200 line-clamp-2">
+                                {detectedCodeError.message}
+                              </p>
+                            </div>
+                          </div>
                           <button
                             type="button"
-                            onClick={() => goToSlide("chat")}
-                            className="text-sky-400 hover:text-sky-300 font-medium whitespace-nowrap shrink-0 cursor-pointer"
+                            onClick={() => setDetectedCodeError(null)}
+                            className="rounded-lg p-1 text-neutral-400 hover:text-white cursor-pointer"
                           >
-                            Watch typing
+                            <X className="size-4" />
                           </button>
                         </div>
-                      )}
-                      {previewViewport === "mobile" ? (
-                        <div className="flex size-full items-center justify-center p-3 sm:p-5 bg-[#141414] overflow-hidden">
-                          <div className="relative flex flex-col w-full max-w-[404px] h-full max-h-[820px] rounded-[38px] border-[6px] border-[#242424] bg-white shadow-[0_24px_80px_rgba(0,0,0,0.75)] ring-1 ring-white/[0.1] overflow-hidden">
-                            <div className="h-5 shrink-0 bg-[#141414] flex items-center justify-center">
-                              <span className="h-2.5 w-20 rounded-full bg-black border border-white/[0.1]" />
+                        <div className="mt-3 flex items-center justify-end gap-2 pt-2 border-t border-white/[0.08]">
+                          <button
+                            type="button"
+                            onClick={() => setDetectedCodeError(null)}
+                            className="rounded-xl border border-white/[0.1] bg-[#1a1d28] px-3 py-1.5 text-xs text-neutral-300 hover:text-white cursor-pointer"
+                          >
+                            Dismiss
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const errMsg = detectedCodeError.message;
+                              setDetectedCodeError(null);
+                              void triggerUpgrade(
+                                `Fix this runtime error in ${built.name}: "${errMsg}". Fix undefined variables, missing imports, or unhandled null checks so the code executes cleanly.`,
+                              );
+                            }}
+                            className="flex items-center gap-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 px-4 py-1.5 text-xs font-semibold text-white cursor-pointer"
+                          >
+                            <Sparkles className="size-3.5" /> Fix Error with AI
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {built.preview_html ? (
+                      <>
+                        {isBuilding && (
+                          <div className="absolute top-3 inset-x-4 z-30 mx-auto max-w-md rounded-xl border border-white/[0.12] bg-[#13151e]/95 px-3.5 py-2 text-xs text-neutral-200 shadow-lg flex items-center justify-between gap-2 backdrop-blur-md">
+                            <span className="truncate">Updating code… Preview will refresh when complete.</span>
+                            <button
+                              type="button"
+                              onClick={() => setMobileSplitTab("chat")}
+                              className="text-blue-400 hover:text-blue-300 font-medium whitespace-nowrap shrink-0 cursor-pointer"
+                            >
+                              Watch typing
+                            </button>
+                          </div>
+                        )}
+                        {previewViewport === "mobile" || designConfig.width > 0 ? (
+                          <div className="flex size-full items-center justify-center p-4 bg-[#08090d] overflow-auto">
+                            <div
+                              className="relative flex flex-col w-full h-full border-[6px] border-[#1c1f2b] bg-white shadow-[0_24px_80px_rgba(0,0,0,0.75)] ring-1 ring-white/[0.1] overflow-hidden shrink-0"
+                              style={{
+                                maxWidth: designConfig.width > 0 ? `${designConfig.width}px` : "396px",
+                                maxHeight: designConfig.height > 0 ? `${designConfig.height}px` : "800px",
+                                borderRadius: `${designConfig.radius}px`,
+                                transform:
+                                  designConfig.scale !== 100
+                                    ? `scale(${designConfig.scale / 100})`
+                                    : undefined,
+                                transformOrigin: "center center",
+                              }}
+                            >
+                              {previewViewport === "mobile" && (
+                                <div className="h-5 shrink-0 bg-[#101219] flex items-center justify-center">
+                                  <span className="h-2.5 w-20 rounded-full bg-black border border-white/[0.1]" />
+                                </div>
+                              )}
+                              <iframe
+                                key={`${currentProjectId || built.name}-${previewRefreshKey}`}
+                                title="App preview"
+                                srcDoc={preparedPreviewHtml}
+                                sandbox="allow-scripts allow-forms allow-same-origin allow-modals"
+                                className="flex-1 w-full border-0 bg-white"
+                              />
                             </div>
+                          </div>
+                        ) : (
+                          <div className="size-full bg-white overflow-hidden">
                             <iframe
-                              title="Mobile App preview"
+                              key={`${currentProjectId || built.name}-${previewRefreshKey}`}
+                              title="Web App preview"
                               srcDoc={preparedPreviewHtml}
                               sandbox="allow-scripts allow-forms allow-same-origin allow-modals"
-                              className="flex-1 w-full border-0 bg-white"
+                              className="size-full border-0 bg-white"
                             />
                           </div>
+                        )}
+                      </>
+                    ) : (
+                      <div className="flex size-full flex-col items-center justify-center p-8 text-center text-white space-y-4">
+                        <div className="size-14 rounded-full bg-gradient-to-br from-indigo-300 via-violet-500 to-purple-800 shadow-[0_0_52px_rgba(124,58,237,0.45)]" />
+                        <div className="space-y-1.5 max-w-md">
+                          <p className="text-base font-semibold text-white">
+                            {isBuilding ? `Writing code for ${built.name}…` : `${built.name} ready`}
+                          </p>
+                          <p className="text-xs text-neutral-400">
+                            {activeJobPhase ||
+                              progress[0] ||
+                              "Switch to Code to inspect source files or wait for preview compilation."}
+                          </p>
                         </div>
-                      ) : (
-                        <div className="size-full bg-white overflow-hidden">
-                          <iframe
-                            title="Web App preview"
-                            srcDoc={preparedPreviewHtml}
-                            sandbox="allow-scripts allow-forms allow-same-origin allow-modals"
-                            className="size-full border-0 bg-white"
-                          />
-                        </div>
-                      )}
-                    </>
-                  ) : (
-                    <div className="flex size-full flex-col items-center justify-center p-8 text-center bg-[#141414] text-white space-y-4">
-                      <Code2 className="size-8 text-sky-400" />
-                      <div className="space-y-1.5 max-w-md">
-                        <p className="text-base font-semibold text-white">
-                          Writing &amp; verifying code for {built.name}…
-                        </p>
-                        <p className="text-xs text-neutral-400">
-                          {activeJobPhase || progress[0] || "Preview unlocks automatically once all modules are written and verified."}
-                        </p>
-                      </div>
-                      <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
-                        <button
-                          type="button"
-                          onClick={() => goToSlide("chat")}
-                          className="inline-flex items-center gap-1.5 rounded-xl bg-white hover:bg-neutral-200 px-3.5 py-2 text-xs font-semibold text-neutral-950 transition cursor-pointer whitespace-nowrap shrink-0"
-                        >
-                          <Sparkles className="size-3.5" />
-                          <span>Watch Live Code Typing</span>
-                        </button>
                         <button
                           type="button"
                           onClick={() => setTab("code")}
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.1] bg-[#242424] hover:bg-white/[0.12] px-3.5 py-2 text-xs font-semibold text-neutral-200 hover:text-white transition cursor-pointer whitespace-nowrap shrink-0"
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-blue-500/40 bg-blue-500/15 hover:bg-blue-500/25 px-3.5 py-2 text-xs font-semibold text-blue-200 cursor-pointer"
                         >
-                          <Code2 className="size-3.5 text-neutral-400" />
-                          <span>Open Code Explorer</span>
+                          <Code2 className="size-3.5" /> Open Code View
                         </button>
                       </div>
-                    </div>
-                  )}
-                </div>
+                    )}
+                  </div>
+                )}
               </div>
-            )}
+            </section>
           </div>
         </div>
 
-        {plusMenuOverlay}
-        {toolApiKeyModalOverlay}
-        {githubImportModalOverlay}
-        {modelSelectorOverlay}
-        {codeExplorerModal}
+      {/* Connectors Modal */}
+      <ConnectorsModal
+        isOpen={connectorsModalOpen}
+        open={connectorsModalOpen}
+        onClose={() => setConnectorsModalOpen(false)}
+        onAddConnector={handleAddConnector}
+        addedConnectorIds={addedConnectors}
+      />
 
-        {/* Connectors Modal for Chat View */}
-        <ConnectorsModal
-          isOpen={connectorsModalOpen}
-          open={connectorsModalOpen}
-          onClose={() => setConnectorsModalOpen(false)}
-          onAddConnector={handleAddConnector}
-          addedConnectorIds={addedConnectors}
-        />
-
-        {/* Deployment Workflow Modal */}
-        {publishOpen && (
-          <>
-            <div className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm animate-in fade-in" onClick={() => setPublishOpen(false)} />
-            <div className="fixed inset-x-4 top-1/2 -translate-y-1/2 z-50 mx-auto max-w-xl rounded-3xl bg-[#1b1b1b] border border-white/[0.1] p-6 shadow-2xl text-neutral-100 max-h-[90vh] overflow-y-auto">
-              <div className="flex items-center justify-between pb-3 border-b border-white/[0.08]">
-                <div className="flex items-center gap-2.5">
-                  <div className="flex size-9 items-center justify-center rounded-2xl bg-[#242424] border border-white/[0.1] text-white">
-                    <Rocket className="size-4" />
-                  </div>
-                  <div>
-                    <h3 className="text-base font-semibold text-white">Free Instant Publish</h3>
-                    <p className="text-[11px] text-emerald-400 font-medium">
-                      Free inside MyGen · Zero payment details or credit card required
-                    </p>
-                  </div>
+      {/* Publish & Generate QR Modal */}
+      {publishOpen && (
+        <>
+          <div
+            className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm animate-in fade-in"
+            onClick={() => setPublishOpen(false)}
+          />
+          <div className="fixed inset-x-4 top-1/2 -translate-y-1/2 z-50 mx-auto max-w-xl rounded-3xl bg-[#13151e] border border-white/[0.12] p-6 shadow-2xl text-neutral-100 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between pb-3 border-b border-white/[0.08]">
+              <div className="flex items-center gap-2.5">
+                <div className="flex size-9 items-center justify-center rounded-2xl bg-blue-600/20 border border-blue-500/35 text-blue-300">
+                  <Rocket className="size-4" />
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setPublishOpen(false)}
-                  className="rounded-full p-1.5 text-neutral-400 hover:bg-white/[0.08] hover:text-white transition cursor-pointer"
-                >
-                  <X className="size-4" />
-                </button>
+                <div>
+                  <h3 className="text-base font-semibold text-white">Free Instant Publish &amp; QR</h3>
+                  <p className="text-[11px] text-emerald-400 font-medium">
+                    Free inside MyGen · Zero payment details required
+                  </p>
+                </div>
               </div>
-
-              {/* PUBLISH STATUS TRACKER */}
-              <div
-                className={cn(
-                  "mt-4 rounded-2xl border p-4 space-y-3",
-                  deployStage === "live" || isPublished
-                    ? "border-emerald-500/35 bg-emerald-950/25"
-                    : "border-white/[0.1] bg-[#242424]",
-                )}
+              <button
+                type="button"
+                onClick={() => setPublishOpen(false)}
+                className="rounded-full p-1.5 text-neutral-400 hover:bg-white/[0.08] hover:text-white transition cursor-pointer"
               >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    {isDeploying ? (
-                      <Loader2 className="size-4 shrink-0 animate-spin text-neutral-200" />
-                    ) : (
-                      <Globe className={cn("size-4 shrink-0", isPublished || deployStage === "live" ? "text-emerald-400" : "text-neutral-400")} />
-                    )}
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold text-white truncate">
-                        {isDeploying
-                          ? deployStage === "building"
-                            ? "Compiling Project Modules…"
-                            : deployStage === "bundling"
-                              ? "Packaging Preview Bundle…"
-                              : deployStage === "cdn"
-                                ? "Deploying to Edge Preview…"
-                                : "Securing TLS & Domain Routing…"
-                          : isPublished || deployStage === "live"
-                            ? "Publish Status: Live on Free Hosting"
-                            : "Ready to Publish Free (No Card Needed)"}
-                      </p>
-                      <p className="text-[11px] text-neutral-400 truncate">
-                        {domainVerified && customDomain
-                          ? `Bound to ${customDomain} & /p/${publishSlug}`
-                          : isPublished
-                            ? `Active at /p/${publishSlug}`
-                            : "Tap Publish Free below to get your instant shareable live app link."}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0 text-xs font-mono">
-                    <span className="font-semibold text-neutral-200 tabular-nums">
-                      {deployProgress}%
-                    </span>
-                    <span className="text-neutral-500">·</span>
-                    <span
+                <X className="size-4" />
+              </button>
+            </div>
+
+            <div
+              className={cn(
+                "mt-4 rounded-2xl border p-4 space-y-3",
+                deployStage === "live" || isPublished
+                  ? "border-emerald-500/35 bg-emerald-950/25"
+                  : "border-white/[0.1] bg-[#1a1d28]",
+              )}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  {isDeploying ? (
+                    <Loader2 className="size-4 shrink-0 animate-spin text-blue-300" />
+                  ) : (
+                    <Globe
                       className={cn(
-                        "font-sans text-xs font-semibold whitespace-nowrap",
-                        isPublished || deployStage === "live"
-                          ? "text-emerald-400"
-                          : isDeploying
-                            ? "text-neutral-200"
-                            : "text-amber-300",
+                        "size-4 shrink-0",
+                        isPublished || deployStage === "live" ? "text-emerald-400" : "text-neutral-400",
                       )}
-                    >
-                      {isDeploying ? "Deploying" : isPublished ? "Live" : "Pending"}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Progress Bar */}
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#141414]">
-                  <div
-                    className={cn(
-                      "h-full rounded-full transition-all duration-300",
-                      deployStage === "live" || isPublished
-                        ? "bg-emerald-500"
-                        : "bg-white",
-                    )}
-                    style={{ width: `${deployProgress}%` }}
-                  />
-                </div>
-
-                {/* 5-Stage Build-to-Preview Stepper */}
-                <div className="grid grid-cols-5 gap-1.5 pt-1">
-                  {(
-                    [
-                      { key: "building", label: "Build", min: 20 },
-                      { key: "bundling", label: "Bundle", min: 45 },
-                      { key: "cdn", label: "Preview", min: 72 },
-                      { key: "ssl", label: "SSL/DNS", min: 90 },
-                      { key: "live", label: "Live", min: 100 },
-                    ] as const
-                  ).map((st) => {
-                    const done = deployStage === "live" || (deployProgress >= st.min && deployStage !== st.key);
-                    const active = isDeploying && deployStage === st.key;
-                    return (
-                      <div
-                        key={st.key}
-                        className={cn(
-                          "flex flex-col items-center justify-center rounded-xl border px-1.5 py-1.5 text-center transition",
-                          done
-                            ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
-                            : active
-                              ? "border-white/[0.3] bg-white/[0.1] text-white"
-                              : "border-white/[0.08] bg-[#141414] text-neutral-500",
-                        )}
-                      >
-                        <div className="flex items-center justify-center size-4 mb-0.5">
-                          {done ? (
-                            <Check className="size-3.5 text-emerald-400" />
-                          ) : active ? (
-                            <Loader2 className="size-3.5 animate-spin text-white" />
-                          ) : (
-                            <span className="size-1.5 rounded-full bg-current" />
-                          )}
-                        </div>
-                        <span className="text-[10px] font-semibold leading-tight">{st.label}</span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Workflow Tabs */}
-              <div className="mt-4 grid grid-cols-3 gap-1.5 rounded-2xl bg-[#141414] p-1 border border-white/[0.08] text-xs">
-                <button
-                  type="button"
-                  onClick={() => setPublishTab("pipeline")}
-                  className={cn(
-                    "flex items-center justify-center gap-1.5 rounded-xl py-2 font-semibold transition cursor-pointer",
-                    publishTab === "pipeline"
-                      ? "bg-white text-neutral-950 shadow-sm"
-                      : "text-neutral-400 hover:text-white",
-                  )}
-                >
-                  <Rocket className="size-3.5" />
-                  <span>Deploy</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPublishTab("export")}
-                  className={cn(
-                    "flex items-center justify-center gap-1.5 rounded-xl py-2 font-semibold transition cursor-pointer",
-                    publishTab === "export"
-                      ? "bg-white text-neutral-950 shadow-sm"
-                      : "text-neutral-400 hover:text-white",
-                  )}
-                >
-                  <Package className="size-3.5" />
-                  <span>Export</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPublishTab("domain")}
-                  className={cn(
-                    "flex items-center justify-center gap-1.5 rounded-xl py-2 font-semibold transition cursor-pointer",
-                    publishTab === "domain"
-                      ? "bg-white text-neutral-950 shadow-sm"
-                      : "text-neutral-400 hover:text-white",
-                  )}
-                >
-                  <Globe className="size-3.5" />
-                  <span>Domain &amp; Share</span>
-                </button>
-              </div>
-
-              {/* TAB 1: BUILD-TO-PREVIEW DEPLOYMENT */}
-              {publishTab === "pipeline" && (
-                <div className="mt-3.5 space-y-3 rounded-2xl border border-white/[0.08] bg-[#242424] p-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <label className="text-xs font-semibold text-white block">Free 1-Click Hosting</label>
-                      <p className="text-[11px] text-neutral-400">
-                        Package {built.files.length || 1} file(s) and publish free inside MyGen — no billing needed
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={isDeploying}
-                      onClick={() => void publishAppWithPipeline(built, publishSlug)}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-white hover:bg-neutral-200 px-3.5 py-2 text-xs font-semibold text-neutral-950 shadow disabled:opacity-50 cursor-pointer shrink-0 transition"
-                    >
-                      {isDeploying ? <Loader2 className="size-3.5 animate-spin" /> : <Rocket className="size-3.5" />}
-                      <span>{isDeploying ? "Publishing…" : isPublished ? "Republish Free" : "Publish Free"}</span>
-                    </button>
-                  </div>
-
-                  <div className="flex items-center gap-2 rounded-xl border border-white/[0.1] bg-[#141414] px-3 py-2 text-xs">
-                    <Globe className="size-3.5 text-neutral-400 shrink-0" />
-                    <span className="text-neutral-500 truncate">
-                      {typeof window !== "undefined" ? `${window.location.origin}/p/` : "https://myaipro.app/p/"}
-                    </span>
-                    <input
-                      value={publishSlug}
-                      onChange={(e) => setPublishSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ""))}
-                      className="bg-transparent font-semibold text-white outline-none flex-1 min-w-0"
                     />
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        const slug = await persistPublishedApp(built, publishSlug);
-                        const liveUrl = `${window.location.origin}/p/${slug}`;
-                        navigator.clipboard.writeText(liveUrl);
-                        toast.success("Public live URL copied!");
-                      }}
-                      className="flex items-center gap-1 text-[11px] font-semibold text-neutral-300 hover:text-white shrink-0 cursor-pointer"
-                      title="Copy Link"
-                    >
-                      <Copy className="size-3" /> Copy
-                    </button>
-                  </div>
-
-                  {deployLogs.length > 0 && (
-                    <div className="rounded-xl bg-[#141414] border border-white/[0.08] p-3 text-[11px] font-mono text-neutral-300 space-y-1 max-h-36 overflow-y-auto">
-                      {deployLogs.map((line, i) => (
-                        <div key={i} className={line.startsWith("✔") ? "text-emerald-400 font-semibold" : ""}>
-                          {line}
-                        </div>
-                      ))}
-                    </div>
                   )}
-
-                  {/* Published Site URL Connectivity Verification Card */}
-                  <div className="rounded-xl border border-white/[0.08] bg-[#141414] p-3 space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-semibold text-white">Published URL Connectivity</span>
-                      <button
-                        type="button"
-                        disabled={verifyingConnectivity || !publishSlug}
-                        onClick={async () => {
-                          const slug = await persistPublishedApp(built, publishSlug);
-                          const res = await verifyPublishedConnectivity(slug, domainVerified ? customDomain : undefined);
-                          if (res?.ok) {
-                            toast.success(`Verified ${res.liveUrl} (${res.httpStatus} OK in ${res.latencyMs}ms)`);
-                          } else {
-                            toast.info("Publish the app first to activate its public preview endpoint.");
-                          }
-                        }}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#242424] hover:bg-white/[0.12] px-2.5 py-1 text-[10px] font-semibold text-neutral-200 hover:text-white transition cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50"
-                      >
-                        {verifyingConnectivity ? <Loader2 className="size-3 animate-spin" /> : <Globe className="size-3" />}
-                        <span>{verifyingConnectivity ? "Verifying…" : "Verify Connectivity"}</span>
-                      </button>
-                    </div>
-                    {connectivityStatus ? (
-                      <div className="grid grid-cols-3 gap-2 text-[10px] font-mono">
-                        <div className="rounded-lg bg-[#1b1b1b] px-2.5 py-1.5 border border-white/[0.08]">
-                          <span className="text-neutral-500 block">HTTP</span>
-                          <span className={connectivityStatus.reachable ? "text-emerald-400 font-bold" : "text-amber-300 font-bold"}>
-                            {connectivityStatus.httpStatus} {connectivityStatus.reachable ? "OK" : "SYNC"}
-                          </span>
-                        </div>
-                        <div className="rounded-lg bg-[#1b1b1b] px-2.5 py-1.5 border border-white/[0.08]">
-                          <span className="text-neutral-500 block">Latency</span>
-                          <span className="text-neutral-200 font-bold tabular-nums">{connectivityStatus.latencyMs}ms</span>
-                        </div>
-                        <div className="rounded-lg bg-[#1b1b1b] px-2.5 py-1.5 border border-white/[0.08]">
-                          <span className="text-neutral-500 block">Bundle</span>
-                          <span className="text-white font-bold tabular-nums">
-                            {connectivityStatus.payloadBytes > 0
-                              ? `${Math.max(1, Math.round(connectivityStatus.payloadBytes / 1024))} KB`
-                              : "Ready"}
-                          </span>
-                        </div>
-                      </div>
-                    ) : (
-                      <p className="text-[11px] text-neutral-400">
-                        Click Verify Connectivity to test live SSR reachability, response latency, and DNS routing.
-                      </p>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* TAB 2: EXPORT GENERATED PROJECT */}
-              {publishTab === "export" && (
-                <div className="mt-3.5 space-y-2.5 rounded-2xl border border-white/[0.08] bg-[#242424] p-4">
-                  <div className="flex items-center justify-between pb-1">
-                    <div>
-                      <h4 className="text-xs font-semibold text-white">Export Project Artifacts</h4>
-                      <p className="text-[11px] text-neutral-400">
-                        Download your full codebase or push directly to GitHub
-                      </p>
-                    </div>
-                    <span className="text-[11px] font-mono text-neutral-400">
-                      {built.files.length || 1} files
-                    </span>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => void handleDownloadApp("zip")}
-                    className="flex w-full items-center justify-between rounded-xl border border-white/[0.08] bg-[#141414] hover:border-white/[0.18] p-3 text-left transition cursor-pointer"
-                  >
-                    <div className="flex items-center gap-3">
-                      <div className="flex size-9 items-center justify-center rounded-xl bg-[#242424] text-neutral-200">
-                        <Package className="size-4" />
-                      </div>
-                      <div>
-                        <p className="text-xs font-semibold text-white">Download Full Project ZIP (.zip)</p>
-                        <p className="text-[11px] text-neutral-400">All source files, preview.html &amp; README ready for local/cloud deploy</p>
-                      </div>
-                    </div>
-                    <Download className="size-4 text-neutral-400 shrink-0" />
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => void handleDownloadApp("html")}
-                    className="flex w-full items-center justify-between rounded-xl border border-white/[0.08] bg-[#141414] hover:border-white/[0.18] p-3 text-left transition cursor-pointer"
-                  >
-                    <div className="flex items-center gap-3">
-                      <div className="flex size-9 items-center justify-center rounded-xl bg-[#242424] text-emerald-400">
-                        <FileCode2 className="size-4" />
-                      </div>
-                      <div>
-                        <p className="text-xs font-semibold text-white">Export Standalone HTML (index.html)</p>
-                        <p className="text-[11px] text-neutral-400">Self-contained static preview bundle for instant web hosting</p>
-                      </div>
-                    </div>
-                    <Download className="size-4 text-neutral-400 shrink-0" />
-                  </button>
-
-                  <div className="grid grid-cols-2 gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => void handleDownloadApp("json")}
-                      className="flex items-center justify-center gap-2 rounded-xl border border-white/[0.1] bg-[#141414] hover:bg-white/[0.08] py-2.5 px-3 text-xs font-semibold text-neutral-200 hover:text-white transition cursor-pointer"
-                    >
-                      <Download className="size-3.5" />
-                      <span>Export JSON Bundle</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setGithubSyncModalOpen(true)}
-                      className="flex items-center justify-center gap-2 rounded-xl border border-white/[0.1] bg-[#141414] hover:bg-white/[0.08] py-2.5 px-3 text-xs font-semibold text-white transition cursor-pointer"
-                    >
-                      <Github className="size-3.5" />
-                      <span>Push to GitHub</span>
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* TAB 3: CUSTOM DOMAIN CONFIGURATION & SHARE */}
-              {publishTab === "domain" && (
-                <div className="mt-3.5 space-y-3.5">
-                  <div className="rounded-2xl border border-white/[0.08] bg-[#242424] p-4 space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <Globe className="size-4 text-neutral-300" />
-                        <h4 className="text-xs font-semibold text-white">Custom Domain Configuration</h4>
-                      </div>
-                      {domainVerified ? (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-400">
-                          <Check className="size-3" /> Connected
-                        </span>
-                      ) : (
-                        <span className="text-[11px] font-medium text-neutral-400">
-                          TLS Ready
-                        </span>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => setCustomDnsModalOpen(true)}
-                        className="flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#141414] hover:bg-white/[0.08] px-2.5 py-1 text-[10px] font-semibold text-neutral-200 hover:text-white transition cursor-pointer ml-auto"
-                      >
-                        <ShieldCheck className="size-3" />
-                        <span>Open DNS Config Modal</span>
-                      </button>
-                    </div>
-
-                    <p className="text-[11px] text-neutral-400 leading-snug">
-                      Bind your own domain (e.g. <code className="text-neutral-200">app.yourdomain.com</code>) or open the full Custom DNS modal for Cloud DNS records and live propagation testing.
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-white truncate">
+                      {isDeploying
+                        ? "Deploying Live Bundle…"
+                        : isPublished || deployStage === "live"
+                          ? "Publish Status: Live on Free Hosting"
+                          : "Ready to Publish Free (No Card Needed)"}
                     </p>
-
-                    <div className="flex items-center gap-2">
-                      <input
-                        value={customDomain}
-                        onChange={(e) => {
-                          setCustomDomain(
-                            e.target.value
-                              .toLowerCase()
-                              .replace(/^https?:\/\//i, "")
-                              .replace(/\/.*$/, "")
-                              .trim(),
-                          );
-                          setDomainVerified(false);
-                        }}
-                        placeholder="e.g. app.yourdomain.com"
-                        className="flex-1 rounded-xl border border-white/[0.1] bg-[#141414] px-3 py-2 text-xs text-white placeholder:text-neutral-500 outline-none focus:border-white/[0.28] transition"
-                      />
-                      <button
-                        type="button"
-                        disabled={!customDomain.trim() || verifyingDomain || isDeploying}
-                        onClick={async () => {
-                          const cleaned = customDomain
-                            .toLowerCase()
-                            .replace(/^https?:\/\//i, "")
-                            .replace(/\/.*$/, "")
-                            .trim();
-                          if (!cleaned.includes(".") || cleaned.length < 4 || /\s/.test(cleaned)) {
-                            toast.error("Please enter a valid domain (e.g. app.yourcompany.com)");
-                            return;
-                          }
-                          setCustomDomain(cleaned);
-                          setVerifyingDomain(true);
-                          await publishAppWithPipeline(built, publishSlug, cleaned);
-                          setVerifyingDomain(false);
-                          setDomainVerified(true);
-                        }}
-                        className="rounded-xl bg-white hover:bg-neutral-200 px-3.5 py-2 text-xs font-semibold text-neutral-950 disabled:opacity-40 transition shrink-0 shadow-sm cursor-pointer"
-                      >
-                        {verifyingDomain ? "Publishing…" : domainVerified ? "Published ✔" : "Bind & Publish"}
-                      </button>
-                    </div>
-
-                    {domainVerified ? (
-                      <div className="rounded-xl bg-[#141414] p-3 border border-emerald-500/30 text-[11px] space-y-2 text-white">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <p className="font-semibold text-emerald-400 flex items-center gap-1.5">
-                            <Check className="size-3.5" /> Domain {customDomain} bound in cloud registry!
-                          </p>
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              disabled={verifyingConnectivity}
-                              onClick={() => void verifyPublishedConnectivity(publishSlug, customDomain)}
-                              className="inline-flex items-center gap-1 rounded-lg border border-white/[0.12] bg-[#242424] px-2.5 py-1 text-[10px] font-semibold text-neutral-200 hover:text-white transition cursor-pointer disabled:opacity-50"
-                            >
-                              <RefreshCw className={`size-3 ${verifyingConnectivity ? "animate-spin" : ""}`} />
-                              <span>Re-check DNS</span>
-                            </button>
-                            <a
-                              href={
-                                connectivityStatus?.customDomainResult?.httpReachable &&
-                                connectivityStatus?.customDomainResult?.vercelDomainAttached
-                                  ? `https://${customDomain}`
-                                  : `/p/${publishSlug}`
-                              }
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-1 text-[10px] font-semibold text-emerald-300 hover:bg-emerald-500/25 transition whitespace-nowrap"
-                            >
-                              <ExternalLink className="size-3" />
-                              <span>Open Live URL</span>
-                            </a>
-                          </div>
-                        </div>
-                        {connectivityStatus?.customDomainResult ? (
-                          <div className="space-y-1.5 rounded-lg border border-white/[0.08] bg-[#1b1b1b] p-2.5 text-[10px]">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <span
-                                className={
-                                  connectivityStatus.customDomainResult.httpReachable &&
-                                  connectivityStatus.customDomainResult.vercelDomainAttached
-                                    ? "font-semibold text-emerald-300"
-                                    : "font-semibold text-amber-300"
-                                }
-                              >
-                                {connectivityStatus.customDomainResult.statusMessage}
-                              </span>
-                              <span className="font-mono text-neutral-300 tabular-nums whitespace-nowrap">
-                                {connectivityStatus.latencyMs} ms · HTTP {connectivityStatus.httpStatus}
-                              </span>
-                            </div>
-                            {connectivityStatus.customDomainResult.nextStep && (
-                              <p className="text-neutral-300 leading-relaxed">
-                                {connectivityStatus.customDomainResult.nextStep}
-                              </p>
-                            )}
-                          </div>
-                        ) : (
-                          <p className="text-[10px] text-neutral-400">
-                            For root domains set <strong className="text-white">A</strong> (<code className="text-white">@</code> &rarr; <code className="text-white">76.76.21.21</code>); for subdomains set <strong className="text-white">CNAME</strong> &rarr; <code className="text-white">cname.vercel-dns.com.</code>, and add <code className="text-white">{customDomain}</code> inside Vercel &rarr; Settings &rarr; Domains.
-                          </p>
-                        )}
-                      </div>
-                    ) : (
-                      <div className="rounded-xl bg-[#141414] p-2.5 text-[10px] text-neutral-400 space-y-0.5 border border-white/[0.08]">
-                        <p className="font-medium text-white">DNS Setup Tip:</p>
-                        <p>Add an <strong className="text-white">A</strong> record (<strong className="text-white">@</strong> &rarr; <strong className="text-white">76.76.21.21</strong>) for root domains or <strong className="text-white">CNAME</strong> &rarr; <strong className="text-white">cname.vercel-dns.com.</strong> for subdomains, then click <strong className="text-white">Open DNS Config Modal</strong> for live checking.</p>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Share Live App Link */}
-                  <div className="rounded-2xl border border-white/[0.08] bg-[#242424] p-4 space-y-2">
-                    <label className="text-xs font-semibold text-white block">Share Published App:</label>
-                    <div className="grid grid-cols-3 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => shareApp("whatsapp", built)}
-                        className="flex items-center justify-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-950/25 px-3 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-900/35 transition cursor-pointer"
-                      >
-                        <span>WhatsApp</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => shareApp("email", built)}
-                        className="flex items-center justify-center gap-1.5 rounded-xl border border-white/[0.1] bg-[#141414] px-3 py-2 text-xs font-semibold text-neutral-200 hover:bg-white/[0.08] hover:text-white transition cursor-pointer"
-                      >
-                        <span>Email</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => shareApp("more", built)}
-                        className="flex items-center justify-center gap-1.5 rounded-xl border border-white/[0.1] bg-[#141414] px-3 py-2 text-xs font-semibold text-white hover:bg-white/[0.08] transition cursor-pointer"
-                      >
-                        <span>Copy Link</span>
-                      </button>
-                    </div>
+                    <p className="text-[11px] text-neutral-400 truncate">
+                      {domainVerified && customDomain
+                        ? `Bound to ${customDomain} & /p/${publishSlug}`
+                        : isPublished
+                          ? `Active at /p/${publishSlug}`
+                          : "Tap Publish Free below or Generate QR to share immediately."}
+                    </p>
                   </div>
                 </div>
-              )}
-
-              {/* Action Buttons */}
-              <div className="mt-4 flex items-center justify-between gap-2 pt-3 border-t border-white/[0.08]">
-                <button
-                  type="button"
-                  onClick={() => setPublishOpen(false)}
-                  className="rounded-full border border-white/[0.1] bg-[#242424] px-4 py-2 text-xs font-medium text-neutral-300 hover:text-white hover:bg-white/[0.12] transition cursor-pointer"
-                >
-                  Close
-                </button>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setCustomDnsModalOpen(true)}
-                    className="flex items-center gap-1.5 rounded-full border border-white/[0.1] bg-[#242424] px-3.5 py-2 text-xs font-semibold text-neutral-200 hover:text-white hover:bg-white/[0.12] transition cursor-pointer"
-                  >
-                    <Globe className="size-3.5" /> Custom Domain (Optional)
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isDeploying}
-                    onClick={async () => {
-                      const slug = await publishAppWithPipeline(built, publishSlug);
-                      setPublishOpen(false);
-                      navigate({ to: "/p/$appId", params: { appId: slug } });
-                    }}
-                    className="flex items-center gap-1.5 rounded-full bg-white hover:bg-neutral-200 px-5 py-2 text-xs font-semibold text-neutral-950 shadow disabled:opacity-50 transition cursor-pointer"
-                  >
-                    {isDeploying ? <Loader2 className="size-3.5 animate-spin" /> : <ExternalLink className="size-3.5" />}
-                    <span>{isDeploying ? "Publishing…" : isPublished ? "Open Live App" : "Publish Free & Open App"}</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          </>
-        )}
-
-        <GitHubSyncModal
-          isOpen={githubSyncModalOpen}
-          onClose={() => setGithubSyncModalOpen(false)}
-          projectName={built.name}
-          projectDescription={built.description}
-          files={userProjectFiles}
-          onExportSuccess={(url) => {
-            toast.success(`Exported to GitHub: ${url}`);
-          }}
-        />
-
-        <CustomDnsModal
-          isOpen={customDnsModalOpen}
-          onClose={() => setCustomDnsModalOpen(false)}
-          defaultDomain={customDomain}
-          appSlug={publishSlug}
-          onSaveDomain={async (domain) => {
-            setCustomDomain(domain);
-            await publishAppWithPipeline(built, publishSlug, domain);
-            setDomainVerified(true);
-          }}
-        />
-      </div>
-    );
-  }
-
-
-
-  /* ---------- Questions view ---------- */
-  if (questions && questions.length > 0) {
-    const safeStep = Math.min(Math.max(0, step), questions.length - 1);
-    const q = questions[safeStep];
-    const last = safeStep === questions.length - 1;
-    const isApiKeyQuestion = Boolean(q?.requiresApiKey);
-    const keyName = q?.apiKeyName || "Service API Key";
-
-    const submitCurrentStep = () => {
-      const chosen = answers[safeStep] || q.options?.[0] || "Recommended default";
-      const updatedAnswers = answers.map((v, i) => (i === safeStep ? v || chosen : v));
-      if (!answers[safeStep]) {
-        setAnswers(updatedAnswers);
-      }
-      if (last) {
-        const targetIdea = (activeScopingIdea || idea || "Custom Application").trim() || "Custom Application";
-        triggerBuild(
-          targetIdea,
-          questions.map((qItem, i) => ({
-            question: qItem.question,
-            answer: updatedAnswers[i] || qItem.options?.[0] || "Recommended default",
-          })),
-          undefined,
-          scopingIsNewProject ? false : undefined,
-        );
-      } else {
-        setStep((s) => Math.min(questions.length - 1, s + 1));
-      }
-    };
-
-    return (
-      <div className="flex min-h-[100dvh] flex-col bg-[#141414] font-sans text-neutral-100">
-        <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center justify-between border-b border-white/[0.08] bg-[#1b1b1b]/95 px-4 backdrop-blur-md">
-          <button
-            type="button"
-            onClick={reset}
-            className="flex items-center gap-1.5 text-sm text-neutral-300 hover:text-white cursor-pointer"
-          >
-            <ArrowLeft className="size-4" /> Back
-          </button>
-          <span className="text-xs font-medium text-neutral-400 tabular-nums">
-            Question {safeStep + 1} of {questions.length}
-          </span>
-          <button
-            type="button"
-            disabled={isBuilding}
-            onClick={() => {
-              const targetIdea = (activeScopingIdea || idea || "Custom Application").trim() || "Custom Application";
-              triggerBuild(
-                targetIdea,
-                questions.map((qItem, i) => ({
-                  question: qItem.question,
-                  answer: answers[i] || qItem.options?.[0] || "Recommended default",
-                })),
-                undefined,
-                scopingIsNewProject ? false : undefined,
-              );
-            }}
-            className="rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-neutral-950 hover:bg-neutral-200 disabled:opacity-50 cursor-pointer whitespace-nowrap transition"
-          >
-            Submit &amp; Build Now
-          </button>
-        </header>
-
-        <div className="flex-1 overflow-y-auto px-4 py-6 sm:py-8">
-          <div className="mx-auto max-w-lg rounded-3xl border border-white/[0.1] bg-[#1b1b1b] p-5 sm:p-6 shadow-2xl space-y-5">
-            <div>
-              <div className="flex items-center gap-2 mb-1.5 text-xs text-neutral-400">
-                <span className="font-semibold text-neutral-300 tabular-nums">
-                  Step {safeStep + 1} of {questions.length}
+                <span className="text-xs font-mono font-semibold text-neutral-200 tabular-nums shrink-0">
+                  {deployProgress}%
                 </span>
-                {isApiKeyQuestion && (
-                  <span className="flex items-center gap-1 font-medium text-amber-300">
-                    · <Key className="size-3" /> API Key Integration
-                  </span>
-                )}
               </div>
-              <h2 className="text-xl sm:text-2xl font-semibold leading-snug text-white">{q.question}</h2>
+
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#0b0c11]">
+                <div
+                  className={cn(
+                    "h-full rounded-full transition-all duration-300",
+                    deployStage === "live" || isPublished ? "bg-emerald-500" : "bg-blue-500",
+                  )}
+                  style={{ width: `${deployProgress}%` }}
+                />
+              </div>
             </div>
 
-            {isApiKeyQuestion && (
-              <div className="rounded-2xl border border-amber-500/30 bg-[#242424] p-4 space-y-3">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-center gap-2.5">
-                    <div className="flex size-8 items-center justify-center rounded-xl bg-amber-500 text-neutral-950 shadow-xs">
-                      <Key className="size-4" />
-                    </div>
-                    <div>
-                      <h4 className="text-sm font-semibold text-white">{keyName}</h4>
-                      <p className="text-xs text-neutral-400">
-                        {q.apiKeyHelp || "Enter your API key below or skip to use environment placeholders."}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-[11px] font-medium text-neutral-400 block">
-                    Enter Key Value
-                  </label>
-                  <div className="relative">
-                    <input
-                      type={showKeySecret[safeStep] ? "text" : "password"}
-                      value={apiKeyInputs[safeStep] || ""}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setApiKeyInputs((prev) => ({ ...prev, [safeStep]: val }));
-                        setAnswers((prev) => prev.map((v, i) => (i === safeStep ? val : v)));
-                      }}
-                      placeholder={q.apiKeyPlaceholder || "Paste API key (e.g. sk-proj-... or pk_live_...)"}
-                      className="w-full rounded-xl border border-white/[0.1] bg-[#141414] px-4 py-2.5 pr-10 text-xs font-mono text-white outline-none placeholder:text-neutral-500 focus:border-white/[0.28]"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowKeySecret((prev) => ({ ...prev, [safeStep]: !prev[safeStep] }))}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-white p-1 cursor-pointer"
-                    >
-                      {showKeySecret[safeStep] ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
-                    </button>
-                  </div>
-                </div>
-
-                <div className="flex flex-col sm:flex-row items-center gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const val = (apiKeyInputs[safeStep] || "").trim();
-                      if (!val) {
-                        toast.error("Please enter your API key or click Skip below.");
-                        return;
-                      }
-                      setApiKeys((prev) => ({ ...prev, [keyName]: val }));
-                      const masked = val.length > 8 ? `${val.slice(0, 4)}...${val.slice(-4)}` : "Provided";
-                      const ansText = `Configured ${keyName}: (${masked})`;
-                      setAnswers((a) => a.map((v, i) => (i === safeStep ? ansText : v)));
-                      toast.success(`${keyName} saved! Our AI will integrate it in the code.`);
-                      if (!last) setStep((s) => Math.min(questions.length - 1, s + 1));
-                    }}
-                    className="w-full sm:flex-1 flex items-center justify-center gap-2 rounded-xl bg-white hover:bg-neutral-200 py-2 px-4 text-xs font-semibold text-neutral-950 transition cursor-pointer"
-                  >
-                    <Check className="size-3.5" /> Save &amp; Integrate Key in Code
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const ansText = "Skip for now (Use environment placeholder)";
-                      setAnswers((a) => a.map((v, i) => (i === safeStep ? ansText : v)));
-                      toast.info("Skipped API key. Coder will provide .env template.");
-                      if (!last) setStep((s) => Math.min(questions.length - 1, s + 1));
-                    }}
-                    className="w-full sm:w-auto rounded-xl border border-white/[0.1] bg-[#141414] px-4 py-2 text-xs font-semibold text-neutral-300 hover:text-white transition cursor-pointer"
-                  >
-                    Skip for now
-                  </button>
-                </div>
-              </div>
-            )}
-
-            <div className="space-y-2.5">
-              <p className="text-xs font-medium text-neutral-400">
-                {isApiKeyQuestion ? "Or Choose from Options:" : "Select an option:"}
-              </p>
-              {q.options.map((o) => {
-                const sel = answers[safeStep] === o;
+            <div className="mt-4 grid grid-cols-3 gap-1.5 rounded-2xl bg-[#0b0c11] p-1 border border-white/[0.08] text-xs">
+              {(
+                [
+                  { id: "pipeline", label: "Deploy", icon: Rocket },
+                  { id: "export", label: "Install & Export", icon: Package },
+                  { id: "domain", label: "Domain & QR", icon: Globe },
+                ] as const
+              ).map((t) => {
+                const Icon = t.icon;
                 return (
                   <button
-                    key={o}
+                    key={t.id}
                     type="button"
-                    onClick={() => setAnswers((a) => a.map((v, i) => (i === safeStep ? o : v)))}
+                    onClick={() => setPublishTab(t.id)}
                     className={cn(
-                      "flex w-full items-center justify-between gap-3 rounded-xl px-4 py-3 text-left text-sm border transition cursor-pointer",
-                      sel
-                        ? "bg-white text-neutral-950 border-white font-semibold"
-                        : "bg-[#242424] text-neutral-200 border-white/[0.08] hover:border-white/[0.2] hover:text-white",
+                      "flex items-center justify-center gap-1.5 rounded-xl py-2 font-semibold transition cursor-pointer",
+                      publishTab === t.id ? "bg-blue-600 text-white" : "text-neutral-400 hover:text-white",
                     )}
                   >
-                    <span>{o}</span>
-                    {sel && <Check className="size-4 shrink-0 text-neutral-950" />}
+                    <Icon className="size-3.5" />
+                    <span>{t.label}</span>
                   </button>
                 );
               })}
             </div>
 
-            {/* Inline Submit / Next CTA positioned right below options */}
-            <div className="flex items-center gap-3 pt-2 border-t border-white/[0.08]">
-              {safeStep > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setStep((s) => Math.max(0, s - 1))}
-                  className="rounded-xl border border-white/[0.1] bg-[#242424] px-4 py-2.5 text-sm font-medium text-neutral-300 hover:text-white cursor-pointer transition"
-                >
-                  Previous
-                </button>
-              )}
-              <button
-                type="button"
-                disabled={isBuilding}
-                onClick={submitCurrentStep}
-                className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-white hover:bg-neutral-200 py-3 px-5 text-sm font-semibold text-neutral-950 disabled:opacity-40 transition cursor-pointer"
-              >
-                {isBuilding ? (
-                  <>
-                    <Loader2 className="size-4 animate-spin" /> Writing Production Code…
-                  </>
-                ) : last ? (
-                  <>
-                    <Rocket className="size-4" /> Submit &amp; Write Project Code
-                  </>
-                ) : (
-                  "Submit & Next Question"
+            {publishTab === "pipeline" && (
+              <div className="mt-3.5 space-y-3 rounded-2xl border border-white/[0.08] bg-[#1a1d28] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <label className="text-xs font-semibold text-white block">Free 1-Click Hosting</label>
+                    <p className="text-[11px] text-neutral-400">
+                      Package {activeModalBuilt.files.length || 1} file(s) &amp; generate live QR code
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={generatingQr || isDeploying}
+                      onClick={async () => {
+                        if (inlinePublishQrOpen) {
+                          setInlinePublishQrOpen(false);
+                          return;
+                        }
+                        setGeneratingQr(true);
+                        try {
+                          const slug = await persistPublishedApp(activeModalBuilt, publishSlug);
+                          setPublishSlug(slug);
+                          setIsPublished(true);
+                          setInlinePublishQrOpen(true);
+                          toast.success("QR code ready! Scan to open your app on the internet.");
+                        } finally {
+                          setGeneratingQr(false);
+                        }
+                      }}
+                      className={cn(
+                        "inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition cursor-pointer disabled:opacity-50",
+                        inlinePublishQrOpen
+                          ? "border-blue-400/50 bg-blue-500/20 text-blue-200"
+                          : "border-white/[0.14] bg-[#0b0c11] hover:bg-white/[0.1] text-white",
+                      )}
+                    >
+                      {generatingQr ? <Loader2 className="size-3.5 animate-spin" /> : <QrCode className="size-3.5 text-sky-400" />}
+                      <span>{inlinePublishQrOpen ? "Hide QR" : "Generate QR"}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isDeploying}
+                      onClick={() => void publishAppWithPipeline(activeModalBuilt, publishSlug)}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 px-3.5 py-2 text-xs font-semibold text-white disabled:opacity-50 cursor-pointer"
+                    >
+                      {isDeploying ? <Loader2 className="size-3.5 animate-spin" /> : <Rocket className="size-3.5" />}
+                      <span>{isDeploying ? "Publishing…" : isPublished ? "Republish Free" : "Publish Free"}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {inlinePublishQrOpen && (
+                  <AppQrCodeCard
+                    appName={activeModalBuilt.name}
+                    slug={publishSlug || activeModalBuilt.name}
+                    logoUrl={activeModalBuilt.logoUrl}
+                    customDomain={domainVerified ? customDomain : undefined}
+                    defaultMode="standalone"
+                    compact
+                  />
                 )}
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
 
-  /* ---------- Home (Landing UI adapted as No-Code Platform Front-End) ---------- */
-  return (
-    <MyAIDesignHero
-      topModals={
-        <>
-          {projectControlCenterModal}
-          {sharedFileInputs}
-          {plusMenuOverlay}
-          {githubImportModalOverlay}
-          {modelSelectorOverlay}
-        </>
-      }
-      header={
-        <header className="flex items-center justify-between px-6 py-5 sm:px-10 sm:py-7">
-          <Link to="/build" className="flex items-center gap-2.5 shrink-0 hover:opacity-90 transition">
-            <span className="text-[22px] font-semibold tracking-tight text-white whitespace-nowrap">
-              MyGen
-            </span>
-          </Link>
+                <div className="flex items-center gap-2 rounded-xl border border-white/[0.1] bg-[#0b0c11] px-3 py-2 text-xs">
+                  <Globe className="size-3.5 text-neutral-400 shrink-0" />
+                  <span className="text-neutral-500 truncate">
+                    {typeof window !== "undefined" ? `${window.location.origin}/p/` : "https://mygen.app/p/"}
+                  </span>
+                  <input
+                    value={publishSlug}
+                    onChange={(e) => setPublishSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ""))}
+                    className="bg-transparent font-semibold text-white outline-none flex-1 min-w-0"
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const slug = await persistPublishedApp(activeModalBuilt, publishSlug);
+                      const liveUrl = `${window.location.origin}/p/${slug}`;
+                      navigator.clipboard.writeText(liveUrl);
+                      toast.success("Public live URL copied!");
+                    }}
+                    className="flex items-center gap-1 text-[11px] font-semibold text-neutral-300 hover:text-white shrink-0 cursor-pointer"
+                  >
+                    <Copy className="size-3" /> Copy
+                  </button>
+                </div>
 
-          <div className="flex items-center gap-2 sm:gap-3">
-            <div className="hidden sm:flex items-center gap-1 rounded-full border border-white/[0.1] bg-[#1b1b1b] p-1">
-              <span className="rounded-full bg-white text-neutral-950 px-3.5 py-1 text-xs font-semibold">
-                No-Code
-              </span>
-              <Link
-                to="/research"
-                className="rounded-full px-3.5 py-1 text-xs font-medium text-neutral-300 hover:text-white transition"
-              >
-                Research
-              </Link>
-            </div>
+                {deployLogs.length > 0 && (
+                  <div className="rounded-xl bg-[#0b0c11] border border-white/[0.08] p-3 text-[11px] font-mono text-neutral-300 space-y-1 max-h-36 overflow-y-auto">
+                    {deployLogs.map((line, i) => (
+                      <div key={i} className={line.startsWith("✔") ? "text-emerald-400 font-semibold" : ""}>
+                        {line}
+                      </div>
+                    ))}
+                  </div>
+                )}
 
-            <button
-              type="button"
-              onClick={() => setShowHistory((v) => !v)}
-              className={cn(
-                "flex size-9 items-center justify-center rounded-full border border-white/[0.1] bg-[#1b1b1b] text-neutral-200 hover:bg-[#242424] hover:text-white transition cursor-pointer",
-                showHistory && "bg-white text-neutral-950 border-white",
-              )}
-              title="Project History"
-              aria-label="Project History"
-            >
-              <History className="size-4" />
-            </button>
+                <div className="rounded-xl border border-white/[0.08] bg-[#0b0c11] p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-white">Published URL Connectivity</span>
+                    <button
+                      type="button"
+                      disabled={verifyingConnectivity || !publishSlug}
+                      onClick={async () => {
+                        const slug = await persistPublishedApp(activeModalBuilt, publishSlug);
+                        const res = await verifyPublishedConnectivity(slug, domainVerified ? customDomain : undefined);
+                        if (res?.ok) {
+                          toast.success(`Verified ${res.liveUrl} (${res.httpStatus} OK in ${res.latencyMs}ms)`);
+                        } else {
+                          toast.info("Publish the app first to test its public endpoint.");
+                        }
+                      }}
+                      className="rounded-lg border border-white/[0.1] bg-[#1a1d28] px-2.5 py-1 text-[10px] font-semibold text-neutral-200 hover:text-white cursor-pointer disabled:opacity-50"
+                    >
+                      {verifyingConnectivity ? "Verifying…" : "Verify Connectivity"}
+                    </button>
+                  </div>
+                  {connectivityStatus && (
+                    <div className="grid grid-cols-3 gap-2 text-[10px] font-mono">
+                      <div className="rounded-lg bg-[#13151e] px-2 py-1 border border-white/[0.08]">
+                        HTTP {connectivityStatus.httpStatus}
+                      </div>
+                      <div className="rounded-lg bg-[#13151e] px-2 py-1 border border-white/[0.08]">
+                        {connectivityStatus.latencyMs}ms
+                      </div>
+                      <div className="rounded-lg bg-[#13151e] px-2 py-1 border border-white/[0.08]">
+                        {Math.max(1, Math.round(connectivityStatus.payloadBytes / 1024))} KB
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
 
-            <button
-              type="button"
-              onClick={() => setProjectMenuOpen(true)}
-              className="flex size-9 items-center justify-center rounded-full border border-white/[0.1] bg-[#1b1b1b] text-neutral-200 hover:bg-[#242424] hover:text-white transition cursor-pointer"
-              title="Workspace Tools"
-              aria-label="Workspace Tools"
-            >
-              <SlidersHorizontal className="size-4" />
-            </button>
-          </div>
-        </header>
-      }
-      prompt={idea}
-      onPromptChange={setIdea}
-      onSubmitPrompt={() => {
-        if (isBuilding || plan.isPending) return;
-        const trimmed = idea.trim();
-        const hasAttach = attachedImages.length > 0 || Boolean(folderContext);
-        if (trimmed && isNoPromptDecline(trimmed) && !hasAttach) {
-          setIdea("");
-          toast.info("No problem! Describe any app, website, or game whenever you're ready.");
-          return;
-        }
-        if (trimmed || hasAttach) {
-          const toBuild =
-            trimmed ||
-            (attachedImages.length > 0
-              ? "Design and build an interactive application based on the attached image"
-              : "Design and build an application based on the attached project folder");
-          if (trimmed && isBuilderQuestionPrompt(trimmed)) {
-            setIdea("");
-            void askWorkspaceQuestion(trimmed, null);
-            return;
-          }
-          plan.mutate(toBuild);
-        } else {
-          toast.info("Describe the app or website you want to build.");
-        }
-      }}
-      mode={targetPlatform}
-      onModeChange={(nextMode) => {
-        setTargetPlatform(nextMode);
-        setPreviewViewport(nextMode === "app" ? "mobile" : "desktop");
-        try {
-          localStorage.setItem("myaipro_landing_mode", nextMode);
-        } catch {
-          // ignore
-        }
-      }}
-      selectedModel={model}
-      onModelChange={(nextModel) => {
-        setModel(nextModel);
-        try {
-          localStorage.setItem("myaipro_builder_model_v1", nextModel);
-        } catch {
-          // ignore
-        }
-      }}
-      onPlusClick={() => setMenuOpen(true)}
-      onVoiceClick={() => toggle()}
-      isVoiceListening={listening}
-      isBuilding={isBuilding}
-      onStopBuild={() => void handleStopActiveBuild()}
-      gameButtonSlot={
-        isBuilding || plan.isPending ? (
-          <ControllerGameButton
-            active={waitGameOpen}
-            onClick={() => setWaitGameOpen((v) => !v)}
-          />
-        ) : undefined
-      }
-      inlineBanner={
-        idea.includes("// ==========================================") ? (
-          <div className="flex items-center justify-between text-[11px] text-neutral-200 bg-[#1b1b1b] px-3 py-2 rounded-xl border border-white/[0.1]">
-            <span className="flex items-center gap-2 font-medium">
-              <FileCode2 className="size-3.5 text-neutral-400" />
-              Imported Code &amp; Prompt Loaded
-            </span>
-            <button
-              type="button"
-              onClick={() => setIdea("")}
-              className="text-neutral-400 hover:text-white underline cursor-pointer text-[11px]"
-            >
-              Clear
-            </button>
-          </div>
-        ) : undefined
-      }
-      centerOverrideSlot={
-        plan.isPending ? (
-          <div className="mx-auto w-full max-w-xl rounded-3xl border border-white/[0.1] bg-[#1b1b1b] p-8 flex flex-col items-center justify-center text-center space-y-6 animate-in fade-in duration-300 shadow-2xl">
-            <div className="flex size-16 items-center justify-center rounded-2xl bg-[#242424] border border-white/[0.1]">
-              <Loader2 className="size-8 animate-spin text-white" />
-            </div>
-
-            <div className="space-y-2">
-              <h2 className="text-2xl sm:text-3xl text-white font-semibold tracking-tight">
-                Architecting your {targetPlatform === "app" ? "mobile app" : "web app"}…
-              </h2>
-              <p className="text-xs text-neutral-400">
-                Planning modules, state structure, and responsive layouts.
-              </p>
-              <div className="pt-3 flex flex-wrap items-center justify-center gap-3">
+            {publishTab === "export" && (
+              <div className="mt-3.5 space-y-2.5 rounded-2xl border border-white/[0.08] bg-[#1a1d28] p-4">
                 <button
                   type="button"
-                  onClick={() => plan.reset()}
-                  aria-label="Stop planning"
-                  title="Stop generating plan"
-                  className="flex h-9 items-center gap-2 rounded-full border border-white/[0.1] bg-[#242424] px-4 text-xs font-semibold text-white hover:bg-white/[0.12] active:scale-95 transition cursor-pointer"
+                  onClick={() => {
+                    setPublishOpen(false);
+                    setInstallModalOpen(true);
+                  }}
+                  className="flex w-full items-center justify-between rounded-xl border border-emerald-500/30 bg-emerald-950/20 p-3 text-left cursor-pointer"
                 >
-                  <Square className="size-3 fill-white text-white rounded-[2px]" />
-                  <span>Stop</span>
+                  <div className="flex items-center gap-3">
+                    <Smartphone className="size-4 text-emerald-300" />
+                    <div>
+                      <p className="text-xs font-semibold text-white">Install App on Device (Desktop / Mobile)</p>
+                      <p className="text-[11px] text-neutral-400">Install standalone app or scan QR for mobile install</p>
+                    </div>
+                  </div>
+                  <ExternalLink className="size-4 text-emerald-400 shrink-0" />
                 </button>
-                <ControllerGameButton
-                  active={waitGameOpen}
-                  onClick={() => setWaitGameOpen((v) => !v)}
+                <button
+                  type="button"
+                  onClick={() => void handleDownloadApp("zip")}
+                  className="flex w-full items-center justify-between rounded-xl border border-white/[0.08] bg-[#0b0c11] p-3 text-left cursor-pointer"
+                >
+                  <div className="flex items-center gap-3">
+                    <Package className="size-4 text-neutral-200" />
+                    <div>
+                      <p className="text-xs font-semibold text-white">Download Full Project ZIP (.zip)</p>
+                      <p className="text-[11px] text-neutral-400">All source files &amp; standalone HTML bundle</p>
+                    </div>
+                  </div>
+                  <Download className="size-4 text-neutral-400 shrink-0" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGithubSyncModalOpen(true)}
+                  className="flex w-full items-center justify-between rounded-xl border border-white/[0.08] bg-[#0b0c11] p-3 text-left cursor-pointer"
+                >
+                  <div className="flex items-center gap-3">
+                    <Github className="size-4 text-white" />
+                    <div>
+                      <p className="text-xs font-semibold text-white">Push to GitHub Repository</p>
+                      <p className="text-[11px] text-neutral-400">Sync your codebase directly to GitHub</p>
+                    </div>
+                  </div>
+                  <ExternalLink className="size-4 text-neutral-400 shrink-0" />
+                </button>
+              </div>
+            )}
+
+            {publishTab === "domain" && (
+              <div className="mt-3.5 space-y-3 rounded-2xl border border-white/[0.08] bg-[#1a1d28] p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-xs font-semibold text-white">Custom Domain &amp; Internet Share</h4>
+                  <button
+                    type="button"
+                    onClick={() => setCustomDnsModalOpen(true)}
+                    className="rounded-lg border border-white/[0.1] bg-[#0b0c11] px-2.5 py-1 text-[10px] font-semibold text-neutral-200 cursor-pointer"
+                  >
+                    Open DNS Setup
+                  </button>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    value={customDomain}
+                    onChange={(e) => {
+                      setCustomDomain(
+                        e.target.value.toLowerCase().replace(/^https?:\/\//i, "").replace(/\/.*$/, "").trim(),
+                      );
+                      setDomainVerified(false);
+                    }}
+                    placeholder="e.g. app.yourdomain.com"
+                    className="flex-1 rounded-xl border border-white/[0.1] bg-[#0b0c11] px-3 py-2 text-xs text-white outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={!customDomain.trim() || verifyingDomain || isDeploying}
+                    onClick={async () => {
+                      setVerifyingDomain(true);
+                      await publishAppWithPipeline(activeModalBuilt, publishSlug, customDomain.trim());
+                      setVerifyingDomain(false);
+                      setDomainVerified(true);
+                    }}
+                    className="rounded-xl bg-blue-600 hover:bg-blue-500 px-3.5 py-2 text-xs font-semibold text-white disabled:opacity-40 cursor-pointer"
+                  >
+                    {verifyingDomain ? "Binding…" : "Bind & Publish"}
+                  </button>
+                </div>
+                <AppQrCodeCard
+                  appName={activeModalBuilt.name}
+                  slug={publishSlug || activeModalBuilt.name}
+                  logoUrl={activeModalBuilt.logoUrl}
+                  customDomain={domainVerified ? customDomain : undefined}
+                  defaultMode="standalone"
+                  compact
                 />
               </div>
-              {waitGameOpen && (
-                <div className="pt-2 w-full max-w-2xl text-left">
-                  <InlineWaitRunnerGame
-                    open={waitGameOpen}
-                    onClose={() => setWaitGameOpen(false)}
-                    isWorking={isBuilding || plan.isPending}
-                    statusText="Architecting your app…"
-                  />
-                </div>
-              )}
-            </div>
-          </div>
-        ) : showHistory ? (
-          <div className="mx-auto w-full max-w-lg py-6 my-auto rounded-[24px] bg-[#1b1b1b] border border-white/[0.1] p-6 shadow-2xl">
-            <div className="flex items-center justify-between pb-3 border-b border-white/[0.08]">
-              <h2 className="text-xs font-semibold text-white">Project History</h2>
+            )}
+
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-white/[0.08]">
               <button
                 type="button"
-                onClick={() => setShowHistory(false)}
-                className="text-neutral-400 hover:text-white cursor-pointer"
+                onClick={() => setPublishOpen(false)}
+                className="rounded-full border border-white/[0.1] bg-[#1a1d28] px-4 py-2 text-xs font-medium text-neutral-300 hover:text-white cursor-pointer"
               >
-                <X className="size-4" />
+                Close
+              </button>
+              <button
+                type="button"
+                disabled={isDeploying}
+                onClick={async () => {
+                  const slug = await publishAppWithPipeline(activeModalBuilt, publishSlug);
+                  setPublishOpen(false);
+                  navigate({ to: "/p/$appId", params: { appId: slug } });
+                }}
+                className="flex items-center gap-1.5 rounded-full bg-blue-600 hover:bg-blue-500 px-5 py-2 text-xs font-semibold text-white cursor-pointer disabled:opacity-50"
+              >
+                {isDeploying ? <Loader2 className="size-3.5 animate-spin" /> : <ExternalLink className="size-3.5" />}
+                <span>{isDeploying ? "Publishing…" : isPublished ? "Open Live App" : "Publish Free & Open App"}</span>
               </button>
             </div>
-            {history.length === 0 ? (
-              <p className="py-8 text-center text-sm text-neutral-400">
-                No builds yet. Start your first idea below!
-              </p>
-            ) : (
-              <ul className="mt-4 space-y-2.5 max-h-[55vh] overflow-y-auto pr-1">
-                {history.map((h) => (
-                  <li key={h.id}>
-                    <div className="flex items-center justify-between gap-3 rounded-2xl border border-white/[0.08] bg-[#242424] px-4 py-3 hover:border-white/[0.18] transition group">
-                      <button
-                        type="button"
-                        onClick={() => openHistoryProject(h)}
-                        className="flex-1 text-left min-w-0 cursor-pointer"
-                      >
-                        <div className="flex items-center gap-2">
-                          <p className="text-sm font-semibold text-white truncate">{h.name}</p>
-                          {h.targetPlatform && (
-                            <span className="text-xs text-neutral-400 shrink-0">
-                              · {h.targetPlatform}
-                            </span>
-                          )}
-                        </div>
-                        <p className="truncate text-xs text-neutral-400 mt-0.5">{h.idea}</p>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={(e) => handleDeleteProject(h, e)}
-                        className="flex size-8 shrink-0 items-center justify-center rounded-xl border border-red-500/30 bg-red-500/10 text-red-400 hover:bg-red-500/20 transition cursor-pointer"
-                      >
-                        <Trash2 className="size-3.5" />
-                      </button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
           </div>
-        ) : undefined
-      }
-      belowCardSlot={
-        <div className="w-full max-w-[740px] flex flex-col items-center gap-3.5 mt-5">
-          {!plan.isPending && waitGameOpen && (
-            <InlineWaitRunnerGame
-              open={waitGameOpen}
-              onClose={() => setWaitGameOpen(false)}
-              isWorking={isBuilding}
-              statusText={activeJobPhase || "Building your app…"}
-            />
-          )}
-          {/* Dynamic App vs Web Starter Strip synced with App/Web toggle */}
-          <div className="w-full space-y-2">
-            <div className="flex items-center justify-between px-1 text-[11px] text-neutral-400">
-              <span className="inline-flex items-center gap-1.5 font-medium text-neutral-200">
-                {targetPlatform === "app" ? (
-                  <>
-                    <Smartphone className="size-3.5 text-neutral-400" />
-                    <span>Mobile App Mode — loads mobile UI &amp; phone preview</span>
-                  </>
-                ) : (
-                  <>
-                    <Monitor className="size-3.5 text-neutral-400" />
-                    <span>Web App Mode — loads full desktop web layout &amp; browser preview</span>
-                  </>
-                )}
-              </span>
-              <span className="hidden sm:inline text-neutral-500">Click a starter to launch</span>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              {(targetPlatform === "app" ? APP_STARTER_TEMPLATES : WEB_STARTER_TEMPLATES).map((tpl) => (
-                <button
-                  key={tpl.title}
-                  type="button"
-                  disabled={isBuilding || plan.isPending}
-                  onClick={() => {
-                    setIdea(tpl.prompt);
-                    plan.mutate(tpl.prompt);
-                  }}
-                  className="group flex flex-col items-start justify-between rounded-2xl border border-white/[0.1] bg-[#1b1b1b] hover:bg-[#242424] hover:border-white/[0.2] px-3.5 py-2.5 text-left transition cursor-pointer disabled:opacity-50"
-                >
-                  <div className="flex w-full items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-white transition truncate">
-                      {tpl.title}
-                    </span>
-                    {targetPlatform === "app" ? (
-                      <Smartphone className="size-3 text-neutral-500 group-hover:text-white shrink-0" />
-                    ) : (
-                      <Monitor className="size-3 text-neutral-500 group-hover:text-white shrink-0" />
-                    )}
-                  </div>
-                  <span className="mt-1 text-[11px] leading-snug text-neutral-400 line-clamp-1">
-                    {tpl.subtitle}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Built Apps Grid — live interface preview if opened in last 10 min, icon + name when older */}
-          <RecentProjectsGrid
-            projects={history}
-            onOpenProject={(projectId) => {
-              const found = history.find((item) => item.id === projectId);
-              if (found) openHistoryProject(found);
-            }}
-          />
-
-          <div className="w-full">
-            <FeatureNavBar activeTab="build" variant="inline" />
-          </div>
-
-          {(folderName || attachedImages.length > 0) && (
-            <div className="flex flex-wrap justify-center items-center gap-2 pt-1">
-              {folderName && (
-                <div className="flex items-center gap-1.5 rounded-full border border-white/[0.1] bg-[#1b1b1b] text-neutral-200 px-3.5 py-1 text-xs">
-                  <Folder className="size-3.5 text-neutral-400" />
-                  <span>
-                    Folder: <strong>{folderName}</strong>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFolderName(null);
-                      setFolderContext(null);
-                    }}
-                    className="ml-1 text-neutral-400 hover:text-red-400 cursor-pointer"
-                  >
-                    <X className="size-3" />
-                  </button>
-                </div>
-              )}
-              {attachedImages.map((src, idx) => (
-                <div
-                  key={idx}
-                  className="relative size-10 rounded-xl overflow-hidden border border-white/[0.12] bg-[#1b1b1b] shadow-sm"
-                >
-                  <img
-                    src={src}
-                    alt="Upload preview"
-                    referrerPolicy="no-referrer"
-                    className="size-full object-cover"
-                  />
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setAttachedImages((prev) => prev.filter((_, i) => i !== idx))
-                    }
-                    className="absolute top-0.5 right-0.5 rounded-full bg-black/75 text-white p-0.5 cursor-pointer"
-                  >
-                    <X className="size-2.5" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      }
-      bottomModals={
-        <>
-          <GitHubSyncModal
-            isOpen={githubSyncModalOpen}
-            onClose={() => setGithubSyncModalOpen(false)}
-            projectName={idea ? idea.split(" ")[0] : "my-web-app"}
-            projectDescription={idea}
-            files={[]}
-            onExportSuccess={(url) => {
-              toast.success(`Exported to GitHub: ${url}`);
-            }}
-          />
-
-          <CustomDnsModal
-            isOpen={customDnsModalOpen}
-            onClose={() => setCustomDnsModalOpen(false)}
-            defaultDomain={customDomain}
-            appSlug={publishSlug || undefined}
-            onSaveDomain={async (domain) => {
-              setCustomDomain(domain);
-              const target = built || {
-                name: idea.trim() || history[0]?.name || "My Web Application",
-                description: "Published Web Application",
-                preview_html: history[0]?.preview_html || "",
-                files: history[0]?.files || [],
-              };
-              await publishAppWithPipeline(target, publishSlug || undefined, domain);
-              setDomainVerified(true);
-            }}
-          />
         </>
-      }
-    />
+      )}
+
+      <GitHubSyncModal
+        isOpen={githubSyncModalOpen}
+        onClose={() => setGithubSyncModalOpen(false)}
+        projectName={activeModalBuilt.name}
+        projectDescription={activeModalBuilt.description}
+        files={userProjectFiles}
+        onExportSuccess={(url) => {
+          toast.success(`Exported to GitHub: ${url}`);
+        }}
+      />
+
+      <CustomDnsModal
+        isOpen={customDnsModalOpen}
+        onClose={() => setCustomDnsModalOpen(false)}
+        defaultDomain={customDomain}
+        appSlug={publishSlug || undefined}
+        onSaveDomain={async (domain) => {
+          setCustomDomain(domain);
+          await publishAppWithPipeline(activeModalBuilt, publishSlug || undefined, domain);
+          setDomainVerified(true);
+        }}
+      />
+
+      <AppQrModal
+        isOpen={qrModalOpen}
+        onClose={() => setQrModalOpen(false)}
+        appName={activeModalBuilt.name}
+        slug={publishSlug || activeModalBuilt.name}
+        logoUrl={activeModalBuilt.logoUrl}
+        customDomain={domainVerified ? customDomain : undefined}
+      />
+
+      <AppInstallModal
+        isOpen={installModalOpen}
+        onClose={() => setInstallModalOpen(false)}
+        appName={activeModalBuilt.name}
+        slug={publishSlug || activeModalBuilt.name}
+        logoUrl={activeModalBuilt.logoUrl}
+        customDomain={domainVerified ? customDomain : undefined}
+        onDownloadStandaloneHtml={() => void handleDownloadApp("html")}
+        onEnsurePublished={async () => {
+          const slug = await persistPublishedApp(activeModalBuilt, publishSlug || undefined);
+          setPublishSlug(slug);
+          setIsPublished(true);
+          return slug;
+        }}
+      />
+    </div>
   );
 }

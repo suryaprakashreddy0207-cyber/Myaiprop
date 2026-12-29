@@ -9,7 +9,7 @@ import {
 import { useEffect, useRef, useState, useMemo } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase, isSupabaseConfigured } from "@/integrations/supabase/client";
 import { auth } from "@/lib/firebase";
 import { withBasePath } from "@/lib/base-path";
 import { onAuthStateChanged, signOut } from "firebase/auth";
@@ -49,15 +49,16 @@ import {
   stopAutonomousTask,
   type AutonomousProjectTask,
 } from "@/lib/autonomous-task-store";
+import { useBackgroundWork } from "@/lib/background-work-store";
 import {
   Plus,
   Trash2,
   X,
   Presentation,
   Blocks,
-  Telescope,
   MoreVertical,
-  Search,
+  Film,
+  Bot,
   MessageSquare,
   Sparkles,
   Share2,
@@ -77,12 +78,14 @@ import {
   ChevronDown,
   MessageSquarePlus,
   Cpu,
+  AudioLines,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { getStandaloneAppOrigin } from "@/hooks/use-pwa-install";
 import { DeviceInstallModal } from "@/components/device-install-modal";
 import { usePWAInstall } from "@/hooks/use-pwa-install";
+import { useVoiceCursor } from "@/components/voice-cursor-operator";
 
 export const Route = createFileRoute("/_authenticated/chat")({
   component: ChatLayout,
@@ -91,8 +94,6 @@ export const Route = createFileRoute("/_authenticated/chat")({
 function ChatLayout() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [searchQuery, setSearchQuery] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [selectedChatModel, setSelectedChatModel] = useState<string>(() => {
@@ -100,9 +101,9 @@ function ChatLayout() {
     return localStorage.getItem("myaipro_chat_model_label") || "MyGen · Hydrogen";
   });
   const menuRef = useRef<HTMLDivElement>(null);
-  const searchInputRef = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
   const qc = useQueryClient();
+  const { active: voiceCursorActive, toggle: toggleVoiceCursor, activate: activateVoiceCursor } = useVoiceCursor();
   const location = useRouterState({ select: (s) => s.location.pathname });
 
   // Extract active threadId from path (e.g. /chat/abc-123 -> abc-123)
@@ -151,6 +152,11 @@ function ChatLayout() {
   >(null);
   const [sessionUnlocked, setSessionUnlocked] = useState<Record<string, boolean>>({});
   const [autonomousTasks, setAutonomousTasks] = useState<Record<string, AutonomousProjectTask>>({});
+  const bgWork = useBackgroundWork();
+  const hasActiveBuildWork = useMemo(
+    () => Object.values(bgWork).some((item) => item.kind === "build"),
+    [bgWork],
+  );
   const [deviceInstallOpen, setDeviceInstallOpen] = useState(false);
   const [showInstallBanner, setShowInstallBanner] = useState(false);
   const [installBannerDismissed, setInstallBannerDismissed] = useState(false);
@@ -421,15 +427,6 @@ function ChatLayout() {
 
   // Group threads for History: Today, Yesterday, Previous 7 Days, Older
   const groupedThreads = useMemo(() => {
-    const filtered = allThreads.filter((t) => {
-      if (!searchQuery.trim()) return true;
-      const q = searchQuery.toLowerCase();
-      return (
-        t.title.toLowerCase().includes(q) ||
-        (t.last_message && t.last_message.toLowerCase().includes(q))
-      );
-    });
-
     const now = new Date();
     const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
     const yesterday = today - 86400000;
@@ -447,7 +444,7 @@ function ChatLayout() {
       older: [],
     };
 
-    for (const t of filtered) {
+    for (const t of allThreads) {
       const time = new Date(t.updated_at).getTime();
       if (time >= today) {
         groups.today.push(t);
@@ -461,7 +458,7 @@ function ChatLayout() {
     }
 
     return groups;
-  }, [allThreads, searchQuery]);
+  }, [allThreads]);
 
   async function handleSignOut() {
     try {
@@ -480,10 +477,12 @@ function ChatLayout() {
     } catch {
       // ignore
     }
-    try {
-      await supabase.auth.signOut();
-    } catch {
-      // ignore
+    if (isSupabaseConfigured) {
+      try {
+        await supabase.auth.signOut();
+      } catch {
+        // ignore
+      }
     }
     toast.success("Signed out of your account");
     if (typeof window !== "undefined") {
@@ -597,9 +596,7 @@ function ChatLayout() {
       const key = e.key.toLowerCase();
       if (key === "k") {
         e.preventDefault();
-        setDesktopSidebarOpen(true);
-        setSearchOpen(true);
-        setTimeout(() => searchInputRef.current?.focus(), 60);
+        setDesktopSidebarOpen((v) => !v);
       } else if (key === "n") {
         e.preventDefault();
         createMut.mutate();
@@ -670,42 +667,58 @@ function ChatLayout() {
           <span className="hidden md:inline text-[11px] font-mono text-neutral-500">⌘ P</span>
         </Link>
 
+        <Link
+          to="/imagination"
+          onClick={() => setDrawerOpen(false)}
+          className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-[13px] font-medium text-neutral-200 hover:bg-white/[0.06] hover:text-white transition"
+        >
+          <span className="flex items-center gap-2.5">
+            <Film className="size-4 text-orange-400" />
+            <span>Video &amp; Image</span>
+          </span>
+          <span className="hidden md:inline text-[10px] font-semibold text-orange-300/80">Imagination</span>
+        </Link>
+
         <button
           type="button"
           onClick={() => {
-            setSearchOpen((v) => !v);
-            setTimeout(() => searchInputRef.current?.focus(), 60);
+            setDrawerOpen(false);
+            activateVoiceCursor();
           }}
           className={cn(
             "flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-[13px] font-medium transition cursor-pointer",
-            searchOpen || searchQuery
-              ? "bg-white/[0.07] text-white"
-              : "text-neutral-300 hover:bg-white/[0.06] hover:text-white",
+            voiceCursorActive
+              ? "bg-sky-500/15 text-sky-200"
+              : "text-neutral-200 hover:bg-white/[0.06] hover:text-white",
           )}
         >
           <span className="flex items-center gap-2.5">
-            <Search className="size-4 text-neutral-400" />
-            <span>Search</span>
+            <AudioLines className="size-4 text-sky-400" />
+            <span>Voice Assistant</span>
           </span>
-          <span className="hidden md:inline text-[11px] font-mono text-neutral-500">⌘ K</span>
+          <span className="hidden md:inline text-[10px] font-semibold text-sky-300/80">
+            {voiceCursorActive ? "Active" : "Speak"}
+          </span>
         </button>
 
         <Link
           to="/build"
           onClick={() => setDrawerOpen(false)}
-          className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium text-neutral-300 hover:bg-white/[0.06] hover:text-white transition"
+          className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-[13px] font-medium text-neutral-300 hover:bg-white/[0.06] hover:text-white transition"
         >
-          <Blocks className="size-4 text-neutral-400" />
-          <span>No-Code Platform</span>
-        </Link>
-
-        <Link
-          to="/research"
-          onClick={() => setDrawerOpen(false)}
-          className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium text-neutral-300 hover:bg-white/[0.06] hover:text-white transition"
-        >
-          <Telescope className="size-4 text-neutral-400" />
-          <span>Deep Research</span>
+          <span className="flex items-center gap-2.5">
+            <Blocks className="size-4 text-neutral-400" />
+            <span>No-Code Platform</span>
+          </span>
+          {hasActiveBuildWork && (
+            <span
+              className="relative flex size-2.5 shrink-0 items-center justify-center"
+              title="App build working in background"
+            >
+              <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75 animate-ping" />
+              <span className="relative inline-flex size-2 rounded-full bg-emerald-400 animate-pulse" />
+            </span>
+          )}
         </Link>
 
         <Link
@@ -717,32 +730,6 @@ function ChatLayout() {
           <span>Presentations</span>
         </Link>
       </div>
-
-      {/* Inline Search Box */}
-      {(searchOpen || searchQuery.trim().length > 0) && (
-        <div className="px-3 pb-2">
-          <div className="relative flex items-center">
-            <Search className="absolute left-2.5 size-3.5 text-neutral-500 pointer-events-none" />
-            <input
-              ref={searchInputRef}
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search chats…"
-              className="w-full rounded-lg bg-[#242424] py-1.5 pl-8 pr-7 text-xs text-white placeholder:text-neutral-500 border border-white/[0.08] focus:border-white/25 focus:outline-none transition"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery("")}
-                className="absolute right-2 text-neutral-400 hover:text-white p-0.5 cursor-pointer"
-              >
-                <X className="size-3" />
-              </button>
-            )}
-          </div>
-        </div>
-      )}
 
       {/* Divider + History Feed */}
       <div className="mx-3 border-t border-white/[0.07]" />
@@ -772,6 +759,7 @@ function ChatLayout() {
                   active={location.includes(t.id)}
                   isUnlocked={!!sessionUnlocked[t.id] || isThreadUnlockedInSession(t.id)}
                   task={autonomousTasks[t.id]}
+                  isBgWorking={Boolean(bgWork[t.id])}
                   onStopTask={() => {
                     stopAutonomousTask(t.id);
                     setAutonomousTasks(getAllAutonomousTasks());
@@ -823,6 +811,7 @@ function ChatLayout() {
                   active={location.includes(t.id)}
                   isUnlocked={!!sessionUnlocked[t.id] || isThreadUnlockedInSession(t.id)}
                   task={autonomousTasks[t.id]}
+                  isBgWorking={Boolean(bgWork[t.id])}
                   onStopTask={() => {
                     stopAutonomousTask(t.id);
                     setAutonomousTasks(getAllAutonomousTasks());
@@ -874,6 +863,7 @@ function ChatLayout() {
                   active={location.includes(t.id)}
                   isUnlocked={!!sessionUnlocked[t.id] || isThreadUnlockedInSession(t.id)}
                   task={autonomousTasks[t.id]}
+                  isBgWorking={Boolean(bgWork[t.id])}
                   onStopTask={() => {
                     stopAutonomousTask(t.id);
                     setAutonomousTasks(getAllAutonomousTasks());
@@ -925,6 +915,7 @@ function ChatLayout() {
                   active={location.includes(t.id)}
                   isUnlocked={!!sessionUnlocked[t.id] || isThreadUnlockedInSession(t.id)}
                   task={autonomousTasks[t.id]}
+                  isBgWorking={Boolean(bgWork[t.id])}
                   onStopTask={() => {
                     stopAutonomousTask(t.id);
                     setAutonomousTasks(getAllAutonomousTasks());
@@ -1173,24 +1164,36 @@ function ChatLayout() {
                     type="button"
                     onClick={() => {
                       setMenuOpen(false);
-                      navigate({ to: "/build" });
+                      navigate({ to: "/imagination" });
                     }}
                     className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs text-neutral-200 hover:bg-white/[0.07] transition text-left cursor-pointer"
                   >
-                    <Blocks className="size-3.5 text-neutral-400" />
-                    <span>No-Code Platform</span>
+                    <Film className="size-3.5 text-orange-400" />
+                    <span>Video &amp; Image Creator</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => {
                       setMenuOpen(false);
-                      navigate({ to: "/research" });
+                      toggleVoiceCursor();
                     }}
                     className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs text-neutral-200 hover:bg-white/[0.07] transition text-left cursor-pointer"
                   >
-                    <Telescope className="size-3.5 text-neutral-400" />
-                    <span>Deep Research</span>
+                    <AudioLines className="size-3.5 text-sky-400" />
+                    <span>{voiceCursorActive ? "Close Voice Assistant" : "Voice Assistant"}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      navigate({ to: "/build" });
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs text-neutral-200 hover:bg-white/[0.07] transition text-left cursor-pointer"
+                  >
+                    <Blocks className="size-3.5 text-neutral-400" />
+                    <span>No-Code Platform</span>
                   </button>
 
                   <button
@@ -1620,6 +1623,7 @@ function ThreadItem({
   mounted,
   isUnlocked,
   task,
+  isBgWorking = false,
   onStopTask,
   activeMenuThreadId,
   setActiveMenuThreadId,
@@ -1635,6 +1639,7 @@ function ThreadItem({
   mounted: boolean;
   isUnlocked: boolean;
   task?: AutonomousProjectTask | null;
+  isBgWorking?: boolean;
   onStopTask?: () => void;
   activeMenuThreadId: string | null;
   setActiveMenuThreadId: (id: string | null) => void;
@@ -1647,7 +1652,7 @@ function ThreadItem({
 }) {
   const isMenuOpen = activeMenuThreadId === thread.id;
   const isCurrentlyLocked = !!thread.isLocked && !isUnlocked && !isThreadUnlockedInSession(thread.id);
-  const isTaskWorking = task?.status === "working";
+  const isTaskWorking = task?.status === "working" || isBgWorking;
 
   function handleClick(e: React.MouseEvent) {
     if (isCurrentlyLocked) {
@@ -1674,6 +1679,16 @@ function ThreadItem({
       >
         <div className="flex items-center justify-between gap-1.5">
           <div className="flex items-center gap-1.5 min-w-0">
+            {isTaskWorking && (
+              <span
+                className="relative flex size-2.5 shrink-0 items-center justify-center"
+                title="AI is actively working on this"
+                aria-label="Working"
+              >
+                <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-80 animate-ping" />
+                <span className="relative inline-flex size-2 rounded-full bg-emerald-400 animate-pulse" />
+              </span>
+            )}
             {thread.isLocked && (
               <Lock className="size-3 text-amber-400 shrink-0" />
             )}
@@ -1681,9 +1696,15 @@ function ThreadItem({
               {thread.title || "Conversation"}
             </span>
           </div>
-          <span className="shrink-0 text-[10px] text-neutral-500 tabular-nums">
-            {mounted ? formatHistoryDate(thread.updated_at) : ""}
-          </span>
+          {isTaskWorking ? (
+            <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-emerald-300 animate-pulse">
+              Working
+            </span>
+          ) : (
+            <span className="shrink-0 text-[10px] text-neutral-500 tabular-nums">
+              {mounted ? formatHistoryDate(thread.updated_at) : ""}
+            </span>
+          )}
         </div>
 
         {thread.last_message ? (

@@ -165,10 +165,10 @@ function detectWorkspaceNavigation(prompt: string): {
     /\b(deep research|research mode|research assistant)\b/i.test(lower)
   ) {
     return {
-      route: "/research",
-      title: "Open Deep Research",
-      speech: "Opening Deep Research workspace now.",
-      tool: "workspace.router -> /research",
+      route: "/chat/default",
+      title: "Open Deep Research in AI Chat",
+      speech: "Opening AI Chat — tap the plus button to turn on Deep Research.",
+      tool: "workspace.router -> /chat/default",
     };
   }
   if (

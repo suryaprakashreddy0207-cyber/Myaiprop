@@ -54,6 +54,7 @@ export interface FirebaseOtpSignInProps {
 }
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  promise.catch(() => {});
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("Auth request timeout")), ms);
     promise
@@ -225,9 +226,19 @@ export function FirebaseOtpSignIn({
     return () => clearInterval(timer);
   }, [forgotModalOpen, forgotStep, forgotOtpCountdown]);
 
-  // Load remembered account for quick 1-tap login
+  // Load remembered account for quick 1-tap login + landing page email prefill
   useEffect(() => {
     setRememberedAccount(getLastRememberedAccount());
+    try {
+      const prefill = sessionStorage.getItem("myaipro_prefill_email");
+      if (prefill && prefill.includes("@")) {
+        setEmail(prefill);
+        setViewMode("credentials");
+        sessionStorage.removeItem("myaipro_prefill_email");
+      }
+    } catch {
+      // ignore storage errors
+    }
   }, []);
 
   // Notify parent layout about active view state

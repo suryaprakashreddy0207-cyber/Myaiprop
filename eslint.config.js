@@ -4,9 +4,11 @@ import reactHooks from "eslint-plugin-react-hooks";
 import reactRefresh from "eslint-plugin-react-refresh";
 import tsParser from "@typescript-eslint/parser";
 import tsPlugin from "@typescript-eslint/eslint-plugin";
+import firebaseRulesPlugin from "@firebase/eslint-plugin-security-rules";
 
 export default [
-  { ignores: ["dist", "dev-dist", ".output", ".vercel", ".tanstack", ".vinxi", "routeTree.gen.ts"] },
+  { ignores: ["dist/**", "dev-dist", ".output", ".vercel", ".tanstack", ".vinxi", "routeTree.gen.ts", "agent"] },
+  firebaseRulesPlugin.configs["flat/recommended"],
   {
     files: ["**/*.{ts,tsx}"],
     languageOptions: {

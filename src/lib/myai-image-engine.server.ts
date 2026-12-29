@@ -111,7 +111,8 @@ export function renderMyAIArtworkSvgDataUrl(
   const isOcean = /\b(ocean|sea|beach|island|wave|boat|ship|lighthouse|lake|water|river)\b/i.test(lower);
   const isAnimal = /\b(tiger|lion|cat|dog|wolf|eagle|bird|fox|bear|panda|dragon|horse|butterfly)\b/i.test(lower);
   const isPortrait = /\b(portrait|person|girl|boy|man|woman|queen|king|knight|warrior|samurai|character|anime|face)\b/i.test(lower);
-  const isProduct = /\b(product|phone|laptop|watch|bottle|sneaker|headphones|studio\s*shot|minimal|logo|emblem|brand)\b/i.test(lower);
+  const isLogo = /\b(logo|emblem|icon|badge|brand\s*mark|monogram|app\s*icon|favicon)\b/i.test(lower);
+  const isProduct = /\b(product|phone|laptop|watch|bottle|sneaker|headphones|studio\s*shot|minimal)\b/i.test(lower);
 
   const defaultPal = isSpace
     ? { skyTop: "#030514", skyMid: "#130b38", skyBot: "#2a125a", sun: "#f472b6", accent1: "#38bdf8", accent2: "#a78bfa", ground1: "#09081a", ground2: "#161136" }
@@ -144,7 +145,7 @@ export function renderMyAIArtworkSvgDataUrl(
   const sunY = Math.round(horizonY - h * (0.12 + rand() * 0.14));
   const sunR = Math.round(Math.min(w, h) * (isSpace ? 0.17 : 0.11));
 
-  const starsSvg = Array.from({ length: isSpace ? 95 : isCyber || isSunset ? 42 : 20 }, () => {
+  const starsSvg = Array.from({ length: isSpace ? 95 : isCyber || isSunset ? 42 : isLogo ? 12 : 20 }, () => {
     const sx = Math.round(rand() * w);
     const sy = Math.round(rand() * horizonY * 0.92);
     const sr = (0.7 + rand() * 1.9).toFixed(1);
@@ -154,7 +155,30 @@ export function renderMyAIArtworkSvgDataUrl(
 
   let sceneLayers = "";
 
-  if (isSpace) {
+  if (isLogo) {
+    const cx = Math.round(w * 0.5);
+    const cy = Math.round(h * 0.5);
+    const box = Math.round(Math.min(w, h) * 0.28);
+    const logoWords = cleanPrompt
+      .replace(/\b(create|generate|make|draw|design|minimal|modern|clean|simple|custom|flat|3d|sleek|luxury|professional|app|website|brand|company|logo|emblem|icon|badge|monogram|for|with|and|the|an|of|in|on)\b/gi, " ")
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    const monogram = logoWords.length >= 2
+      ? `${logoWords[0][0]}${logoWords[1][0]}`.toUpperCase()
+      : (logoWords[0] || "MG").slice(0, 2).toUpperCase();
+    const labelText = (logoWords.slice(0, 3).join(" ") || "Brand Mark").slice(0, 26);
+
+    sceneLayers = `
+      <circle cx="${cx}" cy="${cy}" r="${Math.round(box * 1.55)}" fill="url(#celestial)" opacity="0.5"/>
+      <rect x="${cx - box}" y="${cy - box}" width="${box * 2}" height="${box * 2}" rx="${Math.round(box * 0.36)}" fill="${pal.ground2}" stroke="${pal.accent1}" stroke-width="5"/>
+      <rect x="${cx - Math.round(box * 0.86)}" y="${cy - Math.round(box * 0.86)}" width="${Math.round(box * 1.72)}" height="${Math.round(box * 1.72)}" rx="${Math.round(box * 0.28)}" fill="none" stroke="${pal.accent2}" stroke-opacity="0.45" stroke-width="2.5"/>
+      <circle cx="${cx}" cy="${cy}" r="${Math.round(box * 0.62)}" fill="${pal.ground1}" stroke="${pal.sun}" stroke-width="3.5" stroke-opacity="0.8"/>
+      <polygon points="${cx},${cy - Math.round(box * 0.72)} ${cx + Math.round(box * 0.1)},${cy - Math.round(box * 0.54)} ${cx - Math.round(box * 0.1)},${cy - Math.round(box * 0.54)}" fill="${pal.sun}"/>
+      <text x="${cx}" y="${cy + Math.round(box * 0.17)}" text-anchor="middle" fill="#ffffff" font-family="system-ui,-apple-system,sans-serif" font-size="${Math.round(box * 0.52)}" font-weight="800" letter-spacing="4">${escapeXml(monogram)}</text>
+      <text x="${cx}" y="${cy + box + Math.round(box * 0.26)}" text-anchor="middle" fill="#e2e8f0" font-family="system-ui,-apple-system,sans-serif" font-size="${Math.max(18, Math.round(box * 0.14))}" font-weight="600" letter-spacing="2" opacity="0.9">${escapeXml(labelText.toUpperCase())}</text>
+    `;
+  } else if (isSpace) {
     sceneLayers = `
       <ellipse cx="${sunX}" cy="${sunY}" rx="${sunR * 2.2}" ry="${sunR * 0.48}" fill="none" stroke="${pal.accent1}" stroke-width="${Math.max(4, Math.round(sunR * 0.12))}" opacity="0.55" transform="rotate(-18 ${sunX} ${sunY})"/>
       <circle cx="${sunX}" cy="${sunY}" r="${sunR}" fill="url(#celestial)" />
@@ -407,6 +431,7 @@ export async function generateAiCraftedSvgDataUrl(
   aspectRatio: AspectRatioOption = "1:1",
   style?: string,
   trainedStyle?: TrainedStyleProfile,
+  timeoutMs = 4500,
 ): Promise<string> {
   const [w, h] = aspectRatioToSize(aspectRatio);
   const apiKey = process.env.GEMINI_API_KEY?.trim();
@@ -431,7 +456,7 @@ STRICT OUTPUT RULES:
 - Compose 25-70 crisp vector shapes/paths depicting the actual requested subject clearly with foreground, midground, lighting reflections, and background atmosphere.
 - Keep XML valid, escaped properly, zero <script> or external <image> tags.`;
 
-      for (const model of ["gemini-4-hydrogen", "gemini-3.5-flash-lite"]) {
+      for (const model of ["gemini-3.5-flash-lite", "gemini-4-hydrogen"]) {
         try {
           const res = await Promise.race([
             ai.models.generateContent({
@@ -441,7 +466,7 @@ STRICT OUTPUT RULES:
                 ? { config: { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW }, maxOutputTokens: 8192 } }
                 : { config: { maxOutputTokens: 8192 } }),
             }),
-            new Promise<null>((resolve) => setTimeout(() => resolve(null), 16000)),
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), timeoutMs)),
           ]);
           const rawText = res
             ? (typeof (res as any).text === "function" ? (res as any).text() : (res as any).text) || ""
@@ -498,7 +523,7 @@ STRICT OUTPUT RULES:
             messages: [{ role: "user", content: artPrompt }],
             max_tokens: 8192,
           }),
-          signal: AbortSignal.timeout(16000),
+          signal: AbortSignal.timeout(Math.min(6500, Math.max(3500, timeoutMs))),
         });
         if (!res.ok) continue;
         const j: any = await res.json().catch(() => null);
@@ -523,6 +548,264 @@ STRICT OUTPUT RULES:
   }
 
   return renderMyAIArtworkSvgDataUrl(prompt, aspectRatio, style, trainedStyle);
+}
+
+/**
+ * Fast crisp square vector monogram/emblem generator for user-built apps (< 2.5 KB).
+ */
+export function renderBrandLogoSvgDataUrl(
+  appName: string,
+  idea = "",
+  palette?: { primary?: string; accent?: string },
+): string {
+  const cleanName = (appName || "App").replace(/[<>&"']/g, "").trim() || "App";
+  const combined = `${cleanName} ${idea}`.toLowerCase();
+  const seed = hashSeed(combined);
+
+  const presets: Array<[string, string, string]> = [
+    ["#0f172a", "#6366f1", "#38bdf8"],
+    ["#090d16", "#10b981", "#22d3ee"],
+    ["#18092b", "#ec4899", "#a855f7"],
+    ["#1b1008", "#f97316", "#fbbf24"],
+    ["#071c2c", "#0284c7", "#34d399"],
+    ["#18181b", "#ef4444", "#fb923c"],
+  ];
+  const preset = presets[seed % presets.length];
+  const bg = preset[0];
+  const primary = normalizeHex(palette?.primary, preset[1]);
+  const accent = normalizeHex(palette?.accent, preset[2]);
+
+  const words = cleanName.split(/\s+/).filter(Boolean);
+  const monogram =
+    words.length >= 2
+      ? `${words[0][0]}${words[1][0]}`.toUpperCase()
+      : cleanName.slice(0, 2).toUpperCase();
+
+  const isFinance = /\b(pay|bank|finance|wallet|crypto|invoice|expense|budget|stock|trade)\b/.test(combined);
+  const isHealth = /\b(health|fit|med|clinic|workout|gym|yoga|diet|care|doctor)\b/.test(combined);
+  const isFood = /\b(food|coffee|cafe|restaurant|recipe|menu|kitchen|bakery|pizza)\b/.test(combined);
+  const isShop = /\b(shop|store|mart|commerce|cart|fashion|product|booking)\b/.test(combined);
+
+  const emblemAccent = isFinance
+    ? `<path d="M52 162 L96 122 L134 146 L204 82" fill="none" stroke="${accent}" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" opacity="0.32"/>`
+    : isHealth
+      ? `<circle cx="128" cy="128" r="78" fill="none" stroke="${accent}" stroke-width="8" stroke-dasharray="18 12" opacity="0.34"/>`
+      : isFood
+        ? `<path d="M72 178 Q128 202 184 178" fill="none" stroke="${accent}" stroke-width="10" stroke-linecap="round" opacity="0.38"/>`
+        : isShop
+          ? `<rect x="44" y="44" width="168" height="168" rx="42" fill="none" stroke="${accent}" stroke-width="6" opacity="0.28"/>`
+          : `<polygon points="128,28 214,78 214,178 128,228 42,178 42,78" fill="none" stroke="${accent}" stroke-width="6" opacity="0.26"/>`;
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="logoBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="${bg}"/>
+      <stop offset="100%" stop-color="#020617"/>
+    </linearGradient>
+    <linearGradient id="logoRing" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="${primary}"/>
+      <stop offset="100%" stop-color="${accent}"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="58" fill="url(#logoBg)"/>
+  <rect x="8" y="8" width="240" height="240" rx="52" fill="none" stroke="url(#logoRing)" stroke-width="6" opacity="0.88"/>
+  ${emblemAccent}
+  <circle cx="192" cy="64" r="14" fill="${accent}" opacity="0.9"/>
+  <text x="128" y="152" text-anchor="middle" fill="#ffffff" font-family="system-ui,-apple-system,sans-serif" font-size="94" font-weight="800" letter-spacing="2">${escapeXml(monogram)}</text>
+</svg>`;
+
+  return `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
+}
+
+/**
+ * Generates an automatic custom logo icon for every built user application from its name & description.
+ * Uses Gemini vector crafting under a tight 3.6s timeout, keeping the logo compact (< 22 KB),
+ * and instantaneously falls back to a bespoke domain-styled vector monogram emblem.
+ */
+export async function generateAppLogoAsset(
+  appName: string,
+  idea: string,
+  palette?: { primary?: string; accent?: string },
+): Promise<string> {
+  const cleanName = (appName || "App").trim().slice(0, 80);
+  const cleanIdea = (idea || cleanName).trim().slice(0, 220);
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+
+  if (apiKey) {
+    try {
+      const { GoogleGenAI } = await import("@google/genai");
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+      });
+      const logoPrompt = `Design ONE crisp minimal modern app icon / brand logo SVG (256x256 viewBox) for an application named "${cleanName}".
+App description: "${cleanIdea}"
+${palette?.primary ? `Primary color: ${palette.primary}. Accent: ${palette.accent || "#38bdf8"}.` : ""}
+
+STRICT OUTPUT RULES:
+- Return ONLY raw valid <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">...</svg> XML (no markdown code fences, no commentary).
+- Rounded square app icon background (rx="56"), rich gradient, and a memorable iconic center emblem representing "${cleanName}".
+- Compact vector XML under 6000 characters, valid XML, zero <script> or external <image> tags.`;
+
+      const res = await Promise.race([
+        ai.models.generateContent({
+          model: "gemini-3.5-flash-lite",
+          contents: logoPrompt,
+          config: { maxOutputTokens: 2048 },
+        }),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 3600)),
+      ]);
+      const rawText = res
+        ? (typeof (res as any).text === "function" ? (res as any).text() : (res as any).text) || ""
+        : "";
+      const cleaned = String(rawText)
+        .replace(/<think>[\s\S]*?<\/think>/gi, "")
+        .replace(/^```[a-zA-Z]*\s*\n?/i, "")
+        .replace(/\n?```\s*$/g, "")
+        .trim();
+      const svgStart = cleaned.indexOf("<svg");
+      const svgEnd = cleaned.lastIndexOf("</svg>");
+      if (svgStart !== -1 && svgEnd > svgStart) {
+        const svgSnippet = cleaned.slice(svgStart, svgEnd + 6);
+        if (
+          !/<script|on\w+=|<foreignObject|<image/i.test(svgSnippet) &&
+          svgSnippet.length > 180 &&
+          svgSnippet.length <= 16_000
+        ) {
+          return `data:image/svg+xml;base64,${Buffer.from(svgSnippet).toString("base64")}`;
+        }
+      }
+    } catch {
+      // use fast deterministic brand logo below
+    }
+  }
+
+  return renderBrandLogoSvgDataUrl(cleanName, cleanIdea, palette);
+}
+
+/**
+ * Pastes/embeds the generated app logo into the user's built files (`src/data/appBrand.js` + primary header/title),
+ * HTML <link rel="icon">, and runtime globals idempotently without breaking JSX syntax.
+ */
+export function injectAppLogoIntoAppArtifacts<
+  T extends { path: string; language: string; content: string },
+>(params: {
+  appName: string;
+  logoUrl: string;
+  files: T[];
+  previewHtml: string;
+}): { files: T[]; previewHtml: string } {
+  const { appName, logoUrl, files, previewHtml } = params;
+  if (!logoUrl) {
+    return { files, previewHtml };
+  }
+
+  const safeTitle = (appName || "App").replace(/["'<>&]/g, "").trim() || "App";
+  const nextFiles = files.map((f) => ({ ...f })) as T[];
+  const hasSrcFiles = nextFiles.some((f) => f.path.startsWith("src/"));
+
+  if (hasSrcFiles) {
+    const brandModuleContent = `// Auto-generated Brand Identity & AI App Logo\nexport const APP_BRAND_NAME = ${JSON.stringify(safeTitle)};\nexport const APP_LOGO_URL = ${JSON.stringify(logoUrl)};\n`;
+    const brandIdx = nextFiles.findIndex((f) => /^src\/data\/appBrand\.(js|ts)$/i.test(f.path));
+    if (brandIdx >= 0) {
+      nextFiles[brandIdx] = { ...nextFiles[brandIdx], content: brandModuleContent };
+    } else {
+      nextFiles.push({
+        path: "src/data/appBrand.js",
+        language: "javascript",
+        content: brandModuleContent,
+      } as T);
+    }
+
+    const headerCandidates = [
+      "src/components/Navbar.jsx",
+      "src/components/Navbar.tsx",
+      "src/components/Header.jsx",
+      "src/components/Header.tsx",
+      "src/components/Sidebar.jsx",
+      "src/components/Sidebar.tsx",
+      "src/components/Layout.jsx",
+      "src/components/Layout.tsx",
+      "src/App.jsx",
+      "src/App.tsx",
+    ];
+    let pastedInComponent = nextFiles.some((f) => f.content.includes("data-myai-app-logo"));
+    if (!pastedInComponent) {
+      for (const candidatePath of headerCandidates) {
+        const idx = nextFiles.findIndex((f) => f.path === candidatePath);
+        if (idx < 0) continue;
+        const src = nextFiles[idx].content;
+        if (!src || /APP_LOGO_URL|data-myai-app-logo/i.test(src)) {
+          pastedInComponent = true;
+          break;
+        }
+        const safeSrcLiteral = JSON.stringify(logoUrl);
+        const h1Match = src.match(/(<h1\b[^>]*>)/);
+        if (h1Match && typeof h1Match.index === "number") {
+          const logoImgJsx = `<span className="inline-flex items-center gap-2.5"><img src={${safeSrcLiteral}} alt="${safeTitle} logo" data-myai-app-logo="true" className="w-8 h-8 rounded-lg object-cover shrink-0 shadow-sm border border-white/15" />`;
+          const closeIdx = src.indexOf("</h1>", h1Match.index);
+          if (closeIdx > h1Match.index) {
+            const updated =
+              src.slice(0, h1Match.index) +
+              h1Match[1] +
+              logoImgJsx +
+              src.slice(h1Match.index + h1Match[1].length, closeIdx) +
+              "</span></h1>" +
+              src.slice(closeIdx + 5);
+            nextFiles[idx] = { ...nextFiles[idx], content: updated };
+            pastedInComponent = true;
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  // Update index.html inside files if present
+  const indexIdx = nextFiles.findIndex((f) => /(^|\/)index\.html$/i.test(f.path));
+  const safeHref = escapeXml(logoUrl);
+  const iconTags = `<link rel="icon" type="image/svg+xml" href="${safeHref}" data-myai-favicon="true" />\n  <link rel="apple-touch-icon" href="${safeHref}" />`;
+  if (indexIdx >= 0 && !nextFiles[indexIdx].content.includes("data-myai-favicon")) {
+    const html = nextFiles[indexIdx].content;
+    if (/<head[^>]*>/i.test(html)) {
+      nextFiles[indexIdx] = {
+        ...nextFiles[indexIdx],
+        content: html.replace(/<head[^>]*>/i, (m) => `${m}\n  ${iconTags}`),
+      };
+    }
+  }
+
+  let nextPreviewHtml = previewHtml || "";
+  if (nextPreviewHtml) {
+    if (!nextPreviewHtml.includes("data-myai-favicon")) {
+      const cleanedHead = nextPreviewHtml.replace(/<link[^>]+rel=["'](?:icon|apple-touch-icon|shortcut icon)["'][^>]*>/gi, "");
+      if (/<head[^>]*>/i.test(cleanedHead)) {
+        nextPreviewHtml = cleanedHead.replace(/<head[^>]*>/i, (m) => `${m}\n  ${iconTags}`);
+      }
+    }
+    if (!nextPreviewHtml.includes("window.__MYAI_APP_LOGO__")) {
+      const logoBoot = `<script>window.__MYAI_APP_LOGO__ = ${JSON.stringify(logoUrl)};</script>`;
+      if (/<\/head>/i.test(nextPreviewHtml)) {
+        nextPreviewHtml = nextPreviewHtml.replace(/<\/head>/i, `${logoBoot}\n</head>`);
+      }
+    }
+    // For single-HTML builds (no React files), also paste visible logo beside the first <h1> if missing
+    if (!hasSrcFiles && !nextPreviewHtml.includes("data-myai-app-logo")) {
+      const h1Html = nextPreviewHtml.match(/(<h1\b[^>]*>)/i);
+      if (h1Html && typeof h1Html.index === "number") {
+        const closeIdx = nextPreviewHtml.indexOf("</h1>", h1Html.index);
+        if (closeIdx > h1Html.index) {
+          const imgHtml = `<img src="${safeHref}" alt="${escapeXml(safeTitle)} logo" data-myai-app-logo="true" style="width:32px;height:32px;border-radius:8px;object-fit:cover;display:inline-block;vertical-align:middle;margin-right:10px;box-shadow:0 2px 8px rgba(0,0,0,0.25);" />`;
+          nextPreviewHtml =
+            nextPreviewHtml.slice(0, h1Html.index + h1Html[1].length) +
+            imgHtml +
+            nextPreviewHtml.slice(h1Html.index + h1Html[1].length);
+        }
+      }
+    }
+  }
+
+  return { files: nextFiles, previewHtml: nextPreviewHtml };
 }
 
 /**

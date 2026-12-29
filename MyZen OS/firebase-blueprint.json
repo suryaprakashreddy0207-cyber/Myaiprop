@@ -1,0 +1,113 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Per-user MyGen agent preferences and voice settings.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "wakeWordEnabled": { "type": "boolean", "description": "Whether hands-free MyGen wake-word detection is enabled." },
+        "autoSpeak": { "type": "boolean", "description": "Whether MyGen speaks responses aloud automatically." },
+        "defaultMode": { "type": "string", "enum": ["FAST", "AGENT", "DEEP_THINK"], "description": "Default Gemini reasoning mode." },
+        "voiceSpeed": { "type": "number", "description": "Text-to-speech playback rate (0.5 to 2.0)." },
+        "voicePitch": { "type": "number", "description": "Text-to-speech pitch multiplier (0.5 to 2.0)." },
+        "personaNote": { "type": "string", "description": "Optional custom agent instructions from the user." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "wakeWordEnabled", "autoSpeak", "defaultMode", "voiceSpeed", "voicePitch", "createdAt", "updatedAt"]
+    },
+    "AgentMessage": {
+      "title": "AgentMessage",
+      "description": "Single conversation turn in the user's persistent MyGen thread.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "role": { "type": "string", "enum": ["user", "model"], "description": "Sender role." },
+        "text": { "type": "string", "description": "Message text content." },
+        "mode": { "type": "string", "enum": ["FAST", "AGENT", "DEEP_THINK"], "description": "Model mode used for this message." },
+        "actionType": { "type": "string", "description": "Optional structured agent action type executed." },
+        "actionTarget": { "type": "string", "description": "Optional target URI, package, or query." },
+        "actionLabel": { "type": "string", "description": "Optional human-readable action chip label." },
+        "codeBlock": { "type": "string", "description": "Optional generated or continued code snippet." },
+        "codeLanguage": { "type": "string", "description": "Optional programming language label." },
+        "orderSeq": { "type": "integer", "description": "Monotonic client sequence number for stable ordering." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "role", "text", "mode", "orderSeq", "createdAt"]
+    },
+    "AgentAction": {
+      "title": "AgentAction",
+      "description": "Logged agentic action such as app launches, order handoffs, alarms, calls, or navigation.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "actionType": {
+          "type": "string",
+          "enum": ["OPEN_APP", "ORDER_ITEM", "WEB_SEARCH", "NAVIGATE_MAPS", "SET_ALARM", "CALL_PHONE", "SEND_EMAIL", "CONTINUE_CODE"],
+          "description": "Category of agent action."
+        },
+        "title": { "type": "string", "description": "Short summary title of the action." },
+        "target": { "type": "string", "description": "Package name, deep link, URL, phone, or search query." },
+        "detail": { "type": "string", "description": "Optional additional details or order items." },
+        "vendor": { "type": "string", "description": "Optional store/service name for order handoffs." },
+        "status": { "type": "string", "enum": ["PENDING", "LAUNCHED", "COMPLETED"], "description": "Lifecycle status of the action." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "actionType", "title", "target", "status", "createdAt", "updatedAt"]
+    },
+    "CodeSnippet": {
+      "title": "CodeSnippet",
+      "description": "Saved code snippet and AI-generated continuation in the Code Vault.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "title": { "type": "string", "description": "Title of the code snippet." },
+        "language": { "type": "string", "description": "Programming language name." },
+        "sourceCode": { "type": "string", "description": "Original source code provided by the user." },
+        "continuation": { "type": "string", "description": "AI-generated continuation or refactor." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "title", "language", "sourceCode", "createdAt", "updatedAt"]
+    },
+    "StudioRecord": {
+      "title": "StudioRecord",
+      "description": "Metadata record for a multimodal studio result (no binary media stored).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "tool": { "type": "string", "enum": ["IMAGE", "VISION", "AUDIO", "TTS", "MAPS"], "description": "Studio tool category." },
+        "prompt": { "type": "string", "description": "User prompt or query." },
+        "resultSummary": { "type": "string", "description": "Result text summary or caption." },
+        "aspectRatio": { "type": "string", "description": "Optional image aspect ratio." },
+        "resolution": { "type": "string", "description": "Optional image resolution (1K, 2K, 4K)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "tool", "prompt", "resultSummary", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Per-user MyGen settings and voice configuration."
+    },
+    "/users/{userId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/AgentMessage" },
+      "description": "User-scoped multi-turn chat history with MyGen."
+    },
+    "/users/{userId}/actions/{actionId}": {
+      "schema": { "$ref": "#/entities/AgentAction" },
+      "description": "User-scoped log of agentic actions and order handoffs."
+    },
+    "/users/{userId}/snippets/{snippetId}": {
+      "schema": { "$ref": "#/entities/CodeSnippet" },
+      "description": "User-scoped saved code snippets and AI continuations."
+    },
+    "/users/{userId}/studio_items/{itemId}": {
+      "schema": { "$ref": "#/entities/StudioRecord" },
+      "description": "User-scoped multimodal studio history metadata."
+    }
+  }
+}

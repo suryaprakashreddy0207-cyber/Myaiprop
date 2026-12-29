@@ -1152,6 +1152,46 @@ export function RichMessage({
     cleaned = cleaned.replace(mdYtRe, "").replace(rawYtRe, "").replace(/\[\s*\]\(\s*\)/g, "");
   }
 
+  // Unwrap LaTeX math ($...$ and $$...$$) outside code blocks so math equations never render literal "$" dollar signs
+  cleaned = cleaned
+    .split(/(```[\s\S]*?```|`[^`]+`)/g)
+    .map((segment, idx) => {
+      if (idx % 2 === 1) return segment;
+      const formatExpr = (expr: string) => {
+        let out = expr.trim();
+        for (let i = 0; i < 4; i++) {
+          out = out.replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, "($1)/($2)");
+          out = out.replace(/\\dfrac\{([^{}]+)\}\{([^{}]+)\}/g, "($1)/($2)");
+          out = out.replace(/\\sqrt\{([^{}]+)\}/g, "√($1)");
+        }
+        return out
+          .replace(/\\times/g, "×")
+          .replace(/\\cdot/g, "·")
+          .replace(/\\div/g, "÷")
+          .replace(/\\pm/g, "±")
+          .replace(/\\approx/g, "≈")
+          .replace(/\\neq/g, "≠")
+          .replace(/\\leq/g, "≤")
+          .replace(/\\geq/g, "≥")
+          .replace(/\\pi\b/g, "π")
+          .replace(/\\left\s*|\\right\s*/g, "")
+          .replace(/\\text\{([^{}]+)\}/g, "$1")
+          .replace(/\\boxed\{([^{}]+)\}/g, "**$1**");
+      };
+      return segment
+        .replace(/\$\$([\s\S]+?)\$\$/g, (_, inner) => formatExpr(inner))
+        .replace(/\\\[([\s\S]+?)\\\]/g, (_, inner) => formatExpr(inner))
+        .replace(/\\\(([\s\S]+?)\\\)/g, (_, inner) => formatExpr(inner))
+        .replace(/\$([^$\n]{1,140})\$/g, (full, inner) => {
+          const trimmed = String(inner).trim();
+          if (/[=+\-*/×÷^_\\()<>[\]a-zA-Z]/.test(trimmed) || /^\d+(?:[.,]\d+)?$/.test(trimmed)) {
+            return formatExpr(trimmed);
+          }
+          return full;
+        });
+    })
+    .join("");
+
   return (
     <div className="w-full max-w-full space-y-3">
       <div

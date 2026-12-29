@@ -11,6 +11,8 @@ import { getActiveUserSession } from "@/lib/user-session";
 import { auth, ensureAuthReady } from "@/lib/firebase";
 import { stripBasePath, withBasePath } from "@/lib/base-path";
 import { Loader2 } from "lucide-react";
+import { VoiceCursorOperatorProvider } from "@/components/voice-cursor-operator";
+import { ProPlanModal } from "@/components/pro-plan-modal";
 
 export const Route = createFileRoute("/_authenticated")({
   beforeLoad: async ({ location }) => {
@@ -101,11 +103,14 @@ function ProtectedContent() {
   }
 
   return (
-    <div className="flex flex-col min-h-[100dvh] w-full bg-[#141414] text-neutral-100">
-      <div className="flex-1 flex flex-col min-h-0">
-        <Outlet />
+    <VoiceCursorOperatorProvider>
+      <div className="flex flex-col min-h-[100dvh] w-full bg-[#141414] text-neutral-100">
+        <div className="flex-1 flex flex-col min-h-0">
+          <Outlet />
+        </div>
+        <ProPlanModal />
       </div>
-    </div>
+    </VoiceCursorOperatorProvider>
   );
 }
 

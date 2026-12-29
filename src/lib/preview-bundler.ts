@@ -135,34 +135,56 @@ export function buildExecutablePreviewHtml(params: {
   language?: string;
   readmeSnippet?: string;
   terminalOutput?: string;
+  logoUrl?: string;
 }): string {
-  const { name, description = "", files = [], branch = "main", language = "", readmeSnippet = "", terminalOutput = "" } = params;
+  const { name, description = "", files = [], branch = "main", language = "", readmeSnippet = "", terminalOutput = "", logoUrl = "" } = params;
+  const trimmedLogoUrl = String(logoUrl || "").trim();
+  const logoHeadTags = trimmedLogoUrl
+    ? `\n  <link rel="icon" href="${escapeHtml(trimmedLogoUrl)}" />\n  <link rel="apple-touch-icon" href="${escapeHtml(trimmedLogoUrl)}" />`
+    : "";
 
   if (files.length > 0) {
     const htmlEntry = findEntryHtml(files);
     const reactEntry = findReactEntry(files);
 
     // 1. Check if static HTML/CSS/JS app (e.g. plain HTML or socket-io public/index.html or vanilla JS repo)
+    const visibleHtmlText = htmlEntry
+      ? htmlEntry.content
+          .replace(/<!--[\s\S]*?-->/g, "")
+          .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, "")
+          .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "")
+          .replace(/<title\b[^>]*>[\s\S]*?<\/title>/gi, "")
+          .replace(/<[^>]+>/g, "")
+          .trim()
+      : "";
     const isViteOrSpaPlaceholderHtml =
       htmlEntry &&
       (/<script[^>]+type=["']module["'][^>]+src=["'][^"']*\/?(?:src|app)\//i.test(htmlEntry.content) ||
         /<script[^>]+src=["']\.?\/src\//i.test(htmlEntry.content) ||
-        (/\broot\b/i.test(htmlEntry.content) && Boolean(reactEntry) && htmlEntry.content.replace(/<[^>]+>/g, "").trim().length < 80));
+        (/id=["'](?:root|app)["']/i.test(htmlEntry.content) && Boolean(reactEntry) && visibleHtmlText.length < 140));
 
     if (htmlEntry && htmlEntry.content.trim().length > 40 && !isViteOrSpaPlaceholderHtml) {
-      return inlineStaticHtmlAssets(htmlEntry.content, files);
+      let staticHtml = inlineStaticHtmlAssets(htmlEntry.content, files);
+      if (logoHeadTags && !/rel=["']icon["']/i.test(staticHtml)) {
+        staticHtml = /<\/head>/i.test(staticHtml)
+          ? staticHtml.replace(/<\/head>/i, `${logoHeadTags}\n</head>`)
+          : `${logoHeadTags}\n${staticHtml}`;
+      }
+      return staticHtml;
     }
 
-    // 2. React / JSX / TSX / ES module frontend project -> bundle with in-browser Babel + virtual require()
+    // 2. React / JSX / TSX / TS / ES module frontend project -> bundle with in-browser Babel + virtual require()
     const runnableFrontendFiles = files.filter((f) =>
-      /\.(jsx|tsx|js|mjs|css|json)$/i.test(f.path) &&
+      /\.(jsx|tsx|js|ts|mjs|css|json)$/i.test(f.path) &&
       !/(^|\/)(vite\.config|tailwind\.config|postcss\.config|eslint|prettier|jest\.config|webpack\.config)/i.test(f.path) &&
-      !/^server\//i.test(f.path),
+      !/^server\//i.test(f.path) &&
+      !/\.d\.ts$/i.test(f.path),
     );
 
     if (reactEntry && runnableFrontendFiles.length > 0) {
       const moduleMap: Record<string, string> = {};
-      const cssChunks: string[] = [];
+      const plainCssChunks: string[] = [];
+      const tailwindCssChunks: string[] = [];
 
       for (const f of runnableFrontendFiles) {
         const normPath = f.path.replace(/^\.?\//, "");
@@ -175,7 +197,13 @@ export function buildExecutablePreviewHtml(params: {
           const cleanedCss = sanitizedSource
             .replace(/@import\s+["']tailwindcss["']\s*;/gi, "")
             .replace(/@tailwind\s+(base|components|utilities)\s*;/gi, "");
-          if (cleanedCss.trim()) cssChunks.push(`/* ${normPath} */\n${cleanedCss}`);
+          if (cleanedCss.trim()) {
+            if (/@layer\b|@apply\b/.test(cleanedCss)) {
+              tailwindCssChunks.push(`/* ${normPath} */\n${cleanedCss}`);
+            } else {
+              plainCssChunks.push(`/* ${normPath} */\n${cleanedCss}`);
+            }
+          }
         } else {
           moduleMap[normPath] = sanitizedSource;
         }
@@ -232,13 +260,14 @@ window.dispatchEvent(new Event("mygen-three-ready"));
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>${escapeHtml(name)}</title>
+  <title>${escapeHtml(name)}</title>${logoHeadTags}
   <script src="https://cdn.tailwindcss.com"></script>
   <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
   <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
   ${threePreloadHead}
-  <style>${cssChunks.join("\n").replace(/<\/style>/gi, "<\\/style>")}</style>
+  ${plainCssChunks.length ? `<style>${plainCssChunks.join("\n").replace(/<\/style>/gi, "<\\/style>")}</style>` : ""}
+  ${tailwindCssChunks.length ? `<style type="text/tailwindcss">${tailwindCssChunks.join("\n").replace(/<\/style>/gi, "<\\/style>")}</style>` : ""}
 </head>
 <body class="bg-slate-950 text-white min-h-screen antialiased">
   <div id="root">
@@ -257,14 +286,27 @@ window.dispatchEvent(new Event("mygen-three-ready"));
         String(msg).replace(/</g, "&lt;") + '</pre></div>';
       try { window.parent.postMessage({ type: "MYAI_CODE_ERROR", message: String(msg) }, "*"); } catch (e) {}
     }
+    function shouldIgnorePreviewError(rawMsg) {
+      var s = String(rawMsg || "").trim();
+      if (!s) return true;
+      return /^script error\\.?$/i.test(s) ||
+        /resizeobserver loop/i.test(s) ||
+        /favicon\\.ico/i.test(s) ||
+        /load failed/i.test(s) ||
+        /failed to fetch.*fonts\\.|fonts\\.googleapis|cdn\\.tailwindcss/i.test(s) ||
+        /the play\\(\\) request was interrupted/i.test(s) ||
+        /non-error promise rejection/i.test(s);
+    }
     window.addEventListener("error", function (ev) {
-      if (ev && ev.message) {
+      if (ev && ev.message && !shouldIgnorePreviewError(ev.message)) {
         try { window.parent.postMessage({ type: "MYAI_CODE_ERROR", message: String(ev.message) }, "*"); } catch (e) {}
       }
     });
     window.addEventListener("unhandledrejection", function (ev) {
-      var reason = ev && ev.reason ? (ev.reason.stack || ev.reason.message || String(ev.reason)) : "Unhandled async error";
-      try { window.parent.postMessage({ type: "MYAI_CODE_ERROR", message: String(reason) }, "*"); } catch (e) {}
+      var reason = ev && ev.reason ? (ev.reason.stack || ev.reason.message || String(ev.reason)) : "";
+      if (reason && !shouldIgnorePreviewError(reason)) {
+        try { window.parent.postMessage({ type: "MYAI_CODE_ERROR", message: String(reason) }, "*"); } catch (e) {}
+      }
     });
 
     function bootBundle() {
@@ -278,25 +320,107 @@ window.dispatchEvent(new Event("mygen-three-ready"));
       var modules = bundleData.modules || {};
       var cache = {};
 
+      var ICON_PATHS = {
+        Check: "M20 6 9 17l-5-5",
+        X: "M18 6 6 18M6 6l12 12",
+        Plus: "M12 5v14M5 12h14",
+        Minus: "M5 12h14",
+        Search: "M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zm10 2-4.35-4.35",
+        ChevronDown: "m6 9 6 6 6-6",
+        ChevronUp: "m18 15-6-6-6 6",
+        ChevronRight: "m9 18 6-6-6-6",
+        ChevronLeft: "m15 18-6-6 6-6",
+        ArrowRight: "M5 12h14m-7-7 7 7-7 7",
+        ArrowLeft: "M19 12H5m7 7-7-7 7-7",
+        ArrowUp: "M12 19V5m-7 7 7-7 7 7",
+        ArrowDown: "M12 5v14m7-7-7 7-7-7",
+        Menu: "M4 6h16M4 12h16M4 18h16",
+        Home: "m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
+        User: "M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z",
+        Users: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm13 10v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75",
+        Settings: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm7.4-1.5a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z",
+        Star: "m12 2 3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z",
+        Heart: "M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78L12 21.23l8.84-8.84a5.5 5.5 0 0 0 0-7.78z",
+        Trash2: "M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M10 11v6M14 11v6",
+        Trash: "M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2",
+        Edit: "M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7M18.5 2.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z",
+        Pencil: "M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z",
+        Download: "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3",
+        Upload: "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12",
+        Copy: "M9 9h11v11H9zM5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1",
+        ExternalLink: "M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14 21 3",
+        Play: "m6 4 14 8-14 8V4z",
+        Pause: "M6 4h4v16H6zM14 4h4v16h-4z",
+        Loader2: "M21 12a9 9 0 1 1-6.219-8.56",
+        Sparkles: "m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3L12 3z",
+        AlertCircle: "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zm0-14v4m0 4h.01",
+        AlertTriangle: "m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3zM12 9v4m0 4h.01",
+        Info: "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zm0-10v4m0-8h.01",
+        Sun: "M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10zm0-15v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41",
+        Moon: "M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z",
+        Lock: "M5 11h14v10H5zM7 11V7a5 5 0 0 1 10 0v4",
+        Mail: "M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zm16 2-8 6-8-6",
+        Phone: "M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.79 19.79 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z",
+        Calendar: "M3 6h18v15H3zM16 2v4M8 2v4M3 10h18",
+        Clock: "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zm0-16v6l4 2",
+        Send: "m22 2-7 20-4-9-9-4 20-7zM22 2 11 13",
+        Bell: "M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9zm-4.27 13a2 2 0 0 1-3.46 0",
+        ShoppingCart: "M9 21a1 1 0 1 0 0-2 1 1 0 0 0 0 2zm11 0a1 1 0 1 0 0-2 1 1 0 0 0 0 2zM1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6",
+        ShoppingBag: "M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4zM3 6h18M16 10a4 4 0 0 1-8 0",
+        CreditCard: "M2 5h20v14H2zM2 10h20",
+        LogOut: "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4m7 14 5-5-5-5m5 5H9",
+        LogIn: "M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4m-5-4 5-5-5-5m5 5H3",
+        Globe: "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z",
+        MapPin: "M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0zm-9 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
+        Database: "M12 8c4.97 0 9-1.34 9-3s-4.03-3-9-3-9 1.34-9 3 4.03 3 9 3zm9 4c0 1.66-4.03 3-9 3s-9-1.34-9-3m18-7v14c0 1.66-4.03 3-9 3s-9-1.34-9-3V5",
+        BarChart3: "M3 3v18h18M18 17V9M13 17V5M8 17v-3",
+        TrendingUp: "m22 7-8.5 8.5-5-5L2 17m14-10h6v6",
+        MessageSquare: "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z",
+        Image: "M3 3h18v18H3zM8.5 10a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zm12.5 5-5-5L5 21",
+        Folder: "M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z",
+        FileText: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zm0 0v6h6M16 13H8m8 4H8",
+        Code2: "m18 16 4-4-4-4M6 8l-4 4 4 4m8.5-12-5 16",
+        Eye: "M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8zm11 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
+        EyeOff: "M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24M1 1l22 22",
+        Filter: "M22 3H2l8 9.46V19l4 2v-8.54L22 3z",
+        RefreshCw: "M23 4v6h-6M1 20v-6h6M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15",
+        Zap: "M13 2 3 14h9l-1 8 10-12h-9l1-8z",
+        Shield: "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z",
+        ShieldCheck: "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10zm-3-10 2 2 4-4",
+        DollarSign: "M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6",
+        LayoutDashboard: "M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z",
+        Award: "M12 15a7 7 0 1 0 0-14 7 7 0 0 0 0 14zm-3.79-1.11L7 23l5-3 5 3-1.21-9.12",
+        Share2: "M18 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm12 7a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM8.59 13.51l6.83 3.98M15.41 6.51l-6.82 3.98"
+      };
+
       function makeIcon(name) {
+        var iconKey = String(name || "Circle").replace(/Icon$/, "");
+        var pathData = ICON_PATHS[iconKey];
         return function LucideProxyIcon(props) {
           var p = props || {};
-          var cls = p.className || "w-4 h-4";
-          var title = String(name || "icon");
+          var sizeVal = p.size || undefined;
+          var svgProps = Object.assign({}, p, {
+            viewBox: "0 0 24 24",
+            fill: "none",
+            stroke: p.color || "currentColor",
+            strokeWidth: p.strokeWidth || 2,
+            strokeLinecap: "round",
+            strokeLinejoin: "round",
+            width: sizeVal || p.width,
+            height: sizeVal || p.height,
+            className: p.className || "w-4 h-4",
+            "aria-label": String(name || "icon")
+          });
+          delete svgProps.size;
+          delete svgProps.absoluteStrokeWidth;
+          if (pathData) {
+            return React.createElement("svg", svgProps, React.createElement("path", { d: pathData }));
+          }
           return React.createElement(
             "svg",
-            Object.assign({}, p, {
-              viewBox: "0 0 24 24",
-              fill: "none",
-              stroke: "currentColor",
-              strokeWidth: 2,
-              strokeLinecap: "round",
-              strokeLinejoin: "round",
-              className: cls,
-              "aria-label": title
-            }),
+            svgProps,
             React.createElement("circle", { cx: 12, cy: 12, r: 9 }),
-            React.createElement("path", { d: "M12 8v4l2.5 2.5" })
+            React.createElement("circle", { cx: 12, cy: 12, r: 2, fill: "currentColor", stroke: "none" })
           );
         };
       }
@@ -304,6 +428,8 @@ window.dispatchEvent(new Event("mygen-three-ready"));
       var lucideProxy = new Proxy({}, {
         get: function (_target, prop) {
           if (prop === "__esModule") return true;
+          if (prop === "default") return lucideProxy;
+          if (prop === "createLucideIcon") return function (iconName) { return makeIcon(iconName); };
           return makeIcon(String(prop));
         }
       });
@@ -379,10 +505,23 @@ window.dispatchEvent(new Event("mygen-three-ready"));
         var isTs = /\\.(ts|tsx)$/i.test(modPath);
         var presets = [["env", { modules: "commonjs" }], ["react", { runtime: "classic" }]];
         if (isTs) presets.push("typescript");
-        var compiled = Babel.transform(source, {
-          filename: modPath,
-          presets: presets
-        }).code;
+        var compiled;
+        try {
+          compiled = Babel.transform(source, {
+            filename: modPath,
+            presets: presets
+          }).code;
+        } catch (babelErr) {
+          if (!isTs) {
+            var tsFallbackName = modPath.replace(/\\.jsx?$/i, ".tsx");
+            compiled = Babel.transform(source, {
+              filename: tsFallbackName,
+              presets: [["env", { modules: "commonjs" }], ["react", { runtime: "classic" }], "typescript"]
+            }).code;
+          } else {
+            throw babelErr;
+          }
+        }
 
         function localRequire(req) {
           if (req === "react") return Object.assign({}, React, { __esModule: true, default: React });
@@ -449,7 +588,74 @@ window.dispatchEvent(new Event("mygen-three-ready"));
               }
             });
             var AnimatePresence = function (props) { return (props && props.children) || null; };
-            return { __esModule: true, motion: motionProxy, m: motionProxy, AnimatePresence: AnimatePresence, useAnimation: function () { return { start: function () {}, stop: function () {} }; }, useInView: function () { return true; }, default: { motion: motionProxy, AnimatePresence: AnimatePresence } };
+            var MotionConfig = function (props) { return (props && props.children) || null; };
+            var zeroMotionVal = { get: function () { return 0; }, set: function () {}, on: function () { return function () {}; } };
+            return {
+              __esModule: true,
+              motion: motionProxy,
+              m: motionProxy,
+              AnimatePresence: AnimatePresence,
+              MotionConfig: MotionConfig,
+              useAnimation: function () { return { start: function () {}, stop: function () {} }; },
+              useInView: function () { return true; },
+              useScroll: function () { return { scrollY: zeroMotionVal, scrollYProgress: zeroMotionVal, scrollX: zeroMotionVal, scrollXProgress: zeroMotionVal }; },
+              useTransform: function () { return zeroMotionVal; },
+              useSpring: function (v) { return v || zeroMotionVal; },
+              useMotionValue: function (v) { return { get: function () { return v; }, set: function () {}, on: function () { return function () {}; } }; },
+              default: { motion: motionProxy, AnimatePresence: AnimatePresence }
+            };
+          }
+          if (req === "react-router-dom" || req === "react-router") {
+            var RouterPass = function (props) { return (props && props.children) || null; };
+            var RouterLink = function (props) {
+              var to = props && (props.to || props.href) || "#";
+              var clean = Object.assign({}, props);
+              delete clean.to; delete clean.replace; delete clean.state; delete clean.end;
+              clean.href = typeof to === "string" ? to : "#";
+              clean.onClick = function (ev) {
+                if (props && typeof props.onClick === "function") props.onClick(ev);
+                if (ev && typeof to === "string" && to.indexOf("/") === 0) {
+                  ev.preventDefault();
+                  try { window.location.hash = "#" + to; } catch (_e) {}
+                }
+              };
+              return React.createElement("a", clean, props && props.children);
+            };
+            var RoutesComp = function (props) {
+              var kids = React.Children.toArray(props && props.children);
+              return kids[0] ? kids[0] : null;
+            };
+            var RouteComp = function (props) { return (props && props.element) || null; };
+            var useNav = function () {
+              return function (to) {
+                try { if (typeof to === "string") window.location.hash = "#" + to; } catch (_e) {}
+              };
+            };
+            var useLoc = function () {
+              var h = (typeof window !== "undefined" && window.location.hash) || "#/";
+              return { pathname: h.replace(/^#/, "") || "/", search: "", hash: h, state: null, key: "default" };
+            };
+            var useSP = function () { return [new URLSearchParams(), function () {}]; };
+            return {
+              __esModule: true,
+              BrowserRouter: RouterPass,
+              HashRouter: RouterPass,
+              MemoryRouter: RouterPass,
+              Routes: RoutesComp,
+              Route: RouteComp,
+              Outlet: function () { return null; },
+              Navigate: function () { return null; },
+              Link: RouterLink,
+              NavLink: RouterLink,
+              useNavigate: useNav,
+              useLocation: useLoc,
+              useParams: function () { return {}; },
+              useSearchParams: useSP,
+            };
+          }
+          if (req === "prop-types") {
+            var pt = new Proxy(function () {}, { get: function () { return pt; } });
+            return { __esModule: true, default: pt };
           }
           if (req === "recharts") {
             var ChartShell = function (props) {
@@ -602,6 +808,9 @@ window.dispatchEvent(new Event("mygen-three-ready"));
             return { twMerge: function () { return Array.prototype.slice.call(arguments).filter(Boolean).join(" "); } };
           }
           if (/\\.css$/i.test(req)) return {};
+          if (/\\.(png|jpe?g|gif|webp|svg|ico|woff2?|ttf|eot|mp3|mp4|wav)$/i.test(req)) {
+            return "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1' height='1'%3E%3C/svg%3E";
+          }
           var resolved = resolvePath(modPath, req);
           if (resolved) return wrapModuleExports(execModule(resolved), resolved);
           return new Proxy(function () { return null; }, {
@@ -620,6 +829,16 @@ window.dispatchEvent(new Event("mygen-three-ready"));
 
         function wrapModuleExports(exp, resolvedPath) {
           if (typeof exp === "function") {
+            var isClass = /^\\s*class\\s/.test(Function.prototype.toString.call(exp));
+            if (isClass) {
+              return new Proxy(exp, {
+                get: function (target, prop) {
+                  if (prop === "__esModule") return true;
+                  if (prop === "default") return target;
+                  return target[prop];
+                }
+              });
+            }
             var fnWrapper = Object.assign(function () { return exp.apply(this, arguments); }, exp, { __esModule: true, default: exp });
             return fnWrapper;
           }
@@ -687,6 +906,41 @@ window.dispatchEvent(new Event("mygen-three-ready"));
       var entryMod = execModule(bundleData.entryPath);
       var RootComp = pickRootComponent(entryMod);
       if (typeof RootComp === "function") {
+        var entrySource = String(modules[bundleData.entryPath] || "");
+        var isMainEntry = /(?:^|\\/)(?:main|index)\\.[jt]sx?$/i.test(bundleData.entryPath);
+        var providerComponents = [];
+        if (!isMainEntry) {
+          var modKeys = Object.keys(modules);
+          for (var mi = 0; mi < modKeys.length; mi++) {
+            var mPath = modKeys[mi];
+            if (!/\\.(jsx|tsx|js|ts)$/i.test(mPath) || mPath === bundleData.entryPath) continue;
+            var mSrc = String(modules[mPath] || "");
+            if (!/(?:Provider|createContext)\\b/.test(mSrc)) continue;
+            try {
+              var loadedMod = execModule(mPath);
+              if (loadedMod && typeof loadedMod === "object") {
+                var expNames = Object.keys(loadedMod);
+                for (var ei = 0; ei < expNames.length; ei++) {
+                  var pName = expNames[ei];
+                  var pVal = loadedMod[pName];
+                  if (
+                    /^[A-Z][A-Za-z0-9_]*Provider$/.test(pName) &&
+                    typeof pVal === "function" &&
+                    !new RegExp("<" + pName + "\\\\b").test(entrySource)
+                  ) {
+                    providerComponents.push({ name: pName, comp: pVal });
+                  }
+                }
+              }
+            } catch (_provErr) {}
+          }
+        }
+        providerComponents.sort(function (a, b) {
+          if (a.name === "AppProvider" && b.name !== "AppProvider") return -1;
+          if (b.name === "AppProvider" && a.name !== "AppProvider") return 1;
+          return 0;
+        });
+
         var PreviewErrorBoundary = (function (_super) {
           function Boundary(props) {
             var _this = _super.call(this, props) || this;
@@ -707,8 +961,12 @@ window.dispatchEvent(new Event("mygen-three-ready"));
           };
           return Boundary;
         })(React.Component);
+        var appElement = React.createElement(RootComp);
+        for (var pi = providerComponents.length - 1; pi >= 0; pi--) {
+          appElement = React.createElement(providerComponents[pi].comp, null, appElement);
+        }
         var root = ReactDOM.createRoot(rootEl);
-        root.render(React.createElement(PreviewErrorBoundary, null, React.createElement(RootComp)));
+        root.render(React.createElement(PreviewErrorBoundary, null, appElement));
       } else if (!rootEl || rootEl.childNodes.length === 0) {
         throw new Error("Entry module '" + bundleData.entryPath + "' did not export a React component.");
       }
@@ -718,18 +976,29 @@ window.dispatchEvent(new Event("mygen-three-ready"));
     }
 
     var needsThree = ${usesThreeJs ? "true" : "false"};
-    if (needsThree && !window.__MYGEN_THREE_READY__) {
-      var booted = false;
-      var launchOnce = function () {
-        if (booted) return;
-        booted = true;
+    function startWhenGlobalsReady(retriesLeft) {
+      if (typeof window.React === "undefined" || typeof window.ReactDOM === "undefined" || typeof window.Babel === "undefined") {
+        if (retriesLeft > 0) {
+          setTimeout(function () { startWhenGlobalsReady(retriesLeft - 1); }, 150);
+        } else {
+          showError("Preview Runtime Notice", "Preview libraries failed to load. Please check your connection and click Reload.");
+        }
+        return;
+      }
+      if (needsThree && !window.__MYGEN_THREE_READY__) {
+        var booted = false;
+        var launchOnce = function () {
+          if (booted) return;
+          booted = true;
+          bootBundle();
+        };
+        window.addEventListener("mygen-three-ready", launchOnce, { once: true });
+        setTimeout(launchOnce, 2500);
+      } else {
         bootBundle();
-      };
-      window.addEventListener("mygen-three-ready", launchOnce, { once: true });
-      setTimeout(launchOnce, 2500);
-    } else {
-      bootBundle();
+      }
     }
+    startWhenGlobalsReady(50);
   })();
   </script>
 </body>
@@ -767,7 +1036,7 @@ window.dispatchEvent(new Event("mygen-three-ready"));
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>${escapeHtml(name)} — Project Workspace Preview</title>
+  <title>${escapeHtml(name)} — Project Workspace Preview</title>${logoHeadTags}
   <script src="https://cdn.tailwindcss.com"></script>
 </head>
 <body class="min-h-screen bg-slate-950 text-slate-100 p-6 font-sans">

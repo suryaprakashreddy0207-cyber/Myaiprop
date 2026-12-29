@@ -12,22 +12,29 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AuthenticatedRouteRouteImport } from './routes/_authenticated/route'
 import { Route as AuthRouteImport } from './routes/auth'
+import { Route as DownloadRouteImport } from './routes/download'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
-import { Route as AuthenticatedAgentRouteImport } from './routes/_authenticated/agent'
 import { Route as AuthenticatedBuildRouteImport } from './routes/_authenticated/build'
 import { Route as AuthenticatedChatRouteImport } from './routes/_authenticated/chat'
-import { Route as AuthenticatedCoworkRouteImport } from './routes/_authenticated/cowork'
+import { Route as AuthenticatedImaginationRouteImport } from './routes/_authenticated/imagination'
 import { Route as AuthenticatedPluginsRouteImport } from './routes/_authenticated/plugins'
 import { Route as AuthenticatedPresentationsRouteImport } from './routes/_authenticated/presentations'
-import { Route as AuthenticatedResearchRouteImport } from './routes/_authenticated/research'
 import { Route as AuthenticatedVideoRouteImport } from './routes/_authenticated/video'
+import { Route as ApiAgentBrainRouteImport } from './routes/api/agent-brain'
+import { Route as ApiAppReleaseRouteImport } from './routes/api/app-release'
 import { Route as ApiChatRouteImport } from './routes/api/chat'
 import { Route as ApiChatCodeJobRouteImport } from './routes/api/chat-code-job'
+import { Route as ApiElevenlabsVoiceRouteImport } from './routes/api/elevenlabs-voice'
 import { Route as ApiHealthRouteImport } from './routes/api/health'
 import { Route as ApiImageModelsRouteImport } from './routes/api/image-models'
 import { Route as ApiImageProxyRouteImport } from './routes/api/image-proxy'
+import { Route as ApiLinuxBrowserRouteImport } from './routes/api/linux-browser'
+import { Route as ApiLinuxInstallAppRouteImport } from './routes/api/linux-install-app'
+import { Route as ApiMycroftTtsRouteImport } from './routes/api/mycroft-tts'
 import { Route as ApiOtpRouteImport } from './routes/api/otp'
 import { Route as ApiTranscribeRouteImport } from './routes/api/transcribe'
+import { Route as ApiVoiceCursorPlanRouteImport } from './routes/api/voice-cursor-plan'
+import { Route as ApiWhatsappAgentRouteImport } from './routes/api/whatsapp-agent'
 import { Route as PAppIdRouteImport } from './routes/p.$appId'
 import { Route as SharedProjectIdRouteImport } from './routes/shared.$projectId'
 import { Route as AuthenticatedChatIndexRouteImport } from './routes/_authenticated/chat.index'
@@ -38,12 +45,18 @@ import { Route as AuthenticatedProjectsIndexRouteImport } from './routes/_authen
 import { Route as AuthenticatedProjectsProjectIdRouteImport } from './routes/_authenticated/projects.$projectId'
 import { Route as AuthenticatedProjectsNewRouteImport } from './routes/_authenticated/projects.new'
 import { Route as ApiAuthPasswordResetRouteImport } from './routes/api/auth/password-reset'
+import { Route as ApiImaginationGenerateRouteImport } from './routes/api/imagination/generate'
+import { Route as ApiMygenDbDbIdRouteImport } from './routes/api/mygen-db/$dbId'
+import { Route as ApiMygenDbAnalyticsRouteImport } from './routes/api/mygen-db/analytics'
+import { Route as ApiMygenDbProvisionRouteImport } from './routes/api/mygen-db/provision'
+import { Route as ApiMygenDbRecordsRouteImport } from './routes/api/mygen-db/records'
 import { Route as ApiProjectsShareRouteImport } from './routes/api/projects/share'
 import { Route as ApiPublicVerifyRouteImport } from './routes/api/public/verify'
 import { Route as ApiPublicWhatsappRouteImport } from './routes/api/public/whatsapp'
 import { Route as ApiAuthGithubCallbackRouteImport } from './routes/api/auth/github/callback'
 import { Route as ApiAuthGithubUrlRouteImport } from './routes/api/auth/github/url'
 import { Route as ApiPublicAppAppIdRouteImport } from './routes/api/public/app.$appId'
+import { Route as ApiPublicManifestAppIdRouteImport } from './routes/api/public/manifest.$appId'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -59,15 +72,15 @@ const AuthRoute = AuthRouteImport.update({
   path: '/auth',
   getParentRoute: () => rootRouteImport,
 } as any)
+const DownloadRoute = DownloadRouteImport.update({
+  id: '/download',
+  path: '/download',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ResetPasswordRoute = ResetPasswordRouteImport.update({
   id: '/reset-password',
   path: '/reset-password',
   getParentRoute: () => rootRouteImport,
-} as any)
-const AuthenticatedAgentRoute = AuthenticatedAgentRouteImport.update({
-  id: '/agent',
-  path: '/agent',
-  getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
 const AuthenticatedBuildRoute = AuthenticatedBuildRouteImport.update({
   id: '/build',
@@ -79,11 +92,12 @@ const AuthenticatedChatRoute = AuthenticatedChatRouteImport.update({
   path: '/chat',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
-const AuthenticatedCoworkRoute = AuthenticatedCoworkRouteImport.update({
-  id: '/cowork',
-  path: '/cowork',
-  getParentRoute: () => AuthenticatedRouteRoute,
-} as any)
+const AuthenticatedImaginationRoute =
+  AuthenticatedImaginationRouteImport.update({
+    id: '/imagination',
+    path: '/imagination',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedPluginsRoute = AuthenticatedPluginsRouteImport.update({
   id: '/plugins',
   path: '/plugins',
@@ -95,15 +109,20 @@ const AuthenticatedPresentationsRoute =
     path: '/presentations',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
-const AuthenticatedResearchRoute = AuthenticatedResearchRouteImport.update({
-  id: '/research',
-  path: '/research',
-  getParentRoute: () => AuthenticatedRouteRoute,
-} as any)
 const AuthenticatedVideoRoute = AuthenticatedVideoRouteImport.update({
   id: '/video',
   path: '/video',
   getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
+const ApiAgentBrainRoute = ApiAgentBrainRouteImport.update({
+  id: '/api/agent-brain',
+  path: '/api/agent-brain',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiAppReleaseRoute = ApiAppReleaseRouteImport.update({
+  id: '/api/app-release',
+  path: '/api/app-release',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const ApiChatRoute = ApiChatRouteImport.update({
   id: '/api/chat',
@@ -113,6 +132,11 @@ const ApiChatRoute = ApiChatRouteImport.update({
 const ApiChatCodeJobRoute = ApiChatCodeJobRouteImport.update({
   id: '/api/chat-code-job',
   path: '/api/chat-code-job',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiElevenlabsVoiceRoute = ApiElevenlabsVoiceRouteImport.update({
+  id: '/api/elevenlabs-voice',
+  path: '/api/elevenlabs-voice',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiHealthRoute = ApiHealthRouteImport.update({
@@ -130,6 +154,21 @@ const ApiImageProxyRoute = ApiImageProxyRouteImport.update({
   path: '/api/image-proxy',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiLinuxBrowserRoute = ApiLinuxBrowserRouteImport.update({
+  id: '/api/linux-browser',
+  path: '/api/linux-browser',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiLinuxInstallAppRoute = ApiLinuxInstallAppRouteImport.update({
+  id: '/api/linux-install-app',
+  path: '/api/linux-install-app',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiMycroftTtsRoute = ApiMycroftTtsRouteImport.update({
+  id: '/api/mycroft-tts',
+  path: '/api/mycroft-tts',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiOtpRoute = ApiOtpRouteImport.update({
   id: '/api/otp',
   path: '/api/otp',
@@ -138,6 +177,16 @@ const ApiOtpRoute = ApiOtpRouteImport.update({
 const ApiTranscribeRoute = ApiTranscribeRouteImport.update({
   id: '/api/transcribe',
   path: '/api/transcribe',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiVoiceCursorPlanRoute = ApiVoiceCursorPlanRouteImport.update({
+  id: '/api/voice-cursor-plan',
+  path: '/api/voice-cursor-plan',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiWhatsappAgentRoute = ApiWhatsappAgentRouteImport.update({
+  id: '/api/whatsapp-agent',
+  path: '/api/whatsapp-agent',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PAppIdRoute = PAppIdRouteImport.update({
@@ -196,6 +245,31 @@ const ApiAuthPasswordResetRoute = ApiAuthPasswordResetRouteImport.update({
   path: '/api/auth/password-reset',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiImaginationGenerateRoute = ApiImaginationGenerateRouteImport.update({
+  id: '/api/imagination/generate',
+  path: '/api/imagination/generate',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiMygenDbDbIdRoute = ApiMygenDbDbIdRouteImport.update({
+  id: '/api/mygen-db/$dbId',
+  path: '/api/mygen-db/$dbId',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiMygenDbAnalyticsRoute = ApiMygenDbAnalyticsRouteImport.update({
+  id: '/api/mygen-db/analytics',
+  path: '/api/mygen-db/analytics',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiMygenDbProvisionRoute = ApiMygenDbProvisionRouteImport.update({
+  id: '/api/mygen-db/provision',
+  path: '/api/mygen-db/provision',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiMygenDbRecordsRoute = ApiMygenDbRecordsRouteImport.update({
+  id: '/api/mygen-db/records',
+  path: '/api/mygen-db/records',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiProjectsShareRoute = ApiProjectsShareRouteImport.update({
   id: '/api/projects/share',
   path: '/api/projects/share',
@@ -226,26 +300,38 @@ const ApiPublicAppAppIdRoute = ApiPublicAppAppIdRouteImport.update({
   path: '/api/public/app/$appId',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiPublicManifestAppIdRoute = ApiPublicManifestAppIdRouteImport.update({
+  id: '/api/public/manifest/$appId',
+  path: '/api/public/manifest/$appId',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
+  '/download': typeof DownloadRoute
   '/reset-password': typeof ResetPasswordRoute
-  '/agent': typeof AuthenticatedAgentRoute
   '/build': typeof AuthenticatedBuildRoute
   '/chat': typeof AuthenticatedChatRouteWithChildren
-  '/cowork': typeof AuthenticatedCoworkRoute
+  '/imagination': typeof AuthenticatedImaginationRoute
   '/plugins': typeof AuthenticatedPluginsRoute
   '/presentations': typeof AuthenticatedPresentationsRouteWithChildren
-  '/research': typeof AuthenticatedResearchRoute
   '/video': typeof AuthenticatedVideoRoute
+  '/api/agent-brain': typeof ApiAgentBrainRoute
+  '/api/app-release': typeof ApiAppReleaseRoute
   '/api/chat': typeof ApiChatRoute
   '/api/chat-code-job': typeof ApiChatCodeJobRoute
+  '/api/elevenlabs-voice': typeof ApiElevenlabsVoiceRoute
   '/api/health': typeof ApiHealthRoute
   '/api/image-models': typeof ApiImageModelsRoute
   '/api/image-proxy': typeof ApiImageProxyRoute
+  '/api/linux-browser': typeof ApiLinuxBrowserRoute
+  '/api/linux-install-app': typeof ApiLinuxInstallAppRoute
+  '/api/mycroft-tts': typeof ApiMycroftTtsRoute
   '/api/otp': typeof ApiOtpRoute
   '/api/transcribe': typeof ApiTranscribeRoute
+  '/api/voice-cursor-plan': typeof ApiVoiceCursorPlanRoute
+  '/api/whatsapp-agent': typeof ApiWhatsappAgentRoute
   '/p/$appId': typeof PAppIdRoute
   '/shared/$projectId': typeof SharedProjectIdRoute
   '/chat/$threadId': typeof AuthenticatedChatThreadIdRoute
@@ -253,6 +339,11 @@ export interface FileRoutesByFullPath {
   '/projects/$projectId': typeof AuthenticatedProjectsProjectIdRoute
   '/projects/new': typeof AuthenticatedProjectsNewRoute
   '/api/auth/password-reset': typeof ApiAuthPasswordResetRoute
+  '/api/imagination/generate': typeof ApiImaginationGenerateRoute
+  '/api/mygen-db/$dbId': typeof ApiMygenDbDbIdRoute
+  '/api/mygen-db/analytics': typeof ApiMygenDbAnalyticsRoute
+  '/api/mygen-db/provision': typeof ApiMygenDbProvisionRoute
+  '/api/mygen-db/records': typeof ApiMygenDbRecordsRoute
   '/api/projects/share': typeof ApiProjectsShareRoute
   '/api/public/verify': typeof ApiPublicVerifyRoute
   '/api/public/whatsapp': typeof ApiPublicWhatsappRoute
@@ -262,24 +353,32 @@ export interface FileRoutesByFullPath {
   '/api/auth/github/callback': typeof ApiAuthGithubCallbackRoute
   '/api/auth/github/url': typeof ApiAuthGithubUrlRoute
   '/api/public/app/$appId': typeof ApiPublicAppAppIdRoute
+  '/api/public/manifest/$appId': typeof ApiPublicManifestAppIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
+  '/download': typeof DownloadRoute
   '/reset-password': typeof ResetPasswordRoute
-  '/agent': typeof AuthenticatedAgentRoute
   '/build': typeof AuthenticatedBuildRoute
-  '/cowork': typeof AuthenticatedCoworkRoute
+  '/imagination': typeof AuthenticatedImaginationRoute
   '/plugins': typeof AuthenticatedPluginsRoute
-  '/research': typeof AuthenticatedResearchRoute
   '/video': typeof AuthenticatedVideoRoute
+  '/api/agent-brain': typeof ApiAgentBrainRoute
+  '/api/app-release': typeof ApiAppReleaseRoute
   '/api/chat': typeof ApiChatRoute
   '/api/chat-code-job': typeof ApiChatCodeJobRoute
+  '/api/elevenlabs-voice': typeof ApiElevenlabsVoiceRoute
   '/api/health': typeof ApiHealthRoute
   '/api/image-models': typeof ApiImageModelsRoute
   '/api/image-proxy': typeof ApiImageProxyRoute
+  '/api/linux-browser': typeof ApiLinuxBrowserRoute
+  '/api/linux-install-app': typeof ApiLinuxInstallAppRoute
+  '/api/mycroft-tts': typeof ApiMycroftTtsRoute
   '/api/otp': typeof ApiOtpRoute
   '/api/transcribe': typeof ApiTranscribeRoute
+  '/api/voice-cursor-plan': typeof ApiVoiceCursorPlanRoute
+  '/api/whatsapp-agent': typeof ApiWhatsappAgentRoute
   '/p/$appId': typeof PAppIdRoute
   '/shared/$projectId': typeof SharedProjectIdRoute
   '/chat/$threadId': typeof AuthenticatedChatThreadIdRoute
@@ -287,6 +386,11 @@ export interface FileRoutesByTo {
   '/projects/$projectId': typeof AuthenticatedProjectsProjectIdRoute
   '/projects/new': typeof AuthenticatedProjectsNewRoute
   '/api/auth/password-reset': typeof ApiAuthPasswordResetRoute
+  '/api/imagination/generate': typeof ApiImaginationGenerateRoute
+  '/api/mygen-db/$dbId': typeof ApiMygenDbDbIdRoute
+  '/api/mygen-db/analytics': typeof ApiMygenDbAnalyticsRoute
+  '/api/mygen-db/provision': typeof ApiMygenDbProvisionRoute
+  '/api/mygen-db/records': typeof ApiMygenDbRecordsRoute
   '/api/projects/share': typeof ApiProjectsShareRoute
   '/api/public/verify': typeof ApiPublicVerifyRoute
   '/api/public/whatsapp': typeof ApiPublicWhatsappRoute
@@ -296,28 +400,36 @@ export interface FileRoutesByTo {
   '/api/auth/github/callback': typeof ApiAuthGithubCallbackRoute
   '/api/auth/github/url': typeof ApiAuthGithubUrlRoute
   '/api/public/app/$appId': typeof ApiPublicAppAppIdRoute
+  '/api/public/manifest/$appId': typeof ApiPublicManifestAppIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/_authenticated': typeof AuthenticatedRouteRouteWithChildren
   '/auth': typeof AuthRoute
+  '/download': typeof DownloadRoute
   '/reset-password': typeof ResetPasswordRoute
-  '/_authenticated/agent': typeof AuthenticatedAgentRoute
   '/_authenticated/build': typeof AuthenticatedBuildRoute
   '/_authenticated/chat': typeof AuthenticatedChatRouteWithChildren
-  '/_authenticated/cowork': typeof AuthenticatedCoworkRoute
+  '/_authenticated/imagination': typeof AuthenticatedImaginationRoute
   '/_authenticated/plugins': typeof AuthenticatedPluginsRoute
   '/_authenticated/presentations': typeof AuthenticatedPresentationsRouteWithChildren
-  '/_authenticated/research': typeof AuthenticatedResearchRoute
   '/_authenticated/video': typeof AuthenticatedVideoRoute
+  '/api/agent-brain': typeof ApiAgentBrainRoute
+  '/api/app-release': typeof ApiAppReleaseRoute
   '/api/chat': typeof ApiChatRoute
   '/api/chat-code-job': typeof ApiChatCodeJobRoute
+  '/api/elevenlabs-voice': typeof ApiElevenlabsVoiceRoute
   '/api/health': typeof ApiHealthRoute
   '/api/image-models': typeof ApiImageModelsRoute
   '/api/image-proxy': typeof ApiImageProxyRoute
+  '/api/linux-browser': typeof ApiLinuxBrowserRoute
+  '/api/linux-install-app': typeof ApiLinuxInstallAppRoute
+  '/api/mycroft-tts': typeof ApiMycroftTtsRoute
   '/api/otp': typeof ApiOtpRoute
   '/api/transcribe': typeof ApiTranscribeRoute
+  '/api/voice-cursor-plan': typeof ApiVoiceCursorPlanRoute
+  '/api/whatsapp-agent': typeof ApiWhatsappAgentRoute
   '/p/$appId': typeof PAppIdRoute
   '/shared/$projectId': typeof SharedProjectIdRoute
   '/_authenticated/chat/$threadId': typeof AuthenticatedChatThreadIdRoute
@@ -325,6 +437,11 @@ export interface FileRoutesById {
   '/_authenticated/projects/$projectId': typeof AuthenticatedProjectsProjectIdRoute
   '/_authenticated/projects/new': typeof AuthenticatedProjectsNewRoute
   '/api/auth/password-reset': typeof ApiAuthPasswordResetRoute
+  '/api/imagination/generate': typeof ApiImaginationGenerateRoute
+  '/api/mygen-db/$dbId': typeof ApiMygenDbDbIdRoute
+  '/api/mygen-db/analytics': typeof ApiMygenDbAnalyticsRoute
+  '/api/mygen-db/provision': typeof ApiMygenDbProvisionRoute
+  '/api/mygen-db/records': typeof ApiMygenDbRecordsRoute
   '/api/projects/share': typeof ApiProjectsShareRoute
   '/api/public/verify': typeof ApiPublicVerifyRoute
   '/api/public/whatsapp': typeof ApiPublicWhatsappRoute
@@ -334,28 +451,36 @@ export interface FileRoutesById {
   '/api/auth/github/callback': typeof ApiAuthGithubCallbackRoute
   '/api/auth/github/url': typeof ApiAuthGithubUrlRoute
   '/api/public/app/$appId': typeof ApiPublicAppAppIdRoute
+  '/api/public/manifest/$appId': typeof ApiPublicManifestAppIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
     | '/auth'
+    | '/download'
     | '/reset-password'
-    | '/agent'
     | '/build'
     | '/chat'
-    | '/cowork'
+    | '/imagination'
     | '/plugins'
     | '/presentations'
-    | '/research'
     | '/video'
+    | '/api/agent-brain'
+    | '/api/app-release'
     | '/api/chat'
     | '/api/chat-code-job'
+    | '/api/elevenlabs-voice'
     | '/api/health'
     | '/api/image-models'
     | '/api/image-proxy'
+    | '/api/linux-browser'
+    | '/api/linux-install-app'
+    | '/api/mycroft-tts'
     | '/api/otp'
     | '/api/transcribe'
+    | '/api/voice-cursor-plan'
+    | '/api/whatsapp-agent'
     | '/p/$appId'
     | '/shared/$projectId'
     | '/chat/$threadId'
@@ -363,6 +488,11 @@ export interface FileRouteTypes {
     | '/projects/$projectId'
     | '/projects/new'
     | '/api/auth/password-reset'
+    | '/api/imagination/generate'
+    | '/api/mygen-db/$dbId'
+    | '/api/mygen-db/analytics'
+    | '/api/mygen-db/provision'
+    | '/api/mygen-db/records'
     | '/api/projects/share'
     | '/api/public/verify'
     | '/api/public/whatsapp'
@@ -372,24 +502,32 @@ export interface FileRouteTypes {
     | '/api/auth/github/callback'
     | '/api/auth/github/url'
     | '/api/public/app/$appId'
+    | '/api/public/manifest/$appId'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
     | '/auth'
+    | '/download'
     | '/reset-password'
-    | '/agent'
     | '/build'
-    | '/cowork'
+    | '/imagination'
     | '/plugins'
-    | '/research'
     | '/video'
+    | '/api/agent-brain'
+    | '/api/app-release'
     | '/api/chat'
     | '/api/chat-code-job'
+    | '/api/elevenlabs-voice'
     | '/api/health'
     | '/api/image-models'
     | '/api/image-proxy'
+    | '/api/linux-browser'
+    | '/api/linux-install-app'
+    | '/api/mycroft-tts'
     | '/api/otp'
     | '/api/transcribe'
+    | '/api/voice-cursor-plan'
+    | '/api/whatsapp-agent'
     | '/p/$appId'
     | '/shared/$projectId'
     | '/chat/$threadId'
@@ -397,6 +535,11 @@ export interface FileRouteTypes {
     | '/projects/$projectId'
     | '/projects/new'
     | '/api/auth/password-reset'
+    | '/api/imagination/generate'
+    | '/api/mygen-db/$dbId'
+    | '/api/mygen-db/analytics'
+    | '/api/mygen-db/provision'
+    | '/api/mygen-db/records'
     | '/api/projects/share'
     | '/api/public/verify'
     | '/api/public/whatsapp'
@@ -406,27 +549,35 @@ export interface FileRouteTypes {
     | '/api/auth/github/callback'
     | '/api/auth/github/url'
     | '/api/public/app/$appId'
+    | '/api/public/manifest/$appId'
   id:
     | '__root__'
     | '/'
     | '/_authenticated'
     | '/auth'
+    | '/download'
     | '/reset-password'
-    | '/_authenticated/agent'
     | '/_authenticated/build'
     | '/_authenticated/chat'
-    | '/_authenticated/cowork'
+    | '/_authenticated/imagination'
     | '/_authenticated/plugins'
     | '/_authenticated/presentations'
-    | '/_authenticated/research'
     | '/_authenticated/video'
+    | '/api/agent-brain'
+    | '/api/app-release'
     | '/api/chat'
     | '/api/chat-code-job'
+    | '/api/elevenlabs-voice'
     | '/api/health'
     | '/api/image-models'
     | '/api/image-proxy'
+    | '/api/linux-browser'
+    | '/api/linux-install-app'
+    | '/api/mycroft-tts'
     | '/api/otp'
     | '/api/transcribe'
+    | '/api/voice-cursor-plan'
+    | '/api/whatsapp-agent'
     | '/p/$appId'
     | '/shared/$projectId'
     | '/_authenticated/chat/$threadId'
@@ -434,6 +585,11 @@ export interface FileRouteTypes {
     | '/_authenticated/projects/$projectId'
     | '/_authenticated/projects/new'
     | '/api/auth/password-reset'
+    | '/api/imagination/generate'
+    | '/api/mygen-db/$dbId'
+    | '/api/mygen-db/analytics'
+    | '/api/mygen-db/provision'
+    | '/api/mygen-db/records'
     | '/api/projects/share'
     | '/api/public/verify'
     | '/api/public/whatsapp'
@@ -443,29 +599,45 @@ export interface FileRouteTypes {
     | '/api/auth/github/callback'
     | '/api/auth/github/url'
     | '/api/public/app/$appId'
+    | '/api/public/manifest/$appId'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AuthenticatedRouteRoute: typeof AuthenticatedRouteRouteWithChildren
   AuthRoute: typeof AuthRoute
+  DownloadRoute: typeof DownloadRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
+  ApiAgentBrainRoute: typeof ApiAgentBrainRoute
+  ApiAppReleaseRoute: typeof ApiAppReleaseRoute
   ApiChatRoute: typeof ApiChatRoute
   ApiChatCodeJobRoute: typeof ApiChatCodeJobRoute
+  ApiElevenlabsVoiceRoute: typeof ApiElevenlabsVoiceRoute
   ApiHealthRoute: typeof ApiHealthRoute
   ApiImageModelsRoute: typeof ApiImageModelsRoute
   ApiImageProxyRoute: typeof ApiImageProxyRoute
+  ApiLinuxBrowserRoute: typeof ApiLinuxBrowserRoute
+  ApiLinuxInstallAppRoute: typeof ApiLinuxInstallAppRoute
+  ApiMycroftTtsRoute: typeof ApiMycroftTtsRoute
   ApiOtpRoute: typeof ApiOtpRoute
   ApiTranscribeRoute: typeof ApiTranscribeRoute
+  ApiVoiceCursorPlanRoute: typeof ApiVoiceCursorPlanRoute
+  ApiWhatsappAgentRoute: typeof ApiWhatsappAgentRoute
   PAppIdRoute: typeof PAppIdRoute
   SharedProjectIdRoute: typeof SharedProjectIdRoute
   ApiAuthPasswordResetRoute: typeof ApiAuthPasswordResetRoute
+  ApiImaginationGenerateRoute: typeof ApiImaginationGenerateRoute
+  ApiMygenDbDbIdRoute: typeof ApiMygenDbDbIdRoute
+  ApiMygenDbAnalyticsRoute: typeof ApiMygenDbAnalyticsRoute
+  ApiMygenDbProvisionRoute: typeof ApiMygenDbProvisionRoute
+  ApiMygenDbRecordsRoute: typeof ApiMygenDbRecordsRoute
   ApiProjectsShareRoute: typeof ApiProjectsShareRoute
   ApiPublicVerifyRoute: typeof ApiPublicVerifyRoute
   ApiPublicWhatsappRoute: typeof ApiPublicWhatsappRoute
   ApiAuthGithubCallbackRoute: typeof ApiAuthGithubCallbackRoute
   ApiAuthGithubUrlRoute: typeof ApiAuthGithubUrlRoute
   ApiPublicAppAppIdRoute: typeof ApiPublicAppAppIdRoute
+  ApiPublicManifestAppIdRoute: typeof ApiPublicManifestAppIdRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -491,19 +663,19 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/download': {
+      id: '/download'
+      path: '/download'
+      fullPath: '/download'
+      preLoaderRoute: typeof DownloadRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/reset-password': {
       id: '/reset-password'
       path: '/reset-password'
       fullPath: '/reset-password'
       preLoaderRoute: typeof ResetPasswordRouteImport
       parentRoute: typeof rootRouteImport
-    }
-    '/_authenticated/agent': {
-      id: '/_authenticated/agent'
-      path: '/agent'
-      fullPath: '/agent'
-      preLoaderRoute: typeof AuthenticatedAgentRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/build': {
       id: '/_authenticated/build'
@@ -519,11 +691,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedChatRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
-    '/_authenticated/cowork': {
-      id: '/_authenticated/cowork'
-      path: '/cowork'
-      fullPath: '/cowork'
-      preLoaderRoute: typeof AuthenticatedCoworkRouteImport
+    '/_authenticated/imagination': {
+      id: '/_authenticated/imagination'
+      path: '/imagination'
+      fullPath: '/imagination'
+      preLoaderRoute: typeof AuthenticatedImaginationRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/plugins': {
@@ -540,19 +712,26 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedPresentationsRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
-    '/_authenticated/research': {
-      id: '/_authenticated/research'
-      path: '/research'
-      fullPath: '/research'
-      preLoaderRoute: typeof AuthenticatedResearchRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
     '/_authenticated/video': {
       id: '/_authenticated/video'
       path: '/video'
       fullPath: '/video'
       preLoaderRoute: typeof AuthenticatedVideoRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/api/agent-brain': {
+      id: '/api/agent-brain'
+      path: '/api/agent-brain'
+      fullPath: '/api/agent-brain'
+      preLoaderRoute: typeof ApiAgentBrainRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/app-release': {
+      id: '/api/app-release'
+      path: '/api/app-release'
+      fullPath: '/api/app-release'
+      preLoaderRoute: typeof ApiAppReleaseRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/api/chat': {
       id: '/api/chat'
@@ -566,6 +745,13 @@ declare module '@tanstack/react-router' {
       path: '/api/chat-code-job'
       fullPath: '/api/chat-code-job'
       preLoaderRoute: typeof ApiChatCodeJobRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/elevenlabs-voice': {
+      id: '/api/elevenlabs-voice'
+      path: '/api/elevenlabs-voice'
+      fullPath: '/api/elevenlabs-voice'
+      preLoaderRoute: typeof ApiElevenlabsVoiceRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/health': {
@@ -589,6 +775,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiImageProxyRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/linux-browser': {
+      id: '/api/linux-browser'
+      path: '/api/linux-browser'
+      fullPath: '/api/linux-browser'
+      preLoaderRoute: typeof ApiLinuxBrowserRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/linux-install-app': {
+      id: '/api/linux-install-app'
+      path: '/api/linux-install-app'
+      fullPath: '/api/linux-install-app'
+      preLoaderRoute: typeof ApiLinuxInstallAppRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/mycroft-tts': {
+      id: '/api/mycroft-tts'
+      path: '/api/mycroft-tts'
+      fullPath: '/api/mycroft-tts'
+      preLoaderRoute: typeof ApiMycroftTtsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/otp': {
       id: '/api/otp'
       path: '/api/otp'
@@ -601,6 +808,20 @@ declare module '@tanstack/react-router' {
       path: '/api/transcribe'
       fullPath: '/api/transcribe'
       preLoaderRoute: typeof ApiTranscribeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/voice-cursor-plan': {
+      id: '/api/voice-cursor-plan'
+      path: '/api/voice-cursor-plan'
+      fullPath: '/api/voice-cursor-plan'
+      preLoaderRoute: typeof ApiVoiceCursorPlanRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/whatsapp-agent': {
+      id: '/api/whatsapp-agent'
+      path: '/api/whatsapp-agent'
+      fullPath: '/api/whatsapp-agent'
+      preLoaderRoute: typeof ApiWhatsappAgentRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/p/$appId': {
@@ -673,6 +894,41 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiAuthPasswordResetRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/imagination/generate': {
+      id: '/api/imagination/generate'
+      path: '/api/imagination/generate'
+      fullPath: '/api/imagination/generate'
+      preLoaderRoute: typeof ApiImaginationGenerateRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/mygen-db/$dbId': {
+      id: '/api/mygen-db/$dbId'
+      path: '/api/mygen-db/$dbId'
+      fullPath: '/api/mygen-db/$dbId'
+      preLoaderRoute: typeof ApiMygenDbDbIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/mygen-db/analytics': {
+      id: '/api/mygen-db/analytics'
+      path: '/api/mygen-db/analytics'
+      fullPath: '/api/mygen-db/analytics'
+      preLoaderRoute: typeof ApiMygenDbAnalyticsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/mygen-db/provision': {
+      id: '/api/mygen-db/provision'
+      path: '/api/mygen-db/provision'
+      fullPath: '/api/mygen-db/provision'
+      preLoaderRoute: typeof ApiMygenDbProvisionRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/mygen-db/records': {
+      id: '/api/mygen-db/records'
+      path: '/api/mygen-db/records'
+      fullPath: '/api/mygen-db/records'
+      preLoaderRoute: typeof ApiMygenDbRecordsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/projects/share': {
       id: '/api/projects/share'
       path: '/api/projects/share'
@@ -715,6 +971,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicAppAppIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/manifest/$appId': {
+      id: '/api/public/manifest/$appId'
+      path: '/api/public/manifest/$appId'
+      fullPath: '/api/public/manifest/$appId'
+      preLoaderRoute: typeof ApiPublicManifestAppIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -748,13 +1011,11 @@ const AuthenticatedPresentationsRouteWithChildren =
   )
 
 interface AuthenticatedRouteRouteChildren {
-  AuthenticatedAgentRoute: typeof AuthenticatedAgentRoute
   AuthenticatedBuildRoute: typeof AuthenticatedBuildRoute
   AuthenticatedChatRoute: typeof AuthenticatedChatRouteWithChildren
-  AuthenticatedCoworkRoute: typeof AuthenticatedCoworkRoute
+  AuthenticatedImaginationRoute: typeof AuthenticatedImaginationRoute
   AuthenticatedPluginsRoute: typeof AuthenticatedPluginsRoute
   AuthenticatedPresentationsRoute: typeof AuthenticatedPresentationsRouteWithChildren
-  AuthenticatedResearchRoute: typeof AuthenticatedResearchRoute
   AuthenticatedVideoRoute: typeof AuthenticatedVideoRoute
   AuthenticatedProjectsProjectIdRoute: typeof AuthenticatedProjectsProjectIdRoute
   AuthenticatedProjectsNewRoute: typeof AuthenticatedProjectsNewRoute
@@ -762,13 +1023,11 @@ interface AuthenticatedRouteRouteChildren {
 }
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
-  AuthenticatedAgentRoute: AuthenticatedAgentRoute,
   AuthenticatedBuildRoute: AuthenticatedBuildRoute,
   AuthenticatedChatRoute: AuthenticatedChatRouteWithChildren,
-  AuthenticatedCoworkRoute: AuthenticatedCoworkRoute,
+  AuthenticatedImaginationRoute: AuthenticatedImaginationRoute,
   AuthenticatedPluginsRoute: AuthenticatedPluginsRoute,
   AuthenticatedPresentationsRoute: AuthenticatedPresentationsRouteWithChildren,
-  AuthenticatedResearchRoute: AuthenticatedResearchRoute,
   AuthenticatedVideoRoute: AuthenticatedVideoRoute,
   AuthenticatedProjectsProjectIdRoute: AuthenticatedProjectsProjectIdRoute,
   AuthenticatedProjectsNewRoute: AuthenticatedProjectsNewRoute,
@@ -782,23 +1041,38 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AuthenticatedRouteRoute: AuthenticatedRouteRouteWithChildren,
   AuthRoute: AuthRoute,
+  DownloadRoute: DownloadRoute,
   ResetPasswordRoute: ResetPasswordRoute,
+  ApiAgentBrainRoute: ApiAgentBrainRoute,
+  ApiAppReleaseRoute: ApiAppReleaseRoute,
   ApiChatRoute: ApiChatRoute,
   ApiChatCodeJobRoute: ApiChatCodeJobRoute,
+  ApiElevenlabsVoiceRoute: ApiElevenlabsVoiceRoute,
   ApiHealthRoute: ApiHealthRoute,
   ApiImageModelsRoute: ApiImageModelsRoute,
   ApiImageProxyRoute: ApiImageProxyRoute,
+  ApiLinuxBrowserRoute: ApiLinuxBrowserRoute,
+  ApiLinuxInstallAppRoute: ApiLinuxInstallAppRoute,
+  ApiMycroftTtsRoute: ApiMycroftTtsRoute,
   ApiOtpRoute: ApiOtpRoute,
   ApiTranscribeRoute: ApiTranscribeRoute,
+  ApiVoiceCursorPlanRoute: ApiVoiceCursorPlanRoute,
+  ApiWhatsappAgentRoute: ApiWhatsappAgentRoute,
   PAppIdRoute: PAppIdRoute,
   SharedProjectIdRoute: SharedProjectIdRoute,
   ApiAuthPasswordResetRoute: ApiAuthPasswordResetRoute,
+  ApiImaginationGenerateRoute: ApiImaginationGenerateRoute,
+  ApiMygenDbDbIdRoute: ApiMygenDbDbIdRoute,
+  ApiMygenDbAnalyticsRoute: ApiMygenDbAnalyticsRoute,
+  ApiMygenDbProvisionRoute: ApiMygenDbProvisionRoute,
+  ApiMygenDbRecordsRoute: ApiMygenDbRecordsRoute,
   ApiProjectsShareRoute: ApiProjectsShareRoute,
   ApiPublicVerifyRoute: ApiPublicVerifyRoute,
   ApiPublicWhatsappRoute: ApiPublicWhatsappRoute,
   ApiAuthGithubCallbackRoute: ApiAuthGithubCallbackRoute,
   ApiAuthGithubUrlRoute: ApiAuthGithubUrlRoute,
   ApiPublicAppAppIdRoute: ApiPublicAppAppIdRoute,
+  ApiPublicManifestAppIdRoute: ApiPublicManifestAppIdRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

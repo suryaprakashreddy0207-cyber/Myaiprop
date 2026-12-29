@@ -1,0 +1,196 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidMode(mode) {
+      return mode is string && mode in ['FAST', 'AGENT', 'DEEP_THINK'];
+    }
+
+    function isValidActionType(t) {
+      return t is string && t in [
+        'OPEN_APP', 'ORDER_ITEM', 'WEB_SEARCH', 'NAVIGATE_MAPS',
+        'SET_ALARM', 'CALL_PHONE', 'SEND_EMAIL', 'CONTINUE_CODE'
+      ];
+    }
+
+    function isValidActionStatus(s) {
+      return s is string && s in ['PENDING', 'LAUNCHED', 'COMPLETED'];
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.wakeWordEnabled is bool &&
+        data.autoSpeak is bool &&
+        isValidMode(data.defaultMode) &&
+        data.voiceSpeed is number && data.voiceSpeed >= 0.5 && data.voiceSpeed <= 2.0 &&
+        data.voicePitch is number && data.voicePitch >= 0.5 && data.voicePitch <= 2.0 &&
+        (!('personaNote' in data) || (data.personaNote is string && data.personaNote.size() <= 500)) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAgentMessage(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.role is string && data.role in ['user', 'model'] &&
+        data.text is string && data.text.size() <= 32000 &&
+        isValidMode(data.mode) &&
+        (!('actionType' in data) || (data.actionType is string && data.actionType.size() <= 40)) &&
+        (!('actionTarget' in data) || (data.actionTarget is string && data.actionTarget.size() <= 1000)) &&
+        (!('actionLabel' in data) || (data.actionLabel is string && data.actionLabel.size() <= 160)) &&
+        (!('codeBlock' in data) || (data.codeBlock is string && data.codeBlock.size() <= 24000)) &&
+        (!('codeLanguage' in data) || (data.codeLanguage is string && data.codeLanguage.size() <= 40)) &&
+        data.orderSeq is int && data.orderSeq >= 0 &&
+        data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidAgentAction(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        isValidActionType(data.actionType) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.target is string && data.target.size() <= 1000 &&
+        (!('detail' in data) || (data.detail is string && data.detail.size() <= 2000)) &&
+        (!('vendor' in data) || (data.vendor is string && data.vendor.size() <= 120)) &&
+        isValidActionStatus(data.status) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCodeSnippet(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.language is string && data.language.size() >= 1 && data.language.size() <= 40 &&
+        data.sourceCode is string && data.sourceCode.size() <= 24000 &&
+        (!('continuation' in data) || (data.continuation is string && data.continuation.size() <= 24000)) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidStudioRecord(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.tool is string && data.tool in ['IMAGE', 'VISION', 'AUDIO', 'TTS', 'MAPS'] &&
+        data.prompt is string && data.prompt.size() >= 1 && data.prompt.size() <= 2000 &&
+        data.resultSummary is string && data.resultSummary.size() <= 16000 &&
+        (!('aspectRatio' in data) || (data.aspectRatio is string && data.aspectRatio.size() <= 16)) &&
+        (!('resolution' in data) || (data.resolution is string && data.resolution.size() <= 8)) &&
+        data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    // Per-user profile & voice settings
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().keys().hasAll(['userId', 'wakeWordEnabled', 'autoSpeak', 'defaultMode', 'voiceSpeed', 'voicePitch', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'wakeWordEnabled', 'autoSpeak', 'defaultMode', 'voiceSpeed', 'voicePitch', 'personaNote', 'createdAt', 'updatedAt']);
+
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['wakeWordEnabled', 'autoSpeak', 'defaultMode', 'voiceSpeed', 'voicePitch', 'personaNote', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // Multi-turn chat messages
+      match /messages/{messageId} {
+        allow get: if isOwner(userId) && isValidId(messageId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(messageId) &&
+          isValidAgentMessage(incoming(), userId) &&
+          incoming().keys().hasAll(['userId', 'role', 'text', 'mode', 'orderSeq', 'createdAt']) &&
+          incoming().keys().hasOnly(['userId', 'role', 'text', 'mode', 'actionType', 'actionTarget', 'actionLabel', 'codeBlock', 'codeLanguage', 'orderSeq', 'createdAt']);
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(messageId);
+      }
+
+      // Agentic actions & order handoffs
+      match /actions/{actionId} {
+        allow get: if isOwner(userId) && isValidId(actionId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(actionId) &&
+          isValidAgentAction(incoming(), userId) &&
+          incoming().keys().hasAll(['userId', 'actionType', 'title', 'target', 'status', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'actionType', 'title', 'target', 'detail', 'vendor', 'status', 'createdAt', 'updatedAt']);
+
+        allow update: if isOwner(userId) &&
+          isValidId(actionId) &&
+          isValidAgentAction(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().actionType == existing().actionType &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'detail', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(actionId);
+      }
+
+      // Code vault snippets & AI continuations
+      match /snippets/{snippetId} {
+        allow get: if isOwner(userId) && isValidId(snippetId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(snippetId) &&
+          isValidCodeSnippet(incoming(), userId) &&
+          incoming().keys().hasAll(['userId', 'title', 'language', 'sourceCode', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'title', 'language', 'sourceCode', 'continuation', 'createdAt', 'updatedAt']);
+
+        allow update: if isOwner(userId) &&
+          isValidId(snippetId) &&
+          isValidCodeSnippet(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'language', 'sourceCode', 'continuation', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(snippetId);
+      }
+
+      // Multimodal studio metadata history
+      match /studio_items/{itemId} {
+        allow get: if isOwner(userId) && isValidId(itemId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(itemId) &&
+          isValidStudioRecord(incoming(), userId) &&
+          incoming().keys().hasAll(['userId', 'tool', 'prompt', 'resultSummary', 'createdAt']) &&
+          incoming().keys().hasOnly(['userId', 'tool', 'prompt', 'resultSummary', 'aspectRatio', 'resolution', 'createdAt']);
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(itemId);
+      }
+    }
+  }
+}

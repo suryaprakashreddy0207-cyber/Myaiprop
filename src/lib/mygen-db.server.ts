@@ -2,6 +2,17 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+export interface MyGenAppSettings {
+  authMode: "mygen-google" | "custom" | "none";
+  customAuthProvider?: string;
+  customGoogleClientId?: string;
+  allowSignups: boolean;
+  maintenanceMode: boolean;
+  analyticsEnabled: boolean;
+  allowedOrigin?: string;
+  updatedAt: string;
+}
+
 export interface MyGenDatabaseMeta {
   dbId: string;
   projectId: string;
@@ -11,6 +22,7 @@ export interface MyGenDatabaseMeta {
   apiKeyPrefix: string;
   endpoint: string;
   collections: string[];
+  settings?: MyGenAppSettings;
   createdAt: string;
   updatedAt: string;
 }
@@ -23,8 +35,37 @@ export interface PublicMyGenDatabaseInfo {
   endpoint: string;
   collections: string[];
   docCounts: Record<string, number>;
+  settings: MyGenAppSettings;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface MyGenAppAnalytics {
+  dbId: string;
+  projectId: string;
+  projectName: string;
+  createdAt: string;
+  daysLive: number;
+  businessDays: number;
+  totalRevenue: number;
+  mrr: number;
+  annualRevenue: number;
+  currency: string;
+  ordersCount: number;
+  activeUsers: number;
+  totalVisits: number;
+  totalLogins: number;
+  totalMessages: number;
+  chartSeries: Array<{
+    date: string;
+    label: string;
+    visits: number;
+    users: number;
+    revenue: number;
+    messages: number;
+  }>;
+  countries: Array<{ country: string; count: number; pct: number }>;
+  devices: Array<{ device: string; count: number; pct: number }>;
 }
 
 export interface ProvisionResult extends PublicMyGenDatabaseInfo {
@@ -127,10 +168,46 @@ function sanitizeCollectionName(name: string): string {
   return cleaned;
 }
 
+export const DEFAULT_APP_COLLECTIONS = ["users", "messages", "orders", "visits", "items", "settings"];
+
+function defaultSettings(nowIso = new Date().toISOString()): MyGenAppSettings {
+  return {
+    authMode: "mygen-google",
+    customAuthProvider: "",
+    customGoogleClientId: "",
+    allowSignups: true,
+    maintenanceMode: false,
+    analyticsEnabled: true,
+    allowedOrigin: "",
+    updatedAt: nowIso,
+  };
+}
+
+function stripUnsafeKeys(obj: Record<string, any>): Record<string, any> {
+  const clean: Record<string, any> = {};
+  for (const [k, v] of Object.entries(obj || {})) {
+    if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
+    if (typeof v === "string") {
+      clean[k] = v.slice(0, 8000);
+    } else if (typeof v === "number" || typeof v === "boolean" || v === null) {
+      clean[k] = v;
+    } else if (Array.isArray(v)) {
+      clean[k] = v.slice(0, 100);
+    } else if (v && typeof v === "object") {
+      clean[k] = stripUnsafeKeys(v);
+    }
+  }
+  return clean;
+}
+
 function toPublicInfo(meta: MyGenDatabaseMeta): PublicMyGenDatabaseInfo {
   const storage = readDbStorage(meta.dbId);
   const docCounts: Record<string, number> = {};
-  const allCols = new Set([...(meta.collections || []), ...Object.keys(storage.collections || {})]);
+  const allCols = new Set([
+    ...DEFAULT_APP_COLLECTIONS,
+    ...(meta.collections || []),
+    ...Object.keys(storage.collections || {}),
+  ]);
   for (const col of allCols) {
     docCounts[col] = Array.isArray(storage.collections[col]) ? storage.collections[col].length : 0;
   }
@@ -142,6 +219,7 @@ function toPublicInfo(meta: MyGenDatabaseMeta): PublicMyGenDatabaseInfo {
     endpoint: meta.endpoint,
     collections: Array.from(allCols),
     docCounts,
+    settings: { ...defaultSettings(meta.updatedAt), ...(meta.settings || {}) },
     createdAt: meta.createdAt,
     updatedAt: meta.updatedAt,
   };
@@ -159,7 +237,9 @@ export function provisionMyGenDatabase(input: {
     throw new Error("projectId is required to provision a MyGen Database");
   }
   const projectName = String(input.projectName || "Untitled Project").trim().slice(0, 120);
-  const defaultTables = (input.tables && input.tables.length > 0 ? input.tables : ["items", "settings"])
+  const requestedTables =
+    input.tables && input.tables.length > 0 ? input.tables : DEFAULT_APP_COLLECTIONS;
+  const defaultTables = Array.from(new Set([...DEFAULT_APP_COLLECTIONS, ...requestedTables]))
     .map((t) => {
       try {
         return sanitizeCollectionName(t);
@@ -276,10 +356,11 @@ export function createMyGenDoc(
       ? payload.id
       : `doc_${crypto.randomBytes(6).toString("hex")}`;
 
+  const cleanPayload = stripUnsafeKeys(payload);
   const doc = {
-    ...payload,
+    ...cleanPayload,
     id: requestedId,
-    createdAt: typeof payload?.createdAt === "string" ? payload.createdAt : now,
+    createdAt: typeof cleanPayload?.createdAt === "string" ? cleanPayload.createdAt : now,
     updatedAt: now,
   };
 
@@ -314,7 +395,7 @@ export function updateMyGenDoc(
   const now = new Date().toISOString();
   const updated = {
     ...list[idx],
-    ...patch,
+    ...stripUnsafeKeys(patch),
     id: docId,
     createdAt: list[idx].createdAt,
     updatedAt: now,
@@ -352,4 +433,379 @@ export function deleteMyGenDoc(
     writeRegistry(registry);
   }
   return true;
+}
+
+export function clearMyGenCollection(dbId: string, collectionName: string): number {
+  const col = sanitizeCollectionName(collectionName);
+  const storage = readDbStorage(dbId);
+  const removed = Array.isArray(storage.collections[col]) ? storage.collections[col].length : 0;
+  storage.collections[col] = [];
+  writeDbStorage(dbId, storage);
+  const registry = readRegistry();
+  if (registry[dbId]) {
+    registry[dbId].updatedAt = new Date().toISOString();
+    writeRegistry(registry);
+  }
+  return removed;
+}
+
+export function createMyGenCollection(dbId: string, collectionName: string): string[] {
+  const col = sanitizeCollectionName(collectionName);
+  const registry = readRegistry();
+  const meta = registry[dbId];
+  if (!meta) throw new Error("Database not found");
+  const storage = readDbStorage(dbId);
+  if (!storage.collections[col]) {
+    if (Object.keys(storage.collections).length >= MAX_COLLECTIONS_PER_DB) {
+      throw new Error(`Maximum of ${MAX_COLLECTIONS_PER_DB} collections reached`);
+    }
+    storage.collections[col] = [];
+    writeDbStorage(dbId, storage);
+  }
+  if (!meta.collections.includes(col)) {
+    meta.collections.push(col);
+  }
+  meta.updatedAt = new Date().toISOString();
+  registry[dbId] = meta;
+  writeRegistry(registry);
+  return Array.from(new Set([...DEFAULT_APP_COLLECTIONS, ...meta.collections]));
+}
+
+export function updateMyGenAppSettings(
+  dbId: string,
+  patch: Partial<MyGenAppSettings>,
+): MyGenAppSettings {
+  const registry = readRegistry();
+  const meta = registry[dbId];
+  if (!meta) throw new Error("Database not found");
+  const now = new Date().toISOString();
+  const current = { ...defaultSettings(now), ...(meta.settings || {}) };
+  const next: MyGenAppSettings = {
+    authMode:
+      patch.authMode === "mygen-google" || patch.authMode === "custom" || patch.authMode === "none"
+        ? patch.authMode
+        : current.authMode,
+    customAuthProvider:
+      typeof patch.customAuthProvider === "string"
+        ? patch.customAuthProvider.slice(0, 80)
+        : current.customAuthProvider,
+    customGoogleClientId:
+      typeof patch.customGoogleClientId === "string"
+        ? patch.customGoogleClientId.slice(0, 200)
+        : current.customGoogleClientId,
+    allowSignups:
+      typeof patch.allowSignups === "boolean" ? patch.allowSignups : current.allowSignups,
+    maintenanceMode:
+      typeof patch.maintenanceMode === "boolean"
+        ? patch.maintenanceMode
+        : current.maintenanceMode,
+    analyticsEnabled:
+      typeof patch.analyticsEnabled === "boolean"
+        ? patch.analyticsEnabled
+        : current.analyticsEnabled,
+    allowedOrigin:
+      typeof patch.allowedOrigin === "string"
+        ? patch.allowedOrigin.slice(0, 240)
+        : current.allowedOrigin,
+    updatedAt: now,
+  };
+  meta.settings = next;
+  meta.updatedAt = now;
+  registry[dbId] = meta;
+  writeRegistry(registry);
+  return next;
+}
+
+export function ensureMyGenDatabaseForProject(input: {
+  dbId?: string;
+  projectId?: string;
+  projectName?: string;
+  ownerId?: string;
+}): PublicMyGenDatabaseInfo {
+  const existing = getMyGenDatabaseInfo({ dbId: input.dbId, projectId: input.projectId });
+  if (existing) return existing;
+  const projectId = (input.projectId || input.dbId || `proj_${crypto.randomBytes(4).toString("hex")}`)
+    .replace(/[^a-zA-Z0-9_-]/g, "_")
+    .slice(0, 120);
+  const provisioned = provisionMyGenDatabase({
+    projectId,
+    projectName: input.projectName || "MyGen App",
+    ownerId: input.ownerId,
+    tables: DEFAULT_APP_COLLECTIONS,
+  });
+  const { apiKey: _omit, alreadyExisted: _omit2, ...publicInfo } = provisioned;
+  return publicInfo;
+}
+
+function parseDeviceFromUa(ua: string, fallback?: string): "Mobile" | "Tablet" | "Desktop" {
+  const lower = `${fallback || ""} ${ua || ""}`.toLowerCase();
+  if (/ipad|tablet|playbook|silk/.test(lower)) return "Tablet";
+  if (/mobile|iphone|ipod|android|blackberry|opera mini|iemobile/.test(lower)) return "Mobile";
+  return "Desktop";
+}
+
+function countBusinessDays(startDate: Date, endDate: Date): number {
+  let count = 0;
+  const cur = new Date(Date.UTC(startDate.getUTCFullYear(), startDate.getUTCMonth(), startDate.getUTCDate()));
+  const end = new Date(Date.UTC(endDate.getUTCFullYear(), endDate.getUTCMonth(), endDate.getUTCDate()));
+  let guard = 0;
+  while (cur <= end && guard < 4000) {
+    const day = cur.getUTCDay();
+    if (day !== 0 && day !== 6) count += 1;
+    cur.setUTCDate(cur.getUTCDate() + 1);
+    guard += 1;
+  }
+  return Math.max(1, count);
+}
+
+export function recordMyGenAppEvent(
+  dbId: string,
+  input: {
+    type: "visit" | "login" | "message" | "order" | "custom";
+    userEmail?: string;
+    userName?: string;
+    userPhoto?: string;
+    provider?: string;
+    text?: string;
+    amount?: number;
+    currency?: string;
+    item?: string;
+    country?: string;
+    device?: string;
+    userAgent?: string;
+    meta?: Record<string, any>;
+  },
+): Record<string, any> | null {
+  const info = getMyGenDatabaseInfo({ dbId });
+  if (!info) return null;
+  if (input.type === "visit" && !info.settings.analyticsEnabled) {
+    return { skipped: true, reason: "analytics_disabled" };
+  }
+  const now = new Date().toISOString();
+  const device = parseDeviceFromUa(input.userAgent || "", input.device);
+  const country = String(input.country || "Unknown").trim().slice(0, 60) || "Unknown";
+
+  if (input.type === "login") {
+    const email = String(input.userEmail || "").trim().toLowerCase().slice(0, 160);
+    const existingUsers = listMyGenDocs(dbId, "users");
+    const match = email ? existingUsers.find((u) => String(u?.email || "").toLowerCase() === email) : null;
+    if (match?.id) {
+      return updateMyGenDoc(dbId, "users", match.id, {
+        name: String(input.userName || match.name || email.split("@")[0] || "User").slice(0, 120),
+        photoURL: String(input.userPhoto || match.photoURL || "").slice(0, 500),
+        provider: String(input.provider || match.provider || "mygen-google").slice(0, 60),
+        device,
+        country,
+        loginCount: Number(match.loginCount || 1) + 1,
+        lastLoginAt: now,
+        status: match.status || "active",
+      });
+    }
+    if (!info.settings.allowSignups) {
+      throw new Error("New sign-ups are currently disabled in app settings.");
+    }
+    return createMyGenDoc(dbId, "users", {
+      email: email || `user-${crypto.randomBytes(3).toString("hex")}@app.local`,
+      name: String(input.userName || (email ? email.split("@")[0] : "Guest")).slice(0, 120),
+      photoURL: String(input.userPhoto || "").slice(0, 500),
+      provider: String(input.provider || "mygen-google").slice(0, 60),
+      device,
+      country,
+      loginCount: 1,
+      lastLoginAt: now,
+      status: "active",
+    });
+  }
+
+  if (input.type === "message") {
+    return createMyGenDoc(dbId, "messages", {
+      sender: String(input.userName || input.userEmail || "Visitor").slice(0, 120),
+      email: String(input.userEmail || "").slice(0, 160),
+      text: String(input.text || "").slice(0, 4000),
+      device,
+      country,
+      timestamp: now,
+    });
+  }
+
+  if (input.type === "order") {
+    const amount = Number(input.amount);
+    const safeAmount = Number.isFinite(amount) && amount >= 0 ? Math.round(amount * 100) / 100 : 0;
+    return createMyGenDoc(dbId, "orders", {
+      item: String(input.item || "App Purchase").slice(0, 160),
+      customer: String(input.userName || input.userEmail || "Customer").slice(0, 120),
+      email: String(input.userEmail || "").slice(0, 160),
+      amount: safeAmount,
+      currency: String(input.currency || "USD").toUpperCase().slice(0, 6),
+      status: "paid",
+      device,
+      country,
+      timestamp: now,
+    });
+  }
+
+  if (input.type === "visit") {
+    return createMyGenDoc(dbId, "visits", {
+      userEmail: String(input.userEmail || "").slice(0, 160),
+      device,
+      country,
+      path: String(input.meta?.path || "/").slice(0, 200),
+      timestamp: now,
+    });
+  }
+
+  return createMyGenDoc(dbId, "items", {
+    ...(input.meta ? stripUnsafeKeys(input.meta) : {}),
+    device,
+    country,
+    timestamp: now,
+  });
+}
+
+export function getMyGenAppAnalytics(dbId: string): MyGenAppAnalytics | null {
+  const info = getMyGenDatabaseInfo({ dbId });
+  if (!info) return null;
+
+  const users = listMyGenDocs(dbId, "users");
+  const messages = listMyGenDocs(dbId, "messages");
+  const orders = listMyGenDocs(dbId, "orders");
+  const visits = listMyGenDocs(dbId, "visits");
+
+  const now = new Date();
+  const createdDate = info.createdAt ? new Date(info.createdAt) : now;
+  const msLive = Math.max(0, now.getTime() - (Number.isNaN(createdDate.getTime()) ? now.getTime() : createdDate.getTime()));
+  const daysLive = Math.max(1, Math.floor(msLive / (24 * 60 * 60 * 1000)) + 1);
+  const businessDays = countBusinessDays(Number.isNaN(createdDate.getTime()) ? now : createdDate, now);
+
+  let totalRevenue = 0;
+  let last30dRevenue = 0;
+  const thirtyDaysAgo = now.getTime() - 30 * 24 * 60 * 60 * 1000;
+  const currency = String(orders[0]?.currency || "USD").toUpperCase();
+
+  for (const ord of orders) {
+    const amt = Number(ord?.amount || 0);
+    if (!Number.isFinite(amt)) continue;
+    totalRevenue += amt;
+    const ts = new Date(ord?.timestamp || ord?.createdAt || 0).getTime();
+    if (ts >= thirtyDaysAgo) last30dRevenue += amt;
+  }
+
+  totalRevenue = Math.round(totalRevenue * 100) / 100;
+  const mrr = Math.round(last30dRevenue * 100) / 100;
+  const annualRevenue = Math.round((mrr > 0 ? mrr * 12 : (totalRevenue / Math.max(1, daysLive)) * 365) * 100) / 100;
+
+  // Unique active users over last 30d
+  const activeSet = new Set<string>();
+  for (const u of users) {
+    const ts = new Date(u?.lastLoginAt || u?.updatedAt || u?.createdAt || 0).getTime();
+    if (ts >= thirtyDaysAgo || !ts) {
+      activeSet.add(String(u?.email || u?.id || ""));
+    }
+  }
+  for (const v of visits) {
+    const ts = new Date(v?.timestamp || v?.createdAt || 0).getTime();
+    if (ts >= thirtyDaysAgo) {
+      activeSet.add(String(v?.userEmail || v?.id || ""));
+    }
+  }
+
+  // Country & device counts across visits + users + orders
+  const countryMap = new Map<string, number>();
+  const deviceMap = new Map<string, number>();
+  const tally = (rec: Record<string, any>) => {
+    const c = String(rec?.country || "").trim();
+    if (c && c !== "Unknown") {
+      countryMap.set(c, (countryMap.get(c) || 0) + 1);
+    } else if (c === "Unknown") {
+      countryMap.set("Direct / Local", (countryMap.get("Direct / Local") || 0) + 1);
+    }
+    const d = String(rec?.device || "").trim();
+    if (d === "Mobile" || d === "Tablet" || d === "Desktop") {
+      deviceMap.set(d, (deviceMap.get(d) || 0) + 1);
+    }
+  };
+  for (const v of visits) tally(v);
+  for (const u of users) tally(u);
+  for (const o of orders) tally(o);
+
+  const totalCountries = Array.from(countryMap.values()).reduce((a, b) => a + b, 0) || 1;
+  const countries = Array.from(countryMap.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 8)
+    .map(([country, count]) => ({
+      country,
+      count,
+      pct: Math.round((count / totalCountries) * 100),
+    }));
+
+  const totalDevices = Array.from(deviceMap.values()).reduce((a, b) => a + b, 0) || 1;
+  const devices = Array.from(deviceMap.entries())
+    .sort((a, b) => b[1] - a[1])
+    .map(([device, count]) => ({
+      device,
+      count,
+      pct: Math.round((count / totalDevices) * 100),
+    }));
+
+  // Last 14-day daily chart series
+  const buckets = new Map<
+    string,
+    { date: string; label: string; visits: number; usersSet: Set<string>; revenue: number; messages: number }
+  >();
+  for (let i = 13; i >= 0; i--) {
+    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - i));
+    const key = d.toISOString().slice(0, 10);
+    const label = d.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+    buckets.set(key, { date: key, label, visits: 0, usersSet: new Set(), revenue: 0, messages: 0 });
+  }
+  const dayKey = (raw?: string) => (raw && raw.length >= 10 ? raw.slice(0, 10) : "");
+  for (const v of visits) {
+    const b = buckets.get(dayKey(v?.timestamp || v?.createdAt));
+    if (b) {
+      b.visits += 1;
+      b.usersSet.add(String(v?.userEmail || v?.id || ""));
+    }
+  }
+  for (const u of users) {
+    const b = buckets.get(dayKey(u?.lastLoginAt || u?.createdAt));
+    if (b) b.usersSet.add(String(u?.email || u?.id || ""));
+  }
+  for (const o of orders) {
+    const b = buckets.get(dayKey(o?.timestamp || o?.createdAt));
+    if (b) b.revenue = Math.round((b.revenue + Number(o?.amount || 0)) * 100) / 100;
+  }
+  for (const m of messages) {
+    const b = buckets.get(dayKey(m?.timestamp || m?.createdAt));
+    if (b) b.messages += 1;
+  }
+
+  const chartSeries = Array.from(buckets.values()).map((b) => ({
+    date: b.date,
+    label: b.label,
+    visits: b.visits,
+    users: b.usersSet.size,
+    revenue: b.revenue,
+    messages: b.messages,
+  }));
+
+  return {
+    dbId: info.dbId,
+    projectId: info.projectId,
+    projectName: info.projectName,
+    createdAt: info.createdAt,
+    daysLive,
+    businessDays,
+    totalRevenue,
+    mrr,
+    annualRevenue,
+    currency,
+    ordersCount: orders.length,
+    activeUsers: activeSet.size,
+    totalVisits: visits.length,
+    totalLogins: users.reduce((sum, u) => sum + Math.max(1, Number(u?.loginCount || 1)), 0),
+    totalMessages: messages.length,
+    chartSeries,
+    countries,
+    devices,
+  };
 }

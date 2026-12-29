@@ -1,5 +1,5 @@
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   establishUserSession,
   getActiveUserSession,
@@ -8,12 +8,6 @@ import {
 import { auth, ensureAuthReady } from "@/lib/firebase";
 import { withBasePath } from "@/lib/base-path";
 import { onAuthStateChanged } from "firebase/auth";
-import { Lock } from "lucide-react";
-import {
-  MyAIDesignHero,
-  type DesignModelId,
-  type DesignPlatformMode,
-} from "@/components/myai-design-hero";
 
 function isUserAuthenticated(): boolean {
   if (typeof window === "undefined") return false;
@@ -64,10 +58,7 @@ export const Route = createFileRoute("/")({
 
 function IndexPage() {
   const navigate = useNavigate();
-  const [prompt, setPrompt] = useState("");
-  const [mode, setMode] = useState<DesignPlatformMode>("app");
-  const [selectedModel, setSelectedModel] = useState<DesignModelId>("terra");
-  const [loginRequiredNotice, setLoginRequiredNotice] = useState<string | null>(null);
+  const [entryValue, setEntryValue] = useState("");
   const draftHydratedRef = useRef(false);
 
   useEffect(() => {
@@ -76,7 +67,7 @@ function IndexPage() {
       draftHydratedRef.current = true;
       try {
         const saved = localStorage.getItem("myaipro_draft_landing");
-        if (saved) setPrompt(saved);
+        if (saved) setEntryValue(saved);
       } catch {
         // ignore storage errors
       }
@@ -86,15 +77,15 @@ function IndexPage() {
   useEffect(() => {
     if (typeof window === "undefined" || !draftHydratedRef.current) return;
     try {
-      if (prompt) {
-        localStorage.setItem("myaipro_draft_landing", prompt);
+      if (entryValue) {
+        localStorage.setItem("myaipro_draft_landing", entryValue);
       } else {
         localStorage.removeItem("myaipro_draft_landing");
       }
     } catch {
       // ignore storage errors
     }
-  }, [prompt]);
+  }, [entryValue]);
 
   const enterAppIfAuthenticated = useCallback(
     (preferBuild = false) => {
@@ -144,121 +135,121 @@ function IndexPage() {
     };
   }, [enterAppIfAuthenticated]);
 
-  const persistPendingPrompt = (text: string) => {
-    const trimmed = text.trim();
+  const persistPendingEntry = (raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+    const looksLikeEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed);
     try {
-      if (trimmed) {
+      if (looksLikeEmail) {
+        sessionStorage.setItem("myaipro_prefill_email", trimmed);
+      } else {
         sessionStorage.setItem("myaipro_builder_prompt_transfer", trimmed);
         localStorage.setItem("myaipro_builder_prompt_transfer", trimmed);
-        localStorage.removeItem("myaipro_draft_landing");
       }
-      sessionStorage.setItem("myaipro_landing_mode", mode);
-      sessionStorage.setItem("myaipro_landing_model", selectedModel);
-      localStorage.setItem("myaipro_landing_mode", mode);
-      localStorage.setItem("myaipro_landing_model", selectedModel);
+      localStorage.removeItem("myaipro_draft_landing");
     } catch {
-      // ignore storage quota errors
+      // ignore storage errors
     }
   };
 
-  const openLoginInterface = (withBuildRedirect: boolean) => {
-    if (prompt.trim()) {
-      persistPendingPrompt(prompt);
+  const handleGetStarted = (e?: FormEvent) => {
+    e?.preventDefault();
+    const trimmed = entryValue.trim();
+    const looksLikeEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed);
+
+    if (trimmed) {
+      persistPendingEntry(trimmed);
     }
-    if (enterAppIfAuthenticated(withBuildRedirect)) {
+    if (enterAppIfAuthenticated(Boolean(trimmed && !looksLikeEmail))) {
       return;
     }
     navigate({
       to: "/auth",
-      search: withBuildRedirect ? { redirect: "/build" } : {},
+      search: trimmed && !looksLikeEmail ? { redirect: "/build" } : {},
     });
   };
 
-  const handlePromptAction = (reason?: string) => {
-    const trimmed = prompt.trim();
-    if (trimmed) {
-      persistPendingPrompt(trimmed);
-    }
-    if (enterAppIfAuthenticated(Boolean(trimmed))) {
-      return;
-    }
-    setLoginRequiredNotice(
-      reason ||
-        (trimmed
-          ? "Please log in to continue generating your design from this prompt."
-          : "Please log in to enter a prompt and start designing."),
-    );
-  };
-
   return (
-    <MyAIDesignHero
-      header={
-        <header className="flex items-center justify-between px-6 py-5 sm:px-10 sm:py-7">
-          <div className="flex items-center gap-3 shrink-0">
-            <img
-              src={withBasePath("/logo.png")}
-              alt="MyGen Logo"
-              className="size-8 rounded-xl object-cover ring-1 ring-white/15"
-            />
-            <span className="text-[22px] font-semibold tracking-tight text-white whitespace-nowrap">
-              MyGen
-            </span>
-            <span className="rounded-full border border-white/25 bg-white/[0.04] px-2.5 py-0.5 text-[10px] font-medium tracking-[0.1em] text-white/80 uppercase whitespace-nowrap">
-              BETA
-            </span>
-          </div>
+    <div className="relative flex min-h-[100dvh] w-full flex-col justify-between overflow-hidden bg-[#05060b] text-white font-sans antialiased">
+      {/* Full-Bleed Alpine Twilight Sunrise Mountain & Mirror Lake Artwork */}
+      <div className="pointer-events-none fixed inset-0 z-0 select-none overflow-hidden" aria-hidden="true">
+        <img
+          src={withBasePath("/assets/alpine-twilight-lake.jpg")}
+          alt="Alpine twilight mountain range reflecting over a calm lake at sunrise"
+          className="h-full w-full object-cover object-center"
+          referrerPolicy="no-referrer"
+        />
+        <div
+          className="absolute inset-0"
+          style={{
+            background:
+              "radial-gradient(circle at 50% 56%, rgba(0,0,0,0.06) 0%, rgba(5,6,11,0.34) 72%, rgba(3,4,8,0.62) 100%)",
+          }}
+        />
+      </div>
 
-          <button
-            type="button"
-            onClick={() => openLoginInterface(false)}
-            className="rounded-full bg-white px-6 py-2 text-sm font-medium text-neutral-950 shadow-sm hover:bg-neutral-200 active:scale-[0.98] transition cursor-pointer whitespace-nowrap shrink-0"
-          >
-            Try now
-          </button>
-        </header>
-      }
-      prompt={prompt}
-      onPromptChange={(val) => {
-        setPrompt(val);
-        if (loginRequiredNotice) setLoginRequiredNotice(null);
-      }}
-      onSubmitPrompt={() => handlePromptAction()}
-      mode={mode}
-      onModeChange={setMode}
-      selectedModel={selectedModel}
-      onModelChange={setSelectedModel}
-      onPlusClick={() => handlePromptAction("Please log in to attach files or images.")}
-      onVoiceClick={() => handlePromptAction("Please log in to use voice input.")}
-      inlineBanner={
-        loginRequiredNotice ? (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-indigo-400/35 bg-indigo-500/15 px-3.5 py-2.5 text-left animate-in fade-in slide-in-from-bottom-1">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="flex size-7 shrink-0 items-center justify-center rounded-full bg-indigo-500/25 text-indigo-200">
-                <Lock className="size-3.5" />
-              </div>
-              <p className="text-xs sm:text-[13px] text-indigo-100 leading-snug">
-                {loginRequiredNotice}
-              </p>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => setLoginRequiredNotice(null)}
-                className="rounded-xl px-2.5 py-1.5 text-xs font-medium text-white/70 hover:bg-white/10 hover:text-white transition cursor-pointer"
-              >
-                Dismiss
-              </button>
-              <button
-                type="button"
-                onClick={() => openLoginInterface(Boolean(prompt.trim()))}
-                className="rounded-xl bg-white px-3.5 py-1.5 text-xs font-semibold text-neutral-950 shadow hover:bg-neutral-200 transition cursor-pointer whitespace-nowrap"
-              >
-                Log in
-              </button>
-            </div>
+      {/* Top Floating Dark-Glass Capsule Navbar with Subtle Orange Bottom Edge Glow */}
+      <header className="relative z-10 mx-auto w-full max-w-6xl px-3 pt-3 sm:px-6 sm:pt-4">
+        <div className="relative mx-auto">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -bottom-[7px] left-[6%] right-[6%] h-6 rounded-b-2xl border-b border-x border-orange-400/50"
+          />
+          <div className="relative flex h-14 items-center justify-between gap-4 rounded-2xl border border-white/15 bg-[#05060c]/75 px-5 sm:px-7 shadow-[0_18px_50px_rgba(0,0,0,0.65)] backdrop-blur-xl">
+            <a
+              href="/"
+              className="text-[19px] font-bold tracking-tight text-white lowercase whitespace-nowrap shrink-0"
+            >
+              mygen
+            </a>
+
+            <button
+              type="button"
+              onClick={() => handleGetStarted()}
+              className="rounded-xl border border-white/20 bg-white/[0.08] px-4 py-2 text-xs sm:text-[13px] font-semibold text-white hover:bg-white hover:text-neutral-950 transition cursor-pointer whitespace-nowrap shrink-0"
+            >
+              Get early access
+            </button>
           </div>
-        ) : undefined
-      }
-    />
+        </div>
+      </header>
+
+      {/* Center Focal Headline + Inline Email / Idea Form Over Horizon */}
+      <main className="relative z-10 mx-auto flex w-full max-w-4xl flex-1 flex-col items-center justify-center px-4 text-center pb-8">
+        <h1
+          className="text-[clamp(2.55rem,7.2vw,5.15rem)] font-bold tracking-[-0.035em] leading-[1.03] bg-gradient-to-b from-white via-neutral-100 to-neutral-400 bg-clip-text text-transparent drop-shadow-[0_10px_32px_rgba(0,0,0,0.45)]"
+          style={{ textWrap: "balance" }}
+        >
+          Think it. Build it.
+        </h1>
+
+        <form
+          onSubmit={handleGetStarted}
+          className="mt-7 flex w-full max-w-[440px] flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2.5"
+        >
+          <input
+            type="text"
+            value={entryValue}
+            onChange={(e) => setEntryValue(e.target.value)}
+            placeholder="you@company.com"
+            aria-label="Email address"
+            className="h-11 flex-1 rounded-xl border border-white/20 bg-[#12131a]/75 px-4 text-sm text-white placeholder:text-neutral-400 shadow-[0_10px_30px_rgba(0,0,0,0.45)] backdrop-blur-xl outline-none focus:border-orange-300/60 transition"
+          />
+          <button
+            type="submit"
+            className="inline-flex h-11 items-center justify-center rounded-xl border border-white/20 bg-[#25262e]/85 px-5 text-[13px] font-semibold text-white shadow-[0_10px_30px_rgba(0,0,0,0.45)] backdrop-blur-xl hover:bg-white hover:text-neutral-950 transition cursor-pointer whitespace-nowrap shrink-0"
+          >
+            Get early access
+          </button>
+        </form>
+      </main>
+
+      {/* Bottom Right Distance Pill Matching Reference Composition */}
+      <footer className="relative z-10 flex items-center justify-end px-4 pb-4 sm:px-6 sm:pb-5">
+        <span className="rounded-full border border-white/15 bg-black/55 px-3 py-1 text-[11px] font-medium text-neutral-300 backdrop-blur-md">
+          70 km
+        </span>
+      </footer>
+    </div>
   );
 }

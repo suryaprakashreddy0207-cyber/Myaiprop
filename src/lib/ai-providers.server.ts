@@ -9,6 +9,7 @@ import {
 } from "@/lib/myai-image-engine.server";
 import { getTrainedImageModelServer } from "@/lib/image-models.server";
 import type { TrainedStyleProfile } from "@/lib/image-model-store";
+import { callKimi31ProHuggingFace } from "@/lib/kimi-hf.server";
 
 export type ModelId = "myai" | "terra" | "opus" | "gpt" | "kimi";
 
@@ -17,7 +18,7 @@ export const MODEL_LABELS: Record<ModelId, string> = {
   terra: "MyGen 2.0 Terra",
   opus: "Opus 4.8",
   gpt: "GPT 5.6",
-  kimi: "Kimi K3",
+  kimi: "Kimi 3.1 Pro",
 };
 
 type Provider = {
@@ -54,7 +55,7 @@ const PROVIDERS: Record<ModelId, Provider> = {
   },
   kimi: {
     url: "https://api.moonshot.ai/v1/chat/completions",
-    model: "kimi-k2.7-code",
+    model: "kimi-k3.1-pro",
     keyEnv: "MOONSHOT_API_KEY",
     kind: "openai",
   },
@@ -95,6 +96,8 @@ function extractCleanAppTitleFromPrompt(rawPrompt: string): string {
 }
 
 async function withTimeout<T>(promise: Promise<T>, ms: number, label = "Operation"): Promise<T> {
+  // Prevent detached promise from emitting unhandledRejection (e.g. AbortError) if timeout wins the race first
+  promise.catch(() => {});
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
@@ -123,6 +126,7 @@ export function isGeminiModelNotFoundError(err: unknown): boolean {
 
 const geminiModelCooldownUntil = new Map<string, number>();
 let geminiSearchCooldownUntil = 0;
+let geminiInteractionsBlockedUntil = 0;
 let lastSeenGeminiApiKey = "";
 
 function syncCooldownWithActiveKey(): void {
@@ -131,6 +135,7 @@ function syncCooldownWithActiveKey(): void {
     lastSeenGeminiApiKey = currentKey;
     geminiModelCooldownUntil.clear();
     geminiSearchCooldownUntil = 0;
+    geminiInteractionsBlockedUntil = 0;
     unavailableGeminiImageModels.clear();
   }
 }
@@ -143,6 +148,20 @@ export async function getGeminiClient() {
   return new GoogleGenAI({
     apiKey,
     httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+  });
+}
+
+async function getGeminiImageClient() {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) return null;
+  syncCooldownWithActiveKey();
+  const { GoogleGenAI } = await import("@google/genai");
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      timeout: 12_000,
+      headers: { "User-Agent": "aistudio-build" },
+    },
   });
 }
 
@@ -178,15 +197,12 @@ function isGeminiOverloadedOr503Error(err: unknown): boolean {
 
 function isDailyQuotaExhaustedError(err: unknown): boolean {
   const msg = String((err as any)?.message || err || "");
-  return /PerDay|daily|free_tier|limit:\s*20|RequestsPerDay/i.test(msg);
+  if (/PerMinute|RequestsPerMinute/i.test(msg)) return false;
+  return /PerDay|RequestsPerDay|daily\s+quota/i.test(msg);
 }
 
 function parseRetryDelayMs(err: unknown): number {
   const msg = String((err as any)?.message || err || "");
-  if (isDailyQuotaExhaustedError(err)) {
-    // Daily quota exhausted on a free-tier model -> park that specific model for 15 minutes
-    return 15 * 60 * 1000;
-  }
   const retryInSec = msg.match(/retry in\s+(\d+(?:\.\d+)?)\s*s/i)?.[1];
   if (retryInSec) {
     const ms = Math.ceil(Number(retryInSec) * 1000);
@@ -197,7 +213,10 @@ function parseRetryDelayMs(err: unknown): number {
     const ms = Number(retryDelay) * 1000;
     if (Number.isFinite(ms) && ms > 0) return Math.min(45_000, Math.max(2_000, ms));
   }
-  return 8_000;
+  if (/limit:\s*0/i.test(msg) || isDailyQuotaExhaustedError(err)) {
+    return 10 * 60 * 1000;
+  }
+  return 6_000;
 }
 
 export function clearGeminiTextCooldown(): void {
@@ -461,7 +480,7 @@ export function formatGeminiQuotaErrorMessage(err?: unknown): string {
 }
 
 export function getMissingAiConfigurationMessage(): string {
-  return "MyGen AI is not configured on this server yet. Add GEMINI_API_KEY or OPENROUTER_API_KEY in your hosting Environment Variables and redeploy.";
+  return "MyGen AI is not configured on this server yet. Add GEMINI_API_KEY in your hosting Environment Variables and redeploy.";
 }
 
 /**
@@ -709,6 +728,9 @@ export async function askModel(
     /(what|which)\s+(model|ai|architecture|engine)\s+(are\s+you|is\s+this|do\s+you\s+use|is\s+used)/i.test(user) ||
     /are\s+you\s+(gemini|gpt|chatgpt|claude)/i.test(user)
   ) {
+    if (model === "kimi") {
+      return "I am powered by **Kimi 3.1 Pro** (`moonshotai/Kimi-K3.1-Pro`) running on MyGen servers via Hugging Face Inference.";
+    }
     if (model === "terra") {
       return "I am powered by **MyGen 2.0 Terra** — our flagship next-generation builder intelligence engine delivering 10x higher architectural reasoning, multi-angle thinking across UX, data integrity, and security, and full-stack code synthesis.";
     }
@@ -720,6 +742,20 @@ export async function askModel(
     /\b(return\s+(?:only\s+)?(?:compact\s+)?json|always\s+return\s+json|output\s+only\s+json)\b/i.test(
       system,
     );
+
+  // 0. If caller explicitly selects Kimi 3.1 Pro, execute moonshotai/Kimi-K3.1-Pro on Hugging Face first
+  if (model === "kimi") {
+    const hfKimi = await callKimi31ProHuggingFace({
+      system,
+      user,
+      jsonMode: wantsJsonOutput,
+      maxTokens: options?.maxOutputTokens,
+      timeoutMs: options?.timeoutMs ?? 24000,
+    }).catch(() => null);
+    if (hfKimi?.text) {
+      return stripReasoningBlocks(hfKimi.text);
+    }
+  }
 
   const effectiveSystem =
     model === "terra"
@@ -1342,11 +1378,11 @@ export interface ImageGenResult {
 }
 
 const GEMINI_IMAGE_MODELS = [
-  "gemini-nano-banana-3",
   "gemini-3.1-flash-lite-image",
   "gemini-3.1-flash-image",
-  "gemini-3-pro-image",
+  "gemini-nano-banana-3",
   "gemini-2.5-flash-image",
+  "gemini-3-pro-image",
   "gemini-nano-banana-2.1",
 ] as const;
 
@@ -1361,7 +1397,7 @@ function formatImageFailureMessage(baseFallback: string): { message: string; req
   if (recent?.requiresPaidKey) {
     return {
       message:
-        "High-definition image generation (MyGen Studio HD / gemini-nano-banana-3) requires a paid Gemini API key with image quota enabled (current key is on Free Tier with 0 image quota). Add a paid GEMINI_API_KEY or OPENROUTER_API_KEY in environment secrets, or switch to MyGen Imagine v2 for local artwork.",
+        "High-definition neural image generation requires active API image quota. Falling back to MyGen Imagine v2.",
       requiresPaidKey: true,
     };
   }
@@ -1769,6 +1805,11 @@ export async function distillVisualPrompt(rawPrompt: string): Promise<string> {
     return `Clean crisp printable educational worksheet illustration on bright white paper layout, sharp vector graphics, neat boxes and visual exercises for: ${cleaned.slice(0, 180)}`;
   }
 
+  // Fast path: clean direct image/logo prompts don't need an extra multi-second LLM round-trip
+  if (cleaned.length <= 150 && !/\?/.test(cleaned)) {
+    return `${cleaned}, crisp lighting, sharp focus`;
+  }
+
   if (process.env.GEMINI_API_KEY && !isGeminiTextOnCooldown()) {
     try {
       const { ThinkingLevel } = await import("@google/genai");
@@ -1785,7 +1826,7 @@ export async function distillVisualPrompt(rawPrompt: string): Promise<string> {
                   ? { config: { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } }
                   : {}),
               }),
-              4500,
+              2000,
               `distillVisualPrompt(${m})`,
             );
             const txt = typeof res.text === "function" ? (res.text as any)() : res.text;
@@ -1810,7 +1851,7 @@ export async function distillVisualPrompt(rawPrompt: string): Promise<string> {
       const orDistilled = await callOpenRouterTextModel(
         "Convert user messages into ONE vivid, high-detail image generation prompt under 45 words. Output ONLY the visual prompt with natural lighting, realistic textures, and crisp composition.",
         cleaned.slice(0, 1200),
-        { timeoutMs: 4500 },
+        { timeoutMs: 2200 },
       );
       if (orDistilled && orDistilled.trim().length > 4) {
         return orDistilled.replace(/^["']|["']$/g, "").slice(0, 260);
@@ -2011,13 +2052,17 @@ async function callQwen21GradioSpace(params: {
   width: number;
   height: number;
   token?: string;
+  timeoutMs?: number;
 }): Promise<string | null> {
   const customSpace = (process.env.QWEN_2_1_SPACE_URL || process.env.MAYA_1_1_SPACE_URL || "").trim();
   const candidates = params.imageDataUrl
     ? [customSpace, "https://qwen-qwen-image-edit-2509.hf.space", "https://qwen-qwen-image-edit.hf.space"].filter(Boolean)
     : [customSpace, "https://qwen-qwen-image-2512.hf.space", "https://qwen-qwen-image.hf.space"].filter(Boolean);
 
+  const deadline = Date.now() + Math.max(4000, params.timeoutMs ?? 9000);
   for (const spaceBase of candidates) {
+    const remaining = deadline - Date.now();
+    if (remaining < 2500) break;
     try {
       let dataArgs: unknown[];
       if (params.imageDataUrl) {
@@ -2038,26 +2083,16 @@ async function callQwen21GradioSpace(params: {
       } else {
         // Exact /infer schema for qwen-qwen-image-2512: [prompt, seed, randomize_seed, aspect_ratio, guidance_scale, num_inference_steps, prompt_enhance]
         const ratio = params.aspectRatio || "1:1";
-        dataArgs = [params.prompt, 0, true, ratio, 4.5, 28, true];
+        dataArgs = [params.prompt, 0, true, ratio, 4.5, 24, true];
       }
 
       const out = await callGradioInferSpace({
         spaceBase,
         dataArgs,
         token: params.token,
-        timeoutMs: 24000,
+        timeoutMs: Math.min(8500, Math.max(2500, deadline - Date.now())),
       });
       if (out) return out;
-      // Retry once anonymously if token failed on public ZeroGPU space
-      if (params.token) {
-        const anonOut = await callGradioInferSpace({
-          spaceBase,
-          dataArgs,
-          token: undefined,
-          timeoutMs: 22000,
-        });
-        if (anonOut) return anonOut;
-      }
     } catch {
       // try next space
     }
@@ -2091,7 +2126,9 @@ export async function generateImageDetailed(
   const cleanWithoutTrigger = trainedModel
     ? cleanedPrompt.replace(new RegExp(`\\b${trainedModel.triggerToken}\\b`, "gi"), "").trim() || cleanedPrompt
     : cleanedPrompt;
-  const distilled = await distillVisualPrompt(cleanWithoutTrigger);
+  const distilled = options?.speedOptimized
+    ? cleanWithoutTrigger
+    : await distillVisualPrompt(cleanWithoutTrigger);
   const adapterSuffix = activeStyleProfile?.promptAdapter
     ? `, ${activeStyleProfile.promptAdapter}`
     : "";
@@ -2151,24 +2188,25 @@ export async function generateImageDetailed(
     };
   };
 
-  const tryQwenAndHf = async (): Promise<ImageGenResult | null> => {
+  const tryQwenAndHf = async (budgetMs = 6500): Promise<ImageGenResult | null> => {
+    const qwenDeadline = Date.now() + Math.max(2500, budgetMs);
     if (hfToken && Date.now() >= hfRouterBlockedUntil && !options?.skipHfRouter) {
       const models = [
         process.env.QWEN_2_1_IMAGE_MODEL?.trim(),
         process.env.MAYA_1_1_IMAGE_MODEL?.trim(),
-        ...QWEN_2_1_IMAGE_MODELS.slice(0, 3),
+        ...QWEN_2_1_IMAGE_MODELS.slice(0, 2),
       ].filter((m, i, a): m is string => Boolean(m) && a.indexOf(m) === i);
 
       for (const modelId of models) {
-        if (Date.now() < hfRouterBlockedUntil) break;
+        if (Date.now() < hfRouterBlockedUntil || Date.now() >= qwenDeadline - 1000) break;
         const result = await callHuggingFaceImageEndpoint(modelId, hfToken, {
           inputs: fullVisualPrompt,
           parameters: {
             width,
             height,
-            num_inference_steps: options?.speedOptimized ? 20 : 28,
+            num_inference_steps: options?.speedOptimized ? 20 : 24,
           },
-          options: { wait_for_model: true },
+          options: { wait_for_model: false },
         });
         if (result) {
           return {
@@ -2180,12 +2218,18 @@ export async function generateImageDetailed(
       }
     }
 
+    const hasCustomSpace = Boolean(process.env.QWEN_2_1_SPACE_URL || process.env.MAYA_1_1_SPACE_URL);
+    if ((!hasCustomSpace && !hfToken) || Date.now() >= qwenDeadline - 2000) {
+      return null;
+    }
+
     const qwenSpace = await callQwen21GradioSpace({
       prompt: stylePrompt,
       aspectRatio: targetRatio,
       width,
       height,
       token: getUsableHfTokenForSpace(),
+      timeoutMs: Math.max(2500, qwenDeadline - Date.now()),
     });
     if (qwenSpace) {
       return {
@@ -2198,9 +2242,15 @@ export async function generateImageDetailed(
   };
 
   const tryOpenAiImage = async (): Promise<ImageGenResult | null> => {
-    const ok = process.env["OPENAI_API_KEY"];
+    const ok = process.env["OPENAI_API_KEY"]?.trim();
     if (!ok) return null;
     try {
+      const openAiSize =
+        targetRatio === "16:9" || targetRatio === "4:3"
+          ? "1536x1024"
+          : targetRatio === "9:16" || targetRatio === "3:4"
+            ? "1024x1536"
+            : "1024x1024";
       const res = await withTimeout(
         fetch("https://api.openai.com/v1/images/generations", {
           method: "POST",
@@ -2211,11 +2261,11 @@ export async function generateImageDetailed(
           body: JSON.stringify({
             model: "gpt-image-1",
             prompt: stylePrompt,
-            size: targetRatio === "16:9" ? "1536x1024" : "1024x1024",
+            size: openAiSize,
             n: 1,
           }),
         }),
-        18000,
+        32000,
         "OpenAI image",
       );
       const j: any = await res.json();
@@ -2224,14 +2274,14 @@ export async function generateImageDetailed(
         return {
           imageUrl: `data:image/png;base64,${b64}`,
           modelUsed: "gpt-image-1",
-          engineLabel: "GPT Image 1",
+          engineLabel: "GPT Images",
         };
       }
       if (res.ok && j?.data?.[0]?.url) {
         return {
           imageUrl: j.data[0].url as string,
           modelUsed: "gpt-image-1",
-          engineLabel: "GPT Image 1",
+          engineLabel: "GPT Images",
         };
       }
     } catch {
@@ -2242,6 +2292,9 @@ export async function generateImageDetailed(
 
   const tryOpenSourceFallback = async (): Promise<ImageGenResult | null> => {
     const activeToken = getUsableHfTokenForSpace();
+    if (!activeToken && !process.env.QWEN_2_1_SPACE_URL && !process.env.MAYA_1_1_SPACE_URL) {
+      return null;
+    }
     try {
       const qwenUrl = await callQwen21GradioSpace({
         prompt: stylePrompt,
@@ -2303,35 +2356,53 @@ export async function generateImageDetailed(
     };
   };
 
-  // Honor explicit open-source / non-Gemini model choice first
+  const totalDeadline = Date.now() + (resolvedSize === "2K" || resolvedSize === "4K" ? 18_000 : 12_000);
+  const remainingPipelineMs = () => Math.max(0, totalDeadline - Date.now());
+
+  // Honor explicit non-Gemini model choice first
+  let gptKeyMissingNotice: string | undefined;
+  let attemptedHfOrQwen = false;
   if (preferred === "qwen-2.1") {
-    const q = await tryQwenAndHf();
+    attemptedHfOrQwen = true;
+    const q = await tryQwenAndHf(Math.min(8000, remainingPipelineMs()));
     if (q) return tagTrained(q);
   } else if (preferred === "gpt-image-1") {
     const oai = await tryOpenAiImage();
     if (oai) return tagTrained(oai);
+    if (!process.env["OPENAI_API_KEY"]?.trim()) {
+      gptKeyMissingNotice = "GPT Images requires OPENAI_API_KEY on the server; used fallback image engine.";
+    }
   }
 
-  // Prioritize Studio HD flagship image generation first, then full Gemini Flash/Pro image pool
+  // Prioritize fastest Gemini Flash Lite image model first unless user explicitly requested HD/Pro
   const geminiOrder =
     preferred === "gemini-3-pro-image"
-      ? ["gemini-3-pro-image", "gemini-nano-banana-3", "gemini-3.1-flash-image", "gemini-3.1-flash-lite-image", "gemini-2.5-flash-image"]
-      : preferred === "gemini-3.1-flash-lite-image"
-        ? ["gemini-3.1-flash-lite-image", "gemini-3.1-flash-image", "gemini-2.5-flash-image", "gemini-nano-banana-3", "gemini-3-pro-image"]
-        : ["gemini-nano-banana-3", "gemini-3.1-flash-image", "gemini-3.1-flash-lite-image", "gemini-2.5-flash-image", "gemini-nano-banana-2.1", "gemini-3-pro-image"];
+      ? ["gemini-3-pro-image", "gemini-nano-banana-3", "gemini-3.1-flash-lite-image", "gemini-3.1-flash-image", "gemini-2.5-flash-image"]
+      : preferred === "gemini-nano-banana-3"
+        ? ["gemini-nano-banana-3", "gemini-3.1-flash-lite-image", "gemini-3.1-flash-image", "gemini-3-pro-image", "gemini-2.5-flash-image"]
+        : ["gemini-3.1-flash-lite-image", "gemini-3.1-flash-image", "gemini-nano-banana-3", "gemini-2.5-flash-image", "gemini-nano-banana-2.1", "gemini-3-pro-image"];
+
+  const withNotice = (r: ImageGenResult): ImageGenResult =>
+    gptKeyMissingNotice && !r.companionText ? { ...r, companionText: gptKeyMissingNotice } : r;
 
   const geminiRes = await tryGeminiOrder(geminiOrder);
-  if (geminiRes) return tagTrained(geminiRes);
+  if (geminiRes) return tagTrained(withNotice(geminiRes));
 
-  const openRouterRes = await tryOpenRouterImage();
-  if (openRouterRes) return tagTrained(openRouterRes);
+  if (remainingPipelineMs() >= 2500) {
+    const openRouterRes = await tryOpenRouterImage();
+    if (openRouterRes) return tagTrained(withNotice(openRouterRes));
+  }
 
-  const qwenOrHf = await tryQwenAndHf();
-  if (qwenOrHf) return tagTrained(qwenOrHf);
+  if (!attemptedHfOrQwen && remainingPipelineMs() >= 2500) {
+    attemptedHfOrQwen = true;
+    const qwenOrHf = await tryQwenAndHf(Math.min(5500, remainingPipelineMs()));
+    if (qwenOrHf) return tagTrained(withNotice(qwenOrHf));
+  }
 
   const lk = process.env["LOVABLE_API_KEY"];
-  if (lk) {
+  if (lk && remainingPipelineMs() >= 3000) {
     for (const model of IMAGE_POOL) {
+      if (remainingPipelineMs() < 2500) break;
       try {
         const res = await withTimeout(
           fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
@@ -2346,7 +2417,7 @@ export async function generateImageDetailed(
               modalities: ["image", "text"],
             }),
           }),
-          15000,
+          Math.min(6000, remainingPipelineMs()),
           "Gateway image",
         );
         if (res.ok) {
@@ -2367,11 +2438,15 @@ export async function generateImageDetailed(
     }
   }
 
-  const oaiFallback = await tryOpenAiImage();
-  if (oaiFallback) return tagTrained(oaiFallback);
+  if (preferred !== "gpt-image-1" && process.env["OPENAI_API_KEY"]?.trim() && remainingPipelineMs() >= 3000) {
+    const oaiFallback = await tryOpenAiImage();
+    if (oaiFallback) return tagTrained(oaiFallback);
+  }
 
-  const racedFallback = await tryOpenSourceFallback();
-  if (racedFallback) return tagTrained(racedFallback);
+  if (!attemptedHfOrQwen && remainingPipelineMs() >= 3000) {
+    const racedFallback = await tryOpenSourceFallback();
+    if (racedFallback) return tagTrained(racedFallback);
+  }
 
   if (options?.allowSvgFallback === false) {
     if (!process.env.GEMINI_API_KEY?.trim() && !getOpenRouterApiKey() && !hfToken && !process.env.OPENAI_API_KEY?.trim()) {
@@ -2387,23 +2462,31 @@ export async function generateImageDetailed(
   }
 
   // If the prompt asks for a real-world photograph / real entity (and isn't logo/illustration/worksheet/anime),
-  // fetch a verified real high-res internet photograph first before falling back to AI-crafted SVG art.
+  // fetch a verified real high-res internet photograph under a strict 3.5s budget before falling back to AI-crafted SVG art.
   const wantsVectorOrStylized = /\b(logo|icon|emblem|badge|svg|vector|worksheet|diagram|infographic|cartoon|anime|sketch|painting|pixel\s*art|ui\s*mockup|wireframe)\b/i.test(
     `${cleanWithoutTrigger} ${options?.style || ""}`,
   );
-  if (!wantsVectorOrStylized) {
+  if (!wantsVectorOrStylized && remainingPipelineMs() >= 2000) {
     try {
-      const webPhotos = await searchInternetImages(cleanWithoutTrigger, 3);
-      for (const candidate of webPhotos) {
-        const fetched = await resolveImageBuffer(candidate.url);
-        if (fetched && fetched.buffer.byteLength > 4096) {
-          return tagTrained({
-            imageUrl: `data:${fetched.mime};base64,${fetched.buffer.toString("base64")}`,
-            modelUsed: "internet-photo-search",
-            engineLabel: "MyGen Web Vision",
-          });
-        }
-      }
+      const webPhotoResult = await withTimeout(
+        (async () => {
+          const webPhotos = await searchInternetImages(cleanWithoutTrigger, 2);
+          for (const candidate of webPhotos) {
+            const fetched = await resolveImageBuffer(candidate.url);
+            if (fetched && fetched.buffer.byteLength > 4096) {
+              return tagTrained({
+                imageUrl: `data:${fetched.mime};base64,${fetched.buffer.toString("base64")}`,
+                modelUsed: "internet-photo-search",
+                engineLabel: "MyGen Web Vision",
+              });
+            }
+          }
+          return null;
+        })(),
+        Math.min(3500, remainingPipelineMs()),
+        "Web photo fallback",
+      );
+      if (webPhotoResult) return webPhotoResult;
     } catch {
       // fall through to AI-crafted SVG illustration
     }
@@ -2414,6 +2497,7 @@ export async function generateImageDetailed(
     targetRatio,
     options?.style,
     activeStyleProfile,
+    3500,
   );
   return tagTrained({
     imageUrl: craftedSvg,
@@ -2528,20 +2612,23 @@ export async function editImageDetailed(
 
   const tryQwenEdit = async (): Promise<ImageGenResult | null> => {
     if (isSvgSource) return null;
-    const spaceImg = await callQwen21GradioSpace({
-      prompt: rawEdit,
-      aspectRatio: targetRatio,
-      imageDataUrl: base64OrUrl,
-      width,
-      height,
-      token: hfToken,
-    });
-    if (spaceImg) {
-      return {
-        imageUrl: spaceImg,
-        modelUsed: "qwen-2.1",
-        engineLabel: "Qwen 2.1 Open-Source",
-      };
+    const hasCustomSpace = Boolean(process.env.QWEN_2_1_SPACE_URL || process.env.MAYA_1_1_SPACE_URL);
+    if (hasCustomSpace || hfToken) {
+      const spaceImg = await callQwen21GradioSpace({
+        prompt: rawEdit,
+        aspectRatio: targetRatio,
+        imageDataUrl: base64OrUrl,
+        width,
+        height,
+        token: hfToken,
+      });
+      if (spaceImg) {
+        return {
+          imageUrl: spaceImg,
+          modelUsed: "qwen-2.1",
+          engineLabel: "Qwen 2.1 Open-Source",
+        };
+      }
     }
 
     if (hfToken && resolvedSource && Date.now() >= hfRouterBlockedUntil) {
@@ -2596,7 +2683,57 @@ export async function editImageDetailed(
     };
   };
 
-  if (preferred === "qwen-2.1") {
+  const tryOpenAiEdit = async (): Promise<ImageGenResult | null> => {
+    const ok = process.env["OPENAI_API_KEY"]?.trim();
+    if (!ok || !resolvedSource || resolvedSource.mime.includes("svg")) return null;
+    try {
+      const form = new FormData();
+      form.append("model", "gpt-image-1");
+      form.append("prompt", rawEdit);
+      form.append(
+        "image",
+        new Blob([new Uint8Array(resolvedSource.buffer)], { type: resolvedSource.mime || "image/png" }),
+        "source.png",
+      );
+      const res = await withTimeout(
+        fetch("https://api.openai.com/v1/images/edits", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${ok}` },
+          body: form,
+        }),
+        32000,
+        "OpenAI image edit",
+      );
+      const j: any = await res.json();
+      const b64 = j?.data?.[0]?.b64_json;
+      if (res.ok && b64) {
+        return {
+          imageUrl: `data:image/png;base64,${b64}`,
+          modelUsed: "gpt-image-1",
+          engineLabel: "GPT Images",
+        };
+      }
+      if (res.ok && j?.data?.[0]?.url) {
+        return {
+          imageUrl: j.data[0].url as string,
+          modelUsed: "gpt-image-1",
+          engineLabel: "GPT Images",
+        };
+      }
+    } catch {
+      // ignore
+    }
+    return null;
+  };
+
+  if (preferred === "gpt-image-1") {
+    const oEdit = await tryOpenAiEdit();
+    if (oEdit) return tagTrained(oEdit);
+    const gEdit = await tryGeminiEdit();
+    if (gEdit) return tagTrained(gEdit);
+    const orEdit = await tryOpenRouterEdit();
+    if (orEdit) return tagTrained(orEdit);
+  } else if (preferred === "qwen-2.1") {
     const qEdit = await tryQwenEdit();
     if (qEdit) return tagTrained(qEdit);
     const gEdit = await tryGeminiEdit();
@@ -2604,6 +2741,8 @@ export async function editImageDetailed(
     const orEdit = await tryOpenRouterEdit();
     if (orEdit) return tagTrained(orEdit);
   } else {
+    const oEdit = await tryOpenAiEdit();
+    if (oEdit) return tagTrained(oEdit);
     const gEdit = await tryGeminiEdit();
     if (gEdit) return tagTrained(gEdit);
     const orEdit = await tryOpenRouterEdit();
@@ -2669,7 +2808,7 @@ async function callGeminiImageModel(
   imageSize?: "1K" | "2K" | "4K",
 ): Promise<{ dataUrl: string; modelUsed: string; companionText?: string } | null> {
   if (!process.env.GEMINI_API_KEY) return null;
-  const ai = await getGeminiClient();
+  const ai = await getGeminiImageClient();
   if (!ai) return null;
 
   const rawOrder =
@@ -2677,8 +2816,10 @@ async function callGeminiImageModel(
       ? modelOrder
       : [...GEMINI_IMAGE_MODELS];
   const modelsToTry = rawOrder.filter((m, idx, arr) => arr.indexOf(m) === idx);
+  const overallDeadline = Date.now() + (imageSize === "2K" || imageSize === "4K" ? 12_000 : 8_000);
 
   for (const modelName of modelsToTry) {
+    if (Date.now() >= overallDeadline) break;
     if (unavailableGeminiImageModels.has(modelName) || isGeminiModelOnCooldown(modelName)) {
       continue;
     }
@@ -2691,7 +2832,7 @@ async function callGeminiImageModel(
       /\b(latest|current|today|real photo|news|2025|2026|live|actual)\b/i.test(prompt);
 
     // 1. Primary path: @google/genai 3.x Interactions API (strict response_format, no response_modalities)
-    if (typeof (ai as any).interactions?.create === "function") {
+    if (Date.now() >= geminiInteractionsBlockedUntil && typeof (ai as any).interactions?.create === "function") {
       try {
         const inputPayload: any = inputImage
           ? [
@@ -2733,9 +2874,10 @@ async function callGeminiImageModel(
           ];
         }
 
+        const remainingMs = Math.max(1800, overallDeadline - Date.now());
         const interaction: any = await withTimeout(
           (ai as any).interactions.create(createPayload),
-          45000,
+          Math.min(4200, remainingMs),
           `Gemini interactions image (${modelName})`,
         );
 
@@ -2789,7 +2931,10 @@ async function callGeminiImageModel(
           markGeminiModelQuotaHit(modelName, err);
           continue;
         }
-        if (/\b404\b|not found/i.test(msg)) {
+        if (/timed out|timeout|aborted/i.test(msg)) {
+          geminiInteractionsBlockedUntil = Date.now() + 180_000;
+          // Fall through directly to models.generateContent for this model rather than skipping it
+        } else if (/\b404\b|not found/i.test(msg)) {
           unavailableGeminiImageModels.add(modelName);
           continue;
         }
@@ -2808,6 +2953,7 @@ async function callGeminiImageModel(
         imageConfig.imageSize = imageSize;
       }
 
+      if (Date.now() >= overallDeadline) break;
       const response = await withTimeout(
         ai.models.generateContent({
           model: modelName,
@@ -2816,7 +2962,7 @@ async function callGeminiImageModel(
             imageConfig,
           },
         }),
-        25000,
+        Math.min(3500, Math.max(1800, overallDeadline - Date.now())),
         `Gemini image (${modelName})`,
       );
 
@@ -2970,7 +3116,7 @@ async function callOpenRouterImageModel(
             headers: getOpenRouterHeaders(apiKey),
             body: JSON.stringify(payload),
           }),
-          28000,
+          9000,
           `OpenRouter image (${modelName})`,
         );
 
@@ -3317,6 +3463,67 @@ export async function askVisionCode(
   }
 
   return askCode("myai", system, user);
+}
+
+/**
+ * Presentation engine runner prioritizing `moonshotai/Kimi-K3.1-Pro` via Hugging Face Inference
+ * on our servers whenever Kimi 3.1 Pro is selected (default for presentations), with seamless
+ * fallback to MyGen 1.1 / Gemini / Vision so slide generation & editing never fail.
+ */
+export async function askKimi31ProOrFallback(params: {
+  model?: "kimi" | "myai" | "terra";
+  system: string;
+  user: string;
+  imageDataUrls?: string[];
+  jsonMode?: boolean;
+  maxOutputTokens?: number;
+  timeoutMs?: number;
+  allowTemplateFallback?: boolean;
+}): Promise<{ text: string; modelUsed: string }> {
+  const chosenModel = params.model || "kimi";
+  const budgetMs = params.timeoutMs ?? 28000;
+
+  if (chosenModel === "kimi") {
+    const hfRes = await callKimi31ProHuggingFace({
+      system: params.system,
+      user: params.user,
+      imageDataUrls: params.imageDataUrls,
+      jsonMode: params.jsonMode,
+      maxTokens: params.maxOutputTokens ?? 8192,
+      timeoutMs: Math.min(budgetMs, 22000),
+    }).catch(() => null);
+
+    if (hfRes?.text) {
+      return {
+        text: stripReasoningBlocks(hfRes.text),
+        modelUsed: hfRes.modelUsed,
+      };
+    }
+  }
+
+  if (params.imageDataUrls && params.imageDataUrls.length > 0) {
+    const visionText = await askVisionCode(params.system, params.user, params.imageDataUrls, {
+      jsonMode: params.jsonMode,
+      allowTemplateFallback: params.allowTemplateFallback ?? false,
+    });
+    return {
+      text: visionText,
+      modelUsed: chosenModel === "kimi" ? "moonshotai/Kimi-K3.1-Pro -> Vision Fallback" : chosenModel,
+    };
+  }
+
+  const fallbackModel: ModelId = chosenModel === "terra" ? "terra" : "myai";
+  const text = await askModel(fallbackModel, params.system, params.user, {
+    jsonMode: params.jsonMode,
+    maxOutputTokens: params.maxOutputTokens,
+    timeoutMs: budgetMs,
+    allowTemplateFallback: params.allowTemplateFallback ?? false,
+  });
+
+  return {
+    text,
+    modelUsed: chosenModel === "kimi" ? "moonshotai/Kimi-K3.1-Pro -> MyGen Fallback" : fallbackModel,
+  };
 }
 
 function tryJsonRepairAndParse(candidate: string): any | null {

@@ -11,7 +11,9 @@ import {
   FileText,
   Film,
   Mic,
+  AudioLines,
 } from "lucide-react";
+import { useVoiceCursor } from "@/components/voice-cursor-operator";
 import {
   MAX_PLAN_CREDITS,
   getUserCredits,
@@ -37,16 +39,17 @@ const ICON_MAP: Record<string, any> = {
 };
 
 export function TopTabs() {
+  const { active: voiceCursorActive, toggle: toggleVoiceCursor } = useVoiceCursor();
   const [credits, setCredits] = useState<number>(MAX_PLAN_CREDITS);
   const [isPro, setIsPro] = useState<boolean>(false);
   const [customTabs, setCustomTabs] = useState<CustomTabItem[]>(() => {
-    return loadCustomAIConfig().tabs.filter((t) => t.enabled && t.id !== "plugins" && t.id !== "paper" && t.id !== "voice" && t.id !== "cowork" && t.path !== "/cowork");
+    return loadCustomAIConfig().tabs.filter((t) => t.enabled && t.id !== "agent" && t.path !== "/agent" && t.id !== "plugins" && t.id !== "paper" && t.id !== "voice" && t.id !== "cowork" && t.path !== "/cowork");
   });
 
   const refreshStatus = () => {
     setCredits(getUserCredits());
     setIsPro(hasProSubscription());
-    setCustomTabs(loadCustomAIConfig().tabs.filter((t) => t.enabled && t.id !== "plugins" && t.id !== "paper" && t.id !== "voice" && t.id !== "cowork" && t.path !== "/cowork"));
+    setCustomTabs(loadCustomAIConfig().tabs.filter((t) => t.enabled && t.id !== "agent" && t.path !== "/agent" && t.id !== "plugins" && t.id !== "paper" && t.id !== "voice" && t.id !== "cowork" && t.path !== "/cowork"));
   };
 
   useEffect(() => {
@@ -103,14 +106,37 @@ export function TopTabs() {
         </div>
       </div>
 
-      <div
-        className="flex shrink-0 items-center gap-1.5 pr-1 text-xs text-neutral-400 tabular-nums whitespace-nowrap"
-        title="Plan credits: max 100, uses 1 credit per active minute"
-      >
-        <span className={credits <= 15 ? "font-semibold text-amber-400" : "font-semibold text-neutral-200"}>
-          {credits}
-        </span>
-        <span className="text-neutral-500">/ 100 credits</span>
+      <div className="flex shrink-0 items-center gap-3 pr-1">
+        <button
+          type="button"
+          onClick={toggleVoiceCursor}
+          className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition whitespace-nowrap cursor-pointer ${
+            voiceCursorActive
+              ? "border-sky-400/45 bg-sky-500/20 text-sky-200"
+              : "border-white/[0.1] bg-white/[0.04] text-neutral-300 hover:bg-white/[0.08] hover:text-white"
+          }`}
+          title="Activate Voice Assistant & Live Cursor"
+          aria-pressed={voiceCursorActive}
+        >
+          <AudioLines className="size-3.5 shrink-0 text-sky-400" />
+          <span className="hidden sm:inline">{voiceCursorActive ? "Listening" : "Voice Assistant"}</span>
+        </button>
+        <Link
+          to="/download"
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-neutral-300 hover:text-white transition whitespace-nowrap"
+          title="Download MyGen app"
+        >
+          <span>Download</span>
+        </Link>
+        <div
+          className="flex shrink-0 items-center gap-1.5 text-xs text-neutral-400 tabular-nums whitespace-nowrap"
+          title="Plan credits: max 100, uses 1 credit per active minute"
+        >
+          <span className={credits <= 15 ? "font-semibold text-amber-400" : "font-semibold text-neutral-200"}>
+            {credits}
+          </span>
+          <span className="text-neutral-500">/ 100 credits</span>
+        </div>
       </div>
     </nav>
   );

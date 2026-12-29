@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowUp,
   AudioLines,
@@ -7,6 +7,7 @@ import {
   Monitor,
   Palette,
   Plus,
+  RotateCcw,
   Smartphone,
   Sparkles,
   Square,
@@ -66,6 +67,38 @@ const BEAM_THEMES: Record<BeamTheme, ThemePalette> = {
   },
 };
 
+const STUDIO_COLOR_PRESETS: { label: string; hex: string }[] = [
+  { label: "Studio White", hex: "#e5e5e5" },
+  { label: "Electric Blue", hex: "#3b82f6" },
+  { label: "Emerald", hex: "#10b981" },
+  { label: "Amber Gold", hex: "#f59e0b" },
+  { label: "Coral Rose", hex: "#f43f5e" },
+  { label: "Sky Cyan", hex: "#06b6d4" },
+  { label: "Tangerine", hex: "#f97316" },
+  { label: "Slate Teal", hex: "#14b8a6" },
+];
+
+const ACCENT_STORAGE_KEY = "mygen_builder_accent_color";
+
+function hexToRgba(hex: string, alpha: number): string {
+  const clean = hex.replace("#", "");
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return `rgba(255, 255, 255, ${alpha})`;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function contrastInk(hex: string): string {
+  const clean = hex.replace("#", "");
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return "#0a0a0a";
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return lum > 0.62 ? "#111111" : "#ffffff";
+}
+
 export const DESIGN_MODELS: {
   id: DesignModelId;
   label: string;
@@ -100,16 +133,21 @@ export interface MyAIDesignHeroProps {
 
 export function MyAIAmbientBackdrop({
   beamTheme = "indigo",
+  accentHex,
 }: {
   beamTheme?: BeamTheme;
+  accentHex?: string;
 }) {
   const activeTheme = BEAM_THEMES[beamTheme] || BEAM_THEMES.indigo;
+  const hasCustomAccent = Boolean(accentHex && accentHex.toLowerCase() !== "#e5e5e5");
+  const core = hasCustomAccent && accentHex ? hexToRgba(accentHex, 0.14) : activeTheme.beamCore;
+  const wash = hasCustomAccent && accentHex ? hexToRgba(accentHex, 0.06) : activeTheme.bottomWash;
   return (
     <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden bg-[#141414]">
       <div
         className="absolute inset-0 transition-all duration-500"
         style={{
-          background: `radial-gradient(60% 45% at 50% 42%, ${activeTheme.beamCore} 0%, ${activeTheme.bottomWash} 48%, transparent 100%)`,
+          background: `radial-gradient(60% 45% at 50% 42%, ${core} 0%, ${wash} 48%, transparent 100%)`,
         }}
       />
       <div
@@ -151,16 +189,35 @@ export function MyAIDesignHero({
   className,
 }: MyAIDesignHeroProps) {
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
-  const [beamTheme, setBeamTheme] = useState<BeamTheme>("indigo");
+  const [colorMenuOpen, setColorMenuOpen] = useState(false);
+  const [accentHex, setAccentHex] = useState("#e5e5e5");
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-  const cycleTheme = () => {
-    const order: BeamTheme[] = ["indigo", "cyan", "emerald", "amber"];
-    const nextIdx = (order.indexOf(beamTheme) + 1) % order.length;
-    setBeamTheme(order[nextIdx]);
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(ACCENT_STORAGE_KEY);
+      if (saved && /^#[0-9a-fA-F]{6}$/.test(saved)) {
+        setAccentHex(saved);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const applyAccentHex = (next: string) => {
+    setAccentHex(next);
+    if (typeof document !== "undefined") {
+      document.documentElement.style.setProperty("--mygen-accent", next);
+    }
+    try {
+      localStorage.setItem(ACCENT_STORAGE_KEY, next);
+    } catch {
+      // ignore storage errors
+    }
   };
 
-  const activeTheme = BEAM_THEMES[beamTheme];
+  const hasCustomAccent = accentHex.toLowerCase() !== "#e5e5e5";
+  const accentTextColor = hasCustomAccent ? contrastInk(accentHex) : "#0a0a0a";
   const activeModelObj =
     DESIGN_MODELS.find((m) => m.id === selectedModel) || DESIGN_MODELS[0];
 
@@ -175,7 +232,7 @@ export function MyAIDesignHero({
     >
       {topModals}
 
-      <MyAIAmbientBackdrop beamTheme={beamTheme} />
+      <MyAIAmbientBackdrop beamTheme="indigo" accentHex={accentHex} />
 
       {/* Top Navigation Header */}
       <div className="relative z-20 shrink-0">{header}</div>
@@ -197,7 +254,17 @@ export function MyAIDesignHero({
 
             {/* Matte-Dark Prompt Card */}
             <div className="relative mt-10 w-full max-w-[740px]">
-              <div className="rounded-[24px] border border-white/[0.1] bg-[#1b1b1b] p-5 shadow-[0_24px_70px_rgba(0,0,0,0.65)] transition-all">
+              <div
+                className="rounded-[24px] border bg-[#1b1b1b] p-5 shadow-[0_24px_70px_rgba(0,0,0,0.65)] transition-all"
+                style={{
+                  borderColor: hasCustomAccent
+                    ? hexToRgba(accentHex, 0.38)
+                    : "rgba(255,255,255,0.1)",
+                  boxShadow: hasCustomAccent
+                    ? `0 24px 70px rgba(0,0,0,0.65), 0 0 0 1px ${hexToRgba(accentHex, 0.14)}, 0 12px 48px ${hexToRgba(accentHex, 0.12)}`
+                    : "0 24px 70px rgba(0,0,0,0.65)",
+                }}
+              >
                 <textarea
                   ref={textareaRef}
                   value={prompt}
@@ -272,26 +339,113 @@ export function MyAIDesignHero({
 
                   {/* Right Controls: Palette, Model Selector, Voice, Send */}
                   <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={cycleTheme}
-                      className="flex size-9 items-center justify-center rounded-full text-neutral-400 hover:bg-white/[0.08] hover:text-white transition cursor-pointer"
-                      title={`Theme accent: ${activeTheme.label}`}
-                      aria-label="Switch ambient theme"
-                    >
-                      <Palette className="size-4" />
-                    </button>
+                    <div className="relative">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setModelMenuOpen(false);
+                          setColorMenuOpen((v) => !v);
+                        }}
+                        className="flex size-9 items-center justify-center rounded-full border border-white/[0.08] text-neutral-300 hover:bg-white/[0.08] hover:text-white transition cursor-pointer"
+                        style={
+                          hasCustomAccent
+                            ? { borderColor: hexToRgba(accentHex, 0.55), color: accentHex }
+                            : undefined
+                        }
+                        title="Customize theme color"
+                        aria-label="Customize theme color"
+                        aria-expanded={colorMenuOpen}
+                      >
+                        <Palette className="size-4" />
+                      </button>
+
+                      {colorMenuOpen && (
+                        <>
+                          <div
+                            className="fixed inset-0 z-20"
+                            onClick={() => setColorMenuOpen(false)}
+                          />
+                          <div className="absolute right-0 bottom-full mb-2 w-64 rounded-2xl border border-white/[0.12] bg-[#1f1f1f] p-3.5 shadow-2xl z-30">
+                            <div className="flex items-center justify-between mb-2.5">
+                              <span className="text-xs font-semibold text-white">
+                                Theme Color
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => applyAccentHex("#e5e5e5")}
+                                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-neutral-400 hover:bg-white/[0.08] hover:text-white transition cursor-pointer"
+                              >
+                                <RotateCcw className="size-3" />
+                                <span>Reset</span>
+                              </button>
+                            </div>
+
+                            <div className="grid grid-cols-4 gap-2">
+                              {STUDIO_COLOR_PRESETS.map((swatch) => {
+                                const active =
+                                  accentHex.toLowerCase() === swatch.hex.toLowerCase();
+                                return (
+                                  <button
+                                    key={swatch.hex}
+                                    type="button"
+                                    onClick={() => applyAccentHex(swatch.hex)}
+                                    title={swatch.label}
+                                    aria-label={swatch.label}
+                                    className={cn(
+                                      "flex h-9 w-full items-center justify-center rounded-xl border transition cursor-pointer",
+                                      active
+                                        ? "border-white ring-2 ring-white/40 scale-[1.03]"
+                                        : "border-white/15 hover:border-white/45",
+                                    )}
+                                    style={{ backgroundColor: swatch.hex }}
+                                  >
+                                    {active && (
+                                      <Check
+                                        className="size-4"
+                                        style={{ color: contrastInk(swatch.hex) }}
+                                      />
+                                    )}
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            <label className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-white/[0.1] bg-[#161616] px-3 py-2 cursor-pointer">
+                              <span className="text-xs text-neutral-300">Custom color</span>
+                              <div className="flex items-center gap-2">
+                                <span className="font-mono text-[11px] uppercase text-neutral-400 tabular-nums">
+                                  {accentHex}
+                                </span>
+                                <input
+                                  type="color"
+                                  value={accentHex}
+                                  onChange={(e) => applyAccentHex(e.target.value)}
+                                  aria-label="Pick custom color"
+                                  className="size-6 rounded border-0 bg-transparent cursor-pointer"
+                                />
+                              </div>
+                            </label>
+                          </div>
+                        </>
+                      )}
+                    </div>
 
                     {/* Inline Model Dropdown */}
                     <div className="relative">
                       <button
                         type="button"
-                        onClick={() => setModelMenuOpen((v) => !v)}
+                        onClick={() => {
+                          setColorMenuOpen(false);
+                          setModelMenuOpen((v) => !v);
+                        }}
                         className="inline-flex items-center gap-2 rounded-full border border-white/[0.1] bg-[#242424] px-3.5 py-1.5 text-xs font-medium text-neutral-200 hover:bg-white/[0.1] hover:text-white transition cursor-pointer whitespace-nowrap"
                       >
                         <Sparkles className="size-3.5 text-neutral-300" />
                         <span>{activeModelObj.label}</span>
-                        <span className={cn("size-1.5 rounded-full", activeTheme.dotColor)} />
+                        <span
+                          className="size-1.5 rounded-full"
+                          style={{ backgroundColor: accentHex }}
+                        />
                         <ChevronDown className="size-3.5 text-neutral-400" />
                       </button>
 
@@ -368,9 +522,14 @@ export function MyAIDesignHero({
                         className={cn(
                           "flex size-9 items-center justify-center rounded-full transition cursor-pointer",
                           prompt.trim()
-                            ? "bg-white text-neutral-950 hover:bg-neutral-200 shadow-sm"
+                            ? "bg-white text-neutral-950 hover:opacity-90 shadow-sm"
                             : "bg-[#242424] text-neutral-500 hover:bg-white/[0.1] hover:text-white",
                         )}
+                        style={
+                          prompt.trim() && hasCustomAccent
+                            ? { backgroundColor: accentHex, color: accentTextColor }
+                            : undefined
+                        }
                         title="Submit prompt"
                         aria-label="Submit prompt"
                       >

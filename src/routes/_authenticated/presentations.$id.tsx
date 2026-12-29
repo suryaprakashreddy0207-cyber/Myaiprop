@@ -8,6 +8,7 @@ import {
   illustrateDeck,
   generateSlideImage,
   editSlideImage,
+  generateSlideVideo,
   chatWithSlideCopilot,
   publishPresentationUrl,
   editPresentationDeck,
@@ -61,6 +62,7 @@ import {
   MoreHorizontal,
   Presentation,
   Image as ImageIcon,
+  Video as VideoIcon,
   Layers,
   StickyNote,
 } from "lucide-react";
@@ -80,9 +82,24 @@ import {
 import { SharePresentationModal } from "@/components/share-presentation-modal";
 import { useImageModelsCatalog } from "@/lib/image-model-store";
 import { ImageModelTrainerModal } from "@/components/image-model-trainer-modal";
+import {
+  PresentationTemplatePicker,
+  TemplateMotifBackdrop,
+} from "@/components/presentation-template-picker";
+import {
+  getTemplateById,
+  type PresentationTemplateSpec,
+} from "@/lib/presentation-templates";
 
 export const Route = createFileRoute("/_authenticated/presentations/$id")({
-  validateSearch: (search: Record<string, unknown>) => ({
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): {
+    share?: string;
+    image?: string;
+    img?: string;
+    forwardedImage?: string;
+  } => ({
     share: typeof search.share === "string" ? search.share : undefined,
     image: typeof search.image === "string" ? search.image : undefined,
     img: typeof search.img === "string" ? search.img : undefined,
@@ -453,6 +470,7 @@ function DeckPage() {
   const illustrateFn = useServerFn(illustrateDeck);
   const genSlideImgFn = useServerFn(generateSlideImage);
   const editSlideImgFn = useServerFn(editSlideImage);
+  const genSlideVideoFn = useServerFn(generateSlideVideo);
   const publishDeckFn = useServerFn(publishPresentationUrl);
   const editDeckFn = useServerFn(editPresentationDeck);
 
@@ -470,6 +488,7 @@ function DeckPage() {
           title: localTarget.title,
           topic: localTarget.topic || localTarget.title,
           slides: localTarget.slides,
+          template_id: localTarget.templateId ?? null,
           video_url: localTarget.video_url ?? null,
           updated_at: localTarget.updated_at,
         }
@@ -509,7 +528,14 @@ function DeckPage() {
   const [isSaving, setIsSaving] = useState(false);
   const [present, setPresent] = useState(false);
 
-  // Theme & MyGen Brand Kit state (default: Midnight Sapphire)
+  // Template Engine & Brand Kit state
+  const [templateId, setTemplateId] = useState<string>(
+    () => localTarget?.templateId || localTarget?.themeId || "tpl_midnight__executive__mesh__executive_brief",
+  );
+  const activeTemplate = useMemo<PresentationTemplateSpec>(
+    () => getTemplateById(templateId),
+    [templateId],
+  );
   const [theme, setTheme] = useState<ThemeSpec>(() => {
     const saved = localTarget?.themeId ? THEMES.find((t) => t.id === localTarget.themeId) : undefined;
     return saved || THEMES[0];
@@ -519,45 +545,61 @@ function DeckPage() {
   const [customAccentColor, setCustomAccentColor] = useState<string>(() => localTarget?.customAccentColor || "");
 
   const effectiveTheme = useMemo<ThemeSpec>(() => {
-    if (!customBgColor && !customTextColor && !customAccentColor) return theme;
+    const tp = activeTemplate.palette;
+    const base: ThemeSpec = {
+      id: activeTemplate.id,
+      name: activeTemplate.name,
+      bg: activeTemplate.bgCss,
+      fg: tp.fg,
+      mutedFg: tp.mutedFg,
+      accent: tp.accent,
+      cardBg: tp.cardBg,
+      surfaceBg: tp.surfaceBg,
+      border: tp.border,
+      isLight: tp.isLight,
+      pptBg: tp.pptBg,
+      pptFg: tp.pptFg,
+      pptAccent: tp.pptAccent,
+    };
+    if (!customBgColor && !customTextColor && !customAccentColor) return base;
     const bgLight = customBgColor ? isHexLight(customBgColor) : null;
-    const resolvedLight = bgLight !== null ? bgLight : theme.isLight;
-    const resolvedFg = customTextColor || (bgLight !== null ? (bgLight ? "#0f172a" : "#ffffff") : theme.fg);
+    const resolvedLight = bgLight !== null ? bgLight : base.isLight;
+    const resolvedFg = customTextColor || (bgLight !== null ? (bgLight ? "#0f172a" : "#ffffff") : base.fg);
     return {
-      ...theme,
+      ...base,
       isLight: resolvedLight,
-      bg: customBgColor || theme.bg,
+      bg: customBgColor || base.bg,
       fg: resolvedFg,
       mutedFg:
         bgLight !== null
           ? bgLight
             ? "rgba(15, 23, 42, 0.72)"
             : "rgba(219, 234, 254, 0.86)"
-          : theme.mutedFg,
+          : base.mutedFg,
       cardBg:
         bgLight !== null
           ? bgLight
             ? "rgba(255, 255, 255, 0.88)"
             : "rgba(12, 25, 56, 0.82)"
-          : theme.cardBg,
+          : base.cardBg,
       surfaceBg:
         bgLight !== null
           ? bgLight
             ? "rgba(15, 23, 42, 0.06)"
             : "rgba(56, 189, 248, 0.12)"
-          : theme.surfaceBg,
+          : base.surfaceBg,
       border:
         bgLight !== null
           ? bgLight
             ? "rgba(15, 23, 42, 0.16)"
             : "rgba(148, 163, 184, 0.28)"
-          : theme.border,
-      accent: customAccentColor || theme.accent,
-      pptBg: customBgColor ? hexToPptColor(customBgColor, theme.pptBg) : theme.pptBg,
-      pptFg: hexToPptColor(resolvedFg, theme.pptFg),
-      pptAccent: customAccentColor ? hexToPptColor(customAccentColor, theme.pptAccent) : theme.pptAccent,
+          : base.border,
+      accent: customAccentColor || base.accent,
+      pptBg: customBgColor ? hexToPptColor(customBgColor, base.pptBg) : base.pptBg,
+      pptFg: hexToPptColor(resolvedFg, base.pptFg),
+      pptAccent: customAccentColor ? hexToPptColor(customAccentColor, base.pptAccent) : base.pptAccent,
     };
-  }, [theme, customBgColor, customTextColor, customAccentColor]);
+  }, [activeTemplate, customBgColor, customTextColor, customAccentColor]);
 
   // Dock & Menus
   const [activeDock, setActiveDock] = useState<DockTab>(null);
@@ -571,23 +613,25 @@ function DeckPage() {
   const [history, setHistory] = useState<Slide[][]>([slides]);
   const [historyIdx, setHistoryIdx] = useState(0);
 
-  // Copilot + Full-Deck AI Editor state
-  const [copilotModel, setCopilotModel] = useState<"myai" | "terra">("myai");
+  // Copilot + Full-Deck AI Editor state (MyGen)
   const [copilotInput, setCopilotInput] = useState("");
   const [isCopilotThinking, setIsCopilotThinking] = useState(false);
   const [copilotMessages, setCopilotMessages] = useState<Array<{ role: "user" | "assistant"; text: string }>>([
     {
       role: "assistant",
-      text: "Ask me to rewrite this slide, add a timeline/comparison layout, generate slide art, or edit your whole presentation at once.",
+      text: "Ask me to rewrite this slide, add a timeline/comparison layout, generate slide art or video, or edit your whole presentation at once.",
     },
   ]);
   const [deckEditInstruction, setDeckEditInstruction] = useState("");
   const [isEditingWholeDeck, setIsEditingWholeDeck] = useState(false);
 
-  // Visual, Image Engine & publishing state
+  // Visual, Video & publishing state (Imagination Studio connected)
+  const [visualStudioMode, setVisualStudioMode] = useState<"image" | "video">("image");
   const [isIllustratingAll, setIsIllustratingAll] = useState(false);
   const [slideImagePrompt, setSlideImagePrompt] = useState("");
   const [isGeneratingSlideImg, setIsGeneratingSlideImg] = useState(false);
+  const [slideVideoPrompt, setSlideVideoPrompt] = useState("");
+  const [isGeneratingSlideVideo, setIsGeneratingSlideVideo] = useState(false);
   const [isTrainerOpen, setIsTrainerOpen] = useState(false);
   const {
     allSelectableModels: imageModels,
@@ -676,6 +720,7 @@ function DeckPage() {
       setSlides(targetSlides);
       setTitle(freshTarget.title || "Presentation Deck");
       setTheme(THEMES.find((t) => t.id === freshTarget.themeId) || THEMES[0]);
+      setTemplateId(freshTarget.templateId || freshTarget.themeId || "tpl_midnight__executive__mesh__executive_brief");
       setCustomBgColor(freshTarget.customBgColor || "");
       setCustomTextColor(freshTarget.customTextColor || "");
       setCustomAccentColor(freshTarget.customAccentColor || "");
@@ -684,6 +729,7 @@ function DeckPage() {
     } else {
       setCurrentDeck(null);
       setTheme(THEMES[0]);
+      setTemplateId("tpl_midnight__executive__mesh__executive_brief");
       setCustomBgColor("");
       setCustomTextColor("");
       setCustomAccentColor("");
@@ -697,6 +743,9 @@ function DeckPage() {
     if (serverSlides.length > 0 && (!localTarget || currentDeck?.id !== serverData.id)) {
       setSlides(serverSlides);
       setTitle(serverData.title || "Presentation Deck");
+      if ((serverData as any).template_id) {
+        setTemplateId(String((serverData as any).template_id));
+      }
       setHistory([serverSlides]);
       setHistoryIdx(0);
       setCurrentDeck({
@@ -704,6 +753,7 @@ function DeckPage() {
         title: serverData.title || "Presentation Deck",
         topic: serverData.topic || serverData.title,
         slides: serverSlides,
+        templateId: (serverData as any).template_id || undefined,
         sharedWith: [],
         updated_at: serverData.updated_at || new Date().toISOString(),
       });
@@ -886,6 +936,7 @@ function DeckPage() {
           id,
           title: saveTitle,
           slides: saveSlides,
+          templateId,
         },
       }).catch(() => {});
 
@@ -896,7 +947,8 @@ function DeckPage() {
         slides: saveSlides,
         topic: currentDeck?.topic || saveTitle,
         ownerEmail: currentDeck?.ownerEmail || getCurrentUserEmail(),
-        themeId: theme.id,
+        templateId,
+        themeId: activeTemplate.palette.id || theme.id,
         customBgColor: customBgColor || undefined,
         customTextColor: customTextColor || undefined,
         customAccentColor: customAccentColor || undefined,
@@ -934,7 +986,6 @@ function DeckPage() {
           title,
           slides,
           instruction,
-          model: copilotModel,
         },
       });
       if (res?.slides?.length) {
@@ -971,7 +1022,6 @@ function DeckPage() {
           userPrompt: textToSend,
           currentSlide: slide,
           deckTitle: title,
-          model: copilotModel,
           imageModel: activeImageModelId,
           trainedStyleProfile: activeTrainedModel?.styleProfile,
         },
@@ -1058,37 +1108,73 @@ function DeckPage() {
       pptx.title = title;
       pptx.layout = "LAYOUT_16x9";
 
-      const cardFillColor = effectiveTheme.isLight ? "F8FAFC" : "0C1938";
-      const mutedColor = effectiveTheme.isLight ? "475569" : "BFDBFE";
+      const cardFillColor = customBgColor
+        ? (effectiveTheme.isLight ? "F8FAFC" : "0C1938")
+        : activeTemplate.palette.pptCardBg;
+      const mutedColor = customBgColor
+        ? (effectiveTheme.isLight ? "475569" : "CBD5E1")
+        : activeTemplate.palette.pptMuted;
+      const hFont = activeTemplate.typography.pptHeadingFont || "Calibri";
+      const bFont = activeTemplate.typography.pptBodyFont || "Calibri";
 
       for (let idx = 0; idx < slides.length; idx++) {
         const s = slides[idx];
         const pSlide = pptx.addSlide();
         pSlide.background = { color: effectiveTheme.pptBg };
 
+        // Subtle motif accent element matching web template
+        if (activeTemplate.motif.id === "sidebar") {
+          pSlide.addShape(pptx.ShapeType.rect, {
+            x: 0,
+            y: 0,
+            w: 0.14,
+            h: 5.625,
+            fill: { color: effectiveTheme.pptAccent },
+            line: { type: "none" },
+          });
+        } else if (activeTemplate.motif.id === "frame") {
+          pSlide.addShape(pptx.ShapeType.rect, {
+            x: 0.25,
+            y: 0.22,
+            w: 9.5,
+            h: 5.18,
+            fill: { type: "none" },
+            line: { color: effectiveTheme.pptAccent, pt: 0.75, transparency: 55 },
+          });
+        } else {
+          pSlide.addShape(pptx.ShapeType.rect, {
+            x: 0.65,
+            y: 0.26,
+            w: 0.55,
+            h: 0.05,
+            fill: { color: effectiveTheme.pptAccent },
+            line: { type: "none" },
+          });
+        }
+
         const isHero = s.slide_layout === "hero";
         const slidePptAlign = s.text_align || (isHero ? "center" : "left");
         pSlide.addText(s.title || `Slide ${idx + 1}`, {
           x: 0.65,
-          y: isHero ? 1.65 : 0.45,
+          y: isHero ? 1.65 : 0.42,
           w: 8.7,
-          h: 0.8,
-          fontSize: isHero ? 32 : 23,
+          h: 0.85,
+          fontSize: isHero ? 34 : 23,
           bold: true,
           color: effectiveTheme.pptFg,
-          fontFace: "Calibri",
+          fontFace: hFont,
           align: slidePptAlign,
         });
 
         if (s.subtitle) {
           pSlide.addText(s.subtitle, {
             x: 0.65,
-            y: isHero ? 2.55 : 1.15,
+            y: isHero ? 2.6 : 1.16,
             w: 8.7,
             h: 0.45,
-            fontSize: 14,
+            fontSize: 13.5,
             color: effectiveTheme.pptAccent,
-            fontFace: "Calibri",
+            fontFace: bFont,
             align: slidePptAlign,
           });
         }
@@ -1428,6 +1514,40 @@ function DeckPage() {
     }
   }
 
+  // Generate Slide Video via connected Imagination Studio video pipeline
+  async function handleGenerateSlideVideo() {
+    const promptText =
+      slideVideoPrompt.trim() ||
+      slide.video_prompt ||
+      slide.visual_prompt ||
+      `Cinematic motion backdrop illustrating "${slide.title || title}"`;
+    if (!promptText || isGeneratingSlideVideo || isViewOnly) return;
+    setIsGeneratingSlideVideo(true);
+    try {
+      const res = await genSlideVideoFn({
+        data: {
+          id,
+          slideIndex: currentIdx,
+          prompt: promptText,
+        },
+      });
+      if (res?.ok && res.video_url) {
+        updateCurrentSlide({
+          video_url: res.video_url,
+          video_prompt: promptText,
+        });
+        setSlideVideoPrompt("");
+        toast.success("Slide video generated and embedded!");
+      } else {
+        toast.error(res?.error || "Could not generate slide video");
+      }
+    } catch (err: any) {
+      toast.error(err?.message || "Could not generate slide video");
+    } finally {
+      setIsGeneratingSlideVideo(false);
+    }
+  }
+
   // AI Voice / Audio Narration
   function speakSlide(targetIndex = currentIdx) {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) {
@@ -1749,13 +1869,11 @@ function DeckPage() {
               color: effectiveTheme.fg,
               borderColor: isDraggingOver ? undefined : effectiveTheme.border,
               textAlign: slide.text_align || textAlign,
+              fontFamily: activeTemplate.typography.bodyCss,
             }}
           >
-            {/* Subtle Ambient Accent */}
-            <div
-              className="pointer-events-none absolute -top-24 -right-24 size-72 rounded-full blur-3xl opacity-15"
-              style={{ background: effectiveTheme.accent }}
-            />
+            {/* Template Motif Backdrop (Grid / Mesh / Diagonal / Spine / Frame / Spotlight) */}
+            <TemplateMotifBackdrop template={activeTemplate} />
 
             {isDraggingOver && (
               <div className="absolute inset-0 z-40 flex flex-col items-center justify-center bg-[#141414]/90 backdrop-blur-xs text-white">
@@ -1764,27 +1882,48 @@ function DeckPage() {
               </div>
             )}
 
-            {/* Hero Background Image */}
-            {slide.slide_layout === "hero" && slide.image_url && (
+            {/* Hero Background Video / Image */}
+            {slide.slide_layout === "hero" && slide.video_url ? (
+              <video
+                src={slide.video_url}
+                autoPlay
+                loop
+                muted
+                playsInline
+                className="absolute inset-0 size-full object-cover opacity-30 pointer-events-none"
+              />
+            ) : slide.slide_layout === "hero" && slide.image_url ? (
               <img
                 src={slide.image_url}
                 alt=""
+                referrerPolicy="no-referrer"
                 className="absolute inset-0 size-full object-cover opacity-25 pointer-events-none"
               />
-            )}
+            ) : null}
 
             {/* Top Header: Inline Editable Title + Subtitle */}
             <div className="relative z-10 space-y-1.5">
+              <div
+                className={cn(
+                  "h-1 w-10 rounded-full mb-1",
+                  slide.slide_layout === "hero" && "mx-auto",
+                )}
+                style={{ background: effectiveTheme.accent }}
+              />
               <input
                 value={slide.title || ""}
                 disabled={isViewOnly}
                 onChange={(e) => updateCurrentSlide({ title: e.target.value })}
                 placeholder="Slide Title..."
                 className={cn(
-                  "w-full border-none bg-transparent font-serif font-black outline-none focus:ring-1 focus:ring-sky-400/50 rounded px-1",
+                  "w-full border-none bg-transparent font-black outline-none focus:ring-1 focus:ring-sky-400/50 rounded px-1",
                   slide.slide_layout === "hero" ? "text-2xl sm:text-5xl text-center" : "text-lg sm:text-3xl",
                 )}
-                style={{ color: effectiveTheme.fg }}
+                style={{
+                  color: effectiveTheme.fg,
+                  fontFamily: activeTemplate.typography.headingCss,
+                  letterSpacing: activeTemplate.typography.tracking,
+                }}
               />
               {(slide.subtitle !== undefined || slide.slide_layout === "hero") && (
                 <input
@@ -2070,7 +2209,9 @@ function DeckPage() {
                 <div
                   className={cn(
                     "grid gap-4 items-center",
-                    slide.image_url && slide.slide_layout !== "hero" ? "grid-cols-1 sm:grid-cols-2" : "grid-cols-1",
+                    (slide.image_url || slide.video_url) && slide.slide_layout !== "hero"
+                      ? "grid-cols-1 sm:grid-cols-2"
+                      : "grid-cols-1",
                   )}
                 >
                   <div className="space-y-2">
@@ -2118,7 +2259,7 @@ function DeckPage() {
                     )}
                   </div>
 
-                  {slide.image_url && slide.slide_layout !== "hero" && (
+                  {(slide.video_url || slide.image_url) && slide.slide_layout !== "hero" && (
                     <div
                       className={cn(
                         "flex w-full",
@@ -2133,22 +2274,40 @@ function DeckPage() {
                         style={{ width: `${slide.image_scale ?? 100}%`, borderColor: effectiveTheme.border }}
                         className="relative rounded-2xl overflow-hidden border shadow-xl group/img max-h-56 transition-all"
                       >
-                        <img
-                          src={slide.image_url}
-                          alt={slide.title || "Slide visual"}
-                          className={cn(
-                            "size-full",
-                            slide.image_fit === "contain" ? "object-contain bg-black/40" : "object-cover",
-                          )}
-                        />
+                        {slide.video_url ? (
+                          <video
+                            src={slide.video_url}
+                            controls
+                            autoPlay
+                            loop
+                            muted
+                            playsInline
+                            className={cn(
+                              "size-full max-h-56",
+                              slide.image_fit === "contain" ? "object-contain bg-black/60" : "object-cover",
+                            )}
+                          />
+                        ) : (
+                          <img
+                            src={slide.image_url}
+                            alt={slide.title || "Slide visual"}
+                            className={cn(
+                              "size-full",
+                              slide.image_fit === "contain" ? "object-contain bg-black/40" : "object-cover",
+                            )}
+                          />
+                        )}
                         {!isViewOnly && (
                           <div className="absolute top-2 right-2 flex items-center gap-1 opacity-0 group-hover/img:opacity-100 transition-opacity bg-[#1b1b1b]/95 backdrop-blur-md rounded-lg p-1 border border-white/[0.15]">
                             <button
                               type="button"
-                              onClick={() => setActiveDock("tools")}
+                              onClick={() => {
+                                setVisualStudioMode(slide.video_url ? "video" : "image");
+                                setActiveDock("upload");
+                              }}
                               className="px-1.5 py-0.5 text-[9px] font-bold rounded bg-white text-neutral-950 hover:bg-neutral-200 cursor-pointer"
                             >
-                              Copilot
+                              Edit
                             </button>
                             <button
                               type="button"
@@ -2163,9 +2322,13 @@ function DeckPage() {
                             </button>
                             <button
                               type="button"
-                              onClick={() => updateCurrentSlide({ image_url: undefined })}
+                              onClick={() =>
+                                updateCurrentSlide(
+                                  slide.video_url ? { video_url: undefined } : { image_url: undefined },
+                                )
+                              }
                               className="p-0.5 text-red-400 hover:text-red-300 cursor-pointer"
-                              title="Remove image"
+                              title={slide.video_url ? "Remove video" : "Remove image"}
                             >
                               <Trash2 className="size-3" />
                             </button>
@@ -2609,48 +2772,29 @@ function DeckPage() {
               </div>
             )}
 
-            {/* TAB 4: BRAND (Slide Palette Selection + Custom Colors) */}
+            {/* TAB 4: BRAND (Themes + Custom Colors) */}
             {activeDock === "brand" && (
-              <div className="space-y-3">
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {THEMES.map((t) => (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() => {
-                        setTheme(t);
-                        setCustomBgColor("");
-                        setCustomTextColor("");
-                        setCustomAccentColor("");
-                        setDirty(true);
-                        toast.success(`Applied "${t.name}" palette!`);
-                      }}
-                      className={cn(
-                        "flex items-center gap-2.5 rounded-xl border p-2.5 text-left transition cursor-pointer",
-                        theme.id === t.id && !customBgColor
-                          ? "border-white/50 bg-[#2a2a2a]"
-                          : "border-white/[0.1] bg-[#242424] hover:border-white/30",
-                      )}
-                    >
-                      <span
-                        className="size-6 shrink-0 rounded-lg border border-white/25"
-                        style={{ background: t.bg }}
-                      />
-                      <div className="min-w-0">
-                        <div className="text-xs font-bold text-white truncate">{t.name}</div>
-                        <div className="text-[10px] text-neutral-400">{t.isLight ? "Light" : "Dark"}</div>
-                      </div>
-                    </button>
-                  ))}
-                </div>
+              <div className="space-y-4">
+                <PresentationTemplatePicker
+                  value={templateId}
+                  onChange={(nextId) => {
+                    setTemplateId(nextId);
+                    setCustomBgColor("");
+                    setCustomTextColor("");
+                    setCustomAccentColor("");
+                    setDirty(true);
+                    const picked = getTemplateById(nextId);
+                    toast.success(`Applied "${picked.name}" template!`);
+                  }}
+                />
 
                 <div className="flex flex-wrap items-center gap-3 rounded-xl border border-white/[0.1] bg-[#141414] p-3">
-                  <span className="text-xs font-bold text-white">Custom Brand Colors:</span>
+                  <span className="text-xs font-bold text-white">Override Brand Colors:</span>
                   <label className="flex items-center gap-1.5 text-xs text-neutral-300 cursor-pointer">
                     <span>Background</span>
                     <input
                       type="color"
-                      value={customBgColor || "#070e20"}
+                      value={customBgColor || activeTemplate.palette.bg1}
                       onChange={(e) => {
                         setCustomBgColor(e.target.value);
                         setDirty(true);
@@ -2662,7 +2806,7 @@ function DeckPage() {
                     <span>Text</span>
                     <input
                       type="color"
-                      value={customTextColor || "#ffffff"}
+                      value={customTextColor || activeTemplate.palette.fg}
                       onChange={(e) => {
                         setCustomTextColor(e.target.value);
                         setDirty(true);
@@ -2674,7 +2818,7 @@ function DeckPage() {
                     <span>Accent</span>
                     <input
                       type="color"
-                      value={customAccentColor || "#38bdf8"}
+                      value={customAccentColor || activeTemplate.palette.accent}
                       onChange={(e) => {
                         setCustomAccentColor(e.target.value);
                         setDirty(true);
@@ -2689,42 +2833,75 @@ function DeckPage() {
                         setCustomBgColor("");
                         setCustomTextColor("");
                         setCustomAccentColor("");
-                        setTheme(THEMES[0]);
                         setDirty(true);
                       }}
                       className="ml-auto rounded-lg border border-white/[0.12] bg-[#242424] px-2.5 py-1 text-[11px] font-semibold text-neutral-200 hover:bg-[#2a2a2a] cursor-pointer"
                     >
-                      Reset Theme
+                      Reset Overrides
                     </button>
                   )}
                 </div>
               </div>
             )}
 
-            {/* TAB 5: UPLOAD & AI SLIDE VISUALS */}
+            {/* TAB 5: UPLOAD & IMAGINATION MEDIA STUDIO (IMAGES + VIDEOS) */}
             {activeDock === "upload" && (
               <div className="rounded-2xl border border-white/[0.1] bg-[#141414] p-3.5 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-white">Slide #{currentIdx + 1} Visual Studio</span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold text-white">Slide #{currentIdx + 1} Media</span>
+                    <div className="inline-flex rounded-lg border border-white/[0.1] bg-[#1b1b1b] p-0.5 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => setVisualStudioMode("image")}
+                        className={cn(
+                          "inline-flex items-center gap-1 rounded px-2 py-0.5 font-semibold transition cursor-pointer",
+                          visualStudioMode === "image"
+                            ? "bg-white text-neutral-950"
+                            : "text-neutral-400 hover:text-white",
+                        )}
+                      >
+                        <ImageIcon className="size-3" />
+                        Image
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setVisualStudioMode("video")}
+                        className={cn(
+                          "inline-flex items-center gap-1 rounded px-2 py-0.5 font-semibold transition cursor-pointer",
+                          visualStudioMode === "video"
+                            ? "bg-white text-neutral-950"
+                            : "text-neutral-400 hover:text-white",
+                        )}
+                      >
+                        <VideoIcon className="size-3" />
+                        Video
+                      </button>
+                    </div>
+                  </div>
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <select
-                      value={activeImageModelId}
-                      onChange={(e) => selectImageModel(e.target.value)}
-                      className="rounded-xl border border-white/[0.1] bg-[#242424] px-2.5 py-1 text-[11px] font-semibold text-white outline-none focus:border-white/30 cursor-pointer"
-                    >
-                      {imageModels.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.name} ({m.badge})
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      type="button"
-                      onClick={() => setIsTrainerOpen(true)}
-                      className="rounded-xl border border-white/[0.12] bg-[#242424] px-2.5 py-1 text-[11px] font-bold text-neutral-200 hover:bg-[#2a2a2a] cursor-pointer"
-                    >
-                      + Train Model
-                    </button>
+                    {visualStudioMode === "image" && (
+                      <>
+                        <select
+                          value={activeImageModelId}
+                          onChange={(e) => selectImageModel(e.target.value)}
+                          className="rounded-xl border border-white/[0.1] bg-[#242424] px-2.5 py-1 text-[11px] font-semibold text-white outline-none focus:border-white/30 cursor-pointer"
+                        >
+                          {imageModels.map((m) => (
+                            <option key={m.id} value={m.id}>
+                              {m.name} ({m.badge})
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => setIsTrainerOpen(true)}
+                          className="rounded-xl border border-white/[0.12] bg-[#242424] px-2.5 py-1 text-[11px] font-bold text-neutral-200 hover:bg-[#2a2a2a] cursor-pointer"
+                        >
+                          + Train Style
+                        </button>
+                      </>
+                    )}
                     <button
                       type="button"
                       onClick={() => fileInputRef.current?.click()}
@@ -2735,8 +2912,8 @@ function DeckPage() {
                   </div>
                 </div>
 
-                {/* Direct AI Slide Image Generate / Edit Bar */}
-                {!isViewOnly && (
+                {/* Direct Imagination Generate / Edit Bar */}
+                {!isViewOnly && visualStudioMode === "image" && (
                   <div className="flex flex-wrap items-center gap-1.5">
                     <input
                       value={slideImagePrompt}
@@ -2781,7 +2958,47 @@ function DeckPage() {
                   </div>
                 )}
 
-                {slide.image_url && (
+                {!isViewOnly && visualStudioMode === "video" && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <input
+                      value={slideVideoPrompt}
+                      onChange={(e) => setSlideVideoPrompt(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          void handleGenerateSlideVideo();
+                        }
+                      }}
+                      placeholder={`Describe a video clip to generate for "${slide.title || "this slide"}"...`}
+                      className="flex-1 min-w-[200px] rounded-xl border border-white/[0.1] bg-[#242424] px-3 py-1.5 text-xs text-white placeholder:text-neutral-500 outline-none focus:border-white/30"
+                    />
+                    <button
+                      type="button"
+                      disabled={isGeneratingSlideVideo}
+                      onClick={() => void handleGenerateSlideVideo()}
+                      className="flex items-center gap-1 rounded-xl bg-white hover:bg-neutral-200 px-3 py-1.5 text-xs font-bold text-neutral-950 disabled:opacity-50 cursor-pointer"
+                    >
+                      {isGeneratingSlideVideo ? (
+                        <Loader2 className="size-3.5 animate-spin" />
+                      ) : (
+                        <VideoIcon className="size-3.5" />
+                      )}
+                      <span>{isGeneratingSlideVideo ? "Generating..." : "Generate Video"}</span>
+                    </button>
+                    {slide.video_url && (
+                      <button
+                        type="button"
+                        onClick={() => updateCurrentSlide({ video_url: undefined })}
+                        className="flex items-center gap-1 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-1.5 text-xs font-bold text-red-200 hover:bg-red-500/20 cursor-pointer"
+                      >
+                        <Trash2 className="size-3.5" />
+                        <span>Remove Video</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {(slide.image_url || slide.video_url) && (
                   <div className="flex flex-wrap items-center gap-2 pt-1">
                     <span className="text-[11px] text-neutral-400">Scale:</span>
                     <input
@@ -2842,21 +3059,7 @@ function DeckPage() {
                     <span className="text-xs font-bold text-white flex items-center gap-1.5">
                       <Sparkles className="size-3.5 text-neutral-300" /> AI Edit Entire Presentation
                     </span>
-                    <div className="inline-flex rounded-lg border border-white/[0.1] bg-[#1b1b1b] p-0.5 text-[10px]">
-                      {(["myai", "terra"] as const).map((m) => (
-                        <button
-                          key={m}
-                          type="button"
-                          onClick={() => setCopilotModel(m)}
-                          className={cn(
-                            "rounded px-1.5 py-0.5 font-bold cursor-pointer",
-                            copilotModel === m ? "bg-white text-neutral-950" : "text-neutral-400 hover:text-white",
-                          )}
-                        >
-                          {m === "terra" ? "Terra" : "1.1"}
-                        </button>
-                      ))}
-                    </div>
+                    <span className="text-[11px] font-medium text-neutral-400">MyGen</span>
                   </div>
                   <textarea
                     rows={2}
@@ -3219,13 +3422,22 @@ function DeckPage() {
               textAlign: slide.text_align || textAlign,
             }}
           >
-            {slide.slide_layout === "hero" && slide.image_url && (
+            {slide.slide_layout === "hero" && slide.video_url ? (
+              <video
+                src={slide.video_url}
+                autoPlay
+                loop
+                muted
+                playsInline
+                className="absolute inset-0 size-full object-cover opacity-25 pointer-events-none"
+              />
+            ) : slide.slide_layout === "hero" && slide.image_url ? (
               <img
                 src={slide.image_url}
                 alt=""
                 className="absolute inset-0 size-full object-cover opacity-20 pointer-events-none"
               />
-            )}
+            ) : null}
 
             <div className="relative z-10 space-y-3">
               <h1
@@ -3371,7 +3583,9 @@ function DeckPage() {
                 <div
                   className={cn(
                     "grid gap-6 items-center",
-                    slide.image_url && slide.slide_layout !== "hero" ? "grid-cols-1 md:grid-cols-2" : "grid-cols-1",
+                    (slide.image_url || slide.video_url) && slide.slide_layout !== "hero"
+                      ? "grid-cols-1 md:grid-cols-2"
+                      : "grid-cols-1",
                   )}
                 >
                   <ul className="space-y-4">
@@ -3385,7 +3599,21 @@ function DeckPage() {
                       </li>
                     ))}
                   </ul>
-                  {slide.image_url && slide.slide_layout !== "hero" && (
+                  {slide.video_url && slide.slide_layout !== "hero" ? (
+                    <video
+                      src={slide.video_url}
+                      controls
+                      autoPlay
+                      loop
+                      muted
+                      playsInline
+                      className={cn(
+                        "rounded-2xl max-h-80 w-full border shadow-xl",
+                        slide.image_fit === "contain" ? "object-contain bg-black/60" : "object-cover",
+                      )}
+                      style={{ borderColor: effectiveTheme.border }}
+                    />
+                  ) : slide.image_url && slide.slide_layout !== "hero" ? (
                     <img
                       src={slide.image_url}
                       alt=""
@@ -3395,7 +3623,7 @@ function DeckPage() {
                       )}
                       style={{ borderColor: effectiveTheme.border }}
                     />
-                  )}
+                  ) : null}
                 </div>
               )}
             </div>

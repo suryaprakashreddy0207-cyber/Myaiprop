@@ -171,7 +171,7 @@ const ALL_KNOWN_APPS: Record<string, { name: string; url: string; scheme: string
   projects: { name: "Projects & Plugins", url: "/projects", scheme: "projects://", intent: "intent://#Intent;action=android.intent.action.VIEW;end" },
   video: { name: "MyGen Video Studio", url: "/video", scheme: "video://", intent: "intent://#Intent;action=android.intent.action.VIEW;end" },
   runway: { name: "Runway Video AI", url: "https://app.runwayml.com", scheme: "https://app.runwayml.com", intent: "intent://#Intent;action=android.intent.action.VIEW;end" },
-  research: { name: "Deep Research", url: "/research", scheme: "research://", intent: "intent://#Intent;action=android.intent.action.VIEW;end" },
+  research: { name: "Deep Research (AI Chat)", url: "/chat/default", scheme: "chat://", intent: "intent://#Intent;action=android.intent.action.VIEW;end" },
   presentations: { name: "Slide Presentations", url: "/presentations", scheme: "slides://", intent: "intent://#Intent;action=android.intent.action.VIEW;end" },
 };
 

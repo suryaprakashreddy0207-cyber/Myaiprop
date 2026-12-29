@@ -34,8 +34,8 @@ export type ProcessedFolderResult = {
   mediaFiles: Array<{ file: File; relativePath: string }>;
 };
 
-const MAX_INLINE_VIDEO_BYTES = 1.2 * 1024 * 1024;
-const MAX_FALLBACK_VIDEO_BYTES = 2 * 1024 * 1024;
+const MAX_INLINE_VIDEO_BYTES = 10 * 1024 * 1024;
+const MAX_FALLBACK_VIDEO_BYTES = 12 * 1024 * 1024;
 const MAX_FOLDER_TOTAL_CHARS = 52_000;
 const MAX_FOLDER_FILE_CHARS = 6_000;
 const MAX_FOLDER_READABLE_FILES = 40;
@@ -360,13 +360,13 @@ export async function processVideoAttachment(file: File): Promise<ProcessedVideo
   }
 
   let dataUrl = keyframes[0]?.dataUrl || "";
-  if (keyframes.length === 0 && file.size <= MAX_FALLBACK_VIDEO_BYTES) {
+  if (file.size <= MAX_INLINE_VIDEO_BYTES) {
     try {
       dataUrl = await readBlobAsDataUrl(file);
     } catch {
-      // Keep preview fallback
+      // Fall back to poster frame if reading raw video fails
     }
-  } else if (file.size <= MAX_INLINE_VIDEO_BYTES && keyframes.length === 0) {
+  } else if (keyframes.length === 0 && file.size <= MAX_FALLBACK_VIDEO_BYTES) {
     try {
       dataUrl = await readBlobAsDataUrl(file);
     } catch {

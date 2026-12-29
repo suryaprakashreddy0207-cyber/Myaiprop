@@ -18,14 +18,14 @@ import {
   Mic,
   Plus,
   ArrowRight,
-  Sparkles,
   StopCircle,
   Wrench,
   X,
+  AudioLines,
+  Telescope,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatFileSize, type FolderMeta, type VideoKeyframe } from "@/lib/chat-attachments";
-import type { ImageModelCatalogEntry } from "@/lib/image-model-store";
 
 export type AttachedMedia = {
   id: string;
@@ -73,10 +73,11 @@ interface ChatComposerProps {
   onRemoveAttachment: (id: string) => void;
   onToggleMic: (currentTrimmedText: string) => void;
   onToggleAgentMode: () => void;
+  voiceCursorActive?: boolean;
+  onToggleVoiceCursor?: () => void;
+  deepResearchMode?: boolean;
+  onToggleDeepResearch?: () => void;
   onOpenDeviceInstall?: (url: string) => void;
-  imageModelOptions?: ImageModelCatalogEntry[];
-  activeImageModelId?: string;
-  onSelectImageModel?: (modelId: string) => void;
   draftKey?: string;
 }
 
@@ -95,9 +96,10 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(
       onRemoveAttachment,
       onToggleMic,
       onToggleAgentMode,
-      imageModelOptions,
-      activeImageModelId,
-      onSelectImageModel,
+      voiceCursorActive = false,
+      onToggleVoiceCursor,
+      deepResearchMode = false,
+      onToggleDeepResearch,
       draftKey,
     },
     ref,
@@ -403,19 +405,43 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(
               type="button"
               onClick={() => {
                 setPlusMenuOpen(false);
-                onToggleAgentMode();
+                if (onToggleVoiceCursor) {
+                  onToggleVoiceCursor();
+                } else {
+                  onToggleAgentMode();
+                }
               }}
               className={cn(
                 "flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium transition cursor-pointer whitespace-nowrap border",
-                agentMode
-                  ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"
+                voiceCursorActive || agentMode
+                  ? "bg-sky-500/20 text-sky-200 border-sky-400/40"
                   : "border-white/[0.08] bg-white/[0.05] text-neutral-200 hover:bg-white/[0.12] hover:text-white",
               )}
-              title="Toggle MyGen task autonomous confirmation-gated assistant"
+              title="Activate Voice Assistant & Live Cursor"
             >
-              <Bot className="size-3.5 text-emerald-400 shrink-0" />
-              <span>MyGen task</span>
+              <AudioLines className="size-3.5 text-sky-400 shrink-0" />
+              <span>Voice Assistant</span>
             </button>
+
+            {onToggleDeepResearch && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPlusMenuOpen(false);
+                  onToggleDeepResearch();
+                }}
+                className={cn(
+                  "flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium transition cursor-pointer whitespace-nowrap border",
+                  deepResearchMode
+                    ? "bg-indigo-500/20 text-indigo-200 border-indigo-400/40"
+                    : "border-white/[0.08] bg-white/[0.05] text-neutral-200 hover:bg-white/[0.12] hover:text-white",
+                )}
+                title="Toggle Deep Research mode"
+              >
+                <Telescope className="size-3.5 text-indigo-400 shrink-0" />
+                <span>Deep Research</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -425,34 +451,6 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(
             >
               <X className="size-4" />
             </button>
-
-            {imageModelOptions && imageModelOptions.length > 0 && onSelectImageModel && (
-              <div className="w-full pt-1.5 mt-0.5 border-t border-white/[0.08] flex flex-wrap items-center gap-1.5">
-                <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-neutral-400 mr-1">
-                  <Sparkles className="size-3 text-amber-300" />
-                  Image Engine:
-                </span>
-                {imageModelOptions.map((m) => {
-                  const selected = (activeImageModelId || "auto") === m.id;
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => onSelectImageModel(m.id)}
-                      title={m.description}
-                      className={cn(
-                        "rounded-lg px-2.5 py-1 text-[11px] font-medium transition cursor-pointer border whitespace-nowrap",
-                        selected
-                          ? "bg-white text-neutral-950 border-white font-semibold"
-                          : "border-white/[0.08] bg-white/[0.04] text-neutral-300 hover:bg-white/[0.1] hover:text-white",
-                      )}
-                    >
-                      {m.name}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
           </div>
         )}
 
@@ -499,11 +497,13 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(
             }}
             rows={centeredEmpty ? 2 : 1}
             placeholder={
-              agentMode
-                ? "Ask MyGen Task to install apps, control screen, code, or automate…"
-                : attachments.length > 0
-                  ? "Ask anything about your attached files…"
-                  : "Ask me anything..."
+              deepResearchMode
+                ? "Ask anything for Deep Research with web sources & detailed analysis…"
+                : agentMode
+                  ? "Ask MyGen Task to install apps, control screen, code, or automate…"
+                  : attachments.length > 0
+                    ? "Ask anything about your attached files…"
+                    : "Ask me anything..."
             }
             className="w-full resize-none border-none bg-transparent py-1 text-[15px] leading-6 outline-none text-neutral-100 placeholder:text-neutral-500"
             style={{ maxHeight: 116 }}
@@ -529,21 +529,27 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(
 
               <button
                 type="button"
-                onClick={onToggleAgentMode}
+                onClick={() => {
+                  if (onToggleVoiceCursor) {
+                    onToggleVoiceCursor();
+                  } else {
+                    onToggleAgentMode();
+                  }
+                }}
                 className={cn(
-                  "flex items-center gap-1.5 h-8 rounded-lg px-2 transition cursor-pointer",
-                  agentMode
-                    ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
-                    : "text-neutral-400 hover:text-white hover:bg-white/[0.08]",
+                  "flex items-center gap-1.5 h-8 rounded-lg px-2.5 transition cursor-pointer border",
+                  voiceCursorActive || agentMode
+                    ? "bg-sky-500/15 text-sky-300 border-sky-400/40"
+                    : "border-transparent text-neutral-400 hover:text-white hover:bg-white/[0.08]",
                 )}
-                title="Toggle MyGen task autonomous assistant"
-                aria-label="Toggle MyGen task"
-                aria-pressed={agentMode}
+                title="Activate Voice Assistant & Screen Cursor"
+                aria-label="Activate Voice Assistant & Screen Cursor"
+                aria-pressed={voiceCursorActive || agentMode}
               >
-                <Wrench className="size-3.5 shrink-0" />
-                {agentMode && (
-                  <span className="text-[11px] font-medium whitespace-nowrap">
-                    MyGen Task ON
+                <AudioLines className="size-3.5 shrink-0" />
+                {(voiceCursorActive || agentMode) && (
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold whitespace-nowrap">
+                    Voice Assistant
                   </span>
                 )}
               </button>
@@ -562,6 +568,19 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(
               >
                 {listening ? <StopCircle className="size-4" /> : <Mic className="size-4" />}
               </button>
+
+              {deepResearchMode && onToggleDeepResearch && (
+                <button
+                  type="button"
+                  onClick={onToggleDeepResearch}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-indigo-400/40 bg-indigo-500/20 px-2.5 text-[11px] font-semibold text-indigo-200 hover:bg-indigo-500/30 transition cursor-pointer whitespace-nowrap"
+                  title="Deep Research active — click to turn off"
+                >
+                  <Telescope className="size-3.5 shrink-0" />
+                  <span>Deep Research</span>
+                  <X className="size-3 shrink-0 opacity-80" />
+                </button>
+              )}
             </div>
 
             {/* Right Circular Arrow Send Button */}

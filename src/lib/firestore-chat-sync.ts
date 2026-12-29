@@ -2,10 +2,9 @@ import {
   collection,
   deleteDoc,
   doc,
-  getDoc,
+  getDocFromServer,
   getDocs,
   limit,
-  orderBy,
   query,
   setDoc,
   where,
@@ -97,6 +96,40 @@ function getSignedInUid(): string | null {
   const uid = auth.currentUser?.uid;
   if (!uid || !VALID_FIRESTORE_ID.test(uid)) return null;
   return uid;
+}
+
+function getFirestoreErrorCode(err: unknown): string {
+  return typeof err === "object" && err !== null && "code" in err
+    ? String((err as { code?: unknown }).code || "")
+    : "";
+}
+
+function isExpectedAccessOrOfflineError(err: unknown): boolean {
+  const code = getFirestoreErrorCode(err);
+  return (
+    code === "permission-denied" ||
+    code === "not-found" ||
+    code === "unavailable" ||
+    code === "failed-precondition"
+  );
+}
+
+/**
+ * Confirm the parent thread document exists on the Firestore server (not just
+ * in an optimistic local cache write) and is owned by the signed-in user before
+ * issuing any subcollection query that relies on `isThreadOwner(threadId)`.
+ */
+async function isOwnedServerThread(threadId: string, uid: string): Promise<boolean> {
+  try {
+    const parentSnap = await getDocFromServer(doc(db, "threads", threadId));
+    if (!parentSnap.exists()) return false;
+    if (parentSnap.metadata.hasPendingWrites || parentSnap.metadata.fromCache) return false;
+    const parentData = parentSnap.data() as Record<string, unknown> | undefined;
+    return parentData?.userId === uid;
+  } catch (err) {
+    if (isExpectedAccessOrOfflineError(err)) return false;
+    return false;
+  }
 }
 
 function enqueueThreadOp<T>(threadId: string, op: () => Promise<T>): Promise<T> {
@@ -256,45 +289,50 @@ export async function loadFirestoreMessages(threadId: string): Promise<LocalMess
   const uid = getSignedInUid();
   if (!uid || !isValidFirestoreDocId(threadId)) return [];
 
-  try {
-    const parentRef = doc(db, "threads", threadId);
-    const parentSnap = await getDoc(parentRef);
-    if (!parentSnap.exists()) return [];
-    const parentData = parentSnap.data() as Record<string, any>;
-    if (parentData?.userId !== uid) return [];
-
-    const q = query(
-      collection(db, "threads", threadId, "messages"),
-      orderBy("created_at", "asc"),
-      limit(200),
-    );
-    const snap = await getDocs(q);
-    const msgs: LocalMessage[] = [];
-    snap.forEach((docSnap) => {
-      const d = docSnap.data() as Record<string, any>;
-      msgs.push({
-        id: docSnap.id,
-        thread_id: threadId,
-        role: d.role === "assistant" ? "assistant" : "user",
-        content: String(d.content || ""),
-        image_url: typeof d.image_url === "string" ? d.image_url : null,
-        images: Array.isArray(d.images) ? d.images : undefined,
-        clarification: d.clarification,
-        publishedUrl: typeof d.publishedUrl === "string" ? d.publishedUrl : undefined,
-        publishedSiteName:
-          typeof d.publishedSiteName === "string" ? d.publishedSiteName : undefined,
-        created_at: String(d.created_at || new Date().toISOString()),
-      });
-    });
-    return msgs;
-  } catch (err) {
+  return enqueueThreadOp(threadId, async () => {
     try {
-      handleFirestoreError(err, OperationType.LIST, `threads/${threadId}/messages`);
-    } catch {
+      const owned = await isOwnedServerThread(threadId, uid);
+      if (!owned) return [];
+
+      // Filter by userId without a composite orderBy index; sort client-side instead.
+      const q = query(
+        collection(db, "threads", threadId, "messages"),
+        where("userId", "==", uid),
+        limit(200),
+      );
+      const snap = await getDocs(q);
+      const msgs: LocalMessage[] = [];
+      snap.forEach((docSnap) => {
+        const d = docSnap.data() as Record<string, any>;
+        msgs.push({
+          id: docSnap.id,
+          thread_id: threadId,
+          role: d.role === "assistant" ? "assistant" : "user",
+          content: String(d.content || ""),
+          image_url: typeof d.image_url === "string" ? d.image_url : null,
+          images: Array.isArray(d.images) ? d.images : undefined,
+          clarification: d.clarification,
+          publishedUrl: typeof d.publishedUrl === "string" ? d.publishedUrl : undefined,
+          publishedSiteName:
+            typeof d.publishedSiteName === "string" ? d.publishedSiteName : undefined,
+          created_at: String(d.created_at || new Date().toISOString()),
+        });
+      });
+      return msgs.sort(
+        (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime(),
+      );
+    } catch (err) {
+      if (isExpectedAccessOrOfflineError(err)) {
+        return [];
+      }
+      try {
+        handleFirestoreError(err, OperationType.LIST, `threads/${threadId}/messages`);
+      } catch {
+        return [];
+      }
       return [];
     }
-    return [];
-  }
+  });
 }
 
 /**
@@ -306,10 +344,12 @@ export async function deleteFirestoreThread(threadId: string): Promise<void> {
 
   await enqueueThreadOp(threadId, async () => {
     try {
-      const parentSnap = await getDoc(doc(db, "threads", threadId));
-      if (!parentSnap.exists() || parentSnap.data()?.userId !== uid) return;
+      const owned = await isOwnedServerThread(threadId, uid);
+      if (!owned) return;
 
-      const msgsSnap = await getDocs(collection(db, "threads", threadId, "messages"));
+      const msgsSnap = await getDocs(
+        query(collection(db, "threads", threadId, "messages"), where("userId", "==", uid)),
+      );
       if (!msgsSnap.empty) {
         const batch = writeBatch(db);
         msgsSnap.forEach((d) => batch.delete(d.ref));
@@ -317,6 +357,7 @@ export async function deleteFirestoreThread(threadId: string): Promise<void> {
       }
       await deleteDoc(doc(db, "threads", threadId));
     } catch (err) {
+      if (isExpectedAccessOrOfflineError(err)) return;
       try {
         handleFirestoreError(err, OperationType.DELETE, `threads/${threadId}`);
       } catch {
@@ -335,10 +376,12 @@ export async function clearFirestoreThreadMessages(threadId: string): Promise<vo
 
   await enqueueThreadOp(threadId, async () => {
     try {
-      const parentSnap = await getDoc(doc(db, "threads", threadId));
-      if (!parentSnap.exists() || parentSnap.data()?.userId !== uid) return;
+      const owned = await isOwnedServerThread(threadId, uid);
+      if (!owned) return;
 
-      const msgsSnap = await getDocs(collection(db, "threads", threadId, "messages"));
+      const msgsSnap = await getDocs(
+        query(collection(db, "threads", threadId, "messages"), where("userId", "==", uid)),
+      );
       if (!msgsSnap.empty) {
         const batch = writeBatch(db);
         msgsSnap.forEach((d) => batch.delete(d.ref));
@@ -354,6 +397,7 @@ export async function clearFirestoreThreadMessages(threadId: string): Promise<vo
         { merge: true },
       );
     } catch (err) {
+      if (isExpectedAccessOrOfflineError(err)) return;
       try {
         handleFirestoreError(err, OperationType.DELETE, `threads/${threadId}/messages`);
       } catch {

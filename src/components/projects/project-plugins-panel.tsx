@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import {
   Check,
@@ -119,16 +119,19 @@ export function ProjectPluginsPanel({
     }
   });
 
+  const onConnectionsUpdatedRef = useRef(onConnectionsUpdated);
+  onConnectionsUpdatedRef.current = onConnectionsUpdated;
+
   useEffect(() => {
     if (typeof window === "undefined") return;
     try {
       localStorage.setItem(getStorageKey(projectId), JSON.stringify(connectedMap));
       localStorage.setItem(GLOBAL_STORAGE_KEY, JSON.stringify(connectedMap));
-      onConnectionsUpdated?.();
+      onConnectionsUpdatedRef.current?.();
     } catch {
       // ignore storage errors
     }
-  }, [connectedMap, projectId, onConnectionsUpdated]);
+  }, [connectedMap, projectId]);
 
   const orderedPlugins = useMemo(() => {
     const rank = (id: string) => {

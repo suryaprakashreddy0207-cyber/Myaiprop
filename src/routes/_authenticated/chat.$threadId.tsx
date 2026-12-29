@@ -26,7 +26,7 @@ import {
   processZipArchive,
   extractFilesFromDataTransfer,
 } from "@/lib/chat-attachments";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase, isSupabaseConfigured } from "@/integrations/supabase/client";
 import { auth } from "@/lib/firebase";
 import { withBasePath } from "@/lib/base-path";
 import { onAuthStateChanged } from "firebase/auth";
@@ -41,6 +41,7 @@ import { ThinkingDotsIndicator } from "@/components/thinking-dots-indicator";
 import { AgentCursorOverlay, type ScreenShareMode } from "@/components/agent-cursor-overlay";
 import { WhatsAppConnectModal } from "@/components/whatsapp-connect-modal";
 import { executeCoworkTask, type CoworkAction, type AgentCursorStep } from "@/lib/cowork.functions";
+import { researchQuestions } from "@/lib/builder.functions";
 import {
   getWhatsAppConfig,
   saveWhatsAppConfig,
@@ -60,6 +61,7 @@ import {
   type AttachedMedia,
   type ChatComposerHandle,
 } from "@/components/chat-composer";
+import { useVoiceCursor } from "@/components/voice-cursor-operator";
 import { ChatMessageItem, type ChatMessageRecord as Msg } from "@/components/chat-message-item";
 import {
   ControllerGameButton,
@@ -73,6 +75,10 @@ import {
   createAutonomousTask,
   type AutonomousProjectTask,
 } from "@/lib/autonomous-task-store";
+import {
+  markBackgroundWork,
+  clearBackgroundWork,
+} from "@/lib/background-work-store";
 import {
   classifyCodingIntent,
   extractRequestedWorkDuration,
@@ -212,6 +218,7 @@ function ChatThread() {
   const delMsgFn = useServerFn(deleteMessage);
   const saveMsgFn = useServerFn(saveChatMessage);
   const agentTaskFn = useServerFn(executeCoworkTask);
+  const researchQuestionsFn = useServerFn(researchQuestions);
 
   const { data: initial } = useQuery({
     queryKey: ["messages", threadId],
@@ -277,6 +284,7 @@ function ChatThread() {
   const [imageTextStudioName, setImageTextStudioName] = useState("");
   const [imageTrainerOpen, setImageTrainerOpen] = useState(false);
   const [imageTrainerSeed, setImageTrainerSeed] = useState<string | undefined>(undefined);
+  const { active: voiceCursorActive, toggle: toggleVoiceCursor } = useVoiceCursor();
   const {
     trainedModels: trainedImageModels,
     allSelectableModels: selectableImageModels,
@@ -287,6 +295,7 @@ function ChatThread() {
 
   // WhatsApp Connect & Messaging State (SSR-safe initialization)
   const [whatsAppModalOpen, setWhatsAppModalOpen] = useState(false);
+  const [whatsAppModalTab, setWhatsAppModalTab] = useState<"setup" | "chats">("setup");
   const [whatsAppConfig, setWhatsAppConfig] = useState<WhatsAppConfig>({
     isConnected: false,
     phoneNumber: "",
@@ -300,6 +309,11 @@ function ChatThread() {
 
   // Integrated My AI Agent Personal Assistant & M-Cursor Screen Control State
   const [agentMode, setAgentMode] = useState(false);
+  const [deepResearchMode, setDeepResearchMode] = useState(false);
+  const deepResearchModeRef = useRef(false);
+  useEffect(() => {
+    deepResearchModeRef.current = deepResearchMode;
+  }, [deepResearchMode]);
   const [agentDeviceType, setAgentDeviceType] = useState<"mobile" | "laptop">("laptop");
   const [screenShareMode, setScreenShareMode] = useState<ScreenShareMode>("idle");
   const [screenStream, setScreenStream] = useState<MediaStream | null>(null);
@@ -372,10 +386,16 @@ function ChatThread() {
   useEffect(() => {
     if (isAiWorking) {
       setWorkStartedAt((prev) => prev ?? Date.now());
+      markBackgroundWork({
+        id: threadId,
+        kind: "chat",
+        label: sendingKind === "image" ? "Generating image" : sendingKind === "code" ? "Writing code" : "AI Chat",
+      });
     } else {
       setWorkStartedAt(null);
+      clearBackgroundWork(threadId);
     }
-  }, [isAiWorking]);
+  }, [isAiWorking, sendingKind, threadId]);
 
   useEffect(() => {
     setInlineGameOpen(false);
@@ -524,8 +544,10 @@ function ChatThread() {
     }
 
     let cancelled = false;
-    async function hydrateFirestore() {
-      if (threadId === "default" || !auth.currentUser) return;
+    let lastHydratedUid: string | null = null;
+    async function hydrateFirestore(targetUid: string | null | undefined) {
+      if (threadId === "default" || !targetUid || lastHydratedUid === targetUid) return;
+      lastHydratedUid = targetUid;
       const remoteMsgs = await loadFirestoreMessages(threadId);
       if (cancelled || remoteMsgs.length === 0) return;
       const merged = deduplicateMessages([...messagesRef.current, ...(remoteMsgs as Msg[])]);
@@ -533,9 +555,9 @@ function ChatThread() {
       setMessages(merged);
       saveLocalMessages(threadId, merged as LocalMessage[]);
     }
-    void hydrateFirestore();
+    void hydrateFirestore(auth.currentUser?.uid);
     const unsub = onAuthStateChanged(auth, (fbUser) => {
-      if (fbUser) void hydrateFirestore();
+      if (fbUser?.uid) void hydrateFirestore(fbUser.uid);
     });
     return () => {
       cancelled = true;
@@ -618,6 +640,9 @@ function ChatThread() {
       clarificationQuestions?: ClarificationPromptState["questions"];
       requestedDurationMs?: number | null;
       skipDeviceCheck?: boolean;
+      isDeepResearchSubmit?: boolean;
+      researchBrief?: string;
+      researchDurationLabel?: string;
     },
   ) {
     const text = (overrideText ?? composerRef.current?.getValue() ?? "").trim();
@@ -820,12 +845,21 @@ function ChatThread() {
       lowerText === "connect option" ||
       lowerText === "connect options" ||
       lowerText === "whatsapp" ||
+      lowerText === "whatsapp agent" ||
+      lowerText === "open whatsapp agent" ||
+      lowerText === "start whatsapp agent" ||
+      lowerText === "whatsapp bot" ||
+      lowerText === "setup whatsapp" ||
+      lowerText === "link whatsapp" ||
+      lowerText === "connect whatsapp agent" ||
+      lowerText === "whatsapp live chats" ||
       lowerText === "connect whatsapp" ||
       lowerText === "open whatsapp" ||
       lowerText.startsWith("connect to whatsapp") ||
       lowerText.startsWith("open connect");
 
     if (isWhatsAppConnectPrompt) {
+      setWhatsAppModalTab(lowerText.includes("live chat") ? "chats" : "setup");
       setWhatsAppModalOpen(true);
       const waMsg: Msg = {
         id: `asst-${Date.now()}`,
@@ -887,7 +921,44 @@ function ChatThread() {
         }
       }
 
-      // Dispatch through WhatsApp store
+      // Dispatch through real /api/whatsapp-agent endpoint (Cloud API if configured, else honest wa.me bridge)
+      let deliveryMode: "cloud_api" | "web_bridge" = "web_bridge";
+      let waUrl = `https://api.whatsapp.com/send?phone=${encodeURIComponent(
+        targetPhone.replace(/\D/g, ""),
+      )}&text=${encodeURIComponent(messageBody)}`;
+      let bridgeNote = "";
+
+      try {
+        const waRes = await fetch(withBasePath("/api/whatsapp-agent"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "send",
+            to: targetPhone,
+            message: messageBody,
+            phoneNumberId: whatsAppConfig.metaCredentials?.phoneNumberId,
+            accessToken: whatsAppConfig.metaCredentials?.accessToken,
+          }),
+        });
+        const waData = (await waRes.json().catch(() => ({}))) as {
+          mode?: "cloud_api" | "web_bridge";
+          waUrl?: string;
+          warning?: string;
+          note?: string;
+        };
+        if (waData.mode === "cloud_api") {
+          deliveryMode = "cloud_api";
+        }
+        if (waData.waUrl) {
+          waUrl = waData.waUrl;
+        }
+        if (waData.warning || waData.note) {
+          bridgeNote = waData.warning || waData.note || "";
+        }
+      } catch {
+        // Keep honest wa.me fallback
+      }
+
       const { conversation } = sendWhatsAppMessage(
         targetPhone,
         messageBody,
@@ -900,7 +971,9 @@ function ChatThread() {
         recipient: targetPhone,
         recipientName: conversation.contactName,
         messageText: messageBody,
-        status: "delivered",
+        status: deliveryMode === "cloud_api" ? "delivered" : "ready",
+        deliveryMode,
+        waUrl,
         timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
         isAiAutoResponder: isAboutBusiness,
         businessName: whatsAppConfig.businessName,
@@ -909,7 +982,10 @@ function ChatThread() {
       const sendAckMsg: Msg = {
         id: `asst-${Date.now()}`,
         role: "assistant",
-        content: `\`\`\`whatsapp-dispatch\n${dispatchCardPayload}\n\`\`\`\n\n🟢 **WhatsApp Message Successfully Dispatched!**\n\nI have sent the message to **${targetPhone}** via WhatsApp.\n\n### ⚡ MyGen 24/7 Listening & Messaging Active:\n- **Connected Channel**: ${whatsAppConfig.phoneNumber || "WhatsApp Cloud Bridge"}\n- **Listening Mode**: **ACTIVE** — MyGen is listening for any response from **${targetPhone}**.\n- **Autonomous Negotiation**: If they reply asking about **${whatsAppConfig.businessName}**, subscription plans, or pricing, I will automatically read their message, explain your products, and negotiate according to your rules!\n\nYou can click **"Live Chats"** in the card above anytime to view all synced conversations.`,
+        content:
+          deliveryMode === "cloud_api"
+            ? `\`\`\`whatsapp-dispatch\n${dispatchCardPayload}\n\`\`\`\n\n🟢 **WhatsApp Message Sent via Cloud API!**\n\nI sent your message to **${targetPhone}** through your linked Meta WhatsApp Business API.\n\nClick **"Live Chats"** in the card above to view the full thread or test AI replies.`
+            : `\`\`\`whatsapp-dispatch\n${dispatchCardPayload}\n\`\`\`\n\n🟢 **WhatsApp Message Ready for ${targetPhone}**\n\nClick **"Open WhatsApp"** in the card above to send it directly, or open **"Live Chats"** to manage the conversation and add your real Meta Cloud API token for background auto-sending.${bridgeNote ? `\n\n> ${bridgeNote}` : ""}`,
         image_url: null,
         created_at: new Date().toISOString(),
       };
@@ -1228,6 +1304,7 @@ function ChatThread() {
       ? { isCode: false, mode: "write" as const, isGame: false }
       : classifyCodingIntent(text, nextMessages);
     const wantsClientImage =
+      !options?.isDeepResearchSubmit &&
       !isDecliningPrompt &&
       !codeIntent.isCode &&
       !hasVideoAttachment &&
@@ -1245,17 +1322,19 @@ function ChatThread() {
             ))));
 
     const wantsDeviceAutomation =
+      !options?.isDeepResearchSubmit &&
       !isDecliningPrompt &&
       /\b(switch\s*off|turn\s*off|shut\s*down|power\s*off|lock(?:\s+the)?\s*(?:mobile|phone|device|laptop|screen))\b/i.test(lowerText) &&
       /\b(particular\s*time|schedule|timer|at\s+\d{1,2}|in\s+\d+\s*(?:sec|second|min|minute)|after\s+\d+|auto\s*(?:on|wake)|turn\s*on|power\s*on|on\s+the\s+device|oning|unlock|password|passcode|pin|complete\s+(?:the\s+)?task)\b/i.test(lowerText);
 
-    const wantsWebsiteUrl = !isDecliningPrompt && wantsExplicitStaticLiveUrl(text);
+    const wantsWebsiteUrl = !options?.isDeepResearchSubmit && !isDecliningPrompt && wantsExplicitStaticLiveUrl(text);
     const wantsUploadedCodeEdit =
       (hasUploadedCodeFile || hasFolderAttachment) &&
       /\b(fix|debug|edit|update|refactor|improve|convert|add|change|modify|rewrite|build|explain|review|clean|optimize|complete|finish)\b/i.test(
         lowerText,
       );
     const wantsClientCode =
+      !options?.isDeepResearchSubmit &&
       !isDecliningPrompt &&
       !wantsClientImage &&
       !wantsWebsiteUrl &&
@@ -1333,6 +1412,129 @@ function ChatThread() {
       return;
     }
 
+    // Deep Research 5-question interactive setup (duration first, then focus/depth/sources/format)
+    const shouldAskResearchQuestions =
+      deepResearchModeRef.current &&
+      !options?.skipClarifications &&
+      !options?.clarifications &&
+      !options?.isDeepResearchSubmit &&
+      !options?.replaceErrorId &&
+      !wantsClientCode &&
+      !wantsClientImage &&
+      !isWhatsAppConnectPrompt &&
+      !isWhatsAppSendPrompt &&
+      !isBusinessConfigPrompt &&
+      !isDecliningPrompt &&
+      text.trim().length >= 2;
+
+    if (shouldAskResearchQuestions) {
+      let rawQuestions: Array<{ question: string; options: string[] }> = [];
+      try {
+        const res = await researchQuestionsFn({ data: { topic: text } });
+        if (Array.isArray(res?.questions) && res.questions.length >= 4) {
+          rawQuestions = res.questions.slice(0, 5);
+        }
+      } catch (err) {
+        console.warn("Deep research question fetch fallback:", err);
+      }
+
+      if (rawQuestions.length < 4) {
+        rawQuestions = [
+          {
+            question: "How much time should I spend researching this topic?",
+            options: [
+              "Quick scan (1–2 minutes)",
+              "Standard deep dive (3–5 minutes)",
+              "Thorough report (5–10 minutes)",
+              "Exhaustive study (10–15 minutes)",
+            ],
+          },
+          {
+            question: `What primary focus should this research take on "${text.slice(0, 80)}"?`,
+            options: [
+              "Latest 2026 trends, data & key breakthroughs",
+              "Technical architecture, mechanisms & core principles",
+              "Market landscape, competitors & pricing",
+              "Real-world case studies & practical applications",
+            ],
+          },
+          {
+            question: "What depth and level of analysis do you need?",
+            options: [
+              "Comprehensive investigative report with data tables",
+              "Concise executive briefing & key takeaways",
+              "Comparative pros/cons evaluation of top options",
+              "Beginner-friendly step-by-step explainer",
+            ],
+          },
+          {
+            question: "Which sources & perspective should I prioritize?",
+            options: [
+              "Latest web news & industry reports (2025–2026)",
+              "Official docs, standards & research papers",
+              "Expert opinions, benchmarks & user reviews",
+              "Global overview with regional highlights",
+            ],
+          },
+          {
+            question: "How should I format the final research for you?",
+            options: [
+              "Structured report with inline source citations",
+              "Actionable strategy & checklist playbook",
+              "Comparison matrix & clear recommendations",
+              "Slide-ready outline & executive summary",
+            ],
+          },
+        ];
+      }
+
+      const questions: ClarificationPromptState["questions"] = rawQuestions.map((q, idx) => ({
+        id: `rq-${idx + 1}`,
+        question: q.question,
+        options: q.options.slice(0, 4),
+        multiSelect: false,
+      }));
+      const defaultAnswers: Record<string, string[]> = {};
+      questions.forEach((q, idx) => {
+        if (q.options.length > 0) {
+          defaultAnswers[q.id] = [idx === 0 && q.options[1] ? q.options[1] : q.options[0]];
+        }
+      });
+
+      const clarifyMsg: Msg = {
+        id: `asst-research-clar-${Date.now()}`,
+        role: "assistant",
+        content: `Before I launch deep research on **${text.slice(0, 120)}**, let's confirm your time budget and focus with 5 quick questions:`,
+        image_url: null,
+        clarification: {
+          kind: "research",
+          originalPrompt: text,
+          requestedDurationMs: null,
+          requestedDurationLabel: defaultAnswers["rq-1"]?.[0] || null,
+          questions,
+          selectedAnswers: defaultAnswers,
+          customNote: "",
+          status: "pending",
+        },
+        created_at: new Date().toISOString(),
+      };
+
+      const updated = [...nextMessages, clarifyMsg];
+      setMessages(updated);
+      saveLocalMessages(effectiveThreadId, updated as LocalMessage[]);
+      if (threadId === "default") {
+        navigate({
+          to: "/chat/$threadId",
+          params: { threadId: effectiveThreadId },
+          replace: true,
+        });
+      }
+      setSending(false);
+      setSendingKind("chat");
+      setCodingProgress(null);
+      return;
+    }
+
     if (wantsClientImage) {
       setSendingKind("image");
       setGeneratingPrompt(text);
@@ -1379,7 +1581,7 @@ function ChatThread() {
           // ignore
         }
       }
-      if (!token) {
+      if (!token && isSupabaseConfigured) {
         try {
           const sessResult = await Promise.race([
             supabase.auth.getSession(),
@@ -1397,9 +1599,9 @@ function ChatThread() {
 
       // Pre-flight clarifying questions ONLY for complex/harder multi-part coding projects
       if (shouldAssessHardProject) {
+        const assessCtrl = new AbortController();
+        const assessTimer = setTimeout(() => assessCtrl.abort(), 14000);
         try {
-          const assessCtrl = new AbortController();
-          const assessTimer = setTimeout(() => assessCtrl.abort(), 14000);
           const assessRes = await fetch(withBasePath("/api/chat-code-job"), {
             method: "POST",
             signal: assessCtrl.signal,
@@ -1417,7 +1619,6 @@ function ChatThread() {
                 .map((m) => ({ role: m.role, content: m.content })),
             }),
           });
-          clearTimeout(assessTimer);
           if (assessRes.ok) {
             const assessData = await assessRes.json();
             if (
@@ -1470,6 +1671,8 @@ function ChatThread() {
           }
         } catch {
           // If assessment fails/times out, proceed cleanly straight to coding
+        } finally {
+          clearTimeout(assessTimer);
         }
 
         const isGamePrompt = codeIntent.isGame;
@@ -1923,6 +2126,9 @@ function ChatThread() {
             body: JSON.stringify({
               threadId: effectiveThreadId,
               memoryContext,
+              deepResearchMode: deepResearchModeRef.current || Boolean(options?.isDeepResearchSubmit),
+              researchBrief: options?.researchBrief,
+              researchDurationLabel: options?.researchDurationLabel,
               folderContext: folderContext || undefined,
               messages: nextMessages
                 .filter((m) => !m.isError)
@@ -2863,33 +3069,7 @@ function ChatThread() {
   }
 
   async function handleToggleAgentMode() {
-    const next = !agentMode;
-    setAgentMode(next);
-    if (next) {
-      toast.success("MyGen Task activated — confirmation-gated execution & M-Cursor ready");
-      setActiveCursorStep({
-        id: "cursor-init",
-        label: "MyGen Task · M-Cursor ready",
-        action: "scan",
-        xPct: 48,
-        yPct: 45,
-      });
-      setCursorTargetLabel("Chat workspace");
-      void handleCursorScan();
-      await requestAgentScreenShare(false);
-    } else {
-      cursorRunIdRef.current += 1;
-      clearHighlightedTarget();
-      setCursorAnimating(false);
-      setActiveCursorStep(null);
-      setCursorTargetLabel("");
-      if (screenStream) {
-        screenStream.getTracks().forEach((t) => t.stop());
-        setScreenStream(null);
-      }
-      setScreenShareMode("idle");
-      toast.info("MyGen Task turned off");
-    }
+    toggleVoiceCursor();
   }
 
   const speak = useCallback((text: string) => {
@@ -3020,7 +3200,10 @@ function ChatThread() {
     [],
   );
 
-  const handleOpenWhatsApp = useCallback(() => setWhatsAppModalOpen(true), []);
+  const handleOpenWhatsApp = useCallback(() => {
+    setWhatsAppModalTab("chats");
+    setWhatsAppModalOpen(true);
+  }, []);
 
   const handleOpenDeviceInstall = useCallback(() => {
     setDeviceInstallUrl("");
@@ -3071,6 +3254,39 @@ function ChatThread() {
 
   const handleSubmitClarification = useCallback(
     (msgId: string, clar: ClarificationPromptState, status: "submitted" | "skipped") => {
+      if (clar.kind === "research") {
+        const qaLines =
+          status === "submitted"
+            ? clar.questions
+                .map((q) => {
+                  const picked = clar.selectedAnswers[q.id];
+                  if (!picked || picked.length === 0) return null;
+                  return `- ${q.question}: ${picked.join(", ")}`;
+                })
+                .filter((line): line is string => Boolean(line))
+            : [];
+        if (status === "submitted" && clar.customNote?.trim()) {
+          qaLines.push(`- Additional instructions: ${clar.customNote.trim()}`);
+        }
+        const durationLabel =
+          status === "submitted"
+            ? clar.selectedAnswers[clar.questions[0]?.id || "rq-1"]?.[0] || undefined
+            : undefined;
+        void sendWithOptionsRef.current(clar.originalPrompt, {
+          skipUserBubble: true,
+          skipClarifications: true,
+          clarificationMsgId: msgId,
+          clarificationStatus: status,
+          clarifications: status === "submitted" ? clar.selectedAnswers : undefined,
+          clarificationQuestions: status === "submitted" ? clar.questions : undefined,
+          customNote: status === "submitted" ? clar.customNote : undefined,
+          isDeepResearchSubmit: true,
+          researchBrief: qaLines.length > 0 ? qaLines.join("\n") : undefined,
+          researchDurationLabel: durationLabel,
+        });
+        return;
+      }
+
       void sendWithOptionsRef.current(clar.originalPrompt, {
         skipUserBubble: true,
         skipClarifications: true,
@@ -3207,6 +3423,9 @@ function ChatThread() {
               sending={sending}
               listening={listening}
               agentMode={agentMode}
+              voiceCursorActive={voiceCursorActive}
+              deepResearchMode={deepResearchMode}
+              onToggleDeepResearch={() => setDeepResearchMode((v) => !v)}
               onSend={handleComposerSend}
               onAttach={handleAttach}
               onFolderAttach={handleFolderAttach}
@@ -3214,14 +3433,8 @@ function ChatThread() {
               onRemoveAttachment={removeAttachment}
               onToggleMic={toggleMic}
               onToggleAgentMode={handleToggleAgentModeStable}
+              onToggleVoiceCursor={toggleVoiceCursor}
               onOpenDeviceInstall={handleOpenDeviceInstallFromUrl}
-              imageModelOptions={selectableImageModels}
-              activeImageModelId={activeImageModelId}
-              onSelectImageModel={(id) => {
-                selectActiveImageModel(id);
-                const chosen = selectableImageModels.find((m) => m.id === id);
-                if (chosen) toast.success(`Image engine set to ${chosen.name}`);
-              }}
             />
           </div>
         </div>
@@ -3380,13 +3593,14 @@ function ChatThread() {
                   statusText={
                     codingProgress?.phase ||
                     (sendingKind === "image"
-                      ? "Searching Google Images…"
+                      ? "Generating Visual…"
                       : autonomousTask?.status === "working"
                         ? `Working on ${autonomousTask.projectName}…`
                         : "Working on your response…")
                   }
                 />
               )}
+
             </div>
           </div>
 
@@ -3398,6 +3612,9 @@ function ChatThread() {
             sending={sending}
             listening={listening}
             agentMode={agentMode}
+            voiceCursorActive={voiceCursorActive}
+            deepResearchMode={deepResearchMode}
+            onToggleDeepResearch={() => setDeepResearchMode((v) => !v)}
             onSend={handleComposerSend}
             onAttach={handleAttach}
             onFolderAttach={handleFolderAttach}
@@ -3405,14 +3622,8 @@ function ChatThread() {
             onRemoveAttachment={removeAttachment}
             onToggleMic={toggleMic}
             onToggleAgentMode={handleToggleAgentModeStable}
+            onToggleVoiceCursor={toggleVoiceCursor}
             onOpenDeviceInstall={handleOpenDeviceInstallFromUrl}
-            imageModelOptions={selectableImageModels}
-            activeImageModelId={activeImageModelId}
-            onSelectImageModel={(id) => {
-              selectActiveImageModel(id);
-              const chosen = selectableImageModels.find((m) => m.id === id);
-              if (chosen) toast.success(`Image engine set to ${chosen.name}`);
-            }}
           />
         </>
       )}
@@ -3517,6 +3728,7 @@ function ChatThread() {
       {/* WhatsApp Connect & Business AI Negotiator Modal */}
       <WhatsAppConnectModal
         isOpen={whatsAppModalOpen}
+        initialTab={whatsAppModalTab}
         onClose={() => setWhatsAppModalOpen(false)}
       />
 

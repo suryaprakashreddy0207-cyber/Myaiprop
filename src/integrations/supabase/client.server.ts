@@ -9,8 +9,45 @@ function isNewSupabaseApiKey(value: string): boolean {
   return value.startsWith('sb_publishable_') || value.startsWith('sb_secret_');
 }
 
-function createSupabaseFetch(supabaseKey: string): typeof fetch {
+function isPlaceholderValue(value?: string): boolean {
+  if (!value) return true;
+  const trimmed = value.trim().replace(/^['"]|['"]$/g, '');
+  return (
+    !trimmed ||
+    trimmed === 'undefined' ||
+    trimmed === 'null' ||
+    trimmed.includes('<') ||
+    trimmed.includes('>') ||
+    trimmed.includes('placeholder')
+  );
+}
+
+function createSupabaseFetch(supabaseKey: string, isConfigured: boolean): typeof fetch {
   return (input, init) => {
+    if (!isConfigured) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({ message: 'Supabase not configured' }),
+          { status: 503, headers: { 'content-type': 'application/json' } },
+        ),
+      );
+    }
+
+    const rawUrl =
+      typeof input === 'string'
+        ? input
+        : input instanceof URL
+          ? input.toString()
+          : input.url;
+    if (rawUrl.includes('placeholder-myaipro.supabase.co')) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({ message: 'Supabase not configured' }),
+          { status: 503, headers: { 'content-type': 'application/json' } },
+        ),
+      );
+    }
+
     const headers = new Headers(
       typeof Request !== 'undefined' && input instanceof Request ? input.headers : undefined,
     );
@@ -29,31 +66,41 @@ function createSupabaseFetch(supabaseKey: string): typeof fetch {
   };
 }
 
-function resolveServerSupabaseUrl(raw?: string): string {
+function resolveServerSupabaseUrl(raw?: string): { url: string; hasValidUrl: boolean } {
   if (typeof raw === "string") {
     const trimmed = raw.trim().replace(/^['"]|['"]$/g, "");
-    if (trimmed && trimmed !== "undefined" && trimmed !== "null") {
+    if (!isPlaceholderValue(trimmed)) {
       try {
         const parsed = new URL(trimmed);
-        if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-          return parsed.origin;
+        if (
+          (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+          parsed.hostname !== "placeholder-myaipro.supabase.co"
+        ) {
+          return { url: parsed.origin, hasValidUrl: true };
         }
       } catch {
         // invalid URL
       }
     }
   }
-  return "https://placeholder-myaipro.supabase.co";
+  return { url: "https://placeholder-myaipro.supabase.co", hasValidUrl: false };
+}
+
+export function isServerSupabaseConfigured(): boolean {
+  const { hasValidUrl } = resolveServerSupabaseUrl(process.env.SUPABASE_URL);
+  const key = (process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
+  return hasValidUrl && !isPlaceholderValue(key);
 }
 
 function createSupabaseAdminClient() {
-  const SUPABASE_URL = resolveServerSupabaseUrl(process.env.SUPABASE_URL);
-  const SUPABASE_SERVICE_ROLE_KEY =
-    (process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim() || "sb_secret_placeholder";
+  const { url: SUPABASE_URL, hasValidUrl } = resolveServerSupabaseUrl(process.env.SUPABASE_URL);
+  const rawKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
+  const hasValidKey = !isPlaceholderValue(rawKey);
+  const SUPABASE_SERVICE_ROLE_KEY = hasValidKey ? rawKey : "sb_secret_placeholder";
 
   return createClient<Database>(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
     global: {
-      fetch: createSupabaseFetch(SUPABASE_SERVICE_ROLE_KEY),
+      fetch: createSupabaseFetch(SUPABASE_SERVICE_ROLE_KEY, hasValidUrl && hasValidKey),
     },
     auth: {
       storage: undefined,
@@ -72,6 +119,7 @@ let _supabaseAdmin: ReturnType<typeof createSupabaseAdminClient> | undefined;
 export const supabaseAdmin = new Proxy({} as ReturnType<typeof createSupabaseAdminClient>, {
   get(_, prop, receiver) {
     if (!_supabaseAdmin) _supabaseAdmin = createSupabaseAdminClient();
-    return Reflect.get(_supabaseAdmin, prop, receiver);
+    const value = Reflect.get(_supabaseAdmin, prop, receiver);
+    return typeof value === 'function' ? value.bind(_supabaseAdmin) : value;
   },
 });

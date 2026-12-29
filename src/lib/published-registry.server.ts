@@ -24,6 +24,7 @@ export type PublishedAppEntry = {
   preview_html: string;
   files: RegistryBuiltFile[];
   customDomain?: string;
+  logoUrl?: string;
   published_at: string;
 };
 
@@ -170,6 +171,7 @@ function decodeRegistryEntry(raw: Record<string, any> | null | undefined): Publi
     preview_html: previewHtml,
     files: Array.isArray(raw.files) ? raw.files : [],
     customDomain: raw.customDomain ? String(raw.customDomain) : undefined,
+    logoUrl: typeof raw.logoUrl === "string" && raw.logoUrl.trim() ? raw.logoUrl.trim() : undefined,
     published_at: String(raw.published_at || new Date().toISOString()),
   };
 }
@@ -184,6 +186,7 @@ function fitRecordWithinFirestoreLimit(record: PublishedAppEntry) {
     preview_html: record.preview_html || "",
     files: baseFiles,
     customDomain: record.customDomain || null,
+    ...(record.logoUrl && record.logoUrl.length <= 28_000 ? { logoUrl: record.logoUrl } : {}),
     published_at: record.published_at || new Date().toISOString(),
   };
 
@@ -606,6 +609,7 @@ export function publishHtmlToRegistry(input: {
   preview_html: string;
   files?: RegistryBuiltFile[];
   customDomain?: string;
+  logoUrl?: string;
 }): PublishedAppEntry {
   const cleanSlug = normalizeSlug(input.slug || input.name);
   const normalizedDomain = normalizeDomain(input.customDomain);
@@ -619,6 +623,7 @@ export function publishHtmlToRegistry(input: {
       { path: "index.html", language: "html", content: input.preview_html },
     ],
     customDomain: normalizedDomain,
+    ...(input.logoUrl && input.logoUrl.trim() ? { logoUrl: input.logoUrl.trim() } : {}),
     published_at: new Date().toISOString(),
   };
 

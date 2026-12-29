@@ -6,6 +6,7 @@ export interface ClarificationQuestion {
 }
 
 export interface ClarificationPromptState {
+  kind?: "code" | "research";
   originalPrompt: string;
   requestedDurationMs: number | null;
   requestedDurationLabel?: string | null;

@@ -12,10 +12,12 @@ import {
   Blocks,
   FileText,
   Mic,
+  AudioLines,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { loadCustomAIConfig, type CustomTabItem } from "@/lib/custom-ai-theme";
 import { PWAInstallButton } from "@/components/pwa-install-card";
+import { useVoiceCursor } from "@/components/voice-cursor-operator";
 
 export type FeatureTabId =
   | "build"
@@ -25,6 +27,7 @@ export type FeatureTabId =
   | "plugins"
   | "projects"
   | "cowork"
+  | "imagination"
   | "video"
   | "voice";
 
@@ -42,6 +45,7 @@ const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
   build: Blocks,
   research: Telescope,
   cowork: Bot,
+  imagination: Film,
   video: Film,
   voice: Mic,
   voices: Mic,
@@ -53,13 +57,14 @@ export function FeatureNavBar({
   variant = "top",
 }: FeatureNavBarProps) {
   const navigate = useNavigate();
+  const { active: voiceCursorActive, toggle: toggleVoiceCursor } = useVoiceCursor();
   const [tabs, setTabs] = useState<CustomTabItem[]>(() => {
-    return loadCustomAIConfig().tabs.filter((t) => t.enabled && t.id !== "plugins" && t.id !== "paper" && t.id !== "voice" && t.id !== "cowork" && t.path !== "/cowork");
+    return loadCustomAIConfig().tabs.filter((t) => t.enabled && t.id !== "agent" && t.path !== "/agent" && t.id !== "plugins" && t.id !== "paper" && t.id !== "voice" && t.id !== "cowork" && t.path !== "/cowork");
   });
 
   useEffect(() => {
     const handleUpdate = () => {
-      setTabs(loadCustomAIConfig().tabs.filter((t) => t.enabled && t.id !== "plugins" && t.id !== "paper" && t.id !== "voice" && t.id !== "cowork" && t.path !== "/cowork"));
+      setTabs(loadCustomAIConfig().tabs.filter((t) => t.enabled && t.id !== "agent" && t.path !== "/agent" && t.id !== "plugins" && t.id !== "paper" && t.id !== "voice" && t.id !== "cowork" && t.path !== "/cowork"));
     };
     window.addEventListener("myaipro_custom_config_updated", handleUpdate);
     return () => window.removeEventListener("myaipro_custom_config_updated", handleUpdate);
@@ -107,6 +112,21 @@ export function FeatureNavBar({
             );
           })}
         </div>
+        <button
+          type="button"
+          onClick={toggleVoiceCursor}
+          className={cn(
+            "flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap",
+            voiceCursorActive
+              ? "border-sky-400/45 bg-sky-500/20 text-sky-200"
+              : "border-white/[0.1] bg-white/[0.04] text-neutral-300 hover:bg-white/[0.08] hover:text-white",
+          )}
+          title="Activate Voice Assistant & Live Cursor"
+          aria-pressed={voiceCursorActive}
+        >
+          <AudioLines className="size-3.5 shrink-0 text-sky-400" />
+          <span className="hidden sm:inline">{voiceCursorActive ? "Listening" : "Voice Assistant"}</span>
+        </button>
         <PWAInstallButton />
       </div>
     </div>

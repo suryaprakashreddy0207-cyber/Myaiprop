@@ -1,4 +1,5 @@
 import path from "node:path";
+import type { ConfigEnv } from "vite";
 import { defineConfig } from "@lovable.dev/vite-tanstack-config";
 import { VitePWA } from "vite-plugin-pwa";
 
@@ -103,8 +104,107 @@ function scopePwaPlugins(pwaPlugins: ReturnType<typeof VitePWA>) {
   });
 }
 
-export default defineConfig({
+function devServerFnWarmPlugin() {
+  const warmed = new Map<string, number>();
+  return {
+    name: "mygen:dev-server-fn-warm",
+    apply: "serve" as const,
+    configureServer(server: {
+      environments?: Record<string, { transformRequest?: (url: string) => Promise<unknown> }>;
+      transformRequest?: (url: string) => Promise<unknown>;
+      middlewares: {
+        use: (
+          fn: (
+            req: { url?: string },
+            res: unknown,
+            next: () => void,
+          ) => void | Promise<void>,
+        ) => void;
+      };
+    }) {
+      const serverFnMarker = "/_serverFn/";
+      const srcRoot = path.resolve(process.cwd(), "src");
+
+      server.middlewares.use(async (req, _res, next) => {
+        try {
+          const rawUrl = req.url || "";
+          const markerIdx = rawUrl.indexOf(serverFnMarker);
+          if (markerIdx === -1) {
+            next();
+            return;
+          }
+          const after = rawUrl.slice(markerIdx + serverFnMarker.length);
+          const fnId = after.split(/[/?#]/)[0];
+          if (!fnId || fnId.length > 512) {
+            next();
+            return;
+          }
+
+          let decoded: { file?: unknown } | null = null;
+          try {
+            decoded = JSON.parse(
+              Buffer.from(fnId, "base64url").toString("utf8"),
+            ) as { file?: unknown };
+          } catch {
+            next();
+            return;
+          }
+          if (!decoded || typeof decoded.file !== "string") {
+            next();
+            return;
+          }
+
+          let sourceFile = decoded.file.split("?")[0];
+          if (sourceFile.startsWith("/@fs/")) {
+            sourceFile = sourceFile.slice("/@fs".length);
+          } else if (sourceFile.startsWith("/@id/")) {
+            sourceFile = sourceFile.slice("/@id/".length);
+          }
+
+          const absFile = sourceFile.startsWith("/")
+            ? path.resolve(
+                sourceFile.startsWith(process.cwd())
+                  ? sourceFile
+                  : path.join(process.cwd(), sourceFile.slice(1)),
+              )
+            : path.resolve(process.cwd(), sourceFile);
+
+          if (
+            !absFile.startsWith(srcRoot + path.sep) ||
+            !/\.(ts|tsx|js|jsx|mts|mjs)$/.test(absFile)
+          ) {
+            next();
+            return;
+          }
+
+          const relUrl = `/${path.relative(process.cwd(), absFile).replace(/\\/g, "/")}`;
+          const now = Date.now();
+          const lastWarmed = warmed.get(relUrl) ?? 0;
+          if (now - lastWarmed > 1500) {
+            const ssrEnv = server.environments?.ssr;
+            const clientEnv = server.environments?.client;
+            if (ssrEnv?.transformRequest) {
+              await ssrEnv.transformRequest(relUrl);
+            } else if (clientEnv?.transformRequest) {
+              await clientEnv.transformRequest(relUrl);
+            } else if (server.transformRequest) {
+              await server.transformRequest(relUrl);
+            }
+            warmed.set(relUrl, now);
+          }
+        } catch {
+          // Never block normal request handling if warm-up fails
+        }
+        next();
+      });
+    },
+  };
+}
+
+export default (env: ConfigEnv) =>
+  defineConfig({
   plugins: [
+    devServerFnWarmPlugin(),
     ...scopePwaPlugins(
       VitePWA({
         base: appBase,
@@ -196,6 +296,15 @@ export default defineConfig({
   ],
   tanstackStart: {
     server: { entry: "server" },
+    ...(env.command === "serve"
+      ? {
+          router: {
+            codeSplittingOptions: {
+              defaultBehavior: [],
+            },
+          },
+        }
+      : {}),
   },
   nitro: {
     preset: nitroPreset,
@@ -215,14 +324,15 @@ export default defineConfig({
         "google-gax*",
         "@grpc/grpc-js*",
         "protobufjs*",
+        "espeak-ng*",
       ],
       rolldownConfig: {
-        external: ["typescript"],
+        external: ["typescript", "espeak-ng"],
         onLog: handleNitroLog,
         onwarn: handleNitroWarn,
       },
       rollupConfig: {
-        external: ["typescript"],
+        external: ["typescript", "espeak-ng"],
         onwarn: handleNitroWarn,
       },
     } as Record<string, unknown>),
@@ -237,6 +347,7 @@ export default defineConfig({
         "react/jsx-runtime",
         "react/jsx-dev-runtime",
         "@google/genai",
+        "@lovable.dev/cloud-auth-js",
         "@supabase/supabase-js",
         "@tanstack/react-query",
         "@tanstack/react-router",
@@ -253,6 +364,33 @@ export default defineConfig({
         "jszip",
         "lucide-react",
         "pptxgenjs",
+        "qrcode",
+        "@radix-ui/react-accordion",
+        "@radix-ui/react-alert-dialog",
+        "@radix-ui/react-aspect-ratio",
+        "@radix-ui/react-avatar",
+        "@radix-ui/react-checkbox",
+        "@radix-ui/react-collapsible",
+        "@radix-ui/react-context-menu",
+        "@radix-ui/react-dialog",
+        "@radix-ui/react-dropdown-menu",
+        "@radix-ui/react-hover-card",
+        "@radix-ui/react-label",
+        "@radix-ui/react-menubar",
+        "@radix-ui/react-navigation-menu",
+        "@radix-ui/react-popover",
+        "@radix-ui/react-progress",
+        "@radix-ui/react-radio-group",
+        "@radix-ui/react-scroll-area",
+        "@radix-ui/react-select",
+        "@radix-ui/react-separator",
+        "@radix-ui/react-slider",
+        "@radix-ui/react-slot",
+        "@radix-ui/react-switch",
+        "@radix-ui/react-tabs",
+        "@radix-ui/react-toggle",
+        "@radix-ui/react-toggle-group",
+        "@radix-ui/react-tooltip",
         "react-day-picker",
         "react-hook-form",
         "react-markdown",
@@ -294,4 +432,4 @@ export default defineConfig({
       },
     },
   },
-});
+  })(env);

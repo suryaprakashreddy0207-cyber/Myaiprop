@@ -1,0 +1,6 @@
+{
+  "name": "WinOS 11",
+  "description": "Windows 11-inspired desktop operating system interface for Android laptops and tablets with File Explorer, multi-window apps, Browser, Terminal, Notepad, Calculator, Task Manager, Start Menu, and real Android app launching.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

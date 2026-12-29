@@ -317,13 +317,14 @@ export const deleteMessage = createServerFn({ method: "POST" })
 export const listBusinessProfiles = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
+    if (!context.isSupabaseConfigured) return [];
     const { data, error } = await context.supabase
       .from("business_profiles")
       .select(
         "id, channel, business_name, description, website, status, updated_at",
       )
       .order("updated_at", { ascending: false });
-    if (error) throw new Error(error.message);
+    if (error) return [];
     return data ?? [];
   });
 
@@ -338,6 +339,16 @@ export const saveBusinessProfile = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((d: unknown) => businessInput.parse(d))
   .handler(async ({ context, data }) => {
+    if (!context.isSupabaseConfigured) {
+      return {
+        id: `local-${data.channel}`,
+        channel: data.channel,
+        business_name: data.business_name,
+        description: data.description,
+        website: data.website || null,
+        status: "connected",
+      };
+    }
     const { data: row, error } = await context.supabase
       .from("business_profiles")
       .upsert(
@@ -362,6 +373,7 @@ export const deleteBusinessProfile = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((d: unknown) => z.object({ id: z.string().uuid() }).parse(d))
   .handler(async ({ context, data }) => {
+    if (!context.isSupabaseConfigured) return { ok: true };
     const { error } = await context.supabase
       .from("business_profiles")
       .delete()

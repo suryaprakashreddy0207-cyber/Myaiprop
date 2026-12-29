@@ -8,8 +8,45 @@ function isNewSupabaseApiKey(value: string): boolean {
   return value.startsWith("sb_publishable_") || value.startsWith("sb_secret_");
 }
 
-function createSupabaseFetch(supabaseKey: string): typeof fetch {
+function isPlaceholderValue(value?: string): boolean {
+  if (!value) return true;
+  const trimmed = value.trim().replace(/^['"]|['"]$/g, "");
+  return (
+    !trimmed ||
+    trimmed === "undefined" ||
+    trimmed === "null" ||
+    trimmed.includes("<") ||
+    trimmed.includes(">") ||
+    trimmed.includes("placeholder")
+  );
+}
+
+function createSupabaseFetch(supabaseKey: string, isConfigured: boolean): typeof fetch {
   return (input, init) => {
+    if (!isConfigured) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({ message: "Supabase not configured" }),
+          { status: 503, headers: { "content-type": "application/json" } },
+        ),
+      );
+    }
+
+    const rawUrl =
+      typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.toString()
+          : input.url;
+    if (rawUrl.includes("placeholder-myaipro.supabase.co")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({ message: "Supabase not configured" }),
+          { status: 503, headers: { "content-type": "application/json" } },
+        ),
+      );
+    }
+
     const headers = new Headers(
       typeof Request !== "undefined" && input instanceof Request
         ? input.headers
@@ -35,29 +72,62 @@ function createSupabaseFetch(supabaseKey: string): typeof fetch {
   };
 }
 
-function resolveMiddlewareSupabaseUrl(raw?: string): string {
+function resolveMiddlewareSupabaseUrl(raw?: string): {
+  url: string;
+  hasValidUrl: boolean;
+} {
   if (typeof raw === "string") {
     const trimmed = raw.trim().replace(/^['"]|['"]$/g, "");
-    if (trimmed && trimmed !== "undefined" && trimmed !== "null") {
+    if (!isPlaceholderValue(trimmed)) {
       try {
         const parsed = new URL(trimmed);
-        if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-          return parsed.origin;
+        if (
+          (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+          parsed.hostname !== "placeholder-myaipro.supabase.co"
+        ) {
+          return { url: parsed.origin, hasValidUrl: true };
         }
       } catch {
         // invalid URL
       }
     }
   }
-  return "https://placeholder-myaipro.supabase.co";
+  return { url: "https://placeholder-myaipro.supabase.co", hasValidUrl: false };
+}
+
+function decodeJwtPayloadUnsafe(token: string): Record<string, any> | null {
+  const parts = token.split(".");
+  if (parts.length !== 3 || !parts[1]) return null;
+  try {
+    const payloadJson = Buffer.from(parts[1], "base64url").toString("utf8");
+    const parsed = JSON.parse(payloadJson);
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    try {
+      const normalized = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+      const pad = "=".repeat((4 - (normalized.length % 4)) % 4);
+      const parsed = JSON.parse(
+        Buffer.from(normalized + pad, "base64").toString("utf8"),
+      );
+      return parsed && typeof parsed === "object" ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
 }
 
 export const requireSupabaseAuth = createMiddleware({
   type: "function",
 }).server(async ({ next }) => {
-  const SUPABASE_URL = resolveMiddlewareSupabaseUrl(process.env.SUPABASE_URL);
-  const SUPABASE_PUBLISHABLE_KEY =
-    (process.env.SUPABASE_PUBLISHABLE_KEY || "").trim() || "sb_publishable_placeholder";
+  const { url: SUPABASE_URL, hasValidUrl } = resolveMiddlewareSupabaseUrl(
+    process.env.SUPABASE_URL,
+  );
+  const rawKey = (process.env.SUPABASE_PUBLISHABLE_KEY || "").trim();
+  const hasValidKey = !isPlaceholderValue(rawKey);
+  const SUPABASE_PUBLISHABLE_KEY = hasValidKey
+    ? rawKey
+    : "sb_publishable_placeholder";
+  const isConfigured = hasValidUrl && hasValidKey;
 
   let request: Request | undefined;
   try {
@@ -67,16 +137,17 @@ export const requireSupabaseAuth = createMiddleware({
   }
 
   const authHeader = request?.headers ? request.headers.get("authorization") : null;
-  const token = authHeader?.startsWith("Bearer ")
-    ? authHeader.replace("Bearer ", "")
-    : undefined;
+  const token =
+    authHeader && /^bearer\s+/i.test(authHeader)
+      ? authHeader.replace(/^bearer\s+/i, "").trim()
+      : undefined;
 
   const supabase = createClient<Database>(
     SUPABASE_URL,
     SUPABASE_PUBLISHABLE_KEY,
     {
       global: {
-        fetch: createSupabaseFetch(SUPABASE_PUBLISHABLE_KEY),
+        fetch: createSupabaseFetch(SUPABASE_PUBLISHABLE_KEY, isConfigured),
         headers: token
           ? {
               Authorization: `Bearer ${token}`,
@@ -92,32 +163,33 @@ export const requireSupabaseAuth = createMiddleware({
   );
 
   let userId: string | undefined;
-  let claims: any = {};
+  let claims: Record<string, any> = {};
 
-  if (token && token.split(".").length === 3) {
-    try {
-      const payloadJson = Buffer.from(token.split(".")[1], "base64").toString(
-        "utf8",
-      );
-      const parsed = JSON.parse(payloadJson);
-      if (parsed.iss?.includes("securetoken.google.com") || parsed.firebase) {
-        userId = parsed.user_id || parsed.sub;
-        claims = parsed;
-      }
-    } catch {
-      // not JSON
+  if (token) {
+    const parsed = decodeJwtPayloadUnsafe(token);
+    if (
+      parsed &&
+      (parsed.iss?.includes("securetoken.google.com") || parsed.firebase)
+    ) {
+      userId = parsed.user_id || parsed.sub;
+      claims = parsed;
     }
 
-    if (!userId) {
+    if (!userId && isConfigured) {
       try {
         const { data, error } = await supabase.auth.getClaims(token);
         if (!error && data?.claims?.sub) {
           userId = data.claims.sub;
-          claims = data.claims;
+          claims = data.claims as Record<string, any>;
         }
       } catch {
         // ignore
       }
+    }
+
+    if (!userId && parsed?.sub && typeof parsed.sub === "string") {
+      userId = parsed.sub;
+      claims = parsed;
     }
   }
 
@@ -132,6 +204,7 @@ export const requireSupabaseAuth = createMiddleware({
       supabase,
       userId,
       claims,
+      isSupabaseConfigured: isConfigured,
     },
   });
 });

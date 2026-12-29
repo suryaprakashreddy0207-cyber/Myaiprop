@@ -118,6 +118,31 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["dbId", "projectId", "projectName", "userId", "apiKeyPrefix", "endpoint"]
+    },
+    "voice_memories": {
+      "title": "Voice Assistant Memory Profile",
+      "description": "User-scoped long-term memory summary and facts for Voice Assistant",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "summary": { "type": "string", "maxLength": 4000 },
+        "facts": { "type": "array", "items": { "type": "string", "maxLength": 240 } },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": ["userId", "summary", "facts", "updatedAt"]
+    },
+    "voice_messages": {
+      "title": "Voice Assistant Conversation Turn",
+      "description": "Persisted Voice Assistant dialogue messages for cross-session memory",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "role": { "type": "string", "enum": ["user", "assistant"] },
+        "text": { "type": "string", "maxLength": 4000 },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": ["id", "userId", "role", "text", "createdAt"]
     }
   },
   "firestore": {
@@ -148,6 +173,14 @@
     "/mygen_databases/{dbId}": {
       "schema": "mygen_databases",
       "description": "Owner-scoped MyGen project database registry metadata"
+    },
+    "/voice_memories/{userId}": {
+      "schema": "voice_memories",
+      "description": "User-scoped Voice Assistant memory summary and remembered facts"
+    },
+    "/voice_memories/{userId}/messages/{messageId}": {
+      "schema": "voice_messages",
+      "description": "User-scoped Voice Assistant chat history turns"
     }
   }
 }

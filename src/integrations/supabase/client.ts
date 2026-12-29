@@ -6,8 +6,45 @@ function isNewSupabaseApiKey(value: string): boolean {
   return value.startsWith('sb_publishable_') || value.startsWith('sb_secret_');
 }
 
-function createSupabaseFetch(supabaseKey: string): typeof fetch {
+function isPlaceholderValue(value?: string): boolean {
+  if (!value) return true;
+  const trimmed = value.trim().replace(/^['"]|['"]$/g, "");
+  return (
+    !trimmed ||
+    trimmed === "undefined" ||
+    trimmed === "null" ||
+    trimmed.includes("<") ||
+    trimmed.includes(">") ||
+    trimmed.includes("placeholder")
+  );
+}
+
+function createSupabaseFetch(supabaseKey: string, isConfigured: boolean): typeof fetch {
   return (input, init) => {
+    if (!isConfigured) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({ message: "Supabase not configured" }),
+          { status: 503, headers: { "content-type": "application/json" } },
+        ),
+      );
+    }
+
+    const rawUrl =
+      typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.toString()
+          : input.url;
+    if (rawUrl.includes("placeholder-myaipro.supabase.co")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({ message: "Supabase not configured" }),
+          { status: 503, headers: { "content-type": "application/json" } },
+        ),
+      );
+    }
+
     const headers = new Headers(
       typeof Request !== 'undefined' && input instanceof Request ? input.headers : undefined,
     );
@@ -30,28 +67,40 @@ const FALLBACK_SUPABASE_URL = "https://placeholder-myaipro.supabase.co";
 
 function resolveValidSupabaseUrl(...candidates: Array<string | undefined>): {
   url: string;
-  isConfigured: boolean;
+  hasValidUrl: boolean;
 } {
   for (const raw of candidates) {
     if (typeof raw !== "string") continue;
     const trimmed = raw.trim().replace(/^['"]|['"]$/g, "");
-    if (!trimmed || trimmed === "undefined" || trimmed === "null") continue;
+    if (isPlaceholderValue(trimmed)) continue;
     try {
       const parsed = new URL(trimmed);
       if (
         (parsed.protocol === "http:" || parsed.protocol === "https:") &&
         parsed.hostname &&
-        parsed.hostname !== "placeholder-myaipro.supabase.co" &&
-        !trimmed.includes("<") &&
-        !trimmed.includes(">")
+        parsed.hostname !== "placeholder-myaipro.supabase.co"
       ) {
-        return { url: parsed.origin, isConfigured: true };
+        return { url: parsed.origin, hasValidUrl: true };
       }
     } catch {
       // invalid candidate URL — ignore and check next
     }
   }
-  return { url: FALLBACK_SUPABASE_URL, isConfigured: false };
+  return { url: FALLBACK_SUPABASE_URL, hasValidUrl: false };
+}
+
+function resolveValidSupabaseKey(...candidates: Array<string | undefined>): {
+  key: string;
+  hasValidKey: boolean;
+} {
+  for (const raw of candidates) {
+    if (typeof raw !== "string") continue;
+    const trimmed = raw.trim().replace(/^['"]|['"]$/g, "");
+    if (!isPlaceholderValue(trimmed)) {
+      return { key: trimmed, hasValidKey: true };
+    }
+  }
+  return { key: "sb_publishable_placeholder", hasValidKey: false };
 }
 
 function getClientSupabaseConfig() {
@@ -64,18 +113,16 @@ function getClientSupabaseConfig() {
       ? process.env
       : ({} as Record<string, string | undefined>);
 
-  const { url, isConfigured } = resolveValidSupabaseUrl(
+  const { url, hasValidUrl } = resolveValidSupabaseUrl(
     viteEnv.VITE_SUPABASE_URL,
     nodeEnv.SUPABASE_URL,
   );
-  const key =
-    (typeof viteEnv.VITE_SUPABASE_PUBLISHABLE_KEY === "string" &&
-      viteEnv.VITE_SUPABASE_PUBLISHABLE_KEY.trim()) ||
-    (typeof nodeEnv.SUPABASE_PUBLISHABLE_KEY === "string" &&
-      nodeEnv.SUPABASE_PUBLISHABLE_KEY.trim()) ||
-    "sb_publishable_placeholder";
+  const { key, hasValidKey } = resolveValidSupabaseKey(
+    viteEnv.VITE_SUPABASE_PUBLISHABLE_KEY,
+    nodeEnv.SUPABASE_PUBLISHABLE_KEY,
+  );
 
-  return { url, key, isConfigured };
+  return { url, key, isConfigured: hasValidUrl && hasValidKey };
 }
 
 export const isSupabaseConfigured = getClientSupabaseConfig().isConfigured;
@@ -86,12 +133,15 @@ function createSupabaseClient() {
 
   return createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
     global: {
-      fetch: createSupabaseFetch(SUPABASE_PUBLISHABLE_KEY),
+      fetch: createSupabaseFetch(SUPABASE_PUBLISHABLE_KEY, isConfigured),
     },
     auth: {
       storage: typeof window !== 'undefined' ? localStorage : undefined,
       persistSession: isConfigured,
       autoRefreshToken: isConfigured,
+      detectSessionInUrl: isConfigured,
+      lock: async <R>(_name: string, _acquireTimeout: number, fn: () => Promise<R>): Promise<R> =>
+        await fn(),
     }
   });
 }
@@ -103,6 +153,7 @@ let _supabase: ReturnType<typeof createSupabaseClient> | undefined;
 export const supabase = new Proxy({} as ReturnType<typeof createSupabaseClient>, {
   get(_, prop, receiver) {
     if (!_supabase) _supabase = createSupabaseClient();
-    return Reflect.get(_supabase, prop, receiver);
+    const value = Reflect.get(_supabase, prop, receiver);
+    return typeof value === "function" ? value.bind(_supabase) : value;
   },
 });

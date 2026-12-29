@@ -1,10 +1,51 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 
 type TranscribeBody = {
   audioDataUrl?: string;
   language?: string;
 };
+
+let cachedKey = "";
+let cachedV1Beta: GoogleGenAI | null = null;
+let cachedStandard: GoogleGenAI | null = null;
+
+function getCachedTranscribeClients(apiKey: string) {
+  if (cachedKey !== apiKey || !cachedV1Beta || !cachedStandard) {
+    cachedKey = apiKey;
+    cachedV1Beta = new GoogleGenAI({
+      apiKey,
+      apiVersion: "v1beta",
+      httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+    });
+    cachedStandard = new GoogleGenAI({
+      apiKey,
+      httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+    });
+  }
+  return { v1Beta: cachedV1Beta, standard: cachedStandard };
+}
+
+function normalizeAudioMime(rawMime?: string): string {
+  const clean = (rawMime || "").split(";")[0]?.trim().toLowerCase();
+  if (!clean) return "audio/webm";
+  if (clean === "audio/x-m4a" || clean === "audio/m4a") return "audio/mp4";
+  if (clean === "audio/wave" || clean === "audio/x-wav") return "audio/wav";
+  return clean;
+}
+
+function raceWithTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  promise.catch(() => {});
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`${label} timeout`)), ms);
+    }),
+  ]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
 
 export const Route = createFileRoute("/api/transcribe")({
   server: {
@@ -40,14 +81,11 @@ export const Route = createFileRoute("/api/transcribe")({
             if (commaIdx !== -1) {
               const header = body.audioDataUrl.slice(5, commaIdx);
               base64Data = body.audioDataUrl.slice(commaIdx + 1);
-              const rawMime = header.split(";")[0]?.trim();
-              if (rawMime) {
-                mimeType = rawMime;
-              }
+              mimeType = normalizeAudioMime(header);
             }
           }
 
-          if (!base64Data || base64Data.length < 50) {
+          if (!base64Data || base64Data.length < 220) {
             return new Response(
               JSON.stringify({ transcript: "", success: false, reason: "audio buffer too short" }),
               { status: 200, headers: { "content-type": "application/json" } },
@@ -55,12 +93,8 @@ export const Route = createFileRoute("/api/transcribe")({
           }
 
           const targetLang = body.language || "en-US";
-          const prompt = `Accurately transcribe all spoken speech in this audio recording into text verbatim.
-Target language context: ${targetLang}.
-Strict rules:
-1. Return ONLY the transcribed text words spoken by the user.
-2. Do not include introductory notes, timestamps, explanations, or quotes.
-3. If the audio contains only silence, breathing, or background noise, return an empty string.`;
+          // Ultra-short prompt minimizes input tokenization latency for near-instant STT
+          const prompt = `Transcribe verbatim (${targetLang}). Return ONLY spoken words. Empty if silence.`;
 
           let transcript = "";
 
@@ -71,55 +105,123 @@ Strict rules:
             formatGeminiQuotaErrorMessage,
           } = await import("@/lib/ai-providers.server");
 
-          const ai = new GoogleGenAI({
-            apiKey,
-            httpOptions: { headers: { "User-Agent": "aistudio-build" } },
-          });
+          const clients = getCachedTranscribeClients(apiKey);
+          const aiV1Beta = clients.v1Beta;
+          const ai = clients.standard;
 
-          // Use valid neural AI models for accurate audio transcription
-          const transcribeModels = [
-            "gemini-3.5-transcribe",
-            "gemini-4-hydrogen",
-            "gemini-3.5-flash-lite",
-          ];
-          let quotaHit = transcribeModels.every((m) => isGeminiModelOnCooldown(m));
+          let quotaHit = false;
           let lastQuotaErr: unknown = null;
-          if (!quotaHit) {
-            for (const model of transcribeModels) {
-              if (isGeminiModelOnCooldown(model)) {
-                quotaHit = true;
-                continue;
-              }
-              try {
-                const response = await ai.models.generateContent({
-                  model,
+
+          // Race all available fast neural transcribers in parallel — first non-empty result wins
+          const racers: Array<Promise<string>> = [];
+          if (!isGeminiModelOnCooldown("gemini-3.5-flash-lite")) {
+            racers.push(
+              raceWithTimeout(
+                ai.models
+                  .generateContent({
+                    model: "gemini-3.5-flash-lite",
+                    contents: [
+                      {
+                        role: "user",
+                        parts: [
+                          { inlineData: { data: base64Data, mimeType } },
+                          { text: prompt },
+                        ],
+                      },
+                    ],
+                    config: {
+                      temperature: 0,
+                      maxOutputTokens: 80,
+                    },
+                  })
+                  .then((r) => {
+                    const t = (r.text || "").trim();
+                    if (!t) throw new Error("Empty flash-lite transcript");
+                    return t;
+                  }),
+                2200,
+                "flash-lite",
+              ).catch((err) => {
+                if (isGeminiQuotaOrRateLimitError(err)) {
+                  quotaHit = true;
+                  lastQuotaErr = err;
+                  markGeminiModelQuotaHit("gemini-3.5-flash-lite", err);
+                }
+                throw err;
+              }),
+            );
+          }
+
+          if (!isGeminiModelOnCooldown("gemini-3.5-transcribe")) {
+            racers.push(
+              raceWithTimeout(
+                aiV1Beta.interactions
+                  .create({
+                    model: "gemini-3.5-transcribe",
+                    input: [
+                      { type: "audio", data: base64Data, mime_type: mimeType },
+                      { type: "text", text: prompt },
+                    ],
+                    store: false,
+                  })
+                  .then((interaction) => {
+                    const t = (interaction.output_text || "").trim();
+                    if (!t) throw new Error("Empty transcribe output");
+                    return t;
+                  }),
+                2200,
+                "gemini-3.5-transcribe",
+              ).catch((err) => {
+                if (isGeminiQuotaOrRateLimitError(err)) {
+                  quotaHit = true;
+                  lastQuotaErr = err;
+                  markGeminiModelQuotaHit("gemini-3.5-transcribe", err);
+                }
+                throw err;
+              }),
+            );
+          }
+
+          if (racers.length > 0) {
+            try {
+              transcript = await Promise.any(racers);
+            } catch {
+              // Fast racers timed out or returned empty
+            }
+          }
+
+          // Optional fast fallback only if not on quota cooldown
+          if (!transcript && !isGeminiModelOnCooldown("gemini-4-hydrogen")) {
+            try {
+              const response = await raceWithTimeout(
+                ai.models.generateContent({
+                  model: "gemini-4-hydrogen",
                   contents: [
                     {
                       role: "user",
                       parts: [
-                        {
-                          inlineData: {
-                            data: base64Data,
-                            mimeType,
-                          },
-                        },
+                        { inlineData: { data: base64Data, mimeType } },
                         { text: prompt },
                       ],
                     },
                   ],
-                });
-
-                if (response.text && response.text.trim()) {
-                  transcript = response.text.trim();
-                  break;
-                }
-              } catch (err) {
-                if (isGeminiQuotaOrRateLimitError(err)) {
-                  quotaHit = true;
-                  lastQuotaErr = err;
-                  markGeminiModelQuotaHit(model, err);
-                  continue;
-                }
+                  config: {
+                    temperature: 0,
+                    maxOutputTokens: 80,
+                    thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+                  },
+                }),
+                1800,
+                "gemini-4-hydrogen",
+              );
+              if (response.text?.trim()) {
+                transcript = response.text.trim();
+              }
+            } catch (err) {
+              if (isGeminiQuotaOrRateLimitError(err)) {
+                quotaHit = true;
+                lastQuotaErr = err;
+                markGeminiModelQuotaHit("gemini-4-hydrogen", err);
               }
             }
           }
@@ -135,7 +237,6 @@ Strict rules:
             );
           }
 
-          // Clean up any artifact quotes or "Transcribed: " prefixes
           transcript = transcript
             .replace(/^["'`]+|["'`]+$/g, "")
             .replace(/^(transcription|transcript|spoken words):\s*/i, "")

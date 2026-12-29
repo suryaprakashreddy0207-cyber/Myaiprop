@@ -183,8 +183,13 @@ export const Route = createFileRoute("/api/public/whatsapp")({
                 }
 
                 if (!profile) {
-                  console.warn("[whatsapp] no business profile connected — ignoring message");
-                  continue;
+                  profile = {
+                    business_name: process.env.WHATSAPP_BUSINESS_NAME?.trim() || "MyGen Solutions",
+                    description:
+                      process.env.WHATSAPP_BUSINESS_DESCRIPTION?.trim() ||
+                      "All-in-one AI assistant platform for chat, coding, automation, and customer support.",
+                    website: process.env.APP_URL?.trim() || null,
+                  };
                 }
 
                 const reply = await replyWithAI({

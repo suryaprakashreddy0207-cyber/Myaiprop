@@ -288,3 +288,99 @@ export async function sendProjectSharedEmailToInbox(params: {
 
   return dispatchTransactionalEmail({ toEmail, subject, text, html });
 }
+
+function sanitizeHttpUrl(rawUrl: string, fallbackUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.toString();
+    }
+  } catch {
+    // ignore invalid url
+  }
+  return fallbackUrl;
+}
+
+export async function sendLoginWelcomeAndProUpgradeEmail(params: {
+  toEmail: string;
+  displayName?: string;
+  upgradeUrl: string;
+  appUrl: string;
+  isNewUser?: boolean;
+}): Promise<EmailDispatchResult> {
+  const { toEmail, displayName, upgradeUrl, appUrl, isNewUser } = params;
+  const safeName = (displayName || toEmail.split("@")[0] || "Creator").trim().slice(0, 80);
+  const safeAppUrl = sanitizeHttpUrl(appUrl, "https://mygen.app");
+  const safeUpgradeUrl = sanitizeHttpUrl(upgradeUrl, safeAppUrl);
+
+  const subject = isNewUser
+    ? "Thank you for joining MyGen — Unlock the MyGen Pro Plan"
+    : "Thank you for logging into MyGen — Upgrade to Pro Plan";
+
+  const text = [
+    `Hi ${safeName},`,
+    "",
+    "Thank you for logging into MyGen!",
+    "Your workspace is ready with AI No-Code App Builder, Chat, Presentations, Voice Assistant, and Imagination Studio.",
+    "",
+    "Ready to build faster without limits? Upgrade to the MyGen Pro Plan:",
+    "- Priority MyGen 2.0 Terra generation & unlimited app iterations",
+    "- Instant one-click app publishing, custom layouts & sharing",
+    "- Built-in App Database, User Auth, Storage buckets & Backups",
+    "- Full credits allowance & priority model routing",
+    "",
+    `Upgrade to MyGen Pro Plan: ${safeUpgradeUrl}`,
+    `Open your MyGen workspace: ${safeAppUrl}`,
+    "",
+    `Signed in as: ${toEmail}`,
+  ].join("\n");
+
+  const html = `
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #090b10; color: #f8fafc; padding: 32px; border-radius: 18px; border: 1px solid #1e293b;">
+      <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 22px;">
+        <span style="display: inline-block; font-size: 20px; font-weight: 800; color: #ffffff; letter-spacing: -0.02em;">MyGen</span>
+        <span style="display: inline-block; font-size: 11px; font-weight: 600; color: #93c5fd; background: rgba(37,99,235,0.16); border: 1px solid rgba(59,130,246,0.35); padding: 4px 10px; border-radius: 999px;">Workspace Login</span>
+      </div>
+
+      <h1 style="margin: 0 0 12px; font-size: 22px; font-weight: 700; color: #ffffff; line-height: 1.3;">
+        Thank you for logging into MyGen, ${escapeHtml(safeName)}!
+      </h1>
+      <p style="margin: 0 0 22px; font-size: 14px; line-height: 1.65; color: #cbd5e1;">
+        We&apos;re glad to have you back in <strong style="color: #ffffff;">MyGen</strong>. Your No-Code App Builder, AI Chat, Voice Assistant, and Presentations workspace is signed in and ready for <span style="color: #93c5fd;">${escapeHtml(toEmail)}</span>.
+      </p>
+
+      <div style="background: linear-gradient(135deg, #0f172a 0%, #111c38 100%); border: 1px solid #2563eb; border-radius: 14px; padding: 22px; margin-bottom: 24px;">
+        <div style="font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #60a5fa; margin-bottom: 6px;">
+          Upgrade Invitation
+        </div>
+        <div style="font-size: 18px; font-weight: 700; color: #ffffff; margin-bottom: 8px;">
+          Unlock the MyGen Pro Plan
+        </div>
+        <p style="margin: 0 0 14px; font-size: 13px; line-height: 1.55; color: #cbd5e1;">
+          Take your apps to production with higher limits, instant publishing, and priority AI generation:
+        </p>
+        <ul style="margin: 0 0 18px; padding-left: 18px; font-size: 13px; line-height: 1.7; color: #e2e8f0;">
+          <li>Priority <strong>MyGen 2.0 Terra</strong> builds &amp; unlimited design iterations</li>
+          <li>Instant publishing, custom preview sizing &amp; team sharing</li>
+          <li>Full App Database, Users access controls, Storage &amp; Backups</li>
+          <li>Priority Voice Assistant &amp; Presentation exports</li>
+        </ul>
+        <a href="${escapeHtml(safeUpgradeUrl)}" style="display: inline-block; background: #2563eb; color: #ffffff; font-weight: 600; font-size: 14px; text-decoration: none; padding: 12px 24px; border-radius: 10px;">
+          Upgrade to Pro Plan
+        </a>
+      </div>
+
+      <div style="margin-bottom: 18px;">
+        <a href="${escapeHtml(safeAppUrl)}" style="display: inline-block; background: #1e293b; color: #f8fafc; font-weight: 600; font-size: 13px; text-decoration: none; padding: 10px 18px; border-radius: 10px; border: 1px solid #334155;">
+          Open MyGen Workspace
+        </a>
+      </div>
+
+      <p style="margin: 0; font-size: 12px; line-height: 1.5; color: #94a3b8;">
+        If you didn&apos;t sign in to MyGen recently, please reset your password from your account settings right away.
+      </p>
+    </div>
+  `.trim();
+
+  return dispatchTransactionalEmail({ toEmail, subject, text, html });
+}

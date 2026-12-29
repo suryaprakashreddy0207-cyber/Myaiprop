@@ -278,6 +278,8 @@ export function CodeExplorer({
   initialTerminalLogs,
   onRunTerminalCommand,
   onRunTests,
+  onActiveFileChange,
+  compactIdeMode = false,
 }: {
   files: CodeFile[];
   appName?: string;
@@ -287,6 +289,8 @@ export function CodeExplorer({
   initialTerminalLogs?: TerminalLogEntry[];
   onRunTerminalCommand?: (cmd: string) => Promise<{ output: string; exitCode: number; cwd?: string }>;
   onRunTests?: () => Promise<{ checks: { title: string; detail: string; passed: boolean }[]; terminalOutput: string; exitCode?: number }>;
+  onActiveFileChange?: (path: string) => void;
+  compactIdeMode?: boolean;
 }) {
   // Ensure there are always real multi-file codebase items
   const resolvedFiles = useMemo(() => {
@@ -352,7 +356,13 @@ export function CodeExplorer({
     }
   }, [resolvedFiles, selected, isEditingCode]);
 
+  const onActiveFileChangeRef = useRef(onActiveFileChange);
+  onActiveFileChangeRef.current = onActiveFileChange;
+
   useEffect(() => {
+    if (selected?.path) {
+      onActiveFileChangeRef.current?.(selected.path);
+    }
     if (lastSelectedPathRef.current !== selected?.path) {
       lastSelectedPathRef.current = selected?.path;
       setIsEditingCode(false);
@@ -570,13 +580,13 @@ export function CodeExplorer({
   }, [resolvedFiles]);
 
   return (
-    <div className="flex h-full w-full flex-col overflow-hidden bg-[#141414] text-neutral-100 font-sans">
+    <div className={cn("flex h-full w-full flex-col overflow-hidden text-neutral-100 font-sans", compactIdeMode ? "bg-[#080a0f]" : "bg-[#141414]")}>
       {/* Top Bar */}
-      <div className="flex h-14 shrink-0 items-center justify-between border-b border-white/[0.08] bg-[#1b1b1b] px-4">
+      <div className={cn("flex shrink-0 items-center justify-between border-b border-white/[0.08] px-4", compactIdeMode ? "h-11 bg-[#0b0d14]" : "h-14 bg-[#1b1b1b]")}>
         <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
-          <div className="flex items-center gap-1.5 rounded-xl bg-[#242424] border border-white/[0.1] px-3 py-1.5 text-xs font-bold text-white">
-            <Code2 className="size-3.5 text-neutral-300" />
-            <span className="truncate max-w-[140px] sm:max-w-none">{appName} Codebase</span>
+          <div className="flex items-center gap-1.5 rounded-xl bg-[#161923] border border-white/[0.1] px-2.5 py-1 text-xs font-semibold text-white">
+            <Code2 className="size-3.5 text-blue-400" />
+            <span className="truncate max-w-[140px] sm:max-w-none">{appName}</span>
           </div>
 
           {/* Quick Tabs */}
@@ -700,14 +710,47 @@ export function CodeExplorer({
         {/* Left Explorer Pane */}
         <div
           className={cn(
-            "w-full sm:w-64 md:w-72 shrink-0 border-r border-white/[0.08] bg-[#181818] flex flex-col overflow-hidden",
+            "w-full sm:w-56 md:w-64 shrink-0 border-r border-white/[0.08] flex flex-col overflow-hidden",
+            compactIdeMode ? "bg-[#0a0c12]" : "bg-[#181818]",
             mobilePane === "files" ? "flex" : "hidden sm:flex",
           )}
         >
-          {/* Search Bar */}
-          <div className="p-3 border-b border-white/[0.08]">
-            <div className="flex items-center gap-2 rounded-xl bg-[#242424] border border-white/[0.1] px-3 py-1.5 text-xs text-white">
-              <Search className="size-3.5 text-neutral-400" />
+          {/* Prominent + New File Button (Screenshot 2 style) */}
+          <div className="p-2.5 border-b border-white/[0.08] space-y-2">
+            {showNewFileInput ? (
+              <div className="flex items-center gap-1.5">
+                <input
+                  value={newFilePath}
+                  onChange={(e) => setNewFilePath(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") handleCreateFile();
+                    if (e.key === "Escape") setShowNewFileInput(false);
+                  }}
+                  autoFocus
+                  placeholder="src/App.tsx"
+                  className="flex-1 min-w-0 rounded-lg bg-[#080a0f] border border-blue-500/40 px-2.5 py-1.5 text-xs text-white outline-none font-mono"
+                />
+                <button
+                  type="button"
+                  onClick={handleCreateFile}
+                  className="rounded-lg bg-blue-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-500 cursor-pointer shrink-0"
+                >
+                  Add
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setShowNewFileInput(true)}
+                className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-white/[0.1] bg-[#12151f] hover:bg-[#191d2b] hover:border-white/[0.18] py-2 px-3 text-xs font-medium text-neutral-200 transition cursor-pointer"
+              >
+                <Plus className="size-3.5 text-neutral-300" />
+                <span>New File</span>
+              </button>
+            )}
+
+            <div className="flex items-center gap-2 rounded-lg bg-[#12151f] border border-white/[0.08] px-2.5 py-1.5 text-xs text-white">
+              <Search className="size-3.5 text-neutral-400 shrink-0" />
               <input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
@@ -715,42 +758,16 @@ export function CodeExplorer({
                 className="w-full bg-transparent outline-none placeholder:text-neutral-500 text-xs"
               />
               {query && (
-                <button onClick={() => setQuery("")} className="text-neutral-400 hover:text-white">
+                <button type="button" onClick={() => setQuery("")} className="text-neutral-400 hover:text-white cursor-pointer">
                   <X className="size-3" />
                 </button>
               )}
             </div>
           </div>
 
-          {/* New file input toggle */}
-          {showNewFileInput ? (
-            <div className="p-2 border-b border-white/[0.08] flex items-center gap-1.5 bg-[#1f1f1f]">
-              <input
-                value={newFilePath}
-                onChange={(e) => setNewFilePath(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && handleCreateFile()}
-                placeholder="src/components/MyComponent.tsx"
-                className="flex-1 rounded-lg bg-[#141414] border border-white/[0.1] px-2.5 py-1 text-xs text-white outline-none font-mono"
-              />
-              <button
-                onClick={handleCreateFile}
-                className="rounded-lg bg-white px-2 py-1 text-xs font-bold text-neutral-950 hover:bg-neutral-200"
-              >
-                Add
-              </button>
-            </div>
-          ) : (
-            <div className="px-3 py-2 flex items-center justify-between border-b border-white/[0.08] text-[11px] font-bold uppercase tracking-wider text-neutral-400">
-              <span>EXPLORER ({resolvedFiles.length})</span>
-              <button
-                onClick={() => setShowNewFileInput(true)}
-                className="text-neutral-400 hover:text-white transition"
-                title="Create file"
-              >
-                <Plus className="size-3.5" />
-              </button>
-            </div>
-          )}
+          <div className="px-3 py-1.5 flex items-center justify-between border-b border-white/[0.06] text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
+            <span>FILES ({resolvedFiles.length})</span>
+          </div>
 
           {/* Tree View */}
           <div className="flex-1 overflow-y-auto p-2 space-y-0.5">
@@ -774,17 +791,18 @@ export function CodeExplorer({
         {/* Right Code Editor Pane (ALWAYS SHOWS CODE!) */}
         <div
           className={cn(
-            "flex-1 min-h-0 flex-col overflow-hidden bg-[#141414]",
+            "flex-1 min-h-0 flex-col overflow-hidden",
+            compactIdeMode ? "bg-[#080a0f]" : "bg-[#141414]",
             mobilePane === "code" ? "flex" : "hidden sm:flex",
           )}
         >
           {selected ? (
             <>
               {/* File Header Bar */}
-              <div className="flex h-11 shrink-0 items-center justify-between border-b border-white/[0.08] bg-[#1b1b1b] px-4 text-xs gap-2">
+              <div className={cn("flex h-10 shrink-0 items-center justify-between border-b border-white/[0.08] px-4 text-xs gap-2", compactIdeMode ? "bg-[#0b0d14]" : "bg-[#1b1b1b]")}>
                 <div className="flex items-center gap-2 min-w-0">
-                  <span className="font-mono font-bold text-neutral-200 truncate">{selected.path}</span>
-                  <span className="rounded-full bg-[#242424] border border-white/[0.1] px-2 py-0.5 text-[10px] font-semibold text-neutral-300 shrink-0">
+                  <span className="font-mono font-semibold text-neutral-200 truncate">{selected.path}</span>
+                  <span className="rounded-full bg-[#161923] border border-white/[0.1] px-2 py-0.5 text-[10px] font-semibold text-neutral-300 shrink-0">
                     {selected.language || "javascript"}
                   </span>
                 </div>
@@ -809,7 +827,7 @@ export function CodeExplorer({
                           setEditDraft(selected.content);
                           setIsEditingCode(false);
                         }}
-                        className="inline-flex items-center gap-1 rounded-lg border border-white/[0.12] bg-[#242424] hover:bg-white/[0.1] px-2.5 py-1 text-[11px] font-medium text-neutral-200 transition cursor-pointer"
+                        className="inline-flex items-center gap-1 rounded-lg border border-white/[0.12] bg-[#161923] hover:bg-white/[0.1] px-2.5 py-1 text-[11px] font-medium text-neutral-200 transition cursor-pointer"
                       >
                         <Eye className="size-3" />
                         <span>View</span>
@@ -822,7 +840,7 @@ export function CodeExplorer({
                         setEditDraft(selected.content);
                         setIsEditingCode(true);
                       }}
-                      className="inline-flex items-center gap-1 rounded-lg border border-white/[0.12] bg-[#242424] hover:bg-white/[0.1] px-2.5 py-1 text-[11px] font-semibold text-neutral-200 transition cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-lg border border-white/[0.12] bg-[#161923] hover:bg-white/[0.1] px-2.5 py-1 text-[11px] font-semibold text-neutral-200 transition cursor-pointer"
                       title="Edit this file directly"
                     >
                       <Pencil className="size-3 text-neutral-300" />
@@ -833,7 +851,7 @@ export function CodeExplorer({
               </div>
 
               {/* Code Surface: Editable Monospace Editor or Syntax-Highlighted View */}
-              <div className="flex-1 min-h-0 overflow-auto bg-[#141414]">
+              <div className={cn("flex-1 min-h-0 overflow-auto", compactIdeMode ? "bg-[#080a0f]" : "bg-[#141414]")}>
                 {isEditingCode ? (
                   <textarea
                     value={editDraft}
@@ -845,7 +863,7 @@ export function CodeExplorer({
                       }
                     }}
                     spellCheck={false}
-                    className="size-full min-h-full resize-none bg-[#101010] p-4 font-mono text-xs leading-relaxed text-emerald-100 outline-none selection:bg-white/20"
+                    className="size-full min-h-full resize-none bg-[#080a0f] p-4 font-mono text-xs leading-relaxed text-emerald-100 outline-none selection:bg-blue-500/30"
                     aria-label={`Code editor for ${selected.path}`}
                   />
                 ) : (

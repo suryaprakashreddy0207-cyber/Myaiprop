@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Astra voice orb</title>
+<meta name="claude:search" content="A circle of dots in purple, light pink, lavender and soft blue that moves like a voice assistant and reacts to your voice through the microphone. Tap the circle to pause it.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:dark;--bg:#050507;--fg:#f4f4f6;--muted:#8c8c98;--on:#1f1f27}
+*{box-sizing:inherit}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--fg);font:15px system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;gap:8px;padding:14px;text-align:center}
+h1{margin:0;font-weight:500;font-size:clamp(24px,6vw,38px)}
+canvas{flex:1;width:100%;min-height:0;touch-action:none;cursor:pointer}
+p{margin:0;color:var(--muted)}
+div{display:flex;flex-wrap:wrap;gap:4px;justify-content:center}
+button{font:inherit;color:var(--muted);background:none;border:0;border-radius:99px;padding:8px 13px;cursor:pointer}
+button[aria-pressed="true"]{color:var(--fg);background:var(--on)}
+h1,p,div{display:none}
+#mic{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);white-space:nowrap;border:0;border-radius:99px;padding:13px 24px;font:600 15px system-ui,sans-serif;color:#fff;background:linear-gradient(100deg,#8f7fc0,#6b85bd);box-shadow:0 0 28px #8f8fd066}
+</style>
+</head>
+<body>
+<canvas id="c" tabindex="0" role="button" aria-label="Circle of dots. Press to start or stop speaking"></canvas>
+<button id="mic">🎙 Talk to me</button>
+<script>
+const $=i=>document.getElementById(i),c=$('c'),x=c.getContext('2d'),mic=$('mic');
+let W=0,H=0,paused=false,analyser,wave,freq,level=0,t=0,last=0;
+mic.onclick=async()=>{
+  mic.textContent='Allow the microphone\u2026';
+  try{
+    const stream=await navigator.mediaDevices.getUserMedia({audio:true}),a=new AudioContext();
+    await a.resume();
+    analyser=a.createAnalyser();analyser.fftSize=256;analyser.smoothingTimeConstant=.75;a.createMediaStreamSource(stream).connect(analyser);
+    wave=new Uint8Array(256);freq=new Uint8Array(128);paused=false;mic.textContent='Listening\u2026 say something';
+  }catch(e){mic.textContent='Mic blocked here. Tap to retry'}
+};
+c.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();paused=!paused}};
+const N=1100,dots=Array.from({length:N},(_,i)=>({r:Math.sqrt((i+.5)/N),a:i*2.39996}));
+const stops=[[142,79,160],[244,182,210],[169,155,214],[127,155,200],[142,79,160]];
+const shades=Array.from({length:64},(_,i)=>{const u=i/64*4,k=Math.floor(u);return'rgb('+stops[k].map((v,j)=>Math.round(v+(stops[k+1][j]-v)*(u-k))).join()+')'});
+let touch=null,start,moved=0;
+const at=e=>{const b=c.getBoundingClientRect();return{x:e.clientX-b.left,y:e.clientY-b.top}};
+c.onpointerdown=e=>{c.setPointerCapture(e.pointerId);start=touch=at(e);moved=0};
+c.onpointermove=e=>{if(!touch)return;touch=at(e);moved=Math.max(moved,Math.hypot(touch.x-start.x,touch.y-start.y))};
+c.onpointerup=()=>{if(touch&&moved<10)paused=!paused;touch=null};
+c.onpointercancel=()=>touch=null;
+function frame(now){
+  if(c.clientWidth!==W||c.clientHeight!==H){
+    const s=devicePixelRatio||1;W=c.clientWidth;H=c.clientHeight;c.width=W*s;c.height=H*s;x.setTransform(s,0,0,s,0,0);
+  }
+  let v=.2+.8*Math.abs(Math.sin(now*.0063)*Math.sin(now*.0027+1));
+  if(analyser){
+    analyser.getByteTimeDomainData(wave);
+    v=Math.min(1,Math.sqrt(wave.reduce((q,d)=>q+((d-128)/128)**2,0)/256)*7);
+    mic.textContent=v>.15?'I can hear you \u2728':'Listening\u2026 say something';
+  }
+  level+=((paused?0:v)-level)*.25;
+  const R=Math.min(W,H)*.32,move=paused?0:1;
+  x.clearRect(0,0,W,H);
+  dots.forEach((d,i)=>{
+    const a=d.a+now*.0004*move;
+    const k=d.r*(.8+level*.22+move*.08*(.3+level)*d.r*(Math.sin(a*4+now*.007)+Math.sin(a*7-now*.009)))*R;
+    const tx=W/2+Math.cos(a)*k,ty=H/2+Math.sin(a)*k+Math.sin(Math.cos(a)*d.r*7+now*.011)*R*.12*level*(1-d.r*d.r);
+    if(d.x===undefined){d.x=tx;d.y=ty}
+    d.x+=(tx-d.x)*.22;d.y+=(ty-d.y)*.22;
+    if(touch){
+      const dx=d.x-touch.x,dy=d.y-touch.y,q=Math.hypot(dx,dy)||1;
+      if(q<90){const f=(90-q)/90*16;d.x+=dx/q*f;d.y+=dy/q*f}
+    }
+    const wash=(d.x-W/2)/R*.22+(d.y-H/2)/R*.16+Math.sin(d.r*4-now*.001)*.12+now*.00006;
+    x.fillStyle=shades[Math.floor((wash%1+1)%1*64)];x.beginPath();x.arc(d.x,d.y,R*(.011+(i%4)*.0022+level*.004),0,7);x.fill();
+  });
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

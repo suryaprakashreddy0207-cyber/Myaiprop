@@ -78,6 +78,8 @@ type Body = {
   imageSize?: "1K" | "2K" | "4K";
   trainedStyleProfile?: any;
   deepResearchMode?: boolean;
+  researchBrief?: string;
+  researchDurationLabel?: string;
   isRetry?: boolean;
   attachment?: Attachment;
   attachments?: Attachment[];
@@ -210,6 +212,8 @@ function normalizeSupportedMime(rawMime: string): string | null {
 }
 
 async function withTimeout<T>(promise: Promise<T>, ms: number, label = "Operation"): Promise<T> {
+  // Prevent detached promise from emitting unhandledRejection (e.g. AbortError) if timeout wins the race first
+  promise.catch(() => {});
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
@@ -322,11 +326,29 @@ async function buildSanitizedMultiturnContents(
 
       if (isVideoAtt) {
         const durLabel = att.durationSec ? ` (${att.durationSec}s)` : "";
-        resolvedMediaParts.push({
-          text: `[Attached Video: ${att.name || "video"}${durLabel} — chronological visual keyframes follow]`,
-        });
+        let attachedRawVideo = false;
+        if (includeFullVideoInline && att.dataUrl?.startsWith("data:video/")) {
+          const commaIdx = att.dataUrl.indexOf(",");
+          const b64Len = commaIdx >= 0 ? att.dataUrl.length - commaIdx - 1 : 0;
+          if (b64Len > 0 && b64Len <= 16_000_000) {
+            const vidPart = await extractInlineImagePart(att);
+            if (vidPart) {
+              resolvedMediaParts.push({
+                text: `[Attached Video with Native Audio: ${att.name || "video"}${durLabel} — listen directly to the full audio track (speech, tone, music, sounds) and watch every scene directly]`,
+              });
+              resolvedMediaParts.push(vidPart);
+              attachedRawVideo = true;
+            }
+          }
+        }
 
-        const frames = Array.isArray(att.keyframes) ? att.keyframes.slice(0, 6) : [];
+        if (!attachedRawVideo) {
+          resolvedMediaParts.push({
+            text: `[Attached Video: ${att.name || "video"}${durLabel} — chronological visual keyframes follow]`,
+          });
+        }
+
+        const frames = Array.isArray(att.keyframes) ? att.keyframes.slice(0, attachedRawVideo ? 3 : 6) : [];
         for (const kf of frames) {
           if (!kf?.dataUrl) continue;
           const kfPart = await extractInlineImagePart({
@@ -340,17 +362,7 @@ async function buildSanitizedMultiturnContents(
           }
         }
 
-        if (includeFullVideoInline && att.dataUrl?.startsWith("data:video/")) {
-          const commaIdx = att.dataUrl.indexOf(",");
-          const b64Len = commaIdx >= 0 ? att.dataUrl.length - commaIdx - 1 : 0;
-          if (b64Len > 0 && b64Len <= 8_000_000) {
-            const vidPart = await extractInlineImagePart(att);
-            if (vidPart) {
-              resolvedMediaParts.push(vidPart);
-            }
-          }
-        } else if (att.dataUrl?.startsWith("data:image/") && frames.length === 0) {
-          // Fallback poster frame if no keyframes array was supplied
+        if (!attachedRawVideo && att.dataUrl?.startsWith("data:image/") && frames.length === 0) {
           const posterPart = await extractInlineImagePart({
             dataUrl: att.dataUrl,
             mime: "image/jpeg",
@@ -448,26 +460,96 @@ async function buildSanitizedMultiturnContents(
   return merged;
 }
 
-/** Direct solver for instant, accurate calculations without LLM drift */
-function solveMathDirectly(q: string): string | null {
-  const clean = q.trim().toLowerCase().replace(/[?,!]+$/, "");
-  const basicMatch = clean.match(
-    /^(?:what(?:'s|\s+is|\s+are)?\s+)?([0-9\s.+\-*/%^()]+)$/,
-  );
-  if (basicMatch) {
-    const expr = basicMatch[1].replace(/\^/g, "**").trim();
-    if (/^[0-9+\-*/().\s%*]+$/.test(expr)) {
-      try {
-        const val = Function(`'use strict'; return (${expr})`)();
-        if (typeof val === "number" && !isNaN(val) && isFinite(val)) {
-          const formatted = Number.isInteger(val) ? val.toString() : val.toFixed(6).replace(/\.?0+$/, "");
-          return `**${expr} = ${formatted}**`;
-        }
-      } catch {
-        // ignore
-      }
-    }
+function detectExplicitCurrency(q: string): string | null {
+  const s = (q || "").toLowerCase();
+  if (/(\$|usd\b|dollars?)/i.test(s)) return "USD ($)";
+  if (/(₹|inr\b|rs\.?|rupees?)/i.test(s)) return "INR (₹)";
+  if (/(€|eur\b|euros?)/i.test(s)) return "EUR (€)";
+  if (/(£|gbp\b|pounds?)/i.test(s)) return "GBP (£)";
+  if (/(\baed\b|dirhams?)/i.test(s)) return "AED";
+  if (/(\bjpy\b|¥|yen\b)/i.test(s)) return "JPY (¥)";
+  if (/(\bcad\b|canadian\s+dollars?)/i.test(s)) return "CAD";
+  if (/(\baud\b|australian\s+dollars?)/i.test(s)) return "AUD";
+  return null;
+}
+
+function isMathematicalQuery(q: string): boolean {
+  const s = (q || "").trim();
+  if (!s) return false;
+  if (
+    /\b(solve|calculate|compute|evaluate|simplify|factor|factorize|expand|differentiate|integrate|derivative|integral|algebra|equation|quadratic|polynomial|linear|matrix|determinant|eigenvalue|trigonometry|logarithm|permutation|combination|probability|arithmetic|percentage|percent|ratio|proportion|lcm|hcf|gcd|factorial|square\s+root|cube\s+root|perimeter|area\s+of|volume\s+of|hypotenuse|pythagoras|average|mean|median|mode|variance|standard\s+deviation|find\s+(?:the\s+)?(?:value|sum|product|difference|quotient|remainder|root|roots|angle|angles|slope))\b/i.test(
+      s,
+    )
+  ) {
+    return true;
   }
+  if (/\d\s*[+\-*/×÷^=]\s*\d/.test(s) || /\b[xyz]\s*[+\-*/^=]\s*\d|\d+[xyz]\b/i.test(s)) {
+    return true;
+  }
+  return false;
+}
+
+function cleanLatexMathToPlainNumbers(raw: string): string {
+  if (!raw || typeof raw !== "string") return raw;
+  const convertInner = (expr: string): string => {
+    let out = expr.trim();
+    for (let i = 0; i < 4; i++) {
+      out = out.replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, "($1) / ($2)");
+      out = out.replace(/\\dfrac\{([^{}]+)\}\{([^{}]+)\}/g, "($1) / ($2)");
+      out = out.replace(/\\sqrt\{([^{}]+)\}/g, "√($1)");
+    }
+    return out
+      .replace(/\\times/g, "×")
+      .replace(/\\cdot/g, "·")
+      .replace(/\\div/g, "÷")
+      .replace(/\\pm/g, "±")
+      .replace(/\\approx/g, "≈")
+      .replace(/\\neq/g, "≠")
+      .replace(/\\leq/g, "≤")
+      .replace(/\\geq/g, "≥")
+      .replace(/\\le\b/g, "≤")
+      .replace(/\\ge\b/g, "≥")
+      .replace(/\\pi\b/g, "π")
+      .replace(/\\theta\b/g, "θ")
+      .replace(/\\infty\b/g, "∞")
+      .replace(/\\left\s*/g, "")
+      .replace(/\\right\s*/g, "")
+      .replace(/\\text\{([^{}]+)\}/g, "$1")
+      .replace(/\\mathbf\{([^{}]+)\}/g, "$1")
+      .replace(/\\mathrm\{([^{}]+)\}/g, "$1")
+      .replace(/\\boxed\{([^{}]+)\}/g, "**$1**")
+      .replace(/\s+/g, " ")
+      .trim();
+  };
+
+  // Preserve fenced code blocks untouched
+  const parts = raw.split(/(```[\s\S]*?```|`[^`]+`)/g);
+  return parts
+    .map((part, idx) => {
+      if (idx % 2 === 1) return part;
+      let text = part;
+      text = text.replace(/\$\$([\s\S]+?)\$\$/g, (_, inner) => convertInner(inner));
+      text = text.replace(/\\\[([\s\S]+?)\\\]/g, (_, inner) => convertInner(inner));
+      text = text.replace(/\\\(([\s\S]+?)\\\)/g, (_, inner) => convertInner(inner));
+      text = text.replace(/\$([^$\n]{1,140})\$/g, (full, inner) => {
+        const trimmed = String(inner).trim();
+        if (
+          /[=+\-*/×÷^_\\()<>[\]a-zA-Z]/.test(trimmed) ||
+          /^\d+(?:[.,]\d+)?$/.test(trimmed)
+        ) {
+          return convertInner(trimmed);
+        }
+        return full;
+      });
+      return text;
+    })
+    .join("");
+}
+
+/** Direct solver for simple calculations with clear step-by-step numeric breakdown */
+function solveMathDirectly(q: string): string | null {
+  if (detectExplicitCurrency(q)) return null;
+  const clean = q.trim().toLowerCase().replace(/[?,!]+$/, "");
 
   const wordMath = clean.match(
     /^(?:what(?:'s|\s+is)?\s+)?([0-9.]+)\s*(plus|\+|-|minus|times|\*|x|multiplied\s+by|divided\s+by|\/)\s*([0-9.]+)$/,
@@ -478,24 +560,59 @@ function solveMathDirectly(q: string): string | null {
     const b = parseFloat(wordMath[3]);
     let res: number | null = null;
     let symbol = "+";
+    let opWord = "Add";
 
     if (op === "plus" || op === "+") {
       res = a + b;
       symbol = "+";
+      opWord = "Add";
     } else if (op === "minus" || op === "-") {
       res = a - b;
       symbol = "-";
+      opWord = "Subtract";
     } else if (op === "times" || op === "*" || op === "x" || op.includes("multiplied")) {
       res = a * b;
       symbol = "×";
+      opWord = "Multiply";
     } else if (op === "/" || op.includes("divided")) {
       res = b !== 0 ? a / b : null;
       symbol = "÷";
+      opWord = "Divide";
     }
 
     if (res !== null && !isNaN(res)) {
       const formatted = Number.isInteger(res) ? res.toString() : res.toFixed(6).replace(/\.?0+$/, "");
-      return `**${a} ${symbol} ${b} = ${formatted}**`;
+      return [
+        `1. **Identify the numbers and operation:** ${a} ${symbol} ${b}`,
+        `2. **${opWord}:** ${a} ${symbol} ${b} = ${formatted}`,
+        ``,
+        `**Final Answer:** ${formatted}`,
+      ].join("\n");
+    }
+  }
+
+  const basicMatch = clean.match(
+    /^(?:what(?:'s|\s+is|\s+are)?\s+)?([0-9\s.+\-*/^()]+)$/,
+  );
+  if (basicMatch) {
+    const rawExpr = basicMatch[1].trim();
+    const expr = rawExpr.replace(/\^/g, "**");
+    if (/^[0-9+\-*/().\s]+$/.test(expr) && /[+\-*/]/.test(expr)) {
+      try {
+        const val = Function(`'use strict'; return (${expr})`)();
+        if (typeof val === "number" && !isNaN(val) && isFinite(val)) {
+          const formatted = Number.isInteger(val) ? val.toString() : val.toFixed(6).replace(/\.?0+$/, "");
+          const displayExpr = rawExpr.replace(/\*/g, "×").replace(/\//g, "÷");
+          return [
+            `1. **Expression:** ${displayExpr}`,
+            `2. **Compute in standard order of operations (brackets, exponents, multiplication/division, addition/subtraction):** ${displayExpr} = ${formatted}`,
+            ``,
+            `**Final Answer:** ${formatted}`,
+          ].join("\n");
+        }
+      } catch {
+        // fallback to Gemini for richer multi-step breakdown
+      }
     }
   }
   return null;
@@ -533,7 +650,14 @@ function detectAiImageGenerationRequest(
 ): boolean {
   const s = (q || "").trim();
   if (!s) return Boolean(options?.imageMode && !options?.hasUploadedImage);
-  if (options?.isCoding) return false;
+  const explicitPureImageOrLogo =
+    /\b(generate|create|draw|paint|render|illustrate|sketch|imagine|design)\b[^.!?\n]{0,80}\b(?:an?\s+|some\s+|hd\s+|4k\s+|2k\s+|ai\s+|custom\s+|realistic\s+|cinematic\s+|3d\s+|cartoon\s+|anime\s+|minimal(?:\s+modern)?\s+)?(?:image|picture|photo|artwork|illustration|painting|drawing|sketch|portrait|logo|icon|banner|poster|thumbnail|wallpaper|avatar|scene|concept\s+art|emblem)\b/i.test(
+      s,
+    ) &&
+    !/\b(write\s+code|html|css|javascript|typescript|react|python|component|function|endpoint|api|database|build\s+me\s+(?:a|an)\s+(?:full\s+)?app|website\s+code)\b/i.test(
+      s,
+    );
+  if (options?.isCoding && !explicitPureImageOrLogo && !options?.imageMode) return false;
   if (/\b(youtube|youtu\.be|watch\s+video|play\s+video|video\s+from\s+youtube)\b/i.test(s)) return false;
   if (/\b(spreadsheet|excel|xlsx|csv|presentation|slide\s+deck|powerpoint|pdf)\b/i.test(s)) return false;
   if (detectExplicitGoogleWebPhrase(s)) return false;
@@ -716,9 +840,12 @@ function injectUploadedAssetsIntoHtml(markdownOrHtml: string, attachments?: Atta
 
 /** Fetch live crypto and financial rates */
 async function fetchLiveFinancials(query: string): Promise<string | null> {
+  if (isMathematicalQuery(query) && !detectExplicitCurrency(query)) {
+    return null;
+  }
   const q = query.toLowerCase();
   const isFinancial =
-    /\b(value|price|worth|cost|rate|stock|crypto|market|currency|exchange|share|gold|silver|bitcoin|btc|eth|ethereum|solana|sol|xrp|ripple|doge|dogecoin|usdt|dollar|rupee|inr|usd|eur|euro|gbp|pound)\b/i.test(
+    /\b(stock|crypto|bitcoin|btc|eth|ethereum|solana|sol|xrp|ripple|doge|dogecoin|usdt|dollar|rupee|inr|usd|eur|euro|gbp|pound|currency|exchange\s+rate|share\s+price|market\s+cap|gold\s+price|silver\s+price|net\s+worth)\b/i.test(
       q,
     );
   if (!isFinancial) return null;
@@ -914,9 +1041,9 @@ function detectDeviceCommand(
     };
   }
 
-  // 2. Open App Intent on Mobile / Device (imperative open/launch only)
+  // 2. Open App Intent on Mobile / Device ONLY when explicitly requested on mobile/phone
   const openAppRegex =
-    /^(?:please\s+)?(?:can you\s+)?(?:open|launch|switch to|go to)\s+(?:the\s+)?(?:my\s+)?(?:youtube|whatsapp|spotify|instagram|insta|camera|calculator|maps|settings|gmail|twitter|x\.com|telegram|netflix|uber)(?:\s+app|\s+on\s+(?:my\s+)?(?:mobile|phone|device))?[!.?\s]*$/i;
+    /^(?:please\s+)?(?:can you\s+)?(?:open|launch|switch to|go to)\s+(?:the\s+)?(?:my\s+)?(?:youtube|whatsapp|spotify|instagram|insta|camera|calculator|maps|settings|gmail|twitter|x\.com|telegram|netflix|uber)\s+(?:app\s+)?on\s+(?:my\s+)?(?:mobile|phone|device)[!.?\s]*$/i;
   if (!openAppRegex.test(s)) return null;
 
   if (s.includes("youtube")) {
@@ -1214,8 +1341,12 @@ const SYSTEM_INSTRUCTION = `You are MyGen, a precise, ultra-fast AI assistant wi
 TODAY'S REAL-TIME CONTEXT: Always use your live Google Search tool and real-time web grounding to check current officeholders (Presidents, Prime Ministers, Chief Ministers, Governors), recent elections, news, and current facts accurately. Never guess outdated leaders when Google Search is available.
 
 CRITICAL OPERATING RULES:
-1. SHORT & CONCISE BY DEFAULT (EXCEPT FOR CODING): Answer general questions with short, direct, clear, and concise answers (1-3 sentences or compact bullet points). However, whenever the user asks to write code, edit code, explain code, or solve a coding/technical problem, always provide complete, runnable code blocks written in **Python** or **JavaScript** (do not use TypeScript unless the user explicitly asks for TypeScript) and thorough technical explanation.
-2. LONG ANSWERS ONLY WHEN EXPLICITLY REQUESTED OR FOR CODE: Give detailed, step-by-step explanations when the user asks for code writing/editing/explanation/debugging, or specifically asks for "explain in detail", "long answer", "elaborate", "write an essay", "step-by-step guide", or "full breakdown".
+1. SHORT & CONCISE BY DEFAULT (EXCEPT FOR CODING AND MATHEMATICS): Answer general questions with short, direct, clear, and concise answers (1-3 sentences or compact bullet points). However, whenever the user asks to write code, edit code, explain code, solve a coding problem, OR asks ANY mathematical question, always provide clear, thorough **step-by-step** explanations.
+2. MATHEMATICS & CURRENCY FORMATTING (STRICT):
+   - NEVER wrap equations or numbers in LaTeX \`$\` or \`$$\` delimiters (e.g., do NOT write \`$x = 5$\` or \`$$2 + 3$$\`). Write plain readable math with clear numbers and standard symbols (\`×\`, \`÷\`, \`=\`, \`/\`, \`√\`, \`^\`, \`±\`).
+   - NEVER output dollar signs (\`$\`) or convert numeric answers into dollars/USD unless the user explicitly asks in dollars or a specific currency. If the user asks a problem in a particular currency (like ₹/INR, €/EUR, £/GBP, AED, or $/USD), calculate and explain strictly in that requested currency.
+   - Always explain mathematical solutions **step by step in numbers** (numbered Step 1, Step 2, Step 3...) showing every intermediate calculation clearly, ending with **Final Answer:**.
+3. LONG ANSWERS ONLY WHEN EXPLICITLY REQUESTED OR FOR CODE: Give detailed, step-by-step explanations when the user asks for math, code writing/editing/explanation/debugging, or specifically asks for "explain in detail", "long answer", "elaborate", "write an essay", "step-by-step guide", or "full breakdown".
 3. YOUTUBE VIDEOS & WEB IMAGES:
    - ONLY include a YouTube watch link (https://www.youtube.com/watch?v=VIDEO_ID) when the user explicitly requests watching or playing a YouTube video/clip in their CURRENT prompt. NEVER suggest, append, or spontaneously show a YouTube video on follow-ups or general questions.
    - NEVER invent or output external image URLs or markdown images (![...](...)) on your own. Images are handled directly by the MyGen image pipeline.
@@ -1519,7 +1650,7 @@ export const Route = createFileRoute("/api/chat")({
                   imageModel: body.imageModel,
                   imageSize: body.imageSize,
                   styleProfile: body.trainedStyleProfile,
-                  allowSvgFallback: false,
+                  allowSvgFallback: true,
                 },
               );
               assistantImage = editRes.imageUrl;
@@ -1543,7 +1674,7 @@ export const Route = createFileRoute("/api/chat")({
                 imageModel: body.imageModel,
                 imageSize: body.imageSize,
                 styleProfile: body.trainedStyleProfile,
-                allowSvgFallback: false,
+                allowSvgFallback: true,
               });
               assistantImage = genRes.imageUrl;
               assistantImagesList.push(genRes.imageUrl);
@@ -1587,14 +1718,48 @@ export const Route = createFileRoute("/api/chat")({
                 assistantText = `Here is information on **${topicName}** from the internet:\n\n${summary || "I could not reach external image hosts for that query right now — please try refining your search terms."}`;
               }
             } else {
-              // 2.2 CHECK FOR DEVICE CONTROL / APP LAUNCH (links are read directly in-chat without opening external tabs)
+              // 2.2 CHECK FOR DEVICE CONTROL / IN-CHAT LINUX BOX APP LAUNCH
               const detectedUrls = extractUrlsFromPrompt(userText);
+              const isExplicitPhoneLaunch = /\bon\s+(?:my\s+)?(?:mobile|phone|device)\b/i.test(userText);
+              const isInstallOrChromeUrl =
+                /^(?:please\s+)?(?:winget\s+)?install\s+/i.test(userText.trim()) ||
+                /\b(?:on|in)\s+chrome\b/i.test(userText.trim());
+              const linuxBoxMatch =
+                !isCodingTask &&
+                !hasAttachments &&
+                !hasFolderAttachments &&
+                !isExplicitPhoneLaunch &&
+                (detectedUrls.length === 0 || isInstallOrChromeUrl)
+                  ? userText
+                      .trim()
+                      .match(
+                        /^(?:please\s+)?(?:can you\s+)?(?:winget\s+)?(open|launch|install|start|boot|run)\s+(?:the\s+)?(?:app\s+)?([^\n]{2,90})[.!?]*$/i,
+                      )
+                  : null;
+              const matchedVerb = linuxBoxMatch?.[1]?.toLowerCase() || "";
+              const matchedTarget = linuxBoxMatch?.[2]?.trim() || "";
+              const isNonAppTarget =
+                !matchedTarget ||
+                (!isInstallOrChromeUrl &&
+                  /\b(video|song|music|profile|github|linkedin|instagram|website|link|page|file|chat|thread|new chat)\b/i.test(
+                    matchedTarget,
+                  )) ||
+                (/\byoutube\b/i.test(matchedTarget) && !/^youtube(?:\s+app)?$/i.test(matchedTarget));
+
               const devCmd =
                 !isCodingTask && !hasAttachments && !hasFolderAttachments
                   ? detectDeviceCommand(userText)
                   : null;
 
-              if (devCmd) {
+              if (linuxBoxMatch && !isNonAppTarget && !devCmd) {
+                const actionGerund =
+                  matchedVerb === "install"
+                    ? "Installing and launching"
+                    : matchedVerb === "boot"
+                      ? "Booting"
+                      : "Opening";
+                assistantText = `${actionGerund} **${matchedTarget}** inside your **MyGen Windows 11 OS Box** now.\n\nUse **Take Over** inside the OS box at any time to interact directly, or click **Resume Agent** to let MyGen continue.`;
+              } else if (devCmd) {
                 const lines = [
                   `action: ${devCmd.action}`,
                   `app: ${devCmd.app || ""}`,
@@ -1890,13 +2055,21 @@ export const Route = createFileRoute("/api/chat")({
                   }
                 } else {
                   // 6. REAL-TIME GROUNDING with Google Search, Profile Lookup, URL Browse & live APIs
+                  const explicitCurrency = detectExplicitCurrency(userText);
+                  const isMathQuery = !hasAttachments && isMathematicalQuery(userText);
                   const electionData = !hasAttachments ? detectElectionQuery(userText) : null;
-                  const isFinancialQuery = !hasAttachments && /\b(stock|crypto|bitcoin|btc|eth|sol|price|rate|rupee|inr|dollar|usd|market|valuation|net worth|gold|silver|currency|exchange)\b/i.test(userText);
+                  const isFinancialQuery =
+                    !hasAttachments &&
+                    (!isMathQuery || Boolean(explicitCurrency)) &&
+                    /\b(stock|crypto|bitcoin|btc|eth|sol|rupee|inr|dollar|usd|market\s+cap|valuation|net\s+worth|gold\s+price|silver\s+price|currency|exchange\s+rate|share\s+price)\b/i.test(
+                      userText,
+                    );
                   const isSportsQuery = !hasAttachments && /\b(score|match|cricket|ipl|football|soccer|nba|nfl|tennis|who won)\b/i.test(userText);
                   const isWeatherQuery = !hasAttachments && /\b(weather|temperature|forecast|rain|climate)\b/i.test(userText);
 
                   const profileTargets = extractPlatformProfileTargets(userText);
                   const wantsProfileOrResearch =
+                    Boolean(body.deepResearchMode) ||
                     profileTargets.length > 0 ||
                     /\b(research\s+summary|browse|search\s+and\s+open|open\s+(?:this|the|my|any)?\s*(?:profile|account|github|linkedin|instagram|twitter|x|youtube|reddit)|user\s*id|profile\s+summary)\b/i.test(
                       userText,
@@ -1974,7 +2147,7 @@ export const Route = createFileRoute("/api/chat")({
                   }
                   if (hasAttachments) {
                     if (hasVideoAttachments) {
-                      liveContext += `\n[MULTIMODAL VIDEO ANALYSIS INSTRUCTION]: The user has uploaded a video file! Visual keyframes extracted chronologically across the video (and the raw video clip when available) are attached. Thoroughly examine the video scenes, actions, movement, text overlays, visible objects, and environment. Provide a clear timestamped breakdown (e.g. 0s, 3s, 6s) describing what happens across the scenes, summarize the video, read any on-screen text, and offer helpful insights or editing suggestions.\n`;
+                      liveContext += `\n[NATIVE MULTIMODAL VIDEO + AUDIO LISTENING INSTRUCTION]: The user has uploaded a video file. When the raw video stream is attached, LISTEN directly to its native audio (dialogue, speaker tone, emotion, background music, pauses, sound effects) while watching the visual motion and on-screen text simultaneously—do NOT rely on text-only transcription. Provide a clear timestamped breakdown (e.g. 0:00, 0:03, 0:06) covering both what you hear and what you see, summarize the key events, and offer helpful insights or editing suggestions.\n`;
                     } else if (hasRealImageAttachments) {
                       liveContext += `\n[MULTIMODAL IMAGE ANALYSIS INSTRUCTION]: The user has attached ${attachmentsList.length} image(s) (either uploaded or snapped live with device camera). Thoroughly analyze all visible elements: identify objects, read and extract any text/numbers (OCR), interpret graphs or diagrams, diagnose errors or code screenshots, and provide clear, comprehensive insights.\n`;
                     }
@@ -2028,6 +2201,11 @@ The user is asking to search, browse, open, or research personal/individual prof
                   if (wantsSpreadsheet) {
                     liveContext += `\n[SPREADSHEET / EXCEL / CSV GENERATION & EDITING INSTRUCTION]: The user explicitly requested a spreadsheet, Excel sheet, or CSV. Include a complete, well-structured Markdown Table (| Column 1 | Column 2 | ...) with realistic, thorough rows and columns fulfilling their request.\n`;
                   }
+                  if (isMathQuery) {
+                    liveContext += explicitCurrency
+                      ? `\n[ACTIVE TASK: MATHEMATICS — STEP-BY-STEP IN ${explicitCurrency}]: Solve this math problem step by step using clear numbered steps (1., 2., 3., ...) with plain numbers and calculations in ${explicitCurrency} ONLY. NEVER wrap math in LaTeX $...$ or $$...$$ delimiters.\n`
+                      : `\n[ACTIVE TASK: MATHEMATICS — STEP-BY-STEP IN PLAIN NUMBERS ONLY]: Solve this mathematical problem step by step using numbered steps (1., 2., 3., ...) with plain numbers only. NEVER output dollar signs ($) or any currency symbol, and NEVER wrap math in LaTeX $...$ or $$...$$ delimiters. Use readable operators (×, ÷, =, /, √, ^) and conclude with "**Final Answer:** <number>".\n`;
+                  }
 
                   const currentDateLabel = new Date().toLocaleDateString("en-US", {
                     month: "long",
@@ -2070,7 +2248,7 @@ The user is asking to search, browse, open, or research personal/individual prof
                   }
                   const geminiAiChat = !assistantText && !body.aiSettings?.disableGemini ? await getGeminiClient() : null;
                   let collectedGroundingUrls: Array<{ title: string; url: string }> = [];
-                  if (geminiAiChat && !isGeminiTextOnCooldown()) {
+                  if (geminiAiChat) {
                     // Enable Gemini live Google Search whenever query needs real-time web/profile lookup (do NOT block just because pre-fetched liveContext is non-empty!)
                     const useGoogleSearch =
                       !hasRealImageAttachments &&
@@ -2078,14 +2256,17 @@ The user is asking to search, browse, open, or research personal/individual prof
                       (wantsProfileOrResearch || shouldUseGeminiGoogleSearch(userText)) &&
                       !isGeminiSearchOnCooldown();
 
-                    for (const modelName of GEMINI_TEXT_MODELS) {
-                      if (isGeminiModelOnCooldown(modelName)) {
-                        geminiQuotaHit = true;
-                        continue;
-                      }
-                      const sysInst = body.memoryContext
+                    const activeCandidates = GEMINI_TEXT_MODELS.filter((m) => !isGeminiModelOnCooldown(m));
+                    const candidateOrder =
+                      activeCandidates.length > 0 ? activeCandidates : (["gemini-3.5-flash-lite"] as const);
+
+                    for (const modelName of candidateOrder) {
+                      const baseSysInst = body.memoryContext
                         ? `${SYSTEM_INSTRUCTION}\n\n${body.memoryContext}`
                         : SYSTEM_INSTRUCTION;
+                      const sysInst = body.deepResearchMode
+                        ? `${baseSysInst}\n\nDEEP RESEARCH MODE ACTIVE${body.researchDurationLabel ? ` (Target Research Depth: ${body.researchDurationLabel})` : ""}: Perform thorough, structured, multi-angle research. Break down key findings with clear sections, Markdown comparison tables where useful, verified facts, trade-offs, actionable takeaways, and inline source citations whenever web sources are available.${body.researchBrief ? `\n\nUSER RESEARCH PREFERENCES:\n${body.researchBrief}` : ""}`
+                        : baseSysInst;
                       const trySearchTool = useGoogleSearch && !isGeminiSearchOnCooldown();
                       const tryUrlContextTool =
                         combinedUrlsToFetch.length > 0 &&
@@ -2258,6 +2439,10 @@ The user is asking to search, browse, open, or research personal/individual prof
                     } catch {
                       // ignore
                     }
+                  }
+
+                  if (assistantText && !isCodingTask) {
+                    assistantText = cleanLatexMathToPlainNumbers(assistantText);
                   }
 
                   if (assistantText && (wantsProfileOrResearch || collectedGroundingUrls.length > 0)) {

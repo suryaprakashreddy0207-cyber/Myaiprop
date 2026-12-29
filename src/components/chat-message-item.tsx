@@ -20,6 +20,7 @@ import {
   Share2,
   Sliders,
   Sparkles,
+  Telescope,
   ThumbsDown,
   ThumbsUp,
   Trash2,
@@ -474,118 +475,164 @@ export const ChatMessageItem = memo(function ChatMessageItem({
         </div>
       ) : null}
 
-      {/* Interactive Hard-Project Clarifying Questions & Options */}
-      {m.clarification && (
-        <div className="mt-1 w-full max-w-xl rounded-2xl border border-white/[0.12] bg-[#1b1b1b] p-4 shadow-xl space-y-3.5">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] pb-2.5">
-            <div className="flex items-center gap-2">
-              <HelpCircle className="size-4 text-neutral-300 shrink-0" />
-              <span className="text-xs font-semibold text-white">
-                Project Scope &amp; Architecture Choices
-              </span>
+      {/* Interactive Project or Deep Research Clarifying Questions & Options */}
+      {m.clarification && (() => {
+        const isResearchClar = m.clarification.kind === "research";
+        return (
+          <div
+            className={cn(
+              "mt-1 w-full max-w-xl rounded-2xl border p-4 shadow-xl space-y-3.5",
+              isResearchClar
+                ? "border-indigo-400/25 bg-[#171824]"
+                : "border-white/[0.12] bg-[#1b1b1b]",
+            )}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] pb-2.5">
+              <div className="flex items-center gap-2">
+                {isResearchClar ? (
+                  <Telescope className="size-4 text-indigo-300 shrink-0" />
+                ) : (
+                  <HelpCircle className="size-4 text-neutral-300 shrink-0" />
+                )}
+                <span className="text-xs font-semibold text-white">
+                  {isResearchClar
+                    ? "Deep Research Setup · Quick Questions"
+                    : "Project Scope & Architecture Choices"}
+                </span>
+              </div>
+              {m.clarification.requestedDurationLabel && (
+                <span
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold",
+                    isResearchClar
+                      ? "bg-indigo-500/20 border-indigo-400/35 text-indigo-200"
+                      : "bg-white/[0.08] border-white/15 text-neutral-200",
+                  )}
+                >
+                  <Clock className="size-3" />
+                  <span>
+                    {isResearchClar
+                      ? `Research time: ${m.clarification.requestedDurationLabel}`
+                      : `Timed build: ${m.clarification.requestedDurationLabel}`}
+                  </span>
+                </span>
+              )}
             </div>
-            {m.clarification.requestedDurationLabel && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-white/[0.08] border border-white/15 px-2.5 py-0.5 text-[10px] font-semibold text-neutral-200">
-                <Clock className="size-3" />
-                <span>Timed build: {m.clarification.requestedDurationLabel}</span>
-              </span>
+
+            {m.clarification.status === "pending" ? (
+              <>
+                <div className="space-y-3">
+                  {m.clarification.questions.map((q) => {
+                    const chosen = m.clarification!.selectedAnswers[q.id] || [];
+                    return (
+                      <div key={q.id} className="space-y-1.5">
+                        <div className="text-xs font-medium text-neutral-200">{q.question}</div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {q.options.map((opt) => {
+                            const active = chosen.includes(opt);
+                            return (
+                              <button
+                                key={opt}
+                                type="button"
+                                disabled={sending}
+                                onClick={() =>
+                                  onToggleClarificationOption(m.id, q.id, opt, q.multiSelect)
+                                }
+                                className={cn(
+                                  "inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium transition cursor-pointer disabled:opacity-50 text-left",
+                                  active
+                                    ? isResearchClar
+                                      ? "border-indigo-400/60 bg-indigo-500/25 text-white"
+                                      : "border-white/40 bg-white/15 text-white"
+                                    : "border-white/[0.1] bg-[#141414] text-neutral-300 hover:border-white/25 hover:text-white",
+                                )}
+                              >
+                                {active && <Check className="size-3 text-white shrink-0" />}
+                                <span>{opt}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <input
+                  type="text"
+                  value={m.clarification.customNote || ""}
+                  disabled={sending}
+                  onChange={(e) => onUpdateClarificationNote(m.id, e.target.value)}
+                  placeholder={
+                    isResearchClar
+                      ? "Optional: specific sites, regions, metrics, or extra angles..."
+                      : "Optional extra requirements or preferences..."
+                  }
+                  className="w-full rounded-xl border border-white/[0.12] bg-[#141414] px-3 py-2 text-xs text-white placeholder:text-neutral-500 outline-none focus:border-white/30"
+                />
+
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={sending}
+                    onClick={() => onSubmitClarification(m.id, m.clarification!, "submitted")}
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold shadow transition cursor-pointer disabled:opacity-50",
+                      isResearchClar
+                        ? "bg-indigo-500 text-white hover:bg-indigo-400"
+                        : "bg-white text-[#141414] hover:bg-neutral-200",
+                    )}
+                  >
+                    {isResearchClar ? (
+                      <Telescope className="size-3.5" />
+                    ) : (
+                      <Code className="size-3.5" />
+                    )}
+                    <span>{isResearchClar ? "Start Research" : "Start Coding"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={sending}
+                    onClick={() => onSubmitClarification(m.id, m.clarification!, "skipped")}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.12] bg-[#141414] px-3 py-1.5 text-xs font-medium text-neutral-300 hover:text-white transition cursor-pointer disabled:opacity-50"
+                  >
+                    <span>
+                      {isResearchClar ? "Skip & Research Now" : "Skip & Build Now"}
+                    </span>
+                  </button>
+                </div>
+              </>
+            ) : (
+              <div className="space-y-1.5 text-[11px] text-neutral-300">
+                {m.clarification.status === "skipped" ? (
+                  <div className="italic text-neutral-400">
+                    {isResearchClar
+                      ? "Skipped preferences — ran standard deep research."
+                      : "Skipped preferences — built with smart defaults."}
+                  </div>
+                ) : (
+                  m.clarification.questions.map((q) => {
+                    const picked = m.clarification!.selectedAnswers[q.id];
+                    if (!picked || picked.length === 0) return null;
+                    return (
+                      <div key={q.id} className="flex flex-wrap items-baseline gap-1.5">
+                        <span className="text-blue-300/70">{q.question}</span>
+                        <span className="font-semibold text-cyan-200">{picked.join(", ")}</span>
+                      </div>
+                    );
+                  })
+                )}
+                {m.clarification.customNote?.trim() && (
+                  <div>
+                    <span className="text-blue-300/70">Note: </span>
+                    <span className="text-white">{m.clarification.customNote}</span>
+                  </div>
+                )}
+              </div>
             )}
           </div>
-
-          {m.clarification.status === "pending" ? (
-            <>
-              <div className="space-y-3">
-                {m.clarification.questions.map((q) => {
-                  const chosen = m.clarification!.selectedAnswers[q.id] || [];
-                  return (
-                    <div key={q.id} className="space-y-1.5">
-                      <div className="text-xs font-medium text-neutral-200">{q.question}</div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {q.options.map((opt) => {
-                          const active = chosen.includes(opt);
-                          return (
-                            <button
-                              key={opt}
-                              type="button"
-                              disabled={sending}
-                              onClick={() =>
-                                onToggleClarificationOption(m.id, q.id, opt, q.multiSelect)
-                              }
-                              className={cn(
-                                "inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium transition cursor-pointer disabled:opacity-50 text-left",
-                                active
-                                  ? "border-white/40 bg-white/15 text-white"
-                                  : "border-white/[0.1] bg-[#141414] text-neutral-300 hover:border-white/25 hover:text-white",
-                              )}
-                            >
-                              {active && <Check className="size-3 text-white shrink-0" />}
-                              <span>{opt}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              <input
-                type="text"
-                value={m.clarification.customNote || ""}
-                disabled={sending}
-                onChange={(e) => onUpdateClarificationNote(m.id, e.target.value)}
-                placeholder="Optional extra requirements or preferences..."
-                className="w-full rounded-xl border border-white/[0.12] bg-[#141414] px-3 py-2 text-xs text-white placeholder:text-neutral-500 outline-none focus:border-white/30"
-              />
-
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                <button
-                  type="button"
-                  disabled={sending}
-                  onClick={() => onSubmitClarification(m.id, m.clarification!, "submitted")}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3.5 py-1.5 text-xs font-semibold text-[#141414] shadow hover:bg-neutral-200 transition cursor-pointer disabled:opacity-50"
-                >
-                  <Code className="size-3.5" />
-                  <span>Start Coding</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={sending}
-                  onClick={() => onSubmitClarification(m.id, m.clarification!, "skipped")}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.12] bg-[#141414] px-3 py-1.5 text-xs font-medium text-neutral-300 hover:text-white transition cursor-pointer disabled:opacity-50"
-                >
-                  <span>Skip &amp; Build Now</span>
-                </button>
-              </div>
-            </>
-          ) : (
-            <div className="space-y-1.5 text-[11px] text-neutral-300">
-              {m.clarification.status === "skipped" ? (
-                <div className="italic text-neutral-400">
-                  Skipped preferences — built with smart defaults.
-                </div>
-              ) : (
-                m.clarification.questions.map((q) => {
-                  const picked = m.clarification!.selectedAnswers[q.id];
-                  if (!picked || picked.length === 0) return null;
-                  return (
-                    <div key={q.id} className="flex flex-wrap items-baseline gap-1.5">
-                      <span className="text-blue-300/70">{q.question}</span>
-                      <span className="font-semibold text-cyan-200">{picked.join(", ")}</span>
-                    </div>
-                  );
-                })
-              )}
-              {m.clarification.customNote?.trim() && (
-                <div>
-                  <span className="text-blue-300/70">Note: </span>
-                  <span className="text-white">{m.clarification.customNote}</span>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      )}
+        );
+      })()}
 
       {/* Prompt-Triggered Device, Wi-Fi & Smart TV Diagnostic Card */}
       {m.deviceDiagnostic && onCompleteDeviceDiagnostic && onDeclineDeviceDiagnostic && (

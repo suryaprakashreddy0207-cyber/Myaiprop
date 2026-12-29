@@ -6,11 +6,13 @@ export interface ChatWhatsAppCardData {
   recipient: string;
   recipientName?: string;
   messageText: string;
-  status: "sent" | "delivered" | "read";
+  status: "sent" | "delivered" | "read" | "ready";
   timestamp: string;
   isAiAutoResponder?: boolean;
   businessName?: string;
   conversationSnippet?: string;
+  waUrl?: string;
+  deliveryMode?: "cloud_api" | "web_bridge";
 }
 
 export function ChatWhatsAppCard({
@@ -20,6 +22,7 @@ export function ChatWhatsAppCard({
   data: ChatWhatsAppCardData;
   onOpenLiveViewer?: () => void;
 }) {
+  const isCloudSent = data.deliveryMode === "cloud_api";
   return (
     <div className="my-2.5 max-w-lg rounded-2xl border border-emerald-500/40 bg-gradient-to-br from-[#061521] via-[#081b29] to-[#040e17] p-3.5 shadow-2xl text-white space-y-3 animate-in fade-in">
       {/* Header */}
@@ -30,7 +33,7 @@ export function ChatWhatsAppCard({
           </div>
           <div>
             <div className="flex items-center gap-1.5 text-xs font-bold text-white">
-              <span>WhatsApp {data.isAiAutoResponder ? "AI Auto-Negotiator" : "Dispatched"}</span>
+              <span>WhatsApp {data.isAiAutoResponder ? "AI Agent" : "Dispatch"}</span>
               <span className="size-1.5 rounded-full bg-emerald-400 animate-pulse" />
             </div>
             <div className="text-[10px] text-emerald-300/80 font-mono">
@@ -40,7 +43,7 @@ export function ChatWhatsAppCard({
         </div>
 
         <span className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[9px] font-bold text-emerald-300">
-          {data.isAiAutoResponder ? "Auto-Negotiated" : "Delivered"}
+          {isCloudSent ? "Sent via Cloud API" : "Ready in WhatsApp"}
         </span>
       </div>
 
@@ -49,7 +52,7 @@ export function ChatWhatsAppCard({
         {data.isAiAutoResponder && (
           <div className="flex items-center gap-1 text-[10px] font-semibold text-emerald-200 opacity-90">
             <Bot className="size-3 text-cyan-300" />
-            <span>MyGen Business Negotiator • {data.businessName || "MyGen"}</span>
+            <span>MyGen Business Agent • {data.businessName || "MyGen"}</span>
           </div>
         )}
         <p className="text-xs leading-relaxed whitespace-pre-wrap">{data.messageText}</p>
@@ -60,21 +63,34 @@ export function ChatWhatsAppCard({
       </div>
 
       {/* Footer Info & Action */}
-      <div className="flex items-center justify-between text-[11px] text-blue-200/70 pt-0.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-blue-200/70 pt-0.5">
         <span className="flex items-center gap-1">
           <Sparkles className="size-3 text-emerald-400" />
-          <span>MyGen listening 24/7 for customer replies</span>
+          <span>{isCloudSent ? "Delivered through Meta Cloud API" : "Open WhatsApp to send instantly"}</span>
         </span>
-        {onOpenLiveViewer && (
-          <button
-            type="button"
-            onClick={onOpenLiveViewer}
-            className="flex items-center gap-1 text-emerald-400 hover:text-emerald-300 font-semibold hover:underline cursor-pointer"
-          >
-            <span>Live Chats</span>
-            <ArrowUpRight className="size-3" />
-          </button>
-        )}
+        <div className="flex items-center gap-3">
+          {data.waUrl && (
+            <a
+              href={data.waUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center gap-1 rounded-lg bg-emerald-600/90 hover:bg-emerald-500 px-2.5 py-1 text-[11px] font-semibold text-white transition"
+            >
+              <span>Open WhatsApp</span>
+              <ArrowUpRight className="size-3" />
+            </a>
+          )}
+          {onOpenLiveViewer && (
+            <button
+              type="button"
+              onClick={onOpenLiveViewer}
+              className="flex items-center gap-1 text-emerald-400 hover:text-emerald-300 font-semibold hover:underline cursor-pointer"
+            >
+              <span>Live Chats</span>
+              <ArrowUpRight className="size-3" />
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

@@ -72,7 +72,7 @@ export const DEFAULT_TABS: CustomTabItem[] = [
   { id: "chat", label: "AI Chat", path: "/chat", iconName: "MessageSquare", enabled: true, category: "core" },
   { id: "projects", label: "Projects", path: "/projects", iconName: "Folder", enabled: true, category: "developer" },
   { id: "build", label: "No-code", path: "/build", iconName: "Blocks", enabled: true, category: "developer" },
-  { id: "research", label: "Research", path: "/research", iconName: "Telescope", enabled: true, category: "productivity" },
+  { id: "imagination", label: "Imagination", path: "/imagination", iconName: "Film", enabled: true, category: "creative" },
 ];
 
 export interface CustomAIConfig {
@@ -112,6 +112,8 @@ export function loadCustomAIConfig(): CustomAIConfig {
       Array.isArray(parsed.tabs) && parsed.tabs.length > 0 ? parsed.tabs : DEFAULT_TABS;
     const filteredTabs = rawTabs.filter(
       (t) =>
+        t.id !== "agent" &&
+        t.path !== "/agent" &&
         t.id !== "voice" &&
         t.path !== "/voice" &&
         t.id !== "video" &&
@@ -120,12 +122,20 @@ export function loadCustomAIConfig(): CustomAIConfig {
         t.id !== "paper" &&
         t.path !== "/paper-text" &&
         t.id !== "plugins" &&
-        t.path !== "/plugins",
+        t.path !== "/plugins" &&
+        t.id !== "research" &&
+        t.path !== "/research",
     );
     const byId = new Map(filteredTabs.map((t) => [t.id, t]));
     const sanitizedTabs: CustomTabItem[] = DEFAULT_TABS.map((defTab) => {
       const existing = byId.get(defTab.id);
-      return existing ? { ...defTab, ...existing, enabled: defTab.id === "build" ? true : existing.enabled } : defTab;
+      return existing
+        ? {
+            ...defTab,
+            ...existing,
+            enabled: defTab.id === "build" || defTab.id === "imagination" ? true : existing.enabled,
+          }
+        : defTab;
     });
     for (const extra of filteredTabs) {
       if (!DEFAULT_TABS.some((d) => d.id === extra.id)) {

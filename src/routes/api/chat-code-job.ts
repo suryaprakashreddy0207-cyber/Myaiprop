@@ -491,15 +491,23 @@ async function streamWithStageGuard(params: {
   mediaParts?: any[];
 }): Promise<string> {
   const { ai, modelName, userPrompt, fullSystem, fastMode, perModelBudgetMs, mediaParts } = params;
+  const maxFirstToken = modelName.startsWith("gemini-4")
+    ? fastMode
+      ? 22000
+      : 35000
+    : fastMode
+      ? 18000
+      : 26000;
   const firstTokenBudgetMs = Math.min(
-    Math.max(12000, perModelBudgetMs - 2000),
-    modelName.startsWith("gemini-4") ? 22000 : fastMode ? 20000 : 32000,
+    Math.max(8000, perModelBudgetMs - 2500),
+    maxFirstToken,
   );
   const startAt = Date.now();
   let accumulated = "";
   let lastFinishReason = "";
   let firstChunkTimer: ReturnType<typeof setTimeout> | null = null;
   let totalTimer: ReturnType<typeof setTimeout> | null = null;
+  const abortController = new AbortController();
 
   const contentsPayload: any =
     Array.isArray(mediaParts) && mediaParts.length > 0
@@ -511,12 +519,13 @@ async function streamWithStageGuard(params: {
       model: modelName,
       contents: contentsPayload,
       config: {
+        abortSignal: abortController.signal,
         systemInstruction: fullSystem,
         maxOutputTokens: fastMode ? 32768 : 65536,
         ...(modelName.startsWith("gemini-4")
           ? {
               thinkingConfig: {
-                thinkingLevel: ThinkingLevel.LOW,
+                thinkingLevel: fastMode ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW,
               },
             }
           : {}),
@@ -524,6 +533,7 @@ async function streamWithStageGuard(params: {
     });
 
     for await (const chunk of stream) {
+      if (abortController.signal.aborted) break;
       const text = extractStageChunkText(chunk);
       const fr = (chunk as any)?.candidates?.[0]?.finishReason;
       if (fr) lastFinishReason = String(fr);
@@ -544,6 +554,7 @@ async function streamWithStageGuard(params: {
       (/<!doctype\s+html|<html[\s>]/i.test(accumulated) && !/<\/html>/i.test(accumulated)) ||
       (accumulated.match(/```/g) || []).length % 2 === 1;
     if (
+      !abortController.signal.aborted &&
       (lastFinishReason === "MAX_TOKENS" || (!fastMode && hasUnclosedHtml)) &&
       accumulated.trim().length > 1500 &&
       Date.now() - startAt < perModelBudgetMs - 10000
@@ -554,6 +565,7 @@ async function streamWithStageGuard(params: {
           model: modelName,
           contents: `Continue seamlessly from the exact character where the previous code output ended. Do NOT repeat earlier lines or restart from <!DOCTYPE html>. Complete every remaining module, closing </script>, </body>, </html> tags, and closing \`\`\` fence cleanly.\n\nTAIL OF PREVIOUS OUTPUT:\n${tailSlice}`,
           config: {
+            abortSignal: abortController.signal,
             systemInstruction: fullSystem,
             maxOutputTokens: 32768,
             ...(modelName.startsWith("gemini-4")
@@ -562,6 +574,7 @@ async function streamWithStageGuard(params: {
           },
         });
         for await (const contChunk of contStream) {
+          if (abortController.signal.aborted) break;
           const ct = extractStageChunkText(contChunk);
           if (ct) accumulated += ct;
           if (Date.now() - startAt > perModelBudgetMs - 1000) break;
@@ -573,15 +586,19 @@ async function streamWithStageGuard(params: {
 
     return accumulated.trim();
   })();
+  // Prevent unhandled rejections if timeout wins the race
+  streamPromise.catch(() => {});
 
   const timeoutPromise = new Promise<never>((_, reject) => {
     firstChunkTimer = setTimeout(() => {
       if (!accumulated.trim()) {
+        abortController.abort();
         reject(new Error(`Code stage timed out (${modelName})`));
       }
     }, firstTokenBudgetMs);
 
     totalTimer = setTimeout(() => {
+      abortController.abort();
       reject(new Error(`Code stage timed out (${modelName})`));
     }, perModelBudgetMs);
   });
@@ -596,6 +613,7 @@ async function streamWithStageGuard(params: {
     }
     throw err;
   } finally {
+    abortController.abort();
     if (firstChunkTimer) clearTimeout(firstChunkTimer);
     if (totalTimer) clearTimeout(totalTimer);
   }
@@ -616,21 +634,23 @@ async function generateCodeStage(
   const hardBudgetMs = Math.max(5000, Math.min(timeoutMs, 135000));
   const stageDeadline = Date.now() + hardBudgetMs;
 
-  const ai = !isGeminiTextOnCooldown() ? await getGeminiClient() : null;
+  const ai = await getGeminiClient();
+  const stageErrors: string[] = [];
   if (ai) {
     const baseModels = [...GEMINI_TEXT_MODELS];
     const orderedModels = fastMode
       ? [...baseModels].reverse()
       : baseModels;
+    const uncooledModels = orderedModels.filter((m) => !isGeminiModelOnCooldown(m));
+    const streamCandidates = uncooledModels.length > 0 ? uncooledModels : (["gemini-3.5-flash-lite"] as const);
 
-    for (const modelName of orderedModels) {
-      if (isGeminiModelOnCooldown(modelName)) continue;
+    for (const modelName of streamCandidates) {
       const remainingMs = stageDeadline - Date.now();
-      if (remainingMs < 4000) break;
+      if (remainingMs < 8000) break;
 
       const perModelBudgetMs = Math.min(
         remainingMs,
-        fastMode ? 38000 : 115000,
+        fastMode ? 42000 : 115000,
       );
 
       for (let attempt = 0; attempt < 2; attempt++) {
@@ -650,8 +670,8 @@ async function generateCodeStage(
           break;
         } catch (err: any) {
           const msg = String(err?.message || err || "");
-          const isTimeout = /timed out|ETIMEDOUT|AbortError/i.test(msg);
-          console.warn(`[CodeJob] ${modelName} error:`, msg.slice(0, 180));
+          const isTimeout = /timed out|ETIMEDOUT|AbortError|aborted/i.test(msg);
+          stageErrors.push(`${modelName}: ${msg.slice(0, 120)}`);
 
           if (
             isGeminiQuotaOrRateLimitError(err) ||
@@ -663,20 +683,74 @@ async function generateCodeStage(
 
           if (isTimeout) {
             // Do NOT retry the same stalled model; cooldown briefly and advance immediately
-            markGeminiModelSlowCooldown(modelName, 90_000);
+            markGeminiModelSlowCooldown(modelName, 30_000);
             break;
           }
 
           if (
             attempt === 0 &&
             isGeminiTransientError(err) &&
-            stageDeadline - Date.now() > 10000
+            stageDeadline - Date.now() > 12000
           ) {
             await new Promise((r) => setTimeout(r, 600 + Math.random() * 400));
             continue;
           }
           break;
         }
+      }
+    }
+
+    // Reliable non-streaming fallback if streaming stalled, missed first token, or cooled down briefly
+    const fallbackCandidates = orderedModels.filter((m) => !isGeminiModelOnCooldown(m));
+    const nonStreamCandidates =
+      fallbackCandidates.length > 0 ? fallbackCandidates : (["gemini-3.5-flash-lite"] as const);
+    for (const modelName of nonStreamCandidates) {
+      const remainingMs = stageDeadline - Date.now();
+      if (remainingMs < 8000) break;
+      const nonStreamBudget = Math.min(remainingMs, 45000);
+      const fallbackAbort = new AbortController();
+      let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const contentsPayload: any =
+          Array.isArray(mediaParts) && mediaParts.length > 0
+            ? [{ role: "user", parts: [...mediaParts, { text: userPrompt }] }]
+            : userPrompt;
+        const callPromise = ai.models.generateContent({
+          model: modelName,
+          contents: contentsPayload,
+          config: {
+            abortSignal: fallbackAbort.signal,
+            systemInstruction: fullSystem,
+            maxOutputTokens: fastMode ? 32768 : 65536,
+            ...(modelName.startsWith("gemini-4")
+              ? { thinkingConfig: { thinkingLevel: fastMode ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW } }
+              : {}),
+          },
+        });
+        callPromise.catch(() => {});
+        const res = await Promise.race([
+          callPromise,
+          new Promise<never>((_, reject) => {
+            fallbackTimer = setTimeout(() => {
+              fallbackAbort.abort();
+              reject(new Error(`Non-stream code timeout (${modelName})`));
+            }, nonStreamBudget);
+          }),
+        ]);
+        const parsed = extractStageResponseText(res);
+        if (parsed.length > 20) {
+          return sanitizeModelBranding(parsed);
+        }
+      } catch (err: any) {
+        stageErrors.push(`${modelName}(fallback): ${String(err?.message || err || "").slice(0, 120)}`);
+        if (isGeminiQuotaOrRateLimitError(err)) {
+          markGeminiModelQuotaHit(modelName, err);
+        } else {
+          markGeminiModelSlowCooldown(modelName, 30_000);
+        }
+      } finally {
+        fallbackAbort.abort();
+        if (fallbackTimer) clearTimeout(fallbackTimer);
       }
     }
   }
@@ -695,6 +769,10 @@ async function generateCodeStage(
     } catch {
       // ignore
     }
+  }
+
+  if (stageErrors.length > 0) {
+    console.warn("[CodeJob] All code models failed:", stageErrors.join(" | "));
   }
   return "";
 }
@@ -829,12 +907,14 @@ async function runTimedStep(params: {
   const folderNote = buildCombinedAssetNote(job);
   const mediaParts = buildAttachmentMediaParts(job.attachments);
   const isGame = isGameOrInteractiveAppPrompt(job.prompt);
+  const isExplicitNonWebLanguage =
+    /\b(python|c\+\+|cpp|rust|golang|\bgo\b|java|kotlin|ruby|php|swift|c#|bash|shell\s+script|next\.js|nextjs|express|fastapi|django|flask|cli\s+tool|terminal\s+app|multi[- ]?file)\b/i.test(
+      job.prompt,
+    );
   const isWebUiApp =
     !isGame &&
+    !isExplicitNonWebLanguage &&
     /\b(app|website|web\s*app|dashboard|tracker|kanban|tool|ui|form|page|portal|builder|editor|calculator|store|portfolio|booking|crm|saas)\b/i.test(
-      job.prompt,
-    ) &&
-    !/\b(next\.js|nextjs|express|fastapi|django|flask|python\s+script|cli\s+tool|multi[- ]?file)\b/i.test(
       job.prompt,
     );
   const currentStage = job.stages[job.stageIndex] || "pacing";
@@ -878,7 +958,7 @@ async function runTimedStep(params: {
       progressPct: 18,
     });
 
-    const planBudget = Math.min(18000, Math.max(6000, remainingToDeadline() - 25000));
+    const planBudget = Math.min(24000, Math.max(12000, remainingToDeadline() - 25000));
     const planOut = await generateCodeStage(
       PRINCIPAL_CODE_SYSTEM,
       `${historySummary ? `Conversation Context:\n${historySummary}\n\n` : ""}User Request:\n${job.prompt}${clarificationsNote}${folderNote}\n\nTask: Produce a concise technical engineering blueprint covering: (1) exact user requirements checklist, (2) file/module structure, (3) state/data contracts, and (4) edge cases to handle.`,
@@ -1491,6 +1571,28 @@ CRITICAL NON-NEGOTIABLE STANDARDS:
   }
 }
 
+function detectCodeTruncationOrStub(output: string): string | null {
+  const trimmed = (output || "").trim();
+  if (!trimmed) return "empty output";
+  const fenceCount = (trimmed.match(/```/g) || []).length;
+  if (fenceCount % 2 === 1) {
+    return "unclosed markdown code block";
+  }
+  const hasHtmlOpen = /<!DOCTYPE\s+html|<html[\s>]/i.test(trimmed);
+  if (hasHtmlOpen && !/<\/html>/i.test(trimmed)) {
+    return "incomplete HTML document (missing </html>)";
+  }
+  const scriptOpens = (trimmed.match(/<script[\s>]/gi) || []).length;
+  const scriptCloses = (trimmed.match(/<\/script>/gi) || []).length;
+  if (scriptOpens > scriptCloses) {
+    return "unclosed <script> tag";
+  }
+  if (/(\/\/\s*\.\.\.\s*(rest|remaining|more|todo)|\/\*\s*\.\.\.\s*\*\/|\/\/\s*TODO:\s*implement)/i.test(trimmed)) {
+    return "unfinished placeholder comments";
+  }
+  return null;
+}
+
 async function runSelfManagedCodePipeline(params: {
   jobId: string;
   prompt: string;
@@ -1525,28 +1627,6 @@ async function runSelfManagedCodePipeline(params: {
       return `${m.role === "assistant" ? "Assistant" : "User"}: ${text.slice(0, 320)}`;
     })
     .join("\n");
-
-function detectCodeTruncationOrStub(output: string): string | null {
-  const trimmed = (output || "").trim();
-  if (!trimmed) return "empty output";
-  const fenceCount = (trimmed.match(/```/g) || []).length;
-  if (fenceCount % 2 === 1) {
-    return "unclosed markdown code block";
-  }
-  const hasHtmlOpen = /<!DOCTYPE\s+html|<html[\s>]/i.test(trimmed);
-  if (hasHtmlOpen && !/<\/html>/i.test(trimmed)) {
-    return "incomplete HTML document (missing </html>)";
-  }
-  const scriptOpens = (trimmed.match(/<script[\s>]/gi) || []).length;
-  const scriptCloses = (trimmed.match(/<\/script>/gi) || []).length;
-  if (scriptOpens > scriptCloses) {
-    return "unclosed <script> tag";
-  }
-  if (/(\/\/\s*\.\.\.\s*(rest|remaining|more|todo)|\/\*\s*\.\.\.\s*\*\/|\/\/\s*TODO:\s*implement)/i.test(trimmed)) {
-    return "unfinished placeholder comments";
-  }
-  return null;
-}
 
   try {
     const deepScale = isDeepScaleCodePrompt(params.prompt);

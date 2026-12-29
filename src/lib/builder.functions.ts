@@ -12,8 +12,13 @@ import {
   extractJson,
   searchInternetImages,
   fetchInternetWebContext,
+  generateImageDetailed,
   type ModelId,
 } from "@/lib/ai-providers.server";
+import {
+  generateAppLogoAsset,
+  injectAppLogoIntoAppArtifacts,
+} from "@/lib/myai-image-engine.server";
 import {
   generateDomainDashboardTsx,
 } from "@/lib/builder-templates.server";
@@ -258,7 +263,25 @@ function buildIntelligentQuestionsFallback(
     ],
   });
 
+  if (!isEditingExisting && promptNeedsAuthQuestion(idea)) {
+    questions.push({
+      question: "How should users sign in to this app?",
+      options: [
+        "Use MyGen Login (built-in Continue with Google)",
+        "I'll provide my own Continue with Google / OAuth keys",
+        "Skip login for now (guest access only)",
+      ],
+      requiresApiKey: false,
+    });
+  }
+
   return questions.slice(0, isTerra ? 5 : 4);
+}
+
+function promptNeedsAuthQuestion(idea: string): boolean {
+  return /\b(login|log\s*in|sign\s*in|sign\s*up|signup|auth|authentication|oauth|google\s*login|continue\s*with\s*google|account|accounts|profile|profiles|dashboard|saas|store|shop|ecommerce|e-commerce|marketplace|booking|bookings|chat|messaging|social|community|crm|portal|admin\s*panel|member|membership|subscription|billing|checkout|orders?)\b/i.test(
+    String(idea || ""),
+  );
 }
 
 /** Step 1 — turn a raw idea or edit request into fast, intelligent multiple-choice scoping questions. */
@@ -400,20 +423,29 @@ CRITICAL RULES:
           .filter((q: BuilderQuestion) => q.question && q.options.length >= 2);
         if (rawQuestions.length) {
           const hasDbQuestion = rawQuestions.some((q) => /mygen\s*database|database/i.test(q.question));
-          const questions =
-            !isEditingExisting && !hasDbQuestion
-              ? [
-                  ...rawQuestions,
-                  {
-                    question: "Should I add a MyGen Database for this project?",
-                    options: [
-                      "Add MyGen Database (auto-creates database & API key)",
-                      "Skip database (use local browser storage only)",
-                    ],
-                    requiresApiKey: false,
-                  },
-                ]
-              : rawQuestions;
+          const hasAuthQuestion = rawQuestions.some((q) => /sign\s*in|log\s*in|login|auth|google\s*login/i.test(q.question));
+          const questions: BuilderQuestion[] = [...rawQuestions];
+          if (!isEditingExisting && !hasAuthQuestion && promptNeedsAuthQuestion(data.idea)) {
+            questions.push({
+              question: "How should users sign in to this app?",
+              options: [
+                "Use MyGen Login (built-in Continue with Google)",
+                "I'll provide my own Continue with Google / OAuth keys",
+                "Skip login for now (guest access only)",
+              ],
+              requiresApiKey: false,
+            });
+          }
+          if (!isEditingExisting && !hasDbQuestion) {
+            questions.push({
+              question: "Should I add a MyGen Database for this project?",
+              options: [
+                "Add MyGen Database (auto-creates database & API key)",
+                "Skip database (use local browser storage only)",
+              ],
+              requiresApiKey: false,
+            });
+          }
           return { questions };
         }
       } catch {
@@ -428,22 +460,30 @@ CRITICAL RULES:
       targetAppName,
     );
     const hasDbQuestion = fallback.some((q) => /mygen\s*database|database/i.test(q.question));
-    return {
-      questions:
-        !isEditingExisting && !hasDbQuestion
-          ? [
-              ...fallback,
-              {
-                question: "Should I add a MyGen Database for this project?",
-                options: [
-                  "Add MyGen Database (auto-creates database & API key)",
-                  "Skip database (use local browser storage only)",
-                ],
-                requiresApiKey: false,
-              },
-            ]
-          : fallback,
-    };
+    const hasAuthQuestion = fallback.some((q) => /sign\s*in|log\s*in|login|auth|google\s*login/i.test(q.question));
+    const finalQuestions: BuilderQuestion[] = [...fallback];
+    if (!isEditingExisting && !hasAuthQuestion && promptNeedsAuthQuestion(data.idea)) {
+      finalQuestions.push({
+        question: "How should users sign in to this app?",
+        options: [
+          "Use MyGen Login (built-in Continue with Google)",
+          "I'll provide my own Continue with Google / OAuth keys",
+          "Skip login for now (guest access only)",
+        ],
+        requiresApiKey: false,
+      });
+    }
+    if (!isEditingExisting && !hasDbQuestion) {
+      finalQuestions.push({
+        question: "Should I add a MyGen Database for this project?",
+        options: [
+          "Add MyGen Database (auto-creates database & API key)",
+          "Skip database (use local browser storage only)",
+        ],
+        requiresApiKey: false,
+      });
+    }
+    return { questions: finalQuestions };
   });
 
 /** Step 2a — plan the full multi-folder file list with unlimited folders and files based on project requirements. */
@@ -3943,6 +3983,49 @@ export const builderAssistantChat = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const isTerra = data.model === "terra";
     const fileList = data.files.slice(0, 20).join(", ") || "src/App.jsx";
+    const isImageOrLogoReq =
+      /\b(generate|create|make|draw|design|regenerate|render|imagine)\b[^.!?\n]{0,75}\b(?:an?\s+|some\s+|hd\s+|custom\s+|new\s+|modern\s+|minimal\s+)?(image|logo|icon|illustration|banner|artwork|avatar|photo|picture|graphic|emblem|wallpaper)\b/i.test(
+        data.prompt,
+      );
+
+    if (isImageOrLogoReq) {
+      const isLogoImage = /\b(logo|icon|emblem|badge|brand\s*mark|monogram|favicon)\b/i.test(data.prompt);
+      try {
+        const aspect = /\b(banner|hero|header|landscape|wallpaper|wide)\b/i.test(data.prompt)
+          ? "16:9"
+          : "1:1";
+        const imgRes = await generateImageDetailed(
+          isLogoImage
+            ? `${data.prompt} for app "${data.appName}"`
+            : `${data.prompt} (for application "${data.appName}")`,
+          {
+            aspectRatio: aspect,
+            style: isLogoImage ? "minimal modern vector brand logo emblem" : undefined,
+            speedOptimized: true,
+            allowSvgFallback: true,
+          },
+        );
+        return {
+          reply: isLogoImage
+            ? `Generated a custom logo for **${data.appName}** using **${imgRes.engineLabel}**. Click **Set as App Logo** below to paste it directly into your app.`
+            : `Generated your image using **${imgRes.engineLabel}**. You can embed it into **${data.appName}** or download it below.`,
+          modelUsed: imgRes.engineLabel,
+          generatedImageUrl: imgRes.imageUrl,
+          imageEngine: imgRes.engineLabel,
+          isLogoImage,
+        };
+      } catch {
+        const fallbackLogo = await generateAppLogoAsset(data.appName, data.prompt);
+        return {
+          reply: `Generated a custom emblem for **${data.appName}**. Click **Set as App Logo** below to paste it into your app.`,
+          modelUsed: "MyGen Imagine v2",
+          generatedImageUrl: fallbackLogo,
+          imageEngine: "MyGen Imagine v2",
+          isLogoImage: true,
+        };
+      }
+    }
+
     const systemPrompt = applyModelIntelligenceBoost(
       data.model,
       isTerra
@@ -3961,7 +4044,13 @@ When answering the user's request for "${data.appName}", think in multiple ways 
         `Application: ${data.appName}\nDescription: ${data.appDescription}\nProject Files: ${fileList}\n\nUser Question / Request: ${data.prompt}`,
       );
       if (reply && reply.trim().length > 20 && !reply.startsWith("Here is the comprehensive response")) {
-        return { reply: reply.trim(), modelUsed: isTerra ? "MyGen 2.0 Terra" : "MyGen 1.1" };
+        return {
+          reply: reply.trim(),
+          modelUsed: isTerra ? "MyGen 2.0 Terra" : "MyGen 1.1",
+          generatedImageUrl: undefined as string | undefined,
+          imageEngine: undefined as string | undefined,
+          isLogoImage: false,
+        };
       }
     } catch {
       // fall back to structured multi-way assistant response below
@@ -4024,6 +4113,9 @@ When answering the user's request for "${data.appName}", think in multiple ways 
     return {
       reply: structuredReply,
       modelUsed: isTerra ? "MyGen 2.0 Terra" : "MyGen 1.1",
+      generatedImageUrl: undefined as string | undefined,
+      imageEngine: undefined as string | undefined,
+      isLogoImage: false,
     };
   });
 
@@ -4405,6 +4497,7 @@ export type BuildJob = {
   visionUiBlueprint?: string;
   scopingSpec?: string;
   decisions?: AutonomousDecision[];
+  logoUrl?: string;
 };
 
 const JOBS_FILE = "/tmp/myaibro_build_jobs.json";
@@ -4449,7 +4542,7 @@ function persistJobs(map: Map<string, BuildJob>) {
   try {
     const sorted = Array.from(map.entries())
       .sort((a, b) => (b[1]?.at || 0) - (a[1]?.at || 0))
-      .slice(0, 15)
+      .slice(0, 30)
       .map(([k, v], idx) => {
         if (idx >= 5) {
           return [
@@ -4485,10 +4578,22 @@ function persistJobs(map: Map<string, BuildJob>) {
 const activeBuildJobs = loadJobs();
 
 function cleanGeneratedFileContent(rawCode: string, filePath: string): string {
-  let out = String(rawCode || "")
-    .replace(/^```[a-zA-Z0-9_-]*\s*\n?/i, "")
-    .replace(/\n?```\s*$/g, "")
-    .trim();
+  let out = String(rawCode || "").trim();
+  if (!out) return "";
+
+  // If the AI wrapped its code block inside conversational prose, extract the largest fenced block
+  const fencedMatches = Array.from(out.matchAll(/```[a-zA-Z0-9_-]*\s*\r?\n([\s\S]*?)```/g));
+  if (fencedMatches.length > 0 && !/^(?:import|export|const|let|var|function|class|<!DOCTYPE|<html|\{|@|\/*|\/\/)/i.test(out)) {
+    const largest = fencedMatches.sort((a, b) => (b[1]?.length || 0) - (a[1]?.length || 0))[0];
+    if (largest?.[1]?.trim()) {
+      out = largest[1].trim();
+    }
+  } else {
+    out = out
+      .replace(/^```[a-zA-Z0-9_-]*\s*\n?/i, "")
+      .replace(/\n?```\s*$/g, "")
+      .trim();
+  }
 
   if (!out) return "";
 
@@ -4520,9 +4625,10 @@ function cleanGeneratedFileContent(rawCode: string, filePath: string): string {
 
 function isValidGeneratedFileContent(filePath: string, code: string): boolean {
   const trimmed = cleanGeneratedFileContent(code, filePath);
-  if (trimmed.length < 24) return false;
+  const isSmallAllowed = /\.(css|json)$/i.test(filePath) || /(?:^|\/)index\.[jt]sx?$/i.test(filePath);
+  if (trimmed.length < (isSmallAllowed ? 10 : 24)) return false;
   if (/^(?:Here is the (?:comprehensive|complete|full)|Certainly|Sure[,!]|I have (?:updated|created|written))/i.test(trimmed)) return false;
-  if (/\/\/\s*TODO:\s*implement|\.\.\.\s*rest of (?:code|file)/i.test(trimmed)) return false;
+  if (/\/\/\s*TODO:\s*implement|\.\.\.\s*(?:rest of (?:code|file|the file)|existing (?:code|implementation))|\/\*\s*\.\.\.\s*(?:rest|existing)/i.test(trimmed)) return false;
   if (/\.html?$/i.test(filePath)) {
     const scriptOpens = (trimmed.match(/<script[\s>]/gi) || []).length;
     const scriptCloses = (trimmed.match(/<\/script>/gi) || []).length;
@@ -4571,10 +4677,22 @@ async function validateSingleGeneratedFile(
   }
 
   if (/\.(jsx?|mjs|tsx?)$/i.test(filePath)) {
+    if (
+      /\.(jsx?|mjs)$/i.test(filePath) &&
+      (/\binterface\s+[A-Z]\w*\s*\{/.test(cleaned) ||
+        /\buseState\s*</.test(cleaned) ||
+        /:\s*React\.FC\b/.test(cleaned))
+    ) {
+      return {
+        valid: false,
+        error: "TypeScript-only syntax found in a .js/.jsx file. Output plain JavaScript/JSX only.",
+      };
+    }
     try {
       const tsMod = await import("typescript");
       if (tsMod?.transpileModule) {
         const res = tsMod.transpileModule(cleaned, {
+          fileName: filePath,
           compilerOptions: {
             allowJs: true,
             jsx: tsMod.JsxEmit?.Preserve ?? 1,
@@ -4650,7 +4768,75 @@ async function verifyAndRepairBuiltFiles(params: {
     return null;
   };
 
-  // Pass 1: Repair syntax errors or broken generic fallbacks in .js/.jsx files
+  // Pass 0 (Deterministic, zero-hallucination): Auto-inject missing React hook imports
+  const REACT_HOOK_SYMS = [
+    "useState",
+    "useEffect",
+    "useMemo",
+    "useCallback",
+    "useRef",
+    "useContext",
+    "useReducer",
+    "useLayoutEffect",
+    "useId",
+    "createContext",
+    "forwardRef",
+    "memo",
+    "Fragment",
+  ];
+  for (const [fPath, fileObj] of Array.from(fileMap.entries())) {
+    if (!/\.(jsx?|tsx?)$/i.test(fPath) || /^server\//i.test(fPath)) continue;
+    let src = fileObj.content;
+    const missingReactSyms: string[] = [];
+    const existingReactImports = new Set<string>();
+    const reactImportRe = /import\s+([\s\S]*?)\s+from\s+["']react["']\s*;?/g;
+    let rm: RegExpExecArray | null;
+    while ((rm = reactImportRe.exec(src)) !== null) {
+      const brace = rm[1].match(/\{([^}]+)\}/);
+      if (brace) {
+        for (const item of brace[1].split(",")) {
+          const clean = item.trim().split(/\s+as\s+/i).pop()?.trim();
+          if (clean) existingReactImports.add(clean);
+        }
+      }
+    }
+    const codeWithoutComments = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+    for (const sym of REACT_HOOK_SYMS) {
+      if (existingReactImports.has(sym)) continue;
+      // Used as a standalone call/reference, NOT prefixed by React. and NOT locally declared
+      const usedRe = new RegExp(`(?<!\\.)\\b${sym}\\s*(?:\\(|<)`);
+      const declaredRe = new RegExp(`\\b(?:function|const|let|var|class)\\s+${sym}\\b`);
+      if (usedRe.test(codeWithoutComments) && !declaredRe.test(codeWithoutComments)) {
+        missingReactSyms.push(sym);
+      }
+    }
+    if (missingReactSyms.length > 0) {
+      const existingNamedMatch = src.match(/import\s+(?:React\s*,\s*)?\{([^}]*)\}\s+from\s+["']react["']\s*;?/);
+      if (existingNamedMatch) {
+        const merged = Array.from(
+          new Set([
+            ...existingNamedMatch[1].split(",").map((s) => s.trim()).filter(Boolean),
+            ...missingReactSyms,
+          ]),
+        ).join(", ");
+        const replacement = `import React, { ${merged} } from "react";`;
+        src = src.replace(existingNamedMatch[0], replacement);
+      } else {
+        const defaultOnlyMatch = src.match(/import\s+React\s+from\s+["']react["']\s*;?/);
+        if (defaultOnlyMatch) {
+          src = src.replace(
+            defaultOnlyMatch[0],
+            `import React, { ${missingReactSyms.join(", ")} } from "react";`,
+          );
+        } else {
+          src = `import React, { ${missingReactSyms.join(", ")} } from "react";\n${src}`;
+        }
+      }
+      fileMap.set(fPath, { ...fileObj, content: src });
+    }
+  }
+
+  // Pass 1: Repair syntax errors or broken generic fallbacks in .js/.jsx/.ts/.tsx files
   for (const [fPath, fileObj] of Array.from(fileMap.entries())) {
     if (!/\.(jsx?|tsx?)$/i.test(fPath) || /^server\//i.test(fPath)) continue;
     let needsRepair = false;
@@ -4666,6 +4852,7 @@ async function verifyAndRepairBuiltFiles(params: {
     if (!needsRepair && tsMod?.transpileModule) {
       try {
         const res = tsMod.transpileModule(fileObj.content, {
+          fileName: fPath,
           compilerOptions: {
             allowJs: true,
             jsx: tsMod.JsxEmit?.Preserve ?? 1,
@@ -4696,14 +4883,17 @@ async function verifyAndRepairBuiltFiles(params: {
           askCode(
             model,
             `You are a senior JavaScript/React engineer fixing "${fPath}" inside "${appName}" (${idea}). Output ONLY complete, valid, runnable JavaScript/JSX code matching all imports expected by sibling files. No markdown fences or prose.`,
-            `Fix issue in ${fPath}: ${diagReason}\n\nSibling context:\n${relatedSummary}\n\nCurrent broken/stub content:\n${fileObj.content.slice(0, 4500)}\n\nOutput the COMPLETE fixed ${fPath}:`,
+            `Fix issue in ${fPath}: ${diagReason}\n\nSibling context:\n${relatedSummary}\n\nCurrent broken/stub content:\n${fileObj.content.slice(0, 24000)}\n\nOutput the COMPLETE fixed ${fPath}:`,
             { thinkingLevel: "LOW", timeoutMs: 45000, maxOutputTokens: 32768 },
           ),
           new Promise<string>((_, rej) => setTimeout(() => rej(new Error("Repair timeout")), 48000)),
         ]);
         const cleaned = cleanGeneratedFileContent(repairedRaw || "", fPath);
-        if (cleaned && cleaned.length > 40 && !/executeModuleWorkflow|Primary Workflow Module/i.test(cleaned)) {
-          fileMap.set(fPath, { ...fileObj, content: cleaned });
+        if (cleaned && cleaned.length > 24 && !/executeModuleWorkflow|Primary Workflow Module/i.test(cleaned)) {
+          const checkRepair = await validateSingleGeneratedFile(fPath, cleaned);
+          if (checkRepair.valid) {
+            fileMap.set(fPath, { ...fileObj, content: cleaned });
+          }
         }
       } catch {
         /* keep current if repair timed out */
@@ -4711,9 +4901,12 @@ async function verifyAndRepairBuiltFiles(params: {
     }
   }
 
-  // Pass 2: Check unresolved local module paths AND cross-file named imports to eliminate blank components & React error #130
+  // Pass 2: Check unresolved local module paths, default export mismatches, AND cross-file named imports
   const missingNamedMap = new Map<string, Set<string>>();
+  const missingDefaultMap = new Map<string, string>();
   const missingModuleSpecs = new Map<string, Set<string>>();
+  const escapeReg = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
   for (const [fPath, fileObj] of fileMap.entries()) {
     if (!/\.(jsx?|tsx?)$/i.test(fPath) || /^server\//i.test(fPath)) continue;
     const importRegex = /import\s+([\s\S]*?)\s+from\s+["']([^"']+)["']\s*;?/g;
@@ -4722,54 +4915,89 @@ async function verifyAndRepairBuiltFiles(params: {
       const clause = m[1].trim();
       const specPath = m[2].trim();
       if (!specPath.startsWith(".") && !specPath.startsWith("@/")) continue;
+      if (/\.(css|scss|png|jpe?g|gif|webp|svg|ico|woff2?|ttf|mp3|mp4|wav)$/i.test(specPath)) continue;
       const targetPath = normalizeImportPath(fPath, specPath);
       if (!targetPath) {
-        if (!/\.css$/i.test(specPath)) {
-          let candidateRel = specPath;
-          if (candidateRel.startsWith("@/")) candidateRel = "src/" + candidateRel.slice(2);
-          else {
-            const parts = fPath.split("/").slice(0, -1);
-            for (const seg of candidateRel.split("/")) {
-              if (!seg || seg === ".") continue;
-              if (seg === "..") parts.pop();
-              else parts.push(seg);
-            }
-            candidateRel = parts.join("/");
+        let candidateRel = specPath;
+        if (candidateRel.startsWith("@/")) candidateRel = "src/" + candidateRel.slice(2);
+        else {
+          const parts = fPath.split("/").slice(0, -1);
+          for (const seg of candidateRel.split("/")) {
+            if (!seg || seg === ".") continue;
+            if (seg === "..") parts.pop();
+            else parts.push(seg);
           }
-          if (!/\.(jsx?|tsx?|json)$/i.test(candidateRel)) {
-            candidateRel = /components|pages|screens|views/i.test(candidateRel)
-              ? `${candidateRel}.jsx`
-              : `${candidateRel}.js`;
-          }
-          if (!missingModuleSpecs.has(candidateRel)) missingModuleSpecs.set(candidateRel, new Set());
-          const namedInClause = clause.match(/\{([^}]+)\}/)?.[1]
+          candidateRel = parts.join("/");
+        }
+        if (!/\.(jsx?|tsx?|json)$/i.test(candidateRel)) {
+          candidateRel = /components|pages|screens|views/i.test(candidateRel)
+            ? `${candidateRel}.jsx`
+            : `${candidateRel}.js`;
+        }
+        if (!missingModuleSpecs.has(candidateRel)) missingModuleSpecs.set(candidateRel, new Set());
+        const namedInClause =
+          clause
+            .match(/\{([^}]+)\}/)?.[1]
             ?.split(",")
             .map((s) => s.trim().split(/\s+as\s+/i)[0].trim())
             .filter(Boolean) || [];
-          const defName = clause.split(/[,{]/)[0].trim();
-          if (defName && defName !== "*" && !defName.startsWith("*")) {
-            missingModuleSpecs.get(candidateRel)!.add(`default:${defName}`);
-          }
-          for (const sym of namedInClause) {
-            missingModuleSpecs.get(candidateRel)!.add(sym);
-          }
+        const defName = clause.split(/[,{]/)[0].trim();
+        if (defName && defName !== "*" && !defName.startsWith("*")) {
+          missingModuleSpecs.get(candidateRel)!.add(`default:${defName}`);
+        }
+        for (const sym of namedInClause) {
+          missingModuleSpecs.get(candidateRel)!.add(sym);
         }
         continue;
       }
+
       const targetContent = fileMap.get(targetPath)?.content || "";
-      const namedMatch = clause.match(/\{([^}]+)\}/);
-      if (namedMatch) {
-        for (const rawName of namedMatch[1].split(",")) {
-          const sym = rawName.trim().split(/\s+as\s+/i)[0].trim();
-          if (!sym) continue;
-          const hasExport = new RegExp(
-            `export\\s+(?:async\\s+)?(?:function|const|let|var|class)\\s+${sym}\\b|export\\s*\\{[^}]*\\b${sym}\\b`,
-          ).test(targetContent);
-          if (!hasExport) {
-            if (!missingNamedMap.has(targetPath)) missingNamedMap.set(targetPath, new Set());
-            missingNamedMap.get(targetPath)!.add(sym);
+      if (!/\.json$/i.test(targetPath)) {
+        // Check default import mismatch (import Foo from "./Foo" where Foo.jsx only has named export)
+        const defPart = clause.split(/[,{]/)[0].trim();
+        if (defPart && defPart !== "*" && !defPart.startsWith("*") && !/\bexport\s+default\b/.test(targetContent)) {
+          if (!missingDefaultMap.has(targetPath)) {
+            missingDefaultMap.set(targetPath, defPart);
           }
         }
+        // Check named imports mismatch
+        const namedMatch = clause.match(/\{([^}]+)\}/);
+        if (namedMatch) {
+          for (const rawName of namedMatch[1].split(",")) {
+            const sym = rawName.trim().split(/\s+as\s+/i)[0].trim();
+            if (!sym) continue;
+            const escSym = escapeReg(sym);
+            const hasExport = new RegExp(
+              `export\\s+(?:async\\s+)?(?:function|const|let|var|class|type|interface|enum)\\s+${escSym}\\b|export\\s*\\{[^}]*\\b${escSym}\\b|export\\s+\\*\\s+from\\b`,
+            ).test(targetContent);
+            if (!hasExport) {
+              if (!missingNamedMap.has(targetPath)) missingNamedMap.set(targetPath, new Set());
+              missingNamedMap.get(targetPath)!.add(sym);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Deterministic fix for missing `export default` when module has a matching named export
+  for (const [targetPath, expectedDefName] of missingDefaultMap.entries()) {
+    const targetFile = fileMap.get(targetPath);
+    if (!targetFile || /\bexport\s+default\b/.test(targetFile.content)) continue;
+    const escDef = escapeReg(expectedDefName);
+    const exactMatch = new RegExp(`\\bexport\\s+(?:async\\s+)?(?:function|const|let|var|class)\\s+${escDef}\\b`).test(targetFile.content);
+    if (exactMatch) {
+      fileMap.set(targetPath, {
+        ...targetFile,
+        content: `${targetFile.content.trim()}\n\nexport default ${expectedDefName};\n`,
+      });
+    } else {
+      const firstCompMatch = targetFile.content.match(/export\s+(?:function|const|class)\s+([A-Z][A-Za-z0-9_]*)\b/);
+      if (firstCompMatch?.[1]) {
+        fileMap.set(targetPath, {
+          ...targetFile,
+          content: `${targetFile.content.trim()}\n\nexport default ${firstCompMatch[1]};\n`,
+        });
       }
     }
   }
@@ -4779,7 +5007,7 @@ async function verifyAndRepairBuiltFiles(params: {
     if (fileMap.has(missingPath)) continue;
     try {
       const callerSnippets = Array.from(fileMap.values())
-        .filter((x) => x.content.includes(missingPath.replace(/^src\//, "").replace(/\.(jsx?|js)$/, "")))
+        .filter((x) => x.content.includes(missingPath.replace(/^src\//, "").replace(/\.(jsx?|tsx?|js|ts)$/, "")))
         .slice(0, 3)
         .map((x) => `--- ${x.path} ---\n${x.content.slice(0, 1400)}`)
         .join("\n\n");
@@ -4793,12 +5021,15 @@ async function verifyAndRepairBuiltFiles(params: {
         new Promise<string>((_, rej) => setTimeout(() => rej(new Error("Missing module gen timeout")), 38000)),
       ]);
       const cleanedMissing = cleanGeneratedFileContent(generatedMissing || "", missingPath);
-      if (cleanedMissing && cleanedMissing.length > 40) {
-        fileMap.set(missingPath, {
-          path: missingPath,
-          language: inferLanguageFromPath(missingPath),
-          content: cleanedMissing,
-        });
+      if (cleanedMissing && cleanedMissing.length > 24) {
+        const missingCheck = await validateSingleGeneratedFile(missingPath, cleanedMissing);
+        if (missingCheck.valid) {
+          fileMap.set(missingPath, {
+            path: missingPath,
+            language: inferLanguageFromPath(missingPath),
+            content: cleanedMissing,
+          });
+        }
       }
     } catch {
       /* ignore individual timeout */
@@ -4809,43 +5040,52 @@ async function verifyAndRepairBuiltFiles(params: {
     const targetFile = fileMap.get(targetPath);
     if (!targetFile) continue;
     const neededList = Array.from(missingSyms);
-    // If the file already defines a default export component matching PascalCase, re-export it; otherwise repair via AI if data module
+
+    // First try deterministic named re-export if target already has a default export with matching symbol
+    const defCompMatch = targetFile.content.match(
+      /export\s+default\s+(?:function\s+|class\s+)?([A-Z][A-Za-z0-9_]*)/,
+    );
+    if (defCompMatch?.[1] && neededList.every((s) => /^[A-Z]/.test(s))) {
+      const additions = neededList
+        .filter((sym) => !new RegExp(`\\bexport\\s+(?:const|let|var|function|class)\\s+${escapeReg(sym)}\\b`).test(targetFile.content))
+        .map((sym) =>
+          sym === defCompMatch[1]
+            ? `export { ${defCompMatch[1]} };`
+            : `export const ${sym} = ${defCompMatch[1]};`,
+        );
+      if (additions.length > 0) {
+        const candidate = `${targetFile.content.trim()}\n\n${additions.join("\n")}\n`;
+        if ((await validateSingleGeneratedFile(targetPath, candidate)).valid) {
+          fileMap.set(targetPath, { ...targetFile, content: candidate });
+          continue;
+        }
+      }
+    }
+
+    // Otherwise repair via AI with full file content (up to 24000 chars) and validate before replacing
     if (/data|mock|constants|utils|hooks|context/i.test(targetPath) || neededList.some((s) => /^[a-z_]|[A-Z_]{3,}/.test(s))) {
       try {
         const callers = Array.from(fileMap.values())
-          .filter((x) => x.path !== targetPath && x.content.includes(targetPath.replace(/^src\//, "").replace(/\.(jsx?|tsx?)$/, "")))
+          .filter((x) => x.path !== targetPath && x.content.includes(targetPath.replace(/^src\//, "").replace(/\.(jsx?|tsx?|js|ts)$/, "")))
           .slice(0, 4)
           .map((x) => `--- Caller: ${x.path} ---\n${x.content.slice(0, 1200)}`)
           .join("\n\n");
         const fixedRaw = await Promise.race([
           askCode(
             model,
-            `Update "${targetPath}" for "${appName}" (${idea}) so it explicitly exports ALL required symbols (${neededList.join(", ")}) with rich realistic domain data/functions. Output ONLY complete JavaScript/JSX source code.`,
-            `Callers expecting exports (${neededList.join(", ")}):\n${callers}\n\nExisting ${targetPath}:\n${targetFile.content.slice(0, 3000)}`,
+            `Update "${targetPath}" for "${appName}" (${idea}) so it explicitly exports ALL required symbols (${neededList.join(", ")}) with rich realistic domain data/functions while keeping all existing exports intact. Output ONLY complete JavaScript/JSX source code.`,
+            `Callers expecting exports (${neededList.join(", ")}):\n${callers}\n\nExisting ${targetPath}:\n${targetFile.content.slice(0, 24000)}`,
             { thinkingLevel: "LOW", timeoutMs: 42000, maxOutputTokens: 32768 },
           ),
           new Promise<string>((_, rej) => setTimeout(() => rej(new Error("Export repair timeout")), 45000)),
         ]);
         const cleaned = cleanGeneratedFileContent(fixedRaw || "", targetPath);
-        if (cleaned && cleaned.length > 40) {
+        if (cleaned && cleaned.length > 24 && (await validateSingleGeneratedFile(targetPath, cleaned)).valid) {
           fileMap.set(targetPath, { ...targetFile, content: cleaned });
           continue;
         }
       } catch {
-        /* fallback shim below */
-      }
-    }
-    // Safe named re-export fallback for default-exported React components
-    const defCompMatch = targetFile.content.match(/export\s+default\s+(?:function\s+)?([A-Z][A-Za-z0-9_]*)/);
-    if (defCompMatch?.[1]) {
-      const additions = neededList
-        .filter((sym) => /^[A-Z]/.test(sym) && sym !== defCompMatch[1])
-        .map((sym) => `export const ${sym} = ${defCompMatch[1]};`);
-      if (additions.length > 0) {
-        fileMap.set(targetPath, {
-          ...targetFile,
-          content: `${targetFile.content.trim()}\n\n${additions.join("\n")}\n`,
-        });
+        /* keep existing if repair failed */
       }
     }
   }
@@ -5349,6 +5589,7 @@ export const startBackgroundBuild = createServerFn({ method: "POST" })
           )
           .optional(),
         existingPreviewHtml: z.string().optional(),
+        existingLogoUrl: z.string().optional(),
       })
       .parse(d),
   )
@@ -5370,6 +5611,7 @@ export const startBackgroundBuild = createServerFn({ method: "POST" })
       existingStack,
       existingFiles,
       existingPreviewHtml,
+      existingLogoUrl,
     } = data;
 
     const platformDirective =
@@ -5388,6 +5630,7 @@ export const startBackgroundBuild = createServerFn({ method: "POST" })
     let resolvedExistingPreview = existingPreviewHtml || "";
     let resolvedExistingName = existingName || "";
     let resolvedExistingDesc = existingDescription || "";
+    let resolvedExistingLogoUrl = existingLogoUrl || "";
 
     if (isEditingExisting) {
       const priorJob =
@@ -5409,6 +5652,9 @@ export const startBackgroundBuild = createServerFn({ method: "POST" })
         }
         if (!resolvedExistingDesc && priorJob.description) {
           resolvedExistingDesc = priorJob.description;
+        }
+        if (!resolvedExistingLogoUrl && priorJob.logoUrl) {
+          resolvedExistingLogoUrl = priorJob.logoUrl;
         }
       }
       if (resolvedExistingFiles.length === 0) {
@@ -5502,6 +5748,7 @@ export const startBackgroundBuild = createServerFn({ method: "POST" })
           : `Planning clean modules for ${initialName}…`,
       isEditingExisting: hasExistingCode,
       existingProjectId,
+      logoUrl: resolvedExistingLogoUrl || undefined,
     };
 
     activeBuildJobs.set(buildId, initialJob);
@@ -5510,6 +5757,89 @@ export const startBackgroundBuild = createServerFn({ method: "POST" })
     // Asynchronously execute build pipeline on server Node.js process.
     // Unaffected by mobile sleep or tab closure.
     (async () => {
+      const wantsNewLogo = /\b(new\s+logo|change\s+logo|redesign\s+logo|regenerate\s+logo|create\s+a\s+logo|generate\s+a\s+logo)\b/i.test(idea);
+      const autoLogoPromise: Promise<string> = (
+        hasExistingCode && resolvedExistingLogoUrl && !wantsNewLogo
+          ? Promise.resolve(resolvedExistingLogoUrl)
+          : generateAppLogoAsset(initialName, idea).catch(() => "")
+      );
+
+      const autoRegisterPublished = async (
+        appTitle: string,
+        appDescText: string,
+        htmlContent: string,
+        currentFiles: BuiltFile[],
+        logoUrl?: string,
+      ): Promise<void> => {
+        try {
+          const cleanSlug =
+            appTitle
+              .toLowerCase()
+              .replace(/[^a-z0-9-]+/g, "-")
+              .replace(/^-|-$/g, "") || "my-app";
+          const pubAll = loadPublishedApps();
+          const rec: PublishedAppRecord = {
+            id: existingProjectId || buildId,
+            slug: cleanSlug,
+            name: appTitle,
+            description: appDescText,
+            preview_html: htmlContent,
+            files: currentFiles,
+            logoUrl: logoUrl || undefined,
+            published_at: new Date().toISOString(),
+          };
+          pubAll[cleanSlug] = rec;
+          pubAll[appTitle] = rec;
+          pubAll[appTitle.toLowerCase()] = rec;
+          pubAll[buildId] = rec;
+          if (existingProjectId) pubAll[existingProjectId] = rec;
+          savePublishedApps(pubAll);
+          await Promise.race([
+            syncPublishedAppToFirestore(rec).catch(() => undefined),
+            new Promise<void>((r) => setTimeout(r, 4000)),
+          ]);
+        } catch {
+          /* ignore */
+        }
+      };
+
+      const applyBrandLogoToBuild = async (params: {
+        appTitle: string;
+        files: BuiltFile[];
+        previewHtml: string;
+        isReact: boolean;
+        branch?: string;
+        language?: string;
+        readmeSnippet?: string;
+      }): Promise<{ files: BuiltFile[]; previewHtml: string; logoUrl: string }> => {
+        const logoUrl = (await autoLogoPromise) || resolvedExistingLogoUrl || "";
+        if (!logoUrl) {
+          return { files: params.files, previewHtml: params.previewHtml, logoUrl: "" };
+        }
+        const branded = injectAppLogoIntoAppArtifacts({
+          appName: params.appTitle,
+          logoUrl,
+          files: params.files,
+          previewHtml: params.previewHtml,
+        });
+        let nextPreview = branded.previewHtml;
+        if (params.isReact) {
+          const rebuilt = buildExecutablePreviewHtml({
+            name: params.appTitle,
+            description: `Custom web app: ${params.appTitle}`,
+            files: branded.files,
+            branch: params.branch,
+            language: params.language,
+            readmeSnippet: params.readmeSnippet,
+            logoUrl,
+          });
+          if (rebuilt && rebuilt.trim().length > 100) {
+            nextPreview = rebuilt;
+          }
+        }
+        return { files: branded.files, previewHtml: nextPreview, logoUrl };
+      };
+
       try {
         const spec = answers
           .map((a) => {
@@ -5739,7 +6069,15 @@ export const startBackgroundBuild = createServerFn({ method: "POST" })
               language: "html",
               content: updatedHtml,
             });
-            const finalBuiltFiles = Array.from(updatedFilesMap.values());
+            const rawBuiltFiles = Array.from(updatedFilesMap.values());
+            const brandedSingle = await applyBrandLogoToBuild({
+              appTitle: appName,
+              files: rawBuiltFiles,
+              previewHtml: updatedHtml,
+              isReact: false,
+            });
+            const finalBuiltFiles = brandedSingle.files;
+            updatedHtml = brandedSingle.previewHtml;
 
             const finalJob = activeBuildJobs.get(buildId);
             if (!finalJob || finalJob.status === "cancelled") return;
@@ -5750,6 +6088,7 @@ export const startBackgroundBuild = createServerFn({ method: "POST" })
             finalJob.completedFiles = finalBuiltFiles.length;
             finalJob.totalFiles = finalBuiltFiles.length;
             finalJob.preview_html = updatedHtml;
+            finalJob.logoUrl = brandedSingle.logoUrl || finalJob.logoUrl;
             finalJob.decisions = editDecisions;
             finalJob.checklist = applyChecklistProgress(finalJob.checklist || [], 1, "completed");
             finalJob.status = "completed";
@@ -5765,11 +6104,13 @@ export const startBackgroundBuild = createServerFn({ method: "POST" })
                 origJob.completedFiles = finalBuiltFiles.length;
                 origJob.totalFiles = finalBuiltFiles.length;
                 origJob.preview_html = updatedHtml;
+                origJob.logoUrl = brandedSingle.logoUrl || origJob.logoUrl;
                 origJob.decisions = editDecisions;
                 origJob.status = "completed";
               }
             }
             persistJobs(activeBuildJobs);
+            await autoRegisterPublished(appName, appDesc, updatedHtml, finalBuiltFiles, finalJob.logoUrl);
             return;
           }
 
@@ -5943,6 +6284,8 @@ CRITICAL RULES:
                   if (recheck.valid) {
                     cleanedCode = repairedCandidate;
                     check = recheck;
+                  } else if (recheck.error) {
+                    check = recheck;
                   }
                 }
 
@@ -6010,7 +6353,7 @@ CRITICAL RULES:
 
           const hasReactProject =
             finalBuiltFiles.some((f) => /\.(jsx|tsx)$/i.test(f.path)) &&
-            finalBuiltFiles.some((f) => /App\.(jsx|tsx)$/i.test(f.path));
+            finalBuiltFiles.some((f) => /(?:^|\/)(?:App|main|index)\.(jsx|tsx|js)$/i.test(f.path));
 
           let previewHtml = "";
           if (hasReactProject) {
@@ -6057,15 +6400,24 @@ CRITICAL RULES:
             }
           }
 
+          const brandedEdit = await applyBrandLogoToBuild({
+            appTitle: appName,
+            files: finalBuiltFiles,
+            previewHtml,
+            isReact: hasReactProject,
+            language: appStack,
+          });
+
           const finalJob = activeBuildJobs.get(buildId);
           if (!finalJob || finalJob.status === "cancelled") return;
           finalJob.name = appName;
           finalJob.description = appDesc;
           finalJob.stack = appStack;
-          finalJob.files = finalBuiltFiles;
-          finalJob.completedFiles = finalBuiltFiles.length;
-          finalJob.totalFiles = finalBuiltFiles.length;
-          finalJob.preview_html = previewHtml;
+          finalJob.files = brandedEdit.files;
+          finalJob.completedFiles = brandedEdit.files.length;
+          finalJob.totalFiles = brandedEdit.files.length;
+          finalJob.preview_html = brandedEdit.previewHtml;
+          finalJob.logoUrl = brandedEdit.logoUrl || finalJob.logoUrl;
           finalJob.decisions = editDecisions;
           finalJob.checklist = applyChecklistProgress(finalJob.checklist || [], 1, "completed");
           finalJob.status = "completed";
@@ -6079,15 +6431,17 @@ CRITICAL RULES:
               origJob.name = appName;
               origJob.description = appDesc;
               origJob.stack = appStack;
-              origJob.files = finalBuiltFiles;
-              origJob.completedFiles = finalBuiltFiles.length;
-              origJob.totalFiles = finalBuiltFiles.length;
-              origJob.preview_html = previewHtml;
+              origJob.files = brandedEdit.files;
+              origJob.completedFiles = brandedEdit.files.length;
+              origJob.totalFiles = brandedEdit.files.length;
+              origJob.preview_html = brandedEdit.previewHtml;
+              origJob.logoUrl = brandedEdit.logoUrl || origJob.logoUrl;
               origJob.decisions = editDecisions;
               origJob.status = "completed";
             }
           }
           persistJobs(activeBuildJobs);
+          await autoRegisterPublished(appName, appDesc, brandedEdit.previewHtml, brandedEdit.files, finalJob.logoUrl);
           return;
         }
 
@@ -6107,35 +6461,6 @@ CRITICAL RULES:
         const isWorkflowOrNodeRed = /\b(node-?red|flow\s*editor|visual\s*workflow|node\s*editor|flow\s*builder|dag|wiring|mqtt|inject\s*node|debug\s*node|automation\s*flow)\b/i.test(idea);
         // Only trigger single-HTML monolith when explicitly requested; otherwise use progressive module-by-module generation
         const wantsExplicitSingleHtml = /\b(single\s+html\s+file|one\s+html\s+file|standalone\s+html\s+only)\b/i.test(idea);
-
-        const autoRegisterPublished = (appTitle: string, appDesc: string, htmlContent: string, currentFiles: BuiltFile[]) => {
-          try {
-            const cleanSlug =
-              appTitle
-                .toLowerCase()
-                .replace(/[^a-z0-9-]+/g, "-")
-                .replace(/^-|-$/g, "") || "my-app";
-            const pubAll = loadPublishedApps();
-            const rec: PublishedAppRecord = {
-              id: existingProjectId || buildId,
-              slug: cleanSlug,
-              name: appTitle,
-              description: appDesc,
-              preview_html: htmlContent,
-              files: currentFiles,
-              published_at: new Date().toISOString(),
-            };
-            pubAll[cleanSlug] = rec;
-            pubAll[appTitle] = rec;
-            pubAll[appTitle.toLowerCase()] = rec;
-            pubAll[buildId] = rec;
-            if (existingProjectId) pubAll[existingProjectId] = rec;
-            savePublishedApps(pubAll);
-            void syncPublishedAppToFirestore(rec);
-          } catch {
-            /* ignore */
-          }
-        };
 
         if (wantsExplicitSingleHtml) {
           const cleanName = deriveCleanAppName(idea);
@@ -6199,11 +6524,11 @@ CRITICAL RULES:
           });
 
           if (activeBuildJobs.get(buildId)?.status === "cancelled") return;
-          const finalHtml = generated.html;
+          const rawHtml = generated.html;
           const resolvedTitle =
-            finalHtml.match(/<title>([^<]{2,64})<\/title>/i)?.[1]?.trim() || cleanName;
-          const finalBuiltList: BuiltFile[] = [
-            { path: "index.html", language: "html", content: finalHtml },
+            rawHtml.match(/<title>([^<]{2,64})<\/title>/i)?.[1]?.trim() || cleanName;
+          const initialBuiltList: BuiltFile[] = [
+            { path: "index.html", language: "html", content: rawHtml },
             {
               path: "package.json",
               language: "json",
@@ -6222,6 +6547,17 @@ CRITICAL RULES:
             { path: "README.md", language: "markdown", content: `# ${resolvedTitle}\n\n${idea}\n` },
           ];
 
+          const brandedHtmlBuild = await applyBrandLogoToBuild({
+            appTitle: resolvedTitle,
+            files: initialBuiltList,
+            previewHtml: rawHtml,
+            isReact: false,
+          });
+          const finalHtml = brandedHtmlBuild.previewHtml;
+          const finalBuiltList = brandedHtmlBuild.files.map((f) =>
+            f.path === "index.html" ? { ...f, content: finalHtml } : f,
+          );
+
           const finalJob = activeBuildJobs.get(buildId);
           if (!finalJob || finalJob.status === "cancelled") return;
           finalJob.name = resolvedTitle;
@@ -6230,6 +6566,7 @@ CRITICAL RULES:
           finalJob.completedFiles = finalBuiltList.length;
           finalJob.totalFiles = finalBuiltList.length;
           finalJob.preview_html = finalHtml;
+          finalJob.logoUrl = brandedHtmlBuild.logoUrl || undefined;
           finalJob.decisions = unifiedDecisions;
           finalJob.checklist = applyChecklistProgress(finalJob.checklist || [], 1, "completed");
           finalJob.status = "completed";
@@ -6238,7 +6575,7 @@ CRITICAL RULES:
           finalJob.awaitingTimeMessage = undefined;
           finalJob.progress = ["Build complete! App is ready to preview and deploy."];
           persistJobs(activeBuildJobs);
-          autoRegisterPublished(resolvedTitle, finalJob.description, finalHtml, finalBuiltList);
+          await autoRegisterPublished(resolvedTitle, finalJob.description, finalHtml, finalBuiltList, finalJob.logoUrl);
           return;
         }
 
@@ -6420,6 +6757,7 @@ CRITICAL RULES:
           dynamicProfile,
           autonomousDecisions: autonomousPlan.decisions,
           autoRegisterPublished,
+          applyBrandLogoToBuild,
         });
 
         if (result === "paused_for_time" || result === "cancelled") {
@@ -6460,7 +6798,16 @@ async function executeMultiFileCheckpointPipeline(params: {
   fetchedRepoMeta: GitHubRepoInfo | null;
   dynamicProfile: { budgetMs: number; minDurationMs: number; estimatedMinutes: number; estimatedLabel: string };
   autonomousDecisions: AutonomousDecision[];
-  autoRegisterPublished: (name: string, desc: string, html: string, files: BuiltFile[]) => void;
+  autoRegisterPublished: (name: string, desc: string, html: string, files: BuiltFile[], logoUrl?: string) => void | Promise<void>;
+  applyBrandLogoToBuild?: (p: {
+    appTitle: string;
+    files: BuiltFile[];
+    previewHtml: string;
+    isReact: boolean;
+    branch?: string;
+    language?: string;
+    readmeSnippet?: string;
+  }) => Promise<{ files: BuiltFile[]; previewHtml: string; logoUrl: string }>;
 }): Promise<"completed" | "paused_for_time" | "cancelled"> {
   const {
     buildId,
@@ -6483,6 +6830,7 @@ async function executeMultiFileCheckpointPipeline(params: {
     dynamicProfile,
     autonomousDecisions,
     autoRegisterPublished,
+    applyBrandLogoToBuild,
   } = params;
 
   const is3DAnimation = detect3DOrAnimationPrompt(idea);
@@ -6819,7 +7167,7 @@ Output ONLY the full source code of the requested file — NEVER echo the file p
 
       const isReactMultiFile =
         builtFiles.some((f) => /\.(jsx|tsx)$/i.test(f.path)) &&
-        builtFiles.some((f) => /App\.(jsx|tsx)$/i.test(f.path));
+        builtFiles.some((f) => /(?:^|\/)(?:App|main|index)\.(jsx|tsx|js)$/i.test(f.path));
 
       let verifiedPreviewHtml = "";
       if (isReactMultiFile || fetchedRepoFiles.length > 0) {
@@ -6849,13 +7197,57 @@ Output ONLY the full source code of the requested file — NEVER echo the file p
         verifiedPreviewHtml = generatedHtml.html;
       }
 
+      const fallbackLogoHelper = async () => {
+        const existingOrGeneratedLogo =
+          activeBuildJobs.get(buildId)?.logoUrl ||
+          (await generateAppLogoAsset(plan.name, idea).catch(() => ""));
+        if (!existingOrGeneratedLogo) {
+          return { files: builtFiles, previewHtml: verifiedPreviewHtml, logoUrl: "" };
+        }
+        const branded = injectAppLogoIntoAppArtifacts({
+          appName: plan.name,
+          logoUrl: existingOrGeneratedLogo,
+          files: builtFiles,
+          previewHtml: verifiedPreviewHtml,
+        });
+        let nextPreview = branded.previewHtml;
+        if (isReactMultiFile || fetchedRepoFiles.length > 0) {
+          const rebuilt = buildExecutablePreviewHtml({
+            name: plan.name,
+            description: plan.description,
+            files: branded.files,
+            branch: fetchedRepoMeta?.defaultBranch || "main",
+            language: fetchedRepoMeta?.language || plan.stack,
+            readmeSnippet: fetchedRepoMeta?.readmeSnippet,
+            logoUrl: existingOrGeneratedLogo,
+          });
+          if (rebuilt && rebuilt.trim().length > 100) {
+            nextPreview = rebuilt;
+          }
+        }
+        return { files: branded.files, previewHtml: nextPreview, logoUrl: existingOrGeneratedLogo };
+      };
+
+      const brandedMulti = applyBrandLogoToBuild
+        ? await applyBrandLogoToBuild({
+            appTitle: plan.name,
+            files: builtFiles,
+            previewHtml: verifiedPreviewHtml,
+            isReact: isReactMultiFile || fetchedRepoFiles.length > 0,
+            branch: fetchedRepoMeta?.defaultBranch || "main",
+            language: fetchedRepoMeta?.language || plan.stack,
+            readmeSnippet: fetchedRepoMeta?.readmeSnippet,
+          })
+        : await fallbackLogoHelper();
+
       const finalJob = activeBuildJobs.get(buildId);
       if (!finalJob || finalJob.status === "cancelled") return "cancelled";
 
-      finalJob.files = builtFiles;
-      finalJob.completedFiles = builtFiles.length;
-      finalJob.totalFiles = builtFiles.length;
-      finalJob.preview_html = verifiedPreviewHtml;
+      finalJob.files = brandedMulti.files;
+      finalJob.completedFiles = brandedMulti.files.length;
+      finalJob.totalFiles = brandedMulti.files.length;
+      finalJob.preview_html = brandedMulti.previewHtml;
+      finalJob.logoUrl = brandedMulti.logoUrl || undefined;
       finalJob.decisions = autonomousDecisions;
       finalJob.checklist = applyChecklistProgress(finalJob.checklist || [], 1, "completed");
       finalJob.status = "completed";
@@ -6866,7 +7258,7 @@ Output ONLY the full source code of the requested file — NEVER echo the file p
       finalJob.awaitingTimeMessage = undefined;
       finalJob.progress = ["Build complete! App is ready to preview and deploy."];
       persistJobs(activeBuildJobs);
-      autoRegisterPublished(plan.name, plan.description, verifiedPreviewHtml, builtFiles);
+      await autoRegisterPublished(plan.name, plan.description, brandedMulti.previewHtml, brandedMulti.files, finalJob.logoUrl);
       return "completed";
     } catch (err: any) {
       const errJob = activeBuildJobs.get(buildId);
@@ -7054,7 +7446,13 @@ export const resumeBuildJob = createServerFn({ method: "POST" })
         ? "PLATFORM TARGET: Mobile App UI — responsive mobile shell with crisp thumb-friendly controls."
         : "PLATFORM TARGET: Web Application — responsive multi-column workspace.";
 
-    const autoRegisterPublished = (appTitle: string, appDesc: string, htmlContent: string, currentFiles: BuiltFile[]) => {
+    const autoRegisterPublished = async (
+      appTitle: string,
+      appDesc: string,
+      htmlContent: string,
+      currentFiles: BuiltFile[],
+      logoUrl?: string,
+    ) => {
       try {
         const cleanSlug = appTitle.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "") || "my-app";
         const pubAll = loadPublishedApps();
@@ -7065,13 +7463,17 @@ export const resumeBuildJob = createServerFn({ method: "POST" })
           description: appDesc,
           preview_html: htmlContent,
           files: currentFiles,
+          logoUrl: logoUrl || resumedJob.logoUrl || undefined,
           published_at: new Date().toISOString(),
         };
         pubAll[cleanSlug] = rec;
         pubAll[appTitle] = rec;
         pubAll[data.buildId] = rec;
         savePublishedApps(pubAll);
-        void syncPublishedAppToFirestore(rec);
+        await Promise.race([
+          syncPublishedAppToFirestore(rec).catch(() => undefined),
+          new Promise<void>((r) => setTimeout(r, 3500)),
+        ]);
       } catch {
         /* ignore */
       }
@@ -7415,6 +7817,78 @@ function savePublishedApps(map: Record<string, PublishedAppRecord>) {
   savePublishedAppsToDisk(map);
 }
 
+/** List all saved server build jobs deduplicated by project so every built app remains accessible */
+export const listBuildJobs = createServerFn({ method: "POST" }).handler(async () => {
+  const diskJobs = loadJobs();
+  for (const [k, v] of diskJobs.entries()) {
+    const existing = activeBuildJobs.get(k);
+    if (!existing || (v.at || 0) > (existing.at || 0)) {
+      activeBuildJobs.set(k, v);
+    }
+  }
+
+  const byProject = new Map<
+    string,
+    {
+      id: string;
+      buildId: string;
+      name: string;
+      description: string;
+      idea: string;
+      at: number;
+      status: BuildJob["status"];
+      targetPlatform?: "app" | "web";
+      logoUrl?: string;
+      totalFiles: number;
+      completedFiles: number;
+      stack?: string;
+      hasCode: boolean;
+    }
+  >();
+
+  for (const [buildId, job] of activeBuildJobs.entries()) {
+    if (!job || job.status === "cancelled") continue;
+    const projectId = String(job.existingProjectId || buildId);
+    const hasCode = Boolean(
+      (Array.isArray(job.files) && job.files.length > 0) ||
+        (typeof job.preview_html === "string" && job.preview_html.trim().length > 30),
+    );
+    const ts = Number(job.startedAt || job.at || 0);
+    const prev = byProject.get(projectId);
+    const shouldReplace =
+      !prev ||
+      (job.status === "completed" && prev.status !== "completed") ||
+      (hasCode && !prev.hasCode) ||
+      (job.status === prev.status && ts > prev.at);
+    if (!shouldReplace) continue;
+
+    byProject.set(projectId, {
+      id: projectId,
+      buildId,
+      name: String(job.name || "Untitled App"),
+      description: String(job.description || "").slice(0, 240),
+      idea: String(job.idea || job.name || "").slice(0, 300),
+      at: ts || Date.now(),
+      status: job.status,
+      targetPlatform: job.targetPlatform,
+      logoUrl:
+        typeof job.logoUrl === "string" && job.logoUrl.length < 180_000
+          ? job.logoUrl
+          : undefined,
+      totalFiles: Number(job.totalFiles || job.files?.length || 0),
+      completedFiles: Number(job.completedFiles || job.files?.length || 0),
+      stack: job.stack,
+      hasCode,
+    });
+  }
+
+  const jobs = Array.from(byProject.values())
+    .sort((a, b) => (b.at || 0) - (a.at || 0))
+    .slice(0, 30);
+
+  return { jobs };
+});
+
 /** Delete a project from server build job history and published apps */
 export const deleteBuildJob = createServerFn({ method: "POST" })
   .validator((d: unknown) =>
@@ -7423,7 +7897,7 @@ export const deleteBuildJob = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     activeBuildJobs.delete(data.buildId);
     for (const [k, v] of activeBuildJobs.entries()) {
-      if (v.existingProjectId === data.buildId || (data.name && v.name === data.name)) {
+      if (v.existingProjectId === data.buildId || k === data.buildId) {
         activeBuildJobs.delete(k);
       }
     }
@@ -7452,6 +7926,7 @@ export const publishBuiltApp = createServerFn({ method: "POST" })
             }),
           )
           .optional(),
+        logoUrl: z.string().optional(),
         customDomain: z.string().optional(),
       })
       .parse(d),
@@ -7477,6 +7952,7 @@ export const publishBuiltApp = createServerFn({ method: "POST" })
       description: data.description || `${data.name} — Published on MyGen`,
       preview_html: data.preview_html,
       files: data.files || [],
+      logoUrl: data.logoUrl || undefined,
       customDomain: normalizedDomain,
       published_at: new Date().toISOString(),
     };
@@ -7519,6 +7995,7 @@ export const getPublishedApp = createServerFn({ method: "POST" })
           name: rec.name,
           description: rec.description,
           files: rec.files,
+          logoUrl: rec.logoUrl,
         });
         if (bundled && bundled.trim().length > 30) {
           return { ...rec, preview_html: bundled };
@@ -7573,6 +8050,7 @@ export const getPublishedApp = createServerFn({ method: "POST" })
             description: job.description,
             preview_html: job.preview_html,
             files: job.files || [],
+            logoUrl: job.logoUrl,
             published_at: new Date(job.at || Date.now()).toISOString(),
           }),
         };
@@ -7582,54 +8060,86 @@ export const getPublishedApp = createServerFn({ method: "POST" })
     return { app: null };
   });
 
-/** Research — clarifying questions, then a deep cited report. */
+/** Research — 5 clarifying questions (starting with research duration), then a deep cited report. */
 export const researchQuestions = createServerFn({ method: "POST" })
   .validator((d: unknown) =>
-    z.object({ topic: z.string().trim().min(3).max(500) }).parse(d),
+    z.object({ topic: z.string().trim().min(2).max(500) }).parse(d),
   )
   .handler(async ({ data }) => {
+    const durationQuestion: BuilderQuestion = {
+      question: "How much time should I spend researching this topic?",
+      options: [
+        "Quick scan (1–2 minutes)",
+        "Standard deep dive (3–5 minutes)",
+        "Thorough report (5–10 minutes)",
+        "Exhaustive study (10–15 minutes)",
+      ],
+    };
+
     try {
       const raw = await askModel(
         "myai",
-        `Return ONLY JSON: {"questions":[{"question":"...","options":["...","...","..."]}]} — exactly 3 questions with 3 short options each, clarifying scope, depth and audience of a research request for topic "${data.topic}". No prose.`,
+        `Return ONLY valid JSON: {"questions":[{"question":"...","options":["...","...","...","..."]}]} — generate exactly 4 topic-specific clarifying questions (3–4 short crisp options each) covering: (1) primary focus/angle, (2) depth & detail level, (3) preferred sources/regions/timeframe, and (4) output format & target audience for researching "${data.topic}". Do NOT ask about duration/time (we already ask that first). No prose or markdown.`,
         `Research topic: ${data.topic}`,
+        { jsonMode: true, allowTemplateFallback: false },
       );
       const parsed = extractJson(raw);
-      const list = (parsed.questions ?? []).slice(0, 3).map((q: any) => ({
-        question: String(q.question ?? ""),
-        options: (q.options ?? []).slice(0, 3).map((o: any) => String(o)),
-      })) as BuilderQuestion[];
-      if (list.length >= 2 && list.every((q) => q.question && q.options.length >= 2)) {
-        return { questions: list };
+      const list = (parsed?.questions ?? [])
+        .slice(0, 4)
+        .map((q: any) => ({
+          question: String(q?.question ?? "").trim(),
+          options: Array.isArray(q?.options)
+            ? q.options
+                .map((o: any) => String(o ?? "").trim())
+                .filter(Boolean)
+                .slice(0, 4)
+            : [],
+        }))
+        .filter((q: BuilderQuestion) => q.question && q.options.length >= 2) as BuilderQuestion[];
+      if (list.length >= 3) {
+        return { questions: [durationQuestion, ...list.slice(0, 4)] };
       }
     } catch (e) {
-      console.warn("AI question generator notice:", e);
+      console.warn("AI research question generator notice:", e);
     }
 
     return {
       questions: [
+        durationQuestion,
         {
-          question: `What primary focus should this research paper take on "${data.topic}"?`,
+          question: `What primary focus should this research take on "${data.topic}"?`,
           options: [
-            "Current 2026 industry statistics & market trends",
+            "Latest 2026 trends, data & key breakthroughs",
             "Technical architecture, mechanisms & core principles",
+            "Market landscape, competitors & pricing",
             "Real-world case studies & practical applications",
           ],
         },
         {
-          question: "What depth and style of analysis do you need?",
+          question: "What depth and level of analysis do you need?",
           options: [
-            "Comprehensive investigative report with data breakdowns",
-            "Executive briefing for strategic decision-makers",
-            "Comparative evaluation of leading alternatives",
+            "Comprehensive investigative report with data tables",
+            "Concise executive briefing & key takeaways",
+            "Comparative pros/cons evaluation of top options",
+            "Beginner-friendly step-by-step explainer",
           ],
         },
         {
-          question: "Who is the primary intended audience?",
+          question: "Which sources & perspective should I prioritize?",
           options: [
-            "Industry executives & strategic investors",
-            "Technical engineers & system architects",
-            "General researchers, academics & students",
+            "Latest web news & industry reports (2025–2026)",
+            "Official docs, standards & research papers",
+            "Expert opinions, benchmarks & user reviews",
+            "Global overview with regional highlights",
+          ],
+        },
+        {
+          question: "How should I format the final research for you?",
+          options: [
+            "Structured report with inline source citations",
+            "Actionable strategy & checklist playbook",
+            "Comparison matrix & clear recommendations",
+            "Slide-ready outline & executive summary",
           ],
         },
       ],

@@ -9,12 +9,12 @@ function VideoRedirect() {
   const navigate = useNavigate();
 
   useEffect(() => {
-    navigate({ to: "/chat", replace: true });
+    navigate({ to: "/imagination", replace: true });
   }, [navigate]);
 
   return (
-    <div className="flex h-screen items-center justify-center bg-canvas text-xs text-muted-foreground">
-      Redirecting to AI Chat…
+    <div className="flex h-screen items-center justify-center bg-[#08090e] text-xs text-neutral-400">
+      Redirecting to Imagination…
     </div>
   );
 }

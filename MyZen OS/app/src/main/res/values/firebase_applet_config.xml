@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<resources>
+    <string name="firestore_database_id" translatable="false">ai-studio-android-mygenaia-c5eb79da-24d3-45cb-8843-79f10fcd61dd</string>
+    <string name="recaptcha_site_key" translatable="false">6LcFHUwuAAAAACxQmvr8YZ1wUxSYEikGJetLTpCF</string>
+</resources>

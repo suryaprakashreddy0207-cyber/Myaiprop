@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from "react";
-import { MessageSquare, MonitorPlay, Code2, ArrowLeft, Rocket, ExternalLink, Sparkles, BookOpen, Heart, MoreVertical, Download } from "lucide-react";
+import { MessageSquare, MonitorPlay, Code2, ArrowLeft, Rocket, ExternalLink, Sparkles, BookOpen, Heart, MoreVertical, Download, Smartphone } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
@@ -11,6 +11,7 @@ interface PreviewProps {
   onPublish: () => void;
   onOpenLiveView: () => void;
   onSeeCode?: () => void;
+  onInstallApp?: () => void;
 }
 
 export function Preview({
@@ -21,6 +22,7 @@ export function Preview({
   onPublish,
   onOpenLiveView,
   onSeeCode,
+  onInstallApp,
 }: PreviewProps) {
   const [activeTab, setActiveTab] = useState<"preview" | "book">("preview");
   const [menuOpen, setMenuOpen] = useState(false);
@@ -124,6 +126,19 @@ export function Preview({
                   <Code2 className="size-4 text-emerald-400" />
                   <span>See the code</span>
                 </button>
+                {onInstallApp && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onInstallApp();
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-emerald-300 hover:bg-white/[0.06] transition text-left cursor-pointer"
+                  >
+                    <Smartphone className="size-4 text-emerald-400" />
+                    <span>Install App</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={handleDownloadApp}
@@ -174,6 +189,15 @@ export function Preview({
 
         {/* Right Actions */}
         <div className="flex items-center gap-2">
+          {onInstallApp && (
+            <button
+              type="button"
+              onClick={onInstallApp}
+              className="flex items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/15 hover:bg-emerald-500/25 px-3.5 py-2 text-xs font-semibold text-emerald-300 transition cursor-pointer whitespace-nowrap"
+            >
+              <Smartphone className="size-3.5" /> Install App
+            </button>
+          )}
           <button
             type="button"
             onClick={onOpenLiveView}

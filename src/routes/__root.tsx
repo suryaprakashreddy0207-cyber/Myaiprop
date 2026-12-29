@@ -12,6 +12,7 @@ import { useEffect, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
 import { reportLovableError } from "@/lib/lovable-error-reporting";
+import { isAbortError } from "@/lib/error-capture";
 import { auth, ensureAuthReady } from "@/lib/firebase";
 import { AuthProvider } from "@/lib/auth-context";
 import { withBasePath } from "@/lib/base-path";
@@ -72,7 +73,6 @@ function tryGuardedChunkReload(): boolean {
 }
 
 function ErrorComponent({ error, reset }: ErrorComponentProps) {
-  console.error(error);
   const router = useRouter();
   const isChunkErr = isDynamicImportError(error);
 
@@ -80,6 +80,7 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
     if (isChunkErr && tryGuardedChunkReload()) {
       return;
     }
+    console.error(error);
     reportLovableError(error, { boundary: "tanstack_root_error_component" });
   }, [error, isChunkErr]);
 
@@ -304,9 +305,21 @@ function RootComponent() {
       event.preventDefault();
       tryGuardedChunkReload();
     };
+    const handleUnhandledRejection = (event: PromiseRejectionEvent) => {
+      if (isAbortError(event.reason)) {
+        event.preventDefault();
+        return;
+      }
+      if (isDynamicImportError(event.reason)) {
+        event.preventDefault();
+        tryGuardedChunkReload();
+      }
+    };
     window.addEventListener("vite:preloadError", handlePreloadError);
+    window.addEventListener("unhandledrejection", handleUnhandledRejection);
     return () => {
       window.removeEventListener("vite:preloadError", handlePreloadError);
+      window.removeEventListener("unhandledrejection", handleUnhandledRejection);
     };
   }, []);
 
@@ -335,7 +348,16 @@ function RootComponent() {
     };
 
     if (import.meta.env.DEV) {
-      ensureSafeSW();
+      navigator.serviceWorker
+        .getRegistrations()
+        .then((registrations) => {
+          for (const reg of registrations) {
+            void reg.unregister();
+          }
+        })
+        .catch(() => {
+          // ignore if SW not supported in this browser context
+        });
       return;
     }
 

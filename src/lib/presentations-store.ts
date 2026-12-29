@@ -22,6 +22,8 @@ export interface PresentationDeckItem {
     notes?: string;
     visual_prompt?: string;
     image_url?: string;
+    video_url?: string;
+    video_prompt?: string;
     imageLayout?: "side" | "banner" | "card";
     image_size?: "small" | "medium" | "large" | "full";
     image_scale?: number;
@@ -40,6 +42,7 @@ export interface PresentationDeckItem {
   cover?: string | null;
   updated_at: string;
   video_url?: string | null;
+  templateId?: string;
   themeId?: string;
   customBgColor?: string;
   customTextColor?: string;

@@ -46,13 +46,28 @@ const g = globalThis as Record<string, unknown>;
 if (!g[CAPTURE_GUARD_KEY]) {
   g[CAPTURE_GUARD_KEY] = true;
   if (typeof globalThis.addEventListener === "function") {
-    globalThis.addEventListener("error", (event) => record((event as ErrorEvent).error ?? event));
-    globalThis.addEventListener("unhandledrejection", (event) =>
-      record((event as PromiseRejectionEvent).reason),
-    );
+    globalThis.addEventListener("error", (event) => {
+      const err = (event as ErrorEvent).error ?? event;
+      if (isAbortError(err)) {
+        event.preventDefault();
+        return;
+      }
+      record(err);
+    });
+    globalThis.addEventListener("unhandledrejection", (event) => {
+      const reason = (event as PromiseRejectionEvent).reason;
+      if (isAbortError(reason)) {
+        event.preventDefault();
+        return;
+      }
+      record(reason);
+    });
   }
   if (typeof process !== "undefined" && typeof process.on === "function") {
-    process.on("unhandledRejection", (reason) => record(reason));
+    process.on("unhandledRejection", (reason) => {
+      if (isAbortError(reason)) return;
+      record(reason);
+    });
   }
 }
 

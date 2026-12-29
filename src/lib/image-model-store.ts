@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 
 export type BuiltInImageModelId =
   | "auto"
+  | "gpt-image-1"
   | "gemini-nano-banana-3"
   | "qwen-2.1"
   | "myai-imagine-v2"
@@ -59,7 +60,16 @@ export const BUILT_IN_IMAGE_MODELS: ImageModelCatalogEntry[] = [
     kind: "generate-and-edit",
     badge: "Default",
     description:
-      "Routes automatically across MyGen Studio HD, Qwen 2.1, and MyGen Imagine v2.",
+      "Routes automatically across GPT Images, MyGen Studio HD, Qwen 2.1, and MyGen Imagine v2.",
+  },
+  {
+    id: "gpt-image-1",
+    name: "GPT Images (OpenAI)",
+    family: "proprietary",
+    kind: "generate-and-edit",
+    badge: "GPT Image 1",
+    description:
+      "OpenAI GPT Image 1 generation & editing (requires OPENAI_API_KEY; falls back to MyGen engines if unset).",
   },
   {
     id: "gemini-nano-banana-3",

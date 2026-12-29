@@ -6,11 +6,68 @@ const PLAN_CREDITS_KEY = "myaipro_plan_credits_v2";
 const PLAN_CREDITS_TICK_KEY = "myaipro_credit_last_tick_v2";
 const PLAN_CREDITS_ACCUM_KEY = "myaipro_credit_accum_ms_v2";
 
+const PLAN_TIER_KEY = "myaipro_plan_tier_v1";
+const PLAN_BILLING_CYCLE_KEY = "myaipro_plan_billing_v1";
+const PLAN_UPGRADED_AT_KEY = "myaipro_plan_upgraded_at_v1";
+
+export type PlanTier = "starter" | "pro";
+export type BillingCycle = "monthly" | "yearly";
+
+export type ProPlanStatus = {
+  tier: PlanTier;
+  billingCycle: BillingCycle;
+  activatedAt: string | null;
+};
+
 export const MAX_PLAN_CREDITS = 100;
 export const CREDIT_INTERVAL_MS = 60_000; // 1 credit per minute of active usage
 
-export function getActiveSubscription(): null {
-  return null;
+export function getProPlanStatus(): ProPlanStatus {
+  if (typeof window === "undefined") {
+    return { tier: "starter", billingCycle: "monthly", activatedAt: null };
+  }
+  try {
+    const rawTier = localStorage.getItem(PLAN_TIER_KEY);
+    const rawCycle = localStorage.getItem(PLAN_BILLING_CYCLE_KEY);
+    const activatedAt = localStorage.getItem(PLAN_UPGRADED_AT_KEY);
+    return {
+      tier: rawTier === "pro" ? "pro" : "starter",
+      billingCycle: rawCycle === "yearly" ? "yearly" : "monthly",
+      activatedAt: activatedAt || null,
+    };
+  } catch {
+    return { tier: "starter", billingCycle: "monthly", activatedAt: null };
+  }
+}
+
+export function activateProPlan(billingCycle: BillingCycle = "monthly"): ProPlanStatus {
+  const nowIso = new Date().toISOString();
+  if (typeof window !== "undefined") {
+    try {
+      localStorage.setItem(PLAN_TIER_KEY, "pro");
+      localStorage.setItem(PLAN_BILLING_CYCLE_KEY, billingCycle);
+      localStorage.setItem(PLAN_UPGRADED_AT_KEY, nowIso);
+      setUserCredits(MAX_PLAN_CREDITS);
+      window.dispatchEvent(
+        new CustomEvent("myaipro_subscription_updated", {
+          detail: { tier: "pro", billingCycle, activatedAt: nowIso },
+        }),
+      );
+    } catch {
+      /* ignore */
+    }
+  }
+  return { tier: "pro", billingCycle, activatedAt: nowIso };
+}
+
+export function openProUpgradeModal(): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent("myaipro_open_pro_upgrade"));
+}
+
+export function getActiveSubscription(): ProPlanStatus | null {
+  const status = getProPlanStatus();
+  return status.tier === "pro" ? status : null;
 }
 
 export function hasProSubscription(): boolean {
